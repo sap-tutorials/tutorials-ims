@@ -2,8 +2,9 @@ sap.ui.define([
   "sap/ui/core/mvc/Controller",
   "sap/ui/core/Theming",
   "sap/ui/core/routing/HashChanger",
-  "sap/ui/model/json/JSONModel"
-], function (Controller, Theming, HashChanger, JSONModel) {
+  "sap/ui/model/json/JSONModel",
+  "../model/credentialWarnings"
+], function (Controller, Theming, HashChanger, JSONModel, credentialWarnings) {
   "use strict";
 
   var NAV_KEY_TO_ROUTE = {
@@ -409,11 +410,7 @@ sap.ui.define([
             var sUiIcon = w.severity === "CRITICAL" ? "sap-icon://alert"
                          : w.severity === "WARNING"  ? "sap-icon://warning"
                          : "sap-icon://information";
-            var sSummary = w.daysRemaining < 0
-              ? "Expired " + Math.abs(w.daysRemaining) + " day(s) ago"
-              : w.daysRemaining === 0
-              ? "Expires today"
-              : "Expires in " + w.daysRemaining + " day(s)";
+            var sSummary = credentialWarnings.summary(w);
             return {
               key: w.key,
               summary: sSummary,

@@ -530,9 +530,9 @@ jobs:
       # [#208/#312] Construct VCAP_SERVICES for the AI-quiz fetch path. The
       # @sap-ai-sdk/orchestration SDK reads aicore credentials from
       # VCAP_SERVICES.aicore[0].credentials when no cds bind is in effect.
-      # The secret holds ONLY the inner `credentials` JSON (rotated via
-      # `cf delete-service-key tutorials-aicore <key> &&
-      #  cf create-service-key tutorials-aicore <key>`).
+      # The secret holds ONLY the inner `credentials` JSON. Rotate using the
+      # guarded ai-author adapter: verify a distinct replacement, switch CI,
+      # drain existing runs, then retire the confirmed old key under the shared lease.
       # Skipped for catalog-only rebuilds (fetch-tutorials.ts doesn't run).
       # If a model regression sneaks in, set the AI_AUTHOR_AICORE_SERVICE_KEY
       # secret to empty — the SDK then fails fast on first LLM call.

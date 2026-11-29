@@ -65,6 +65,7 @@ describe('runSecretExpiryCheck (#464)', () => {
       warning: 0,
       info: 0,
       missingValues: 0,
+      missingHistory: 0,
       criticalKeys: [],
     });
   });
@@ -88,7 +89,7 @@ describe('runSecretExpiryCheck (#464)', () => {
       { key: 'W1', expiresAt: ymd(3) },
       { key: 'I1', expiresAt: ymd(10) },
       { key: 'S1', expiresAt: ymd(30) },
-    ]);
+    ].map(row => ({ ...row, lastRotatedAt: today.toISOString() })));
     // Prime presence=true via the DI seam so classification falls through
     // to expiry logic (this describe pre-dates #1018 and asserts the same
     // contract as before).
@@ -152,7 +153,7 @@ describe('runSecretExpiryCheck presence probe (#1018)', () => {
       { key: 'HAS_VALUE_EXPIRING', expiresAt: ymd(-1) },  // CRITICAL by expiry
       { key: 'MISSING_HEALTHY_EXPIRY', expiresAt: ymd(30) },  // CRITICAL by missing-value
       { key: 'HAS_VALUE_HEALTHY', expiresAt: ymd(30) },  // silent
-    ]);
+    ].map(row => ({ ...row, lastRotatedAt: today.toISOString() })));
     const missingOnly = new Set(['MISSING_HEALTHY_EXPIRY']);
     const summary = await runSecretExpiryCheck({
       checkSecretPresence: async (alias) => !missingOnly.has(alias),
@@ -161,5 +162,24 @@ describe('runSecretExpiryCheck presence probe (#1018)', () => {
     expect(summary.missingValues).toBe(1);
     expect(summary.critical).toBe(2);  // both expired-with-value AND missing-value
     expect(summary.criticalKeys).toEqual(expect.arrayContaining(['HAS_VALUE_EXPIRING', 'MISSING_HEALTHY_EXPIRY']));
+  });
+});
+
+describe('daily 21/30-day metadata checks', () => {
+  it('warns on age/history, exempts config IDs, and never probes external CI values', async () => {
+    const now = new Date('2026-11-29T12:00:00.000Z');
+    const ago = days => new Date(now.getTime() - days * 86_400_000).toISOString();
+    const probed = [];
+    const summary = await runSecretExpiryCheck({ now,
+      loadRows: async () => [
+        { key: 'OLD_TOKEN', lastRotatedAt: ago(30) },
+        { key: 'DUE_TOKEN', lastRotatedAt: ago(21) },
+        { key: 'AI_AUTHOR_AICORE_SERVICE_KEY' },
+        { key: 'TUTORIALS_APP_ID', lastRotatedAt: ago(100) },
+      ],
+      checkSecretPresence: async (key, options) => { probed.push(key); expect(options.force).toBe(true); return true; },
+    });
+    expect(summary).toMatchObject({ total: 4, critical: 1, warning: 2, info: 0, missingValues: 0, missingHistory: 1 });
+    expect(probed).not.toContain('AI_AUTHOR_AICORE_SERVICE_KEY');
   });
 });
