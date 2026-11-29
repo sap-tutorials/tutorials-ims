@@ -2,6 +2,10 @@
 
 ## Current scope
 
+For cross-environment metadata inventory, 21/30-day checks, and registration procedures,
+see [Credential inventory and policy](credential-inventory-and-policy.md). Inventory is
+read-only; it does not turn this tool into a generic “rotate every key” command.
+
 `npm run credentials:rotate` defaults to an operator-run **DEV AI Core canary rehearsal**.
 It demonstrates create → verify overlap → retire → verify revocation → cleanup.
 Its explicit `--consumer ai-author` adapter can rotate the real repository-scoped
@@ -114,9 +118,10 @@ For real credentials, record the last **verified** rotation and a policy deadlin
 rotation deadline = earlier of (last verified rotation + 30 days, provider expiry)
 ```
 
-The existing `secret-expiry-check` job checks `expiresAt` and presence, not maximum age.
-A present row with `expiresAt = null` is currently silent. Automatic 30-day enforcement
-and scheduling are **not implemented by these tools**. Configuration identifiers
+The updated `secret-expiry-check` job checks recorded age/history as well as expiry and
+applicable presence after deployment. It warns at day 21 and is critical at day 30; it
+does **not** revoke credentials automatically. Recurring privileged rotation is not
+scheduled by these tools. Configuration identifiers
 such as client IDs, SMTP hostnames, and GitHub App IDs are not secrets to rotate.
 
 ## Real CI cutover
@@ -298,6 +303,21 @@ keys (`tutorials-dev`, `tutorials-aicore-key`, `hana-ai-core`), and the original
 app bindings. No shared CI secret, app binding, or PROD credential was changed.
 The scoped unit test passed **54 tests**. Configured Gitleaks stdin checks passed for
 the tool, test, and changed runbooks; this is not a full repository/artifact audit.
+
+### Completed real AI CI rotation — November 29, 2026
+
+Run `fb67eb56-1d04-4978-91ec-f6c61415b12e` matched and replaced
+`tutorials-aicore-key`, verified CI cutover at **20:12:47 UTC**, then retired the old
+key after the overlap/consumer checks. Old credentials received `invalid_client`,
+post-retirement CI verification passed, and both unused coordination keys were removed.
+The replacement remains active and the original app binding GUIDs stayed unchanged.
+No app restart, deployment, or content publish was performed. The next recorded
+rotation deadline is **December 29, 2026, 20:12:47 UTC**.
+
+[Successful post-retirement CI proof](https://github.com/sap-tutorials/tutorials-ims/actions/runs/46308293312).
+This completes **one CI credential**, not runtime AI Core bindings, `hana-ai-core`,
+or every project credential. The tool does not automatically update HANA's
+`Secrets.lastRotatedAt`; record the verified rotation metadata through the Admin UI.
 
 Run only this scoped unit test:
 

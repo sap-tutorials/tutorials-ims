@@ -173,6 +173,34 @@ describe('setSecretValue (#465)', () => {
   });
 });
 
+describe('externally managed CI credential', () => {
+  it.each(['setSecretValue', 'rotateSecretValue', 'clearSecretValue', 'revealSecretValue'])('refuses %s without calling Credential Store', async event => {
+    const { ID } = await seedSecret({ key: 'AI_AUTHOR_AICORE_SERVICE_KEY', kind: 'service-key' });
+    await expect(callAction(event, ID, event === 'setSecretValue' ? { value: 'test-only-not-for-credstore' } : {})).rejects.toMatchObject({ code: 409 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('reports missing history, not a missing Credential Store value, for external CI metadata', async () => {
+    await seedSecret({ key: 'AI_AUTHOR_AICORE_SERVICE_KEY', kind: 'service-key' });
+    const srv = await cds.connect.to('AdminService');
+    const warnings = await srv.tx({ user: ADMIN_USER }, tx => tx.send({ event: 'secretWarnings' }));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ key: 'AI_AUTHOR_AICORE_SERVICE_KEY', reason: 'missing-history', severity: 'WARNING' });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('keeps externally managed value presence unknown in the Admin projection', async () => {
+    const { ID } = await seedSecret({ key: 'AI_AUTHOR_AICORE_SERVICE_KEY', kind: 'service-key' });
+    const srv = await cds.connect.to('AdminService');
+    const row = await srv.tx({ user: ADMIN_USER }, tx => tx.read('Secrets', ID));
+    expect(row.hasValue).toBeNull(); expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('keeps policy warnings restricted to Admin callers', async () => {
+    const srv = await cds.connect.to('AdminService');
+    await expect(srv.tx({ user: { id: 'non-admin@test', roles: [] } }, tx => tx.send({ event: 'secretWarnings' })))
+      .rejects.toMatchObject({ code: 403 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('rotateSecretValue (#465)', () => {
   it('self-gen kind (salt): mints 64-char hex + writes', async () => {
     let observedValue = null;

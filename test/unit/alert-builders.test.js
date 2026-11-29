@@ -26,8 +26,8 @@ describe('buildSecretExpiryAlerts (#1718)', () => {
     const [alert] = buildSecretExpiryAlerts({ critical: 2, warning: 1, criticalKeys: ['A', 'B'], warningKeys: ['C'] });
     expect(alert.eventType).toBe('SecretExpiringSoon');
     expect(alert.severity).toBe('ERROR');
-    expect(alert.subject).toContain('2 expired or missing');
-    expect(alert.subject).toContain('1 expiring within');
+    expect(alert.subject).toContain('2 overdue, expired, or unavailable');
+    expect(alert.subject).toContain('1 needing rotation or history review');
     expect(alert.body).toContain('A, B');
     expect(alert.body).toContain('C');
   });
@@ -35,7 +35,7 @@ describe('buildSecretExpiryAlerts (#1718)', () => {
   it('uses WARNING severity when only warning-tier secrets exist', () => {
     const [alert] = buildSecretExpiryAlerts({ critical: 0, warning: 3, warningKeys: ['X', 'Y', 'Z'] });
     expect(alert.severity).toBe('WARNING');
-    expect(alert.subject).toContain('3 expiring within');
+    expect(alert.subject).toContain('3 needing rotation or history review');
     expect(alert.subject).not.toContain('expired or missing');
   });
 });

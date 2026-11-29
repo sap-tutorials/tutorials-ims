@@ -39,6 +39,9 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [Joule Chat Admin Settings](operations/joule-chat-admin-settings.md) — RAG and grounding
 - [GitHub App Setup](operations/github-app-setup.md) — sap-tutorials-builder App
 - [IAS Setup](operations/ias-setup.md) — Option A/B authentication on a subaccount
+- [Credential Rotation](operations/credential-rotation.md) — supported commands, approvals, verification, rollback, and recovery
+- [Credential Inventory and Policy](operations/credential-inventory-and-policy.md) — read-only coverage and daily 21/30-day checks
+- [Secrets Tracking](operations/secrets-tracking.md) — registering owners/history without storing values in HANA
 
 ## Reference
 

@@ -1253,7 +1253,7 @@ service AdminService {
     };
   };
 
-  // Severity-classified expiry warnings, used by the admin-shell notifications
+  // Severity-classified credential-policy warnings, used by admin notifications.
   // popover. Read-only function (NOT action) — invokable via GET; no CSRF
   // token required for the popover fetch.
   //
@@ -1267,7 +1267,7 @@ service AdminService {
     description       : String(500);
     daysRemaining     : Integer;
     severity          : String(10);
-    reason            : String(20);   // 'expiry' | 'missing-value'
+    reason            : String(20);   // expiry | missing-value | missing-history | rotation-age | policy-metadata
     rotationOwner     : String(120);
     rotationDocsUrl   : String(500);
   };
