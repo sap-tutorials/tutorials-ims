@@ -1,5 +1,5 @@
 // srv/jobs/secret-expiry-check.js
-// Daily cron (04:11 UTC) — computes days-remaining for tracked Secrets
+// Daily cron (04:11 UTC) — checks expiry and 21/30-day rotation metadata
 // and surfaces warnings via the admin-shell notifications popover. Stateless
 // — no per-row state in the schema; the popover queries live via
 // /admin/secretWarnings() so today's warning state is always fresh.
@@ -16,31 +16,10 @@
 import cds from '@sap/cds';
 import { checkSecretPresence } from '../lib/secret-presence.js';
 import * as alerting from '../lib/alerting.js';
+import { collectSecretWarnings, assessCredential } from '../lib/credential-policy.js';
+export { daysUntil, classifySeverity } from '../lib/credential-policy.js';
 
 const LOG = cds.log('jobs/secret-expiry-check');
-
-const CRITICAL_THRESHOLD_DAYS = 0;   // ≤ 0 days = expired (or expires today)
-const WARNING_THRESHOLD_DAYS = 7;    // 0 < days ≤ 7
-const INFO_THRESHOLD_DAYS = 14;      // 7 < days ≤ 14
-
-/** Compute calendar-day delta between today (UTC) and expiresAt.
- *  Negative = already expired. Exported so the secretWarnings()
- *  AdminService handler can reuse it without duplication. */
-export function daysUntil(expiresAt, now = new Date()) {
-  if (!expiresAt) return null;
-  const expiry = new Date(expiresAt).getTime();
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).getTime();
-  return Math.floor((expiry - today) / 86_400_000);
-}
-
-/** Classify days-remaining into a severity tier. Null = no expiry tracked. */
-export function classifySeverity(daysRemaining) {
-  if (daysRemaining == null) return null;
-  if (daysRemaining <= CRITICAL_THRESHOLD_DAYS) return 'CRITICAL';
-  if (daysRemaining <= WARNING_THRESHOLD_DAYS) return 'WARNING';
-  if (daysRemaining <= INFO_THRESHOLD_DAYS) return 'INFO';
-  return null;  // > 14 days = silent (not in the popover)
-}
 
 /**
  * Alert-decision policy for one expiry run. Pure — no I/O — so thresholds and
@@ -50,17 +29,18 @@ export function classifySeverity(daysRemaining) {
  * Severity ladder: any CRITICAL (already expired, or value missing from
  * credstore) is urgent → ERROR (routes to devrel-oncall). Warning-tier only
  * (expiring within WARNING_THRESHOLD_DAYS) → WARNING (routes to devrel-deploys).
- * INFO-tier alone is intentionally silent — it already shows in the admin
+ * Missing history and the 21-day target also warn. INFO-tier alone is silent —
+ * it already shows in the admin
  * popover and would only add noise to an on-call channel.
  */
 export function buildSecretExpiryAlerts({ critical = 0, warning = 0, criticalKeys = [], warningKeys = [] } = {}) {
   if (critical === 0 && warning === 0) return [];
   const parts = [];
-  if (critical > 0) parts.push(`${critical} expired or missing`);
-  if (warning > 0) parts.push(`${warning} expiring within ${WARNING_THRESHOLD_DAYS} days`);
+  if (critical > 0) parts.push(`${critical} overdue, expired, or unavailable`);
+  if (warning > 0) parts.push(`${warning} needing rotation or history review`);
   const bodyLines = [];
-  if (criticalKeys.length) bodyLines.push(`Expired/missing: ${criticalKeys.join(', ')}`);
-  if (warningKeys.length) bodyLines.push(`Expiring soon: ${warningKeys.join(', ')}`);
+  if (criticalKeys.length) bodyLines.push(`Critical credentials: ${criticalKeys.join(', ')}`);
+  if (warningKeys.length) bodyLines.push(`Rotation/history review: ${warningKeys.join(', ')}`);
   return [{
     eventType: 'SecretExpiringSoon',
     severity: critical > 0 ? 'ERROR' : 'WARNING',
@@ -84,46 +64,19 @@ export function buildSecretExpiryAlerts({ critical = 0, warning = 0, criticalKey
  */
 export async function runSecretExpiryCheck(deps = {}) {
   const probe = deps.checkSecretPresence ?? checkSecretPresence;
-  const { Secrets } = cds.entities('com.sap.developers.ims');
-  // #1018: read ALL tracked rows, not just those with an expiresAt. A row
-  // without a rotation policy can still have a missing value — the old
-  // `expiresAt: { '!=': null }` filter would have hidden today's exact
-  // CONTENT_API_KEY failure mode.
-  const rows = await SELECT.from(Secrets).columns('key', 'expiresAt');
-
-  const now = new Date();
+  const rows = deps.loadRows ? await deps.loadRows() : await SELECT.from(cds.entities('com.sap.developers.ims').Secrets)
+    .columns('key', 'kind', 'expiresAt', 'lastRotatedAt');
+  const now = deps.now ?? new Date();
   const counts = { critical: 0, warning: 0, info: 0, missingValues: 0 };
   const criticalKeys = [];
   const warningKeys = [];
-
-  for (const row of rows) {
-    // Presence probe first — a missing value trumps expiry classification.
-    // Bypass the shared 5-min cache so the daily run is always fresh.
-    const present = await probe(row.key, { force: true });
-    if (!present) {
-      counts.critical += 1;
-      counts.missingValues += 1;
-      criticalKeys.push(row.key);
-      LOG.warn(`secret ${row.key} value missing from credstore (row in HANA, credstore returned null)`);
-      continue;
-    }
-    // Only classify by expiry for rows that HAVE an expiresAt. Rows without
-    // a policy but WITH a value are silent — same posture as pre-#1018.
-    if (!row.expiresAt) continue;
-    const days = daysUntil(row.expiresAt, now);
-    const severity = classifySeverity(days);
-    if (severity === 'CRITICAL') {
-      counts.critical += 1;
-      criticalKeys.push(row.key);
-      LOG.warn(`secret ${row.key} expired or expiring today (${days} days)`);
-    } else if (severity === 'WARNING') {
-      counts.warning += 1;
-      warningKeys.push(row.key);
-      LOG.info(`secret ${row.key} expires in ${days} days`);
-    } else if (severity === 'INFO') {
-      counts.info += 1;
-      LOG.info(`secret ${row.key} expires in ${days} days`);
-    }
+  const warnings = await collectSecretWarnings(rows, { probe, force: true, now });
+  for (const warning of warnings) {
+    counts[warning.severity.toLowerCase()] += 1;
+    if (warning.reason === 'missing-value') counts.missingValues += 1;
+    if (warning.severity === 'CRITICAL') criticalKeys.push(warning.key);
+    if (warning.severity === 'WARNING') warningKeys.push(warning.key);
+    LOG[warning.severity === 'CRITICAL' ? 'warn' : 'info'](`credential ${warning.key}: ${warning.reason}`);
   }
 
   // Push-alert on findings (fail-open, DB-gated, no-op when disabled). Sits
@@ -149,6 +102,7 @@ export async function runSecretExpiryCheck(deps = {}) {
     warning: counts.warning,
     info: counts.info,
     missingValues: counts.missingValues,
+    missingHistory: rows.filter(row => { const assessment = assessCredential(row, now); return assessment.required && !assessment.historyRecorded; }).length,
     criticalKeys: criticalKeys.slice(0, 5),  // truncate for readable PipelineLog summary
   };
 }

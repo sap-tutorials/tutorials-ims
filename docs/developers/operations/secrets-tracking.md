@@ -6,7 +6,11 @@
 
 ## What
 
-The `Secrets` HANA entity tracks **credential metadata only** — `key`, `description`, `kind`, `rotationOwner`, `rotationDocsUrl`, `expiresAt`, `lastRotatedAt`. It does NOT store credential values. Values stay in CF env / mtaext / GitHub Actions secrets / managed services. Phase 2-C (#465) will add encrypted-value storage once the encryption-key management decision is made.
+The `Secrets` HANA entity tracks **credential metadata only** — `key`, `description`, `kind`, `rotationOwner`, `rotationDocsUrl`, `expiresAt`, `lastRotatedAt`. It does NOT store credential values. Runtime values live in **BTP Credential Store**; CI-only values live in GitHub, and managed service credentials come from bindings/keys. Credential Store value controls are already implemented, not future work.
+
+Use [Credential inventory and policy](credential-inventory-and-policy.md) for read-only
+coverage and daily age/history checks, and [Credential rotation](credential-rotation.md)
+for the supported guarded rotation commands. Metadata registration is not rotation.
 
 A daily cron at 04:11 UTC computes `daysRemaining` per row and surfaces warnings via the admin-shell notifications popover (bell icon, top-right of `/admin-ui/`).
 
@@ -23,13 +27,16 @@ Two paths converge on the same DB row:
 
 **Path B — via the seed script (preferred when adding multiple secrets, or when DB is fresh):**
 
-1. Edit `scripts/seed-secrets.cjs` and add a new entry to the `INITIAL_SECRETS` array.
-2. Run: `npx cds bind --exec -- node scripts/seed-secrets.cjs`
-3. The script is idempotent on `key` — existing rows are not touched.
+1. Edit public metadata in `scripts/lib/credential-registry.cjs`; never add a value.
+2. Verify the DB binding, then dry-run the selected active alias:
+   `npx cds bind --exec -- node scripts/seed-secrets.cjs --keys KEY_NAME`.
+3. Only after review, repeat with `--commit`. The script is idempotent on `key`;
+   existing rows are not touched without `--sync-metadata`. Newly discovered optional
+   aliases are opt-in via `--keys`, not automatically registered for inactive features.
 
 **Path C — updating metadata for an EXISTING row** (e.g. a runtime contract change makes the description stale, [#796](https://github.com/sap-tutorials/tutorials-ims/issues/796)):
 
-1. Edit the entry in `scripts/seed-secrets.cjs`.
+1. Edit the entry in `scripts/lib/credential-registry.cjs`.
 2. Run `npx cds bind --exec -- node scripts/seed-secrets.cjs` (no flags) — the dry-run output surfaces metadata drift between this file and the DB row.
 3. Re-run with `--commit --sync-metadata --keys KEY1[,KEY2]` to overwrite the listed rows' description / kind / rotationOwner / rotationDocsUrl. **Values + lastRotatedAt + expiresAt are NEVER touched.** Use `--keys` to scope the patch and avoid trampling unrelated admin-UI edits on other rows.
 
@@ -38,11 +45,13 @@ Run against each environment (`cf target -s dev`, `cf target -s qa`, `cf target 
 ## How rotation owners receive warnings
 
 - **Bell icon notifications popover** in `/admin-ui/`. Live query on every open. Shows secrets with `daysRemaining ≤ 14` **and** any row whose credstore value is missing (surfaces as CRITICAL with `reason: 'missing-value'` — [#1018](https://github.com/sap-tutorials/tutorials-ims/issues/1018)).
-- **Severity tiers:**
+- **Severity tiers (after the updated policy is deployed):**
   - 🔴 **CRITICAL** — `daysRemaining ≤ 0` (expired or expires today) **or** value missing from credstore
   - 🟡 **WARNING** — `1 ≤ daysRemaining ≤ 7`
   - 🔵 **INFO** — `8 ≤ daysRemaining ≤ 14`
-  - silent — `daysRemaining > 14` or `expiresAt = null` **and** credstore has a value
+  - Age ≥21 days or missing/invalid rotation history: WARNING, even with no provider expiry.
+  - Age ≥30 days: CRITICAL. Confirmed configuration IDs are exempt from age rotation.
+  - The external AI CI key is not probed in Credential Store; its value presence is Unknown.
 
 - **`/admin-ui/#secrets` List Report `Value` column** ([#1018](https://github.com/sap-tutorials/tutorials-ims/issues/1018)) — every row displays a badge: **🟢 Present** when credstore returns a non-null value, **🔴 Missing** when credstore returns null / transport error. Distinguishes "HANA row exists" from "credential actually retrievable" at a glance.
 
@@ -64,7 +73,7 @@ Phase 3+ may add external notifiers (GitHub-issue-comment poster, email via mail
 
 ## After rotating a secret
 
-1. Update the **actual** credential per its rotation runbook (e.g. mint a new GitHub PAT, push it to CF env or GH Actions secret, redeploy).
+1. Complete the **actual** approved provider/consumer rotation and verification. Runtime values use Credential Store; CI values use their controlled GitHub update path. Do not treat a metadata date or store write alone as provider revocation evidence.
 2. In `/admin-ui/#secrets`, find the row, click Edit, update `Last Rotated At` and (if it's a vendor-defined cadence like 90-day GitHub PATs) update `Expires At` to `today + 90 days`.
 3. The popover entry will disappear within 24 hours (next cron tick) — or immediately on next popover open if `daysRemaining` is now > 14.
 

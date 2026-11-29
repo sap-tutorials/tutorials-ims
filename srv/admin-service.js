@@ -14,7 +14,7 @@ import { makeAltGroupHandler } from './handlers/completion-path-items-altgroup.j
 import * as advocateHandlers from './handlers/advocate-handlers.js';
 import * as devtoberfestBannerHandlers from './handlers/devtoberfest-banner-handlers.js';
 import * as eventLogoHandlers from './handlers/event-logo-handlers.js';
-import { classifySeverity, daysUntil } from './jobs/secret-expiry-check.js';
+import { collectSecretWarnings, populateSecretPresence, managesCredstorePresence } from './lib/credential-policy.js';
 import { readSecret, writeSecret, deleteSecret } from './lib/credstore.js';
 import { invalidateSecret } from './lib/secret-resolver.js';
 import { checkSecretPresence, invalidatePresence } from './lib/secret-presence.js';
@@ -807,23 +807,8 @@ export default class AdminService extends cds.ApplicationService {
     // `lastRotatedAt` set + happy admin-UI status, but the credstore
     // itself had no value. Admin visually indistinguishable from a
     // working row. This surface makes the miss obvious in the LR.
-    this.after('READ', 'Secrets', async (rows, req) => {
-      const arr = Array.isArray(rows) ? rows : [rows];
-      const keys = arr.filter(Boolean).map((r) => r.key).filter(Boolean);
-      if (keys.length === 0) return;
-      try {
-        const entries = await Promise.all(
-          keys.map(async (k) => [k, await checkSecretPresence(k)]),
-        );
-        const presence = new Map(entries);
-        for (const r of arr) {
-          if (r && r.key) r.hasValue = presence.get(r.key) ?? false;
-        }
-      } catch (err) {
-        cds.log('admin-service').warn(
-          `Secrets hasValue lookup failed; leaving field unset (${err?.message ?? err})`,
-        );
-      }
+    this.after('READ', 'Secrets', async (rows) => {
+      await populateSecretPresence(rows, checkSecretPresence);
     });
 
     // Ensure singleton row exists for ChatSettings (defensive — seed CSV
@@ -3035,75 +3020,13 @@ export default class AdminService extends cds.ApplicationService {
     });
 
 
-    // Phase 2-B (#464): Severity-classified expiry warnings for the
-    // admin-shell notifications popover. Read-only — no DB writes.
-    // Imports daysUntil + classifySeverity from the cron module to share
-    // the threshold + UTC-truncation contract.
-    //
-    // #1018: in addition to expiry, this handler now emits a synthetic
-    // CRITICAL entry for any tracked row whose value is missing from
-    // credstore. Same reason='missing-value' string the cron uses, so the
-    // popover surface is symmetric with the daily PipelineLog summary.
+    // Read-only metadata policy, shared with the daily check: expiry,
+    // 21-day target, 30-day maximum, missing history, and storage-aware presence.
     this.on('secretWarnings', async (req) => {
       const { Secrets } = cds.entities('com.sap.developers.ims');
-      // Read ALL rows — a row without expiresAt can still have a missing
-      // value and must surface as CRITICAL (see the cron for the same
-      // pattern). Rows with no expiry AND a present value stay silent.
       const rows = await SELECT.from(Secrets)
-        .columns('key', 'description', 'expiresAt', 'rotationOwner', 'rotationDocsUrl');
-
-      // Presence probe per row. Uses the shared 5-min cache — the popover
-      // polls every ~30s while the tab is active; we want a warm cache
-      // between polls but a stale-safe refresh so admins see a save
-      // take effect within one cache window.
-      const presenceEntries = await Promise.all(
-        rows.map(async (row) => [row.key, await checkSecretPresence(row.key)]),
-      );
-      const presence = new Map(presenceEntries);
-
-      const now = new Date();
-      const warnings = [];
-      for (const row of rows) {
-        // Missing-value warning first — a row with no credstore value is
-        // CRITICAL regardless of expiresAt (probably shouldn't have an
-        // expiresAt either, but we don't second-guess the metadata).
-        if (!presence.get(row.key)) {
-          warnings.push({
-            key: row.key,
-            description: row.description ?? '',
-            daysRemaining: null,
-            severity: 'CRITICAL',
-            reason: 'missing-value',
-            rotationOwner: row.rotationOwner ?? '',
-            rotationDocsUrl: row.rotationDocsUrl ?? '',
-          });
-          continue;
-        }
-        if (!row.expiresAt) continue;
-        const daysRemaining = daysUntil(row.expiresAt, now);
-        const severity = classifySeverity(daysRemaining);
-        if (!severity) continue;
-        warnings.push({
-          key: row.key,
-          description: row.description ?? '',
-          daysRemaining,
-          severity,
-          reason: 'expiry',
-          rotationOwner: row.rotationOwner ?? '',
-          rotationDocsUrl: row.rotationDocsUrl ?? '',
-        });
-      }
-
-      // Sort: missing-value (daysRemaining === null) first, then by
-      // ascending daysRemaining. Null sorts to the front intentionally —
-      // Number(null) === 0 would collide with "expiring today"; explicit
-      // partition keeps the two classes visually separate in the popover.
-      warnings.sort((a, b) => {
-        if (a.daysRemaining == null && b.daysRemaining != null) return -1;
-        if (b.daysRemaining == null && a.daysRemaining != null) return 1;
-        return (a.daysRemaining ?? 0) - (b.daysRemaining ?? 0);
-      });
-      return warnings;
+        .columns('key', 'kind', 'description', 'expiresAt', 'lastRotatedAt', 'rotationOwner', 'rotationDocsUrl');
+      return collectSecretWarnings(rows, { probe: checkSecretPresence });
     });
 
     // ──────────────────────────────────────────────────────────────────────
@@ -3127,6 +3050,7 @@ export default class AdminService extends cds.ApplicationService {
       if (!id) return req.reject(400, 'Secret ID required (bound to instance, not collection)');
       const row = await SELECT.one.from(Secrets).where({ ID: id });
       if (!row) req.reject(404, 'Secret not found');
+      if (!managesCredstorePresence(row.key)) return req.reject(409, 'This credential is managed in GitHub, not Credential Store. Use the credential-rotation operator tool.');
       return row;
     };
 

@@ -35,7 +35,7 @@
 //
 // Add NEW tracked secrets via:
 //   1) Admin UI at /admin-ui/#secrets-display, OR
-//   2) Edit this file's INITIAL_SECRETS array + re-run with --commit
+//   2) Edit scripts/lib/credential-registry.cjs + re-run with --commit
 //
 // Note: this script SEEDS the metadata rows (key, description, rotation
 // owner). It does NOT set the secret VALUES — those go in via the admin
@@ -44,132 +44,7 @@
 
 const cds = require('@sap/cds');
 
-const INITIAL_SECRETS = [
-  {
-    key: 'GITHUB_DISPATCH_TOKEN',
-    description: 'Fine-grained GitHub PAT for workflow_dispatch on rebuild-content.yml. Read at runtime by srv/lib/rebuild-trigger.js (credstore-first, env fallback).',
-    kind: 'github-pat',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: 'https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/github-dispatch-pat-rotation.md',
-    expiresAt: null,
-  },
-  {
-    key: 'CONTENT_API_KEY',
-    description: 'Bearer token for POST /content/publish, /content/rollback, /content/code-check-specs, /content/assert-specs, /build/repo-catalog, /content/validate-specs. Read at runtime by srv/lib/content-store.js.',
-    kind: 'content-api-key',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'SUBMISSION_SALT_SECRET',
-    description: 'IP-hash salt for /feedback/submit rate-limiter. Read at runtime by srv/lib/feedback-salt.js. Rotation invalidates in-memory rate-limit keys (acceptable).',
-    kind: 'salt',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'SMTP_PASS',
-    description: 'SMTP credential for outbound contributor-notifications mail. Read at runtime by srv/lib/mail-client.js (credstore-first, env fallback).',
-    kind: 'smtp-credential',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  // SMTP transport config — moved from mtaext env vars into credstore so all
-  // five SMTP fields live in one place. Admin UI becomes the sole source of
-  // truth; no redeploy needed to rotate the relay host/user/from-address.
-  // See docs/superpowers/plans/<dated>-credstore-runtime-config.md.
-  {
-    key: 'SMTP_HOST',
-    description: 'SMTP relay hostname for outbound contributor-notifications mail (e.g. smtpauth.mail.net.sap). Read at runtime by srv/lib/mail-client.js via the shared secret-resolver.',
-    kind: 'smtp-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'SMTP_PORT',
-    description: 'SMTP relay port for outbound contributor-notifications mail. Typical values: 587 (submission, STARTTLS) or 465 (implicit TLS). Read at runtime by srv/lib/mail-client.js; defaults to 587 if unset or non-numeric.',
-    kind: 'smtp-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'SMTP_USER',
-    description: 'SMTP relay username (authentication identity) for outbound contributor-notifications mail. Paired with SMTP_PASS. Read at runtime by srv/lib/mail-client.js.',
-    kind: 'smtp-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'SMTP_FROM',
-    description: 'From-address used on outbound contributor-notifications mail (e.g. developers@sap.com). Must be an address the SMTP relay authorizes the SMTP_USER to send as. Read at runtime by srv/lib/mail-client.js.',
-    kind: 'smtp-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'TUTORIALS_GITHUB_TOKEN',
-    description: 'GitHub PAT for the sap-tutorials org. Runtime: srv/jobs/fetch-samples-job.js (Phase 4.6 cron) reads via resolveSecret() — credstore-first, env fallback to GITHUB_TOKEN / TUTORIALS_GITHUB_TOKEN. CI workflows (deploy.yml, rebuild-content*.yml, content-drift-check.yml) consume the same PAT as a GitHub Actions secret. Local CLI scripts (scripts/parsers/github.ts) read .env only.',
-    kind: 'github-pat',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'TUTORIALS_APP_ID',
-    description: 'GitHub App ID for sap-tutorials-builder (#1154). Runtime: srv/lib/github-app-token.js mints installation tokens when USE_GITHUB_APP=true. Also stored as a GitHub Actions secret for CI. Non-secret numeric ID, tracked here for completeness + rotation visibility.',
-    kind: 'github-app-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: 'https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/github-app-setup.md',
-    expiresAt: null,
-  },
-  {
-    key: 'TUTORIALS_APP_INSTALLATION_ID',
-    description: 'GitHub App installation ID for sap-tutorials-builder on the sap-tutorials org (#1154). Runtime: srv/lib/github-app-token.js targets POST /app/installations/{id}/access_tokens. Non-secret numeric ID.',
-    kind: 'github-app-config',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: 'https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/github-app-setup.md',
-    expiresAt: null,
-  },
-  {
-    key: 'TUTORIALS_APP_PRIVATE_KEY',
-    description: 'GitHub App RSA private key (PEM) for sap-tutorials-builder (#1154). SECRET. Runtime: srv/lib/github-app-token.js signs the RS256 App JWT with it. Also stored as a GitHub Actions secret for CI (create-github-app-token@v1). Rotate by generating a new key on the App settings page and revoking the old one.',
-    kind: 'github-app-key',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: 'https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/github-app-setup.md',
-    expiresAt: null,
-  },
-  {
-    key: 'AI_AUTHOR_AICORE_SERVICE_KEY',
-    description: 'BTP service key for AI Core orchestration (CI-only — not consumed by tutorials-srv). Tracked here for rotation/expiry visibility only. Vendor-defined rotation.',
-    kind: 'service-key',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'YOUTUBE_API_KEY',
-    description: 'YouTube Data API v3 key for the SAPDevs Video band on the new homepage (issue #639). Read at runtime by srv/lib/youtube-fetcher.js via the shared secret-resolver. Powers the featured Friday Developer News card + 3 most-recent uploads from the @sapdevs channel. Daily quota 10000 units; 15-min server cache keeps usage at ~500 units/day. Vendor-rotated via Google Cloud Console (no automatic expiry).',
-    kind: 'youtube-api-key',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: '',
-    expiresAt: null,
-  },
-  {
-    key: 'PROVENANCE_SIGNING_KEY',
-    description: 'Ed25519 private key (PKCS8 PEM) that signs tutorial provenance JWS envelopes (issue #2245). Read at runtime by srv/lib/provenance-keys.js via the shared secret-resolver (credstore-first). Missing key ⇒ empty JWKS + 503 on the provenance endpoint (fail-open — content still serves). Tracked here so the presence/expiry cron surfaces a missing key. Rotate via /admin-ui/#secrets then cf restart tutorials-srv.',
-    kind: 'signing-key',
-    rotationOwner: 'thomas.jung@sap.com',
-    rotationDocsUrl: 'https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/reference/tutorials-ims-gotchas.md',
-    expiresAt: null,
-  },
-];
+const { CREDENTIAL_REGISTRY, INITIAL_SECRETS, seedRecord, parseSeedFlags, seedCommitCommand } = require('./lib/credential-registry.cjs');
 
 function showBinding() {
   // cds.env.requires.db gets the resolved binding (HANA when cds bind --exec'd,
@@ -188,16 +63,10 @@ function showBinding() {
 }
 
 async function main() {
-  const commit = process.argv.includes('--commit');
-  const syncMetadata = process.argv.includes('--sync-metadata');
-  // Optional `--keys foo,bar,baz` scope so a targeted sync (#796) can patch
-  // ONLY the listed keys instead of every drifted row in the table. Unknown
-  // keys are silently ignored (so a stale list left in CI doesn't fail the
-  // job).
-  const keysIdx = process.argv.indexOf('--keys');
-  const keysFilter = keysIdx >= 0 && process.argv[keysIdx + 1]
-    ? new Set(process.argv[keysIdx + 1].split(',').map(s => s.trim()).filter(Boolean))
-    : null;
+  // Validate scope before connecting to any database. A malformed scope must
+  // never fall back to inserting the default registry.
+  const options = parseSeedFlags(process.argv.slice(2));
+  const { commit, syncMetadata, keysFilter } = options;
 
   // Per [[feedback_cds_entities_runtime_only]], `cds.entities(...)` can be
   // undefined in plain CJS scripts even after `cds bind --exec` has wired the
@@ -217,8 +86,11 @@ async function main() {
     `SELECT "KEY", "DESCRIPTION", "KIND", "ROTATIONOWNER", "ROTATIONDOCSURL", "EXPIRESAT" FROM ${TABLE}`,
   );
   const existingByKey = new Map(existing.map(r => [r.KEY, r]));
-  const toInsert = INITIAL_SECRETS.filter(s => !existingByKey.has(s.key));
-  const alreadyPresent = INITIAL_SECRETS.filter(s => existingByKey.has(s.key));
+  // Explicit --keys opts into newly discovered/optional aliases too, without
+  // inserting unrelated rows or falsely alarming on inactive features.
+  const registry = keysFilter ? CREDENTIAL_REGISTRY.filter(s => keysFilter.has(s.key)).map(seedRecord) : INITIAL_SECRETS;
+  const toInsert = registry.filter(s => !existingByKey.has(s.key));
+  const alreadyPresent = registry.filter(s => existingByKey.has(s.key));
 
   // #796 — reconcile description / kind / rotation metadata drift. Detected
   // unconditionally so the dry-run report surfaces drift (early-warning),
@@ -251,7 +123,7 @@ async function main() {
     : [];
 
   if (alreadyPresent.length > 0) {
-    console.log(`\nAlready present (${alreadyPresent.length}/${INITIAL_SECRETS.length}):`);
+    console.log(`\nAlready present (${alreadyPresent.length}/${registry.length} selected):`);
     alreadyPresent.forEach(s => {
       const drift = drifted.find(u => u.secret.key === s.key);
       if (drift) {
@@ -290,9 +162,7 @@ async function main() {
   if (!commit) {
     console.log('\nDry-run mode — no rows written.');
     console.log('Re-run with --commit to actually apply:');
-    const tail = (syncMetadata ? ' --sync-metadata' : '')
-      + (syncMetadata && keysFilter ? ` --keys ${[...keysFilter].join(',')}` : '');
-    console.log('  npx cds bind --exec -- node scripts/seed-secrets.cjs --commit' + tail);
+    console.log('  ' + seedCommitCommand(options));
     return;
   }
 
