@@ -40,20 +40,40 @@ pilot tutorial** in its `*-Contribution` repo.
 
 ## One-time setup (Tom only)
 
-### 1. Rotate the aicore service key
+The manual credential capture/set steps below are for **first-time bootstrap only**,
+when no existing CI credential or rotation is active. Routine rotations must use the
+guarded adapter (or an approved incident procedure with every writer stopped and all
+requests settled). Do not manually update the shared secret while its lease/executor
+exists, and do not use the manual steps to bypass a blocked rotation.
 
-If the `tutorials-dev` key was ever printed to a terminal during
-debugging, treat it as compromised. Rotate before going further:
+### 1. Prepare a replacement aicore service key
+
+For a safe, repeatable DEV rehearsal first use the
+[credential-rotation tool](credential-rotation.md). Its default canary creates and
+cleans up isolated keys without changing this secret. Its explicitly confirmed
+`--consumer ai-author` adapter supports real CI cutover and separate retirement after
+the read-only verifier is published and shared-secret writer coordination is established.
+
+If `AI_AUTHOR_AICORE_SERVICE_KEY` already exists, use the guarded adapter rather than
+these manual bootstrap steps. It confirms the existing key cryptographically; do not
+infer mapping from the historical `tutorials-dev` example or timestamps. For first-time
+bootstrap with no active rotation/writer, create a distinctly named CI key:
 
 ```bash
-cf delete-service-key tutorials-aicore tutorials-dev
-cf create-service-key tutorials-aicore tutorials-dev
+cf create-service-key tutorials-aicore tutorials-ai-author-YYYYMMDD
 ```
+
+Replace `YYYYMMDD` with the actual rotation date and verify the CF target before
+creation. Routine rotation must not begin by deleting the existing key. For suspected
+compromise, use the incident containment procedure instead of keeping a long overlap.
 
 ### 2. Capture the credentials JSON
 
 ```bash
-cf service-key tutorials-aicore tutorials-dev > /tmp/aicore-key.json
+export CF_TRACE=false
+umask 077
+key_guid=$(cf service-key tutorials-aicore tutorials-ai-author-YYYYMMDD --guid)
+cf curl "/v3/service_credential_bindings/$key_guid/details" > /tmp/aicore-key.json
 ```
 
 The file looks like:
@@ -101,6 +121,17 @@ echo "da6d9c5e3fb50c3d" | gh secret set CHAT_DEPLOYMENT_ID
 ```bash
 rm /tmp/aicore-key.json /tmp/aicore-creds.json
 ```
+
+### 4a. Verify all consumers before retiring the old key
+
+The repository secret is consumed by `rebuild-content.yml`,
+`rebuild-content-qa.yml`, and `mcp-ux-weekly.yml`. Updating it can affect QA/PROD
+consumers, even when its underlying CF instance is in DEV. Obtain approval for that
+shared scope, verify each consumer with fresh authentication, and let jobs using the
+old credential drain. Only then delete the **confirmed old** service key and record
+the verified rotation date and the 30-day policy deadline. Do not delete an unfamiliar
+key merely because it is old. Prefer the guarded real-CI adapter over these manual
+one-time setup steps, and keep its shared lease until retirement or rollback completes.
 
 ### 5. (Optional but recommended) Set the model name secret too
 

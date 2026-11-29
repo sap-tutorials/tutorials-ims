@@ -65,9 +65,9 @@ jobs:
 
       # Construct VCAP_SERVICES so @sap-ai-sdk/orchestration can authenticate
       # against SAP AI Core. Mirrors the step in rebuild-content.yml. The secret
-      # holds ONLY the inner `credentials` JSON (rotated via
-      # `cf delete-service-key tutorials-aicore <key> &&
-      #  cf create-service-key tutorials-aicore <key>`).
+      # holds ONLY the inner `credentials` JSON. Rotation verifies a distinct
+      # replacement, switches CI, drains existing runs, then retires the old
+      # confirmed key under the shared lease; see credential-rotation.md.
       # See docs/developers/operations/ai-author-ci-setup.md.
       - name: Set up VCAP_SERVICES for AI Core
         env:
