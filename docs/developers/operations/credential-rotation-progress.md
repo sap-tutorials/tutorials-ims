@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3206](https://github.com/sap-tutorials/tutorials-ims/pull/3206), commit
-`2602d175d7e18def176df4e069888058d4e81aa4`. The bounded material-session work described
+[PR #3207](https://github.com/sap-tutorials/tutorials-ims/pull/3207), commit
+`b5d099f81b9c06026f893e289d391dbc77ec9dcb`. The actual approuter observation/use wiring described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -53,7 +53,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | AI Core prepared-key lifecycle/core integration | Done in local/mock tests | [#3204](https://github.com/sap-tutorials/tutorials-ims/pull/3204); [contract](credential-aicore-lifecycle.md) | Issuance/durable jobs/material recovery, authority/fencing and full-scope continuity/acceptance. |
 | Explicit asynchronous AI Core CF transport/native mapping | Done in local/mock tests | [#3205](https://github.com/sap-tutorials/tutorials-ims/pull/3205); [native contract](credential-aicore-lifecycle.md#native-cf-transport) | Complete live visibility/authority, external fencing/transient recovery, issuance and acceptance. |
 | Durable provider deletion journal + native/terminal/release integration | Done in SQLite-memory/mock tests | [#3206](https://github.com/sap-tutorials/tutorials-ims/pull/3206); [contract](credential-aicore-lifecycle.md#durable-provider-deletion-journal) | Live authority/HANA acceptance, unknown-job fencing/recovery and transient credential handoff. |
-| Bounded native-source material retention | **Current increment: local helper/mock integration tests** | `credential-aicore-material-session.mjs`; [contract](credential-aicore-lifecycle.md#bounded-in-process-material-retention) | Approved custody host/authenticated cross-process handoff, lifetime/authority and restart acceptance; no process-loss recovery claimed. |
+| Bounded native-source material retention | Done in local/mock tests | [#3207](https://github.com/sap-tutorials/tutorials-ims/pull/3207); [contract](credential-aicore-lifecycle.md#bounded-in-process-material-retention) | Approved custody host/authenticated cross-process handoff, lifetime/authority and restart acceptance; no process-loss recovery claimed. |
+| Actual approuter resolver + image-healer credential-use observations | **Current increment: wired code/local tests** | [contract](credential-runtime-verification.md#actual-approuter-observations) | No deployment, complete native identity/source/pool/all-consumer proofs or live acceptance; backend/resolver integration remains. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -84,8 +85,8 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
-| 4.4 Runtime verification | Partial | Proof protocol and local state/reload/tracked-drain helper done; actual resolver/pool/source/identity wiring, continuity/fencing and acceptance remain. |
-| 4.5 Provider integration | Partial; **active** | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
+| 4.4 Runtime verification | Partial; **active** | Proof/state helpers and actual approuter cache/source/image-healer use observations done; backend/pool/native authority/probe/continuity/fencing and acceptance remain. |
+| 4.5 Provider integration | Partial | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
 | 5.3 Final regression | Partial | Scoped tests run after each increment; final integrated adapter coverage remains. |
@@ -104,7 +105,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3206 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3207 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -118,8 +119,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** bounded material retention (partial task 4.5), native authenticated
-   warm-up and retained-original rejection with explicit expiry/process-loss limits.
+1. **Current:** actual approuter resolver/image-healer observation/use wiring
+   (partial task 4.4), with unchanged fallback/auth and explicit proof/coverage limits.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -136,7 +137,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **775 tests passed, one skipped across 35 scoped files**;
+Before this increment: **804 tests passed, one skipped across 36 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -252,7 +253,7 @@ fixture, runtime wiring, acceptance or deployment occurred. Task 4.5 remains par
 and formal progress stays **14/28**; unknown-job recovery/fencing and transient
 credential handoff are not replaced by this metadata ledger.
 
-Current bounded material-session increment: **804 tests passed, one skipped across
+Previous bounded material-session increment: **804 tests passed, one skipped across
 36 scoped files**, including 29 new retention/native-source/lease/expiry/late-work/
 provider/core tests. Native warm-up retains both independent authenticated references
 only after stable source/journal checks, with fixed expiry and no persistence or
@@ -264,3 +265,17 @@ or dependency changed; no new CDS-lint/native acceptance result is claimed. No l
 credential read/write, custody host/handoff, fixture/identity, runtime wiring or
 deployment occurred. Process-loss recovery, external fencing, issuance and complete
 scope acceptance remain open; task 4.5 stays partial and formal progress **14/28**.
+
+Current actual approuter observation/use increment: **827 tests passed, one skipped
+across 38 scoped files**, including 14 new runtime/source/use/body tests and the
+existing resolver/image-healer regressions. The real server supplies the tracked
+wrapper; old cached uses and pending lookups remain observable after invalidation,
+and body settlement ends only the local request lifetime. Resolution/fallback/TTL/
+authentication/dedup/fire-and-forget behavior is preserved; late responses no longer
+re-cache invalidated data. Source snapshots and failure warnings omit credential
+values/raw errors and explicitly decline binding, pools and all-consumer proof.
+Four JS syntax checks, strict OpenSpec and whitespace checks passed. No CAP model/API
+or dependency changed and no new lint/native acceptance result is claimed. No live
+credential/binding read, source write/reload, provider mutation, signing identity,
+fixture, deployment or acceptance occurred. Task 4.4 is partial; formal progress
+stays **14/28** while this first actual consumer path is wired in code.
