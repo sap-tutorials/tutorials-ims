@@ -46,7 +46,7 @@ access are unnecessary. The module has its own pinned dependency and lockfile.
 ./scripts/quiet-run.ps1 mbt.cmd build -f mta-activity-badges-redirect.yaml -t mta_archives --mtar activity-badges-redirect.mtar
 ```
 
-On bash, use `scripts/quiet-run.sh`, `npm`, and `mbt`. The module custom builder
+On bash, invoke `bash scripts/quiet-run.sh` with `npm` and `mbt`. The module custom builder
 runs `npm ci --omit=dev`; no root lifecycle scripts run. Use the exact archive
 filename below, not a wildcard that could select another MTA.
 
@@ -61,7 +61,7 @@ cf target -o "<verified old CF org>" -s prod
 cf target
 cf routes
 cf stacks
-scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-preview.mtaext -f
+bash scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-preview.mtaext -f
 ```
 
 Inspect responses with **redirect following disabled**:
@@ -90,7 +90,7 @@ between both apps. This avoids leaving the route unserved during an MTA deployme
 ```bash
 cf map-route activity-badges-redirect cfapps.eu10.hana.ondemand.com --hostname devrel-tools-prod-scn-badges-srv
 cf unmap-route <verified-old-app> cfapps.eu10.hana.ondemand.com --hostname devrel-tools-prod-scn-badges-srv
-scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-prod.mtaext -f
+bash scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-prod.mtaext -f
 ```
 
 The production extension persists both routes in the new MTA. Verify the old
@@ -116,7 +116,7 @@ preview extension so a later deploy cannot reclaim the legacy hostname.
 cf start <verified-old-app>
 cf map-route <verified-old-app> cfapps.eu10.hana.ondemand.com --hostname devrel-tools-prod-scn-badges-srv
 cf unmap-route activity-badges-redirect cfapps.eu10.hana.ondemand.com --hostname devrel-tools-prod-scn-badges-srv
-scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-preview.mtaext -f
+bash scripts/quiet-run.sh cf deploy mta_archives/activity-badges-redirect.mtar -e deploy/activity-badges-redirect-preview.mtaext -f
 ```
 
 Recheck route ownership and representative old responses. Cached permanent
