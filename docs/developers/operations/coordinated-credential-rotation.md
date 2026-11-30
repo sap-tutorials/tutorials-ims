@@ -133,6 +133,6 @@ authorization annotations were changed. CDS lint remains unavailable without
 the project's ESLint dependency; it is not silently treated as a passing result.
 
 Implementation tasks and acceptance scenarios:
-[`credential-coordinated-rotation`](../../../openspec/changes/credential-coordinated-rotation/).
+[`credential-coordinated-rotation`](https://github.com/sap-tutorials/tutorials-ims/tree/DEV/openspec/changes/credential-coordinated-rotation/).
 The canonical source paths are under `openspec/changes/credential-coordinated-rotation/`
 at the repository root.
