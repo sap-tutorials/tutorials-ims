@@ -33,6 +33,7 @@ function harness() {
     ...Object.fromEntries(['destinations', 'consumers', 'tracking'].map(key => [key, structuredClone(manifest[key])])), gaps: [] };
   const h = { manifest, observation, state: createCoordinatedRun(manifest, RUN, { old: OLD, replacement: NEW }, NOW), clock: new Date(NOW), saved: [], effects: new Map() };
   h.world = { provider: new Map([[OLD, true], [NEW, true]]), destinations: new Map([['store', OLD], ['github', OLD]]),
+    versions: new Map([['store', `"${randomUUID()}"`]]),
     consumers: new Map([['runtime/instance-0', OLD], ['runtime/instance-1', OLD], ['ci/fixture-ref', OLD]]),
     metadata: { reference: OLD, lastRotatedAt: '2026-11-20T07:00:00.000Z', status: 'original' }, cleanup: false };
   h.originalMetadata = structuredClone(h.world.metadata);
@@ -61,11 +62,17 @@ function harness() {
     return !h.world.activeJobs;
   };
   h.adapter = {
-    reconcile: vi.fn(async (intent, context) => !h.effects.has(intent.id) ? { state: 'not-applied' }
+    reconcile: vi.fn(async (intent, context) => !h.effects.has(intent.id)
+      ? intent.targetId === 'store' && ['destination-new', 'destination-old'].includes(intent.operation)
+        ? { state: 'not-applied', writeVersion: { kind: 'credstore-etag', etag: h.world.versions.get('store') } } : { state: 'not-applied' }
       : h.valid(intent, context) ? { state: 'applied', receipt: h.receipt(intent, context) }
       : readOnly.has(intent.operation) ? { state: 'not-applied' } : { state: 'conflict' }),
     execute: vi.fn(async (intent, context) => {
       const { operation, targetId } = intent;
+      if (targetId === 'store' && ['destination-new', 'destination-old'].includes(operation)) {
+        expect(context.writeVersion.etag).toBe(h.world.versions.get('store'));
+        h.world.versions.set('store', `"${randomUUID()}"`);
+      }
       if (['destination-new', 'destination-old'].includes(operation)) h.world.destinations.set(targetId, context.expectedReference);
       if (['consumer-new', 'consumer-old'].includes(operation)) h.world.consumers.set(targetId, context.expectedReference);
       if (operation === 'tracking-new') h.world.metadata = { reference: NEW, lastRotatedAt: context.cutoverAt, status: 'cutover' };
@@ -109,6 +116,22 @@ describe('secret-free coordinator protocol', () => {
     });
     await h.run('destination-new', 'store');
     expect(h.state.pending).toBeNull(); expect(h.state.receipts.find(r => r.operation === 'destination-new').runId).toBe(RUN);
+  });
+  it('does not permit a blind Credential Store write or an unconditioned retry capability', async () => {
+    const h = harness(); h.adapter.reconcile.mockResolvedValueOnce({ state: 'not-applied' });
+    await expect(h.run('destination-new', 'store')).rejects.toMatchObject({ code: 'INVALID_WRITE_VERSION' });
+    expect(h.adapter.execute).not.toHaveBeenCalled();
+    const second = harness(); second.adapter.reconcile.mockResolvedValueOnce({ state: 'retry-conditional', writeVersion: { kind: 'credstore-etag', etag: second.world.versions.get('store') } });
+    await expect(second.run('destination-new', 'store')).rejects.toMatchObject({ code: 'CONDITIONAL_RETRY_NOT_ALLOWED' });
+    expect(second.adapter.execute).not.toHaveBeenCalled();
+  });
+  it('rejects a changed saved condition on resume instead of re-snapshotting a newer version', async () => {
+    const h = harness(); h.adapter.execute.mockRejectedValueOnce(new Error('synthetic pending update'));
+    await expect(h.run('destination-new', 'store')).rejects.toThrow();
+    const original = h.state.pending.writeVersion.etag;
+    h.adapter.reconcile.mockResolvedValueOnce({ state: 'retry-conditional', writeVersion: { kind: 'credstore-etag', etag: `"${randomUUID()}"` } });
+    await expect(h.run('destination-new', 'store')).rejects.toMatchObject({ code: 'CONDITIONAL_RETRY_NOT_ALLOWED' });
+    expect(h.state.pending.writeVersion.etag).toBe(original); expect(h.adapter.execute).toHaveBeenCalledTimes(1);
   });
   it('rejects unknown targets and scope/instance drift before adapter access', async () => {
     const h = harness();

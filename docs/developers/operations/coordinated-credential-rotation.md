@@ -78,6 +78,11 @@ The [November 30 content-publishing map](content-publishing-credential-map.md)
 records actual read-only DEV/CI metadata, store presence, source hints and remaining
 ownership/sharing/verification gaps. It is not an approved complete scope or acceptance.
 
+The [internal Credential Store adapter](credential-credstore-adapter.md) now has
+mock-tested per-binding transport, atomic conditional writes and read-back/recovery.
+It is not registered for live execution and does not complete the remaining stores,
+consumer proofs, distributed admission, continuity or acceptance gates.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

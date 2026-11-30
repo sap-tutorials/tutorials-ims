@@ -15,6 +15,10 @@ const ERROR_CODES = new Set([
   'COORDINATION_DIRECTION_CONFLICT', 'NO_PENDING_STEP',
   'RUN_LOCKED',
   'PROVIDER_REFERENCES_NOT_VERIFIED', 'DESTINATION_NOT_VERIFIED',
+  'INVALID_WRITE_VERSION', 'CONDITIONAL_RETRY_NOT_ALLOWED',
+  'CREDSTORE_INVALID_BINDING', 'CREDSTORE_UNSAFE_RUNTIME', 'CREDSTORE_TRANSPORT_FAILED',
+  'CREDSTORE_INVALID_RESPONSE', 'CREDSTORE_PRECONDITION_FAILED', 'CREDSTORE_UPDATE_UNVERIFIED',
+  'CREDSTORE_MATERIAL_UNAVAILABLE', 'CREDSTORE_SCOPE_MISMATCH',
   'RETIREMENT_NOT_READY', 'COMPLETION_NOT_READY', 'ROLLBACK_NOT_READY', 'FORWARD_RECOVERY_REQUIRED',
   'ORIGINAL_NOT_VERIFIED', 'CUTOVER_NOT_VERIFIED', 'RETIREMENT_NOT_VERIFIED', 'INVALID_ADAPTER_RESULT',
   'COORDINATION_RECONCILIATION_REQUIRED', 'INVALID_ADAPTER_PROOF', 'COORDINATION_STEP_FAILED',
@@ -31,6 +35,13 @@ function shape(value, keys) {
 function uuid(value) { check(typeof value === 'string' && UUID.test(value)); }
 function date(value) { check(typeof value === 'string' && DATE.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value); }
 function time(now) { check(now instanceof Date && Number.isFinite(now.getTime())); return now.getTime(); }
+function writeVersion(value, operation, targetId, manifest) {
+  shape(value, ['kind', 'etag']);
+  check(value.kind === 'credstore-etag' && typeof value.etag === 'string' && /^"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"$/i.test(value.etag)
+    && ['destination-new', 'destination-old'].includes(operation)
+    && manifest.destinations.some(target => target.id === targetId && target.type === 'credstore'), 'INVALID_WRITE_VERSION');
+}
+function sameWriteVersion(left, right) { return left?.kind === right?.kind && left?.etag === right?.etag; }
 function fresh(stamp, now) { return stamp != null && Date.parse(stamp) <= time(now) && time(now) - Date.parse(stamp) <= FRESH_MS; }
 
 export function requiredEvidence(manifest, stage) {
@@ -71,13 +82,13 @@ function receiptShape(receipt, state, allowed) {
 }
 
 export function createCoordinatedRun(manifest, runId, references, now = new Date()) {
-  const state = { version: 1, runId, manifestIdentity: manifestIdentity(manifest), direction: 'forward', phase: 'prepared', createdAt: new Date(time(now)).toISOString(),
+  const state = { version: 2, runId, manifestIdentity: manifestIdentity(manifest), direction: 'forward', phase: 'prepared', createdAt: new Date(time(now)).toISOString(),
     references: structuredClone(references), cutoverAt: null, retiredAt: null, pending: null, receipts: [] };
   return validateCoordinatedRun(state, manifest);
 }
 export function validateCoordinatedRun(state, manifest) {
   shape(state, ['version', 'runId', 'manifestIdentity', 'direction', 'phase', 'createdAt', 'references', 'cutoverAt', 'retiredAt', 'pending', 'receipts']);
-  check(state.version === 1 && state.manifestIdentity === manifestIdentity(manifest) && PHASES.includes(state.phase) && ['forward', 'rollback'].includes(state.direction));
+  check(state.version === 2 && state.manifestIdentity === manifestIdentity(manifest) && PHASES.includes(state.phase) && ['forward', 'rollback'].includes(state.direction));
   uuid(state.runId); date(state.createdAt);
   shape(state.references, ['old', 'replacement']); uuid(state.references.old); uuid(state.references.replacement);
   check(state.references.old !== state.references.replacement);
@@ -87,10 +98,12 @@ export function validateCoordinatedRun(state, manifest) {
   state.receipts.forEach(receipt => receiptShape(receipt, state, allowed));
   check(new Set(state.receipts.map(receipt => `${receipt.operation}:${receipt.targetId}`)).size === state.receipts.length);
   if (state.pending !== null) {
-    shape(state.pending, ['id', 'challenge', 'operation', 'targetId', 'startedAt']);
+    shape(state.pending, ['id', 'challenge', 'operation', 'targetId', 'startedAt', 'mayHaveExecuted', 'writeVersion']);
     uuid(state.pending.id); uuid(state.pending.challenge); date(state.pending.startedAt);
     check(Date.parse(state.pending.startedAt) >= Date.parse(state.createdAt)
       && allowed.some(item => item.operation === state.pending.operation && item.targetId === state.pending.targetId));
+    check(typeof state.pending.mayHaveExecuted === 'boolean');
+    if (state.pending.writeVersion !== null) writeVersion(state.pending.writeVersion, state.pending.operation, state.pending.targetId, manifest);
   }
   if (state.retiredAt !== null) {
     const retired = receiptFor(state, { operation: 'retire-old', targetId: manifest.provider.id });
@@ -221,23 +234,40 @@ export async function executeCoordinatedStep({ state, manifest, observation, ope
   if (!resumed) prerequisites();
   if (rollbackOperation && operation !== 'provider-old') { state.direction = 'rollback'; state.phase = 'rolling-back'; }
   state.pending = state.pending ? { ...state.pending, challenge: randomUUID() }
-    : { id: randomUUID(), challenge: randomUUID(), operation, targetId, startedAt: new Date(time(now())).toISOString() };
+    : { id: randomUUID(), challenge: randomUUID(), operation, targetId, startedAt: new Date(time(now())).toISOString(), mayHaveExecuted: false, writeVersion: null };
   try {
     await persist();
     const intent = structuredClone(state.pending);
-    const context = { runId: state.runId, manifestIdentity: state.manifestIdentity, expectedReference: expectedReference(state, operation), cutoverAt: state.cutoverAt };
+    const context = { runId: state.runId, manifestIdentity: state.manifestIdentity, expectedReference: expectedReference(state, operation), cutoverAt: state.cutoverAt,
+      retiredAt: state.retiredAt, mayHaveExecuted: intent.mayHaveExecuted, writeVersion: structuredClone(intent.writeVersion) };
     let outcome = await adapter.reconcile(intent, context);
-    check(outcome && Object.getPrototypeOf(outcome) === Object.prototype && ['not-applied', 'applied', 'conflict', 'unknown'].includes(outcome.state), 'INVALID_ADAPTER_RESULT');
-    shape(outcome, outcome.state === 'applied' ? ['state', 'receipt'] : ['state']);
+    check(outcome && Object.getPrototypeOf(outcome) === Object.prototype && ['not-applied', 'applied', 'conflict', 'unknown', 'retry-conditional'].includes(outcome.state), 'INVALID_ADAPTER_RESULT');
+    const hasVersion = Object.hasOwn(outcome, 'writeVersion');
+    shape(outcome, outcome.state === 'applied' ? ['state', 'receipt'] : hasVersion ? ['state', 'writeVersion'] : ['state']);
+    if (hasVersion) writeVersion(outcome.writeVersion, operation, targetId, manifest);
     check(!['conflict', 'unknown'].includes(outcome.state), 'COORDINATION_RECONCILIATION_REQUIRED');
+    if (outcome.state === 'retry-conditional') check(resumed && intent.mayHaveExecuted && intent.writeVersion && hasVersion
+      && sameWriteVersion(intent.writeVersion, outcome.writeVersion), 'CONDITIONAL_RETRY_NOT_ALLOWED');
     await guard();
-    if (outcome.state === 'not-applied') {
+    if (outcome.state === 'not-applied' || outcome.state === 'retry-conditional') {
       if (reconcileOnly) {
+        check(outcome.state !== 'retry-conditional', 'COORDINATION_RECONCILIATION_REQUIRED');
         const next = { ...state, pending: null };
         await persist(next); Object.assign(state, next);
         return validateCoordinatedRun(state, manifest);
       }
       prerequisites();
+      if (hasVersion) {
+        check(!intent.writeVersion || sameWriteVersion(intent.writeVersion, outcome.writeVersion), 'INVALID_WRITE_VERSION');
+        state.pending.writeVersion = structuredClone(outcome.writeVersion);
+      }
+      if (['destination-new', 'destination-old'].includes(operation) && manifest.destinations.some(target => target.id === targetId && target.type === 'credstore')) {
+        check(state.pending.writeVersion !== null, 'INVALID_WRITE_VERSION');
+      }
+      state.pending.mayHaveExecuted = true;
+      await persist();
+      await guard();
+      context.writeVersion = structuredClone(state.pending.writeVersion);
       outcome = { state: 'applied', receipt: await adapter.execute(intent, context) };
     }
     await guard();

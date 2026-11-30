@@ -44,6 +44,7 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [Coordinated Credential Rotation](operations/coordinated-credential-rotation.md) — operational gate, dependency readiness, and acceptance required before live use
 - [Content-Publishing Credential Map](operations/content-publishing-credential-map.md) — read-only DEV/CI baseline and unresolved sharing/consumer verification
 - [Coordinator Protocol](operations/credential-coordinator-protocol.md) — internal checkpoints, proof gates and fake-adapter recovery tests; not live execution
+- [Credential Store Adapter](operations/credential-credstore-adapter.md) — verified API contract, per-binding conditional writes and mocked recovery tests; not live execution
 - [Secrets Tracking](operations/secrets-tracking.md) — registering owners/history without storing values in HANA
 
 ## Reference

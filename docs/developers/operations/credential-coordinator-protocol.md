@@ -44,11 +44,17 @@ The adapter reconciliation contract is:
 | `applied` + receipt | Fresh, run/scope/intent/challenge-bound verification of the desired result. | Record proof without repeating the write. |
 | `conflict` | Current identity is unrelated or concurrent ownership/state conflicts. | Stop without overwriting. |
 | `unknown` | An effect, remote job, response or identity remains unsettled/unverified. | Retain pending intent; no cleanup, retirement or blind retry. |
+| `retry-conditional` | An uncertain Credential Store update can be retried only with its identical durable version guard. | Explicit forward execution only; no read-only declaration of absence, wildcard, changed version or use for other stores. |
 
 Seeing the old current value alone is **not** proof of `not-applied`: a late request
 may still arrive. Future adapters must wait/reconcile broker jobs and their own
 idempotency/ownership guarantees. Read-only failed probes can be definitively settled
 without replaying a mutation, then a separate controlled repair step can run.
+
+Checkpoint schema version 2 records `mayHaveExecuted` and the public exact-version
+condition before a Credential Store update. The [Credential Store adapter](credential-credstore-adapter.md)
+implements the documented atomic `If-Match` path; read-only abort/fencing of an
+unsettled update remains unsupported. This is not a general retry override.
 
 Receipts include only run/manifest identity, operation/target, intent/challenge,
 public version/reference IDs, verification time and a public proof-record reference.
