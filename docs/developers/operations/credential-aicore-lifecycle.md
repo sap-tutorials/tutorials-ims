@@ -35,8 +35,8 @@ guaranteed erased). Errors carry sanitized codes, never raw transport causes/bod
   and key metadata. The client must establish actual AI Core service offering,
   managed-service/space/binding identity and authorized complete paginated inventory
   under current native authority. Direct-key 404/permission errors cannot be mapped
-  to absence; CF documents that 404 can also mean unreadable. No such live client is
-  provided here. Identity/type/relationship/duplicate/operation-state checks and
+   to absence; CF documents that 404 can also mean unreadable. An explicit native
+   transport is now implemented/tested below, not live-admitted. Identity/type/relationship/duplicate/operation-state checks and
   post-authentication native rechecks are performed by the component.
 - **`readMaterial(reference, expectedMapping)`:** transiently resolves
   `{ keyGuid, serviceGuid, credentials }` from approved sources/handoff. It must
@@ -63,7 +63,72 @@ guaranteed erased). Errors carry sanitized codes, never raw transport causes/bod
 - **`client.isWorkQuiescent()`:** must establish actual selected provider-work
   quiescence, including external/late jobs. This receipt does not release central
   leases or certify other adapters; durable run/journal/external-work release
-  witnesses remain necessary.
+   witnesses remain necessary.
+
+## Native CF transport
+
+**Implemented/tested, not live-admitted.**
+
+`scripts/lib/credential-aicore-cf-client.mjs` exports `createAiCoreCfClient` for the
+prepared-key adapter. No default fetch, CF CLI, workstation token/keyring, bindings,
+key creation, generic request method or operational command is supplied.
+
+Construction requires the exact five-field client scope above, an explicit SAP CF
+HTTPS API origin, `pins` containing `servicePlanGuid`, `serviceOfferingGuid` and
+`serviceBrokerGuid`, plus `tokenProvider`, `assertAccess`, `verifyExternalWork` and
+`fetcher`. All UUID/host/scope validation happens before access. The returned client
+and scope are frozen; unsupported hosts/environments/scopes remain blocked.
+
+| Method | Native behavior and boundary |
+|---|---|
+| `readSnapshot()` | GET the pinned service/plan/offering chain; require managed/succeeded service in the approved space, pinned plan/offering/broker and offering name `aicore`. Read every key-filtered page (bounded to 2,000 keys), validate next-page scope/counts/duplicates and compare two projected native snapshots. Never follow arbitrary server links, convert a 404 into absence or include annotations/native payloads in returned evidence. |
+| `readKeyMaterial(keyGuid)` | Only either pinned key UUID; require present/succeeded key, GET its exact `/details`, validate binding-secret credentials and recheck native snapshots. Return only the private binding material fields/mapping in memory. This does not preserve material after deletion or implement the required restart handoff. |
+| `deleteKey(keyGuid)` | Only either pinned UUID under current operation authority, after fresh native scope/key checks. Exactly one DELETE per key per client; accept only managed-service 202 with a same-origin exact `/v3/jobs/<uuid>` Location. Discard the response body, retain job/key metadata in memory, never retry/poll automatically or report provider rejection from job acceptance. |
+| `isWorkQuiescent()` | No active local operations/other witness, no uncertain deletion, all remembered jobs re-read as COMPLETE with no errors, affirmative external-work witness and a second job/admission check with unchanged local activity epoch. PROCESSING/POLLING/FAILED, missing/unreadable jobs, new activity or missing external proof block cleanup. |
+
+`assertAccess` is called before token retrieval, before native HTTP dispatch and
+after response consumption. It must bind its captured run/actor/lease to the
+provided exact API/scope/pins/method/path and authorize that operation—not merely
+recognize a service UUID. Transport requests use manual redirects, bounded native
+fetch signals and bounded streamed JSON, with debug/insecure TLS rejected and
+sanitized errors. The native client remains subject to core/provider admission,
+supervision, approved token sourcing and complete-scope retirement gates.
+The quiescence `/v3/jobs` access checks are admission markers, not a native job-list
+request; only exact remembered job UUIDs are queried. The authority must explicitly
+cover that scoped control check as well as the native request paths.
+
+**Visibility is still an authority obligation.** CF explicitly lists only bindings
+visible to the caller. Matching total counts and two stable pages prove a stable
+visible result, not that the caller can see every binding/consumer. Approved native
+identity/role coverage and owner-reviewed complete mapping must establish that.
+No broad backend management token or JSON claim replaces those checks.
+
+**Uncertain deletion has a sticky local latch.** Once DELETE dispatch may have
+occurred, lost/invalid replies, wrong job Location or post-dispatch admission loss
+cannot be cleared by read-back, timeout, process close or `verifyExternalWork:true`.
+The adapter can settle its original intent with fresh native absence/client
+rejection/survivor proofs, but that client still refuses cleanup and further
+deletions. There is no reset/unfence method.
+
+A reviewed restart/recovery must preserve the unchanged durable run/intent/native
+reference mapping and reacquire approved authority plus transient old material.
+A newly constructed client has no historical job memory; its required external
+work verifier must cover durable/external/late jobs from **all earlier executors**,
+not infer emptiness from `jobs: []`. Even a known COMPLETE job is not sufficient
+to fence unknown earlier requests. Durable provider-job history and live external
+recovery/fencing authority are not implemented here; cleanup stays blocked until
+they are genuinely established. Mocked same-run recovery is not that authority.
+
+The native API contracts were checked read-only against CF v3 documentation:
+[service instance](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#the-service-instance-object),
+[plan](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#the-service-plan-object),
+[offering](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#the-service-offering-object),
+[binding pagination/visibility](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#list-service-credential-bindings),
+[deletion/details](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#delete-a-service-credential-binding)
+and [job states](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#the-job-object).
+SAP knowledge-server CF-resource search returned no match; its current BTP
+guidance and the authoritative CF API reference were used. No live CF inspection
+or token retrieval was performed.
 
 ## Uncertainty and restart recovery
 
@@ -104,9 +169,9 @@ confirms the `/v2` API base; the published SAP SDK's
 confirms the `GET /admin/resourceGroups` path. The SDK was inspected read-only,
 not installed or used as a new dependency.
 
-This increment covers local prepared-key lifecycle/core integration and mocked
-transport/fault tests only. Task 4.5 remains partial: issuance, native client/job
-and material-recovery plumbing, live identity/admission/fencing, complete consumer
+These increments cover prepared-key lifecycle/core integration and the explicit
+native HTTP client with mocked transport/fault tests only. Task 4.5 remains partial:
+issuance, durable provider-job history and material-recovery plumbing, live identity/admission/fencing, complete consumer
 continuity, executable acceptance registry and isolated DEV acceptance are open.
 The historical AI CI lifecycle remains separate and gated; this adapter is not
 registered in readiness and no new CLI/Admin operational path is exposed.
@@ -116,8 +181,16 @@ See [progress](credential-rotation-progress.md) and
 fixtures/probes/deletion, deployment and production promotion require separate
 approval and verified complete scope; no such operation occurred here.
 
-Local verification: 40 provider-specific tests and the full 33-file scoped
+Previous lifecycle verification: 40 provider-specific tests and the full 33-file scoped
 credential regression passed (**692 passed, one skipped**). The initial test-hook
 return-value issue was fixed without weakening mocked external-access denial.
 The pre-existing combined CAP `served` listener warning remains unsuppressed.
 No CDS/CAP model change or new CDS-lint/native acceptance result is claimed.
+
+Current native-client verification: **742 tests passed, one skipped across 34 scoped
+files**, including 50 new native scope/pagination/details/delete-job/uncertainty/
+quiescence/restart/lifecycle/core tests. All CF/OAuth/API calls use explicit mocked
+transports/fake materials. The final provider/client/progress tests and static/
+privacy checks are recorded in the [progress dashboard](credential-rotation-progress.md).
+No CF target/token/key access, native HANA calls, provisioning, live authority,
+credentials, runtime wiring, acceptance, dependencies or deployment was changed.
