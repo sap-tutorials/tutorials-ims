@@ -150,6 +150,30 @@ GitHub CLI performs sealed-box encryption before the API update. It trims termin
 CR/LF from stdin, so this writer **rejects credentials ending in CR/LF** before writing
 rather than silently changing them. Such credentials need a separately tested writer.
 
+The default writer is now an **asynchronous child process**, not `execFileSync`.
+It uses no shell, sends material only through stdin, ignores stdout/stderr and
+requires both stdin flush and a zero/signal-free close before returning. A bounded
+60-second timeout or spawn/stdin/exit error returns only `GITHUB_UPDATE_UNCERTAIN`
+and attempts local termination; there is no automatic retry. Late success/error
+events cannot change that result. Process termination is not an external-write fence.
+
+`isWriteQuiescent()` reports only local process/transport idleness. After timeout,
+an unclosed native child remains non-quiescent even though the write promise rejected.
+A later close can clear local process activity, **not** the durable uncertain intent
+or failed supervision. Fresh identity proofs/reconciliation remain mandatory before
+retirement/release. The admitted runner's external-work verifier must include this
+local writer state along with durable core/journal state and actual consumers.
+
+An explicitly injected `cli` transport is awaited for compatibility with scoped
+tests/runner adapters; live admission must verify that it is nonblocking and accounts
+for its real in-flight work. It is not a path to certify synchronous transports.
+Lease-supervisor integration tests show heartbeats continue during a pending default
+async write, and late child success does not unfence failed supervision. No live
+secret write, CLI encryption/API round-trip or worker acceptance was performed.
+The async writer adds 13 mocked child/privacy/heartbeat tests; the final 29-file
+scoped regression passes 608 tests with one skipped. Syntax, OpenSpec and whitespace
+checks passed; no CDS model or live workflow/credential/deployment changed.
+
 Secret metadata `updated_at` is only a drift detector. The client requires both
 `assertExclusiveWriter` and an exact previously observed metadata record before a
 write, then rechecks ownership afterward. This is **not CAS**: GitHub has no native
