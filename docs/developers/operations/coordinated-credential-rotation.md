@@ -86,8 +86,10 @@ consumer proofs, distributed admission, continuity or acceptance gates.
 The [GitHub proof/client/adapter contracts](credential-github-proof.md) connect
 short-lived OIDC comparisons to explicit repository-secret writes, dispatch-run
 binding, real core receipts and fail-closed drain/recovery. They are mock-tested,
-not deployed or operationally registered. Distributed writer/admission integration,
-actual consumer/drain receipts and acceptance keep task 4.2 incomplete.
+not deployed or operationally registered. Internal actual-workflow consumer/drain
+receipt adapters now require a shared metadata-only proof-run journal and bounded
+ticket waits. Distributed writer/admission/atomic journal storage integration and
+acceptance keep task 4.2 incomplete.
 
 ## Required acceptance before use
 

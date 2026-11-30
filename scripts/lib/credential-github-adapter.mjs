@@ -14,17 +14,22 @@ function different(left, right) {
   finally { a.fill(0); b.fill(0); }
 }
 export function createGitHubRepositorySecretAdapter({ manifest, runId, references, targetId, client, readMaterial,
-  receiver, github, sources, journal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, now = () => new Date() } = {}) {
+  receiver, github, sources, journal, runJournal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved);
   const target = approved.destinations.find(item => item.id === targetId && item.type === 'github-repository-secret');
   check(target && UUID.test(runId) && references && UUID.test(references.old) && UUID.test(references.replacement) && references.old !== references.replacement
     && client && ['secretMetadata', 'verifySources', 'updateSecret', 'dispatch', 'run'].every(method => typeof client[method] === 'function')
     && receiver && ['issue', 'bindRun', 'wait'].every(method => typeof receiver[method] === 'function')
+    && runJournal && typeof runJournal.record === 'function'
     && [readMaterial, journal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, now].every(fn => typeof fn === 'function'));
   const refs = structuredClone(references), pins = structuredClone(github), source = structuredClone(sources);
+  const workflows = Object.keys(source.files).filter(path => path.startsWith('.github/workflows/')).sort();
   check(client.scope?.repository === target.resource && pins.repository === target.resource
     && client.scope.repositoryId === pins.repositoryId && client.scope.ownerId === pins.ownerId
-    && pins.workflowRef === `${target.resource}/${source.workflow}@${source.ref}` && pins.sha === source.sha && pins.workflowSha === source.sha);
+    && pins.workflowRef === `${target.resource}/${source.workflow}@${source.ref}` && pins.sha === source.sha && pins.workflowSha === source.sha
+    && runJournal.scope?.runId === runId && runJournal.scope.manifestIdentity === identity
+    && runJournal.scope.repositoryId === pins.repositoryId && runJournal.scope.ownerId === pins.ownerId
+    && JSON.stringify(runJournal.scope.workflows) === JSON.stringify(workflows));
   function approvalCurrent() {
     const current = now();
     check(current instanceof Date && Number.isFinite(current.getTime()) && Date.parse(approved.approval.approvedAt) <= current.getTime()
@@ -52,7 +57,7 @@ export function createGitHubRepositorySecretAdapter({ manifest, runId, reference
   }
   async function prove(intent, context, material) {
     return obtainGitHubCredentialProof({ receiver, client, manifest: approved, runId, intent, context, github: pins, sources: source,
-      material, journal, assertLease, waitForRun });
+      material, journal: runJournal.record, assertLease, waitForRun, now });
   }
   async function inspect(intent, context) {
     await guard(intent, context);

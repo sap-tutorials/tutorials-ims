@@ -20,46 +20,69 @@ function validateRun(run, policy, requestId, { completed = false } = {}) {
 }
 
 export async function obtainGitHubCredentialProof({ receiver, client, manifest, runId, intent, context, github, sources,
-  material, journal, assertLease, waitForRun }) {
-  check(receiver && client && typeof journal === 'function' && typeof assertLease === 'function' && typeof waitForRun === 'function');
+  material, journal, assertLease, waitForRun, now = () => new Date() }) {
+  check(receiver && client && [journal, assertLease, waitForRun, now].every(fn => typeof fn === 'function'));
+  let ticket, timer, active = true;
+  const control = new AbortController();
+  const deadline = () => {
+    const current = now();
+    check(active && current instanceof Date && Number.isFinite(current.getTime())
+      && (!ticket || current.getTime() < Date.parse(ticket.expiresAt)), 'GITHUB_PROOF_PENDING');
+  };
   const guard = async () => {
+    deadline();
     check(await assertLease() === true, 'GITHUB_LEASE_REQUIRED');
     check(client.scope?.repository === github.repository && client.scope.repositoryId === github.repositoryId && client.scope.ownerId === github.ownerId
       && sources.workflow === workflowPath(github) && sources.ref === github.ref && sources.sha === github.sha && github.workflowSha === sources.sha, 'GITHUB_SOURCE_DRIFT');
     await client.verifySources(sources);
+    deadline();
   };
-  let ticket;
   try {
     await guard();
     ticket = await receiver.issue({ manifest, runId, intent, reference: context.expectedReference,
       github: { ...github, runId: null, runAttempt: null }, secret: material, requireAuthentication: true });
-    // Save only the public dispatch ticket before the request. A failed/lost reply
-    // does not authorize a second dispatch with the same request ID.
-    await journal({ phase: 'dispatch-requested', ticket });
-    await guard();
-    const dispatched = await client.dispatch(workflowPath(github), github.ref, ticket);
-    check(RUN.test(dispatched.runId) && dispatched.runAttempt === '1', 'GITHUB_DISPATCH_UNCERTAIN');
-    const policy = { ...github, runId: dispatched.runId, runAttempt: dispatched.runAttempt };
-    validateRun(await client.run(dispatched.runId), policy, ticket.requestId);
-    await receiver.bindRun(ticket.requestId, dispatched.runId, dispatched.runAttempt);
-    await journal({ phase: 'dispatch-bound', ticket, runId: dispatched.runId, runAttempt: dispatched.runAttempt });
-    const proof = receiver.wait(ticket.requestId);
-    // Attach the failure handler immediately; expiry must not become an unhandled
-    // rejection while the job monitor finishes.
-    const protectedProof = proof.then(value => ({ value }), error => ({ error }));
-    await waitForRun(dispatched.runId, { expiresAt: ticket.expiresAt });
-    // The monitor is not authoritative evidence. Re-read through the scoped client.
-    validateRun(await client.run(dispatched.runId), policy, ticket.requestId, { completed: true });
-    const result = await protectedProof; check(!result.error, 'GITHUB_PROOF_FAILED');
-    await guard();
-    const receipt = result.value;
-    check(receipt.runId === runId && receipt.manifestIdentity === context.manifestIdentity && receipt.intentId === intent.id
-      && receipt.challenge === intent.challenge && receipt.reference === context.expectedReference && receipt.targetId === intent.targetId && receipt.operation === intent.operation);
-    await journal({ phase: 'proof-verified', requestId: ticket.requestId, proofReference: receipt.proofReference });
-    return receipt;
+    deadline();
+    const remaining = Date.parse(ticket.expiresAt) - now().getTime();
+    check(remaining > 0 && remaining <= 300000, 'GITHUB_PROOF_PENDING');
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => { active = false; control.abort(); reject(new CoordinationError('GITHUB_PROOF_PENDING')); }, remaining);
+    });
+    const protocol = async () => {
+      // Save only the public dispatch ticket before the request. A failed/lost reply
+      // does not authorize a second dispatch with the same request ID.
+      await journal({ phase: 'dispatch-requested', ticket });
+      await guard();
+      const dispatched = await client.dispatch(workflowPath(github), github.ref, ticket);
+      deadline();
+      check(RUN.test(dispatched.runId) && dispatched.runAttempt === '1', 'GITHUB_DISPATCH_UNCERTAIN');
+      const policy = { ...github, runId: dispatched.runId, runAttempt: dispatched.runAttempt };
+      validateRun(await client.run(dispatched.runId), policy, ticket.requestId);
+      await guard();
+      await receiver.bindRun(ticket.requestId, dispatched.runId, dispatched.runAttempt);
+      deadline();
+      await journal({ phase: 'dispatch-bound', ticket, runId: dispatched.runId, runAttempt: dispatched.runAttempt });
+      deadline();
+      const proof = receiver.wait(ticket.requestId);
+      // Attach the failure handler immediately; expiry must not become an unhandled
+      // rejection while the job monitor finishes.
+      const protectedProof = proof.then(value => ({ value }), error => ({ error }));
+      await waitForRun(dispatched.runId, { expiresAt: ticket.expiresAt, signal: control.signal });
+      deadline();
+      // The monitor is not authoritative evidence. Re-read through the scoped client.
+      validateRun(await client.run(dispatched.runId), policy, ticket.requestId, { completed: true });
+      const result = await protectedProof; check(!result.error, 'GITHUB_PROOF_FAILED');
+      await guard();
+      const receipt = result.value;
+      check(receipt.runId === runId && receipt.manifestIdentity === context.manifestIdentity && receipt.intentId === intent.id
+        && receipt.challenge === intent.challenge && receipt.reference === context.expectedReference && receipt.targetId === intent.targetId && receipt.operation === intent.operation);
+      await journal({ phase: 'proof-verified', requestId: ticket.requestId, proofReference: receipt.proofReference });
+      deadline();
+      return receipt;
+    };
+    return await Promise.race([protocol(), expired]);
   } catch (error) {
     throw new CoordinationError(error instanceof CoordinationError ? error.code : 'GITHUB_PROOF_FAILED');
-  }
+  } finally { active = false; clearTimeout(timer); control.abort(); }
 }
 
 export async function verifyStableGitHubDrain({ client, workflows, assertLease, assertAdmissionClosed, now = () => new Date(), saveTracked, priorTracked = [] }) {

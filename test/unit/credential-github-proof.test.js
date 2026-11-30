@@ -4,6 +4,8 @@ import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } from 'jose';
 import { createGitHubOIDCVerifier, createGitHubProofReceiver, buildGitHubCredentialProof, sendGitHubCredentialProof } from '../../scripts/lib/credential-github-proof.mjs';
 import { obtainGitHubCredentialProof } from '../../scripts/lib/credential-github-dispatch.mjs';
 import { manifestIdentity } from '../../scripts/lib/credential-manifest.mjs';
+import { createGitHubRunJournal } from '../../scripts/lib/credential-github-run-journal.mjs';
+import { createGitHubConsumerAdapter } from '../../scripts/lib/credential-github-consumer.mjs';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(() => { throw new Error('External CLI disabled in proof tests'); }) }));
 const RUN = '11111111-1111-4111-8111-111111111111', REF = '22222222-2222-4222-8222-222222222222';
@@ -51,6 +53,29 @@ function harness(options = {}) {
 }
 
 describe('ephemeral GitHub credential proof receiver', () => {
+  it('connects a signed actual-workflow consumer proof and shared run history to a core drain receipt', async () => {
+    const h = harness(); h.github.workflowSha = h.github.sha;
+    const scope = { runId: RUN, manifestIdentity: manifestIdentity(h.manifest), repositoryId: '101', ownerId: '202', workflows: ['.github/workflows/proof.yml'] };
+    let stored = { version: 1, scope, pendingRequestIds: [], bindings: [], trackedRunIds: [] }, ticket, completed = false;
+    const journal = createGitHubRunJournal({ scope, assertLease: async () => true, journal: async () => {}, storage: {
+      read: async () => structuredClone(stored), update: async (scope, transform) => { stored = transform(stored); return structuredClone(stored); } } });
+    const client = { scope: { repository: h.github.repository, repositoryId: '101', ownerId: '202' }, verifySources: async () => {},
+      secretMetadata: async () => ({ name: 'CONTENT_API_KEY', updatedAt: '2026-11-30T10:00:00Z' }), listRuns: async () => [],
+      dispatch: async (workflow, ref, value) => { ticket = value; return { runId: '303', runAttempt: '1' }; },
+      run: async () => ({ id: 303, run_attempt: 1, repository: { full_name: h.github.repository, id: 101, owner: { id: 202 } },
+        path: '.github/workflows/proof.yml', head_sha: h.github.sha, head_branch: 'DEV', event: 'workflow_dispatch',
+        display_title: `Credential coordination proof ${ticket.requestId}`, status: completed ? 'completed' : 'queued', conclusion: completed ? 'success' : null }) };
+    const adapter = createGitHubConsumerAdapter({ manifest: h.manifest, runId: RUN, references: { old: randomUUID(), replacement: REF }, consumerId: 'ci',
+      client, receiver: h.receiver, github: h.github, sources: { workflow: '.github/workflows/proof.yml', ref: h.github.ref, sha: h.github.sha, files: { '.github/workflows/proof.yml': 'c'.repeat(40) } },
+      runJournal: journal, readMaterial: async () => SECRET, assertLease: async () => true, assertExclusiveWriter: async () => true, assertAdmissionClosed: async () => true,
+      now: h.now, waitForRun: async () => { await h.receiver.submit(ticket.requestId, await h.token(ticket), await h.body(ticket)); completed = true; } });
+    const context = { runId: RUN, manifestIdentity: scope.manifestIdentity, expectedReference: REF, retiredAt: null };
+    const intent = { id: randomUUID(), challenge: randomUUID(), operation: 'consumer-new', targetId: 'ci/fixture-job' };
+    expect(await adapter.reconcile(intent, context)).toMatchObject({ state: 'applied', receipt: { targetId: 'ci/fixture-job', reference: REF } });
+    expect(stored.pendingRequestIds).toEqual([]); expect(stored.trackedRunIds).toEqual(['303']);
+    expect(await adapter.execute({ ...intent, operation: 'drain-new', targetId: 'ci' }, context)).toMatchObject({ operation: 'drain-new', targetId: 'ci', reference: REF, verified: true });
+    expect(JSON.stringify(stored)).not.toContain(SECRET); expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
   it('connects a dispatched API run to a real local signed OIDC callback and core receipt', async () => {
     const h = harness(); h.github.workflowSha = h.github.sha;
     const intent = { id: randomUUID(), challenge: randomUUID(), operation: 'destination-new', targetId: 'github' };
@@ -64,7 +89,7 @@ describe('ephemeral GitHub credential proof receiver', () => {
     const receipt = await obtainGitHubCredentialProof({ receiver: h.receiver, client, manifest: h.manifest, runId: RUN, intent,
       context: { manifestIdentity: manifestIdentity(h.manifest), expectedReference: REF },
       github: h.github, sources: { workflow: '.github/workflows/proof.yml', ref: h.github.ref, sha: h.github.sha }, material: SECRET,
-      journal, assertLease: async () => true, waitForRun: async () => {
+      journal, assertLease: async () => true, now: h.now, waitForRun: async () => {
         await h.receiver.submit(ticket.requestId, await h.token(ticket), await h.body(ticket)); completed = true;
       } });
     expect(receipt).toMatchObject({ runId: RUN, intentId: intent.id, challenge: intent.challenge, verified: true });
