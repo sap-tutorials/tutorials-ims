@@ -15,7 +15,7 @@ const approuter = require('@sap/approuter')
 const { existsSync } = require('fs')
 const { join } = require('path')
 const serveStatic = require('serve-static')
-const { resolveSecret } = require('./lib/credstore-secret')
+const { resolveSecret, withResolvedSecret } = require('./lib/credstore-secret')
 const { getIndex, startAutoRefresh } = require('./lib/legacy-redirects-loader')
 const { normalizeLegacyCatalogUrl } = require('./lib/catalog-legacy-redirects')
 const { bump, startAutoFlush } = require('./lib/hit-counter')
@@ -191,7 +191,7 @@ function imgCacheKey(u, wantWidth, acceptsWebp) {
 // IMG_CDN_HEAL=0. The healer self-disables further if CONTENT_API_KEY can't be
 // resolved from the credstore. See approuter/lib/img-cdn-heal.js.
 const IMG_CDN_HEAL = (process.env.IMG_CDN_HEAL || '1') !== '0' && IMG_CDN_SOURCE !== 'github'
-const _imgHealer = createHealer({ srvUrl: SRV_URL, resolveSecret })
+const _imgHealer = createHealer({ srvUrl: SRV_URL, resolveSecret, withResolvedSecret })
 
 /**
  * Fetch an upstream image (anonymous-first, token-on-404, retry on 429/5xx —

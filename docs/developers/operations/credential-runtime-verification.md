@@ -87,15 +87,67 @@ must reflect the actual cached traffic-serving state. An accepted version-aware
 reload/drain adapter, old/new backend acceptance and destination drift fencing are
 still required before operational cutover.
 
+## Actual approuter observations
+
+The first actual consumer wiring is in `approuter/lib/credstore-secret.js`,
+`approuter/lib/img-cdn-heal.js` and `approuter/server.js`. It preserves the existing
+Credential Store → environment fallback → five-minute cache behavior and the
+healer's bearer authentication/dedup/fire-and-forget contract. **Not deployed or
+accepted; no probe/reload/management endpoint or signed runtime proof is added.**
+
+| Interface/path | What is now measured |
+|---|---|
+| `readSecret(alias, {observeSource}?)` | The decrypted response's valid opaque record UUID, fixed namespace and original binding-selection cardinality. Values still return privately as strings; no body/key/error payload enters the observation. Missing/invalid IDs stay null. A single binding is not proof of native identity. |
+| `withResolvedSecret(alias, action, opts)` | Capture the exact cache entry/value selected for an awaited credential-bearing action. Track its epoch and metadata-only use count, including old work after invalidation or a newer cache fill. Callers must not retain the value or return before their real work finishes. |
+| `secretResolutionSnapshot(alias)` | Process-local nonce, alias/cache epoch/eligibility, source observations, pending lookups, active epoch/use counts and bare-string resolution count. Defensive metadata copies only; no credential/fingerprint, native incarnation certificate or complete consumer census. |
+| Actual image-healer call | The server supplies `withResolvedSecret`; the outbound POST holds its selected entry through readable-body settlement (discarding a bounded body), not merely response headers. Visitor serving still does not await healing. Errors still fail open, with private exception details withheld. |
+
+Cache epochs are random metadata for a particular local cached record, **not**
+credential fingerprints or fabricated source versions. The observed record ID was
+checked against the documented Credential Store response/conditional-operation
+contract; it still needs authenticated binding/namespace/reference correlation.
+The existing selection/fallback rules are deliberately unchanged: ambiguous
+bindings remain observable as ambiguous; missing/error/empty reads still try env.
+Environment/test/older uninstrumented entries have no verified record identity.
+
+An invalidation or newer completed lookup cannot be undone by an older in-flight
+response. The original caller may still use its own returned result (availability
+preserved), but it is tracked under its own epoch rather than repopulating a stale
+shared cache. Invalidation does not cancel old work or flush another process.
+
+**This is observation, not drain/acceptance.** Source observations report
+`bindingIdentityVerified:false`; snapshots always report `poolDrainVerified:false`,
+`trackedWrappersOnly:true`, `operationalReady:false`. Bare `resolveSecret` calls
+remain supported but their downstream lifetime is unknown; their count is not an
+outstanding-work census. Other approuter paths, backend resolvers, pools and external
+consumers are not implicitly covered. Stream completion/cancellation or a failed
+POST cannot fence uncertain remote writes. The existing runtime proof/state helper
+still requires actual identity/source/authentication/drain/signing integration.
+
+Unit tests use generated local RSA/JWE data, fake source values and mocked HTTP;
+they cover native-envelope observations, ambiguity, TTL, old/new epochs, late
+lookups, module multiplicity, body waits and secret-free diagnostics. No live
+binding/credential read, reload, source mutation, provider retirement or deployment
+occurred. All complete-scope/native-authority/continuity gates remain mandatory.
+
+Verification: **827 tests passed, one skipped across 38 scoped files**, including
+14 new actual approuter source/use/body tests and the existing resolver/healer
+regressions. Four JS syntax checks, strict OpenSpec and whitespace checks passed.
+The SAP knowledge-server Credential Store search returned no API match; the
+[published service/conditional-operation guidance](https://github.com/SAP-docs/btp-credential-store/blob/57abf898b7591f65fd72c963068b2213de8c63f9/docs/concepts/service-features-1d7da76.md)
+and the previously verified application API contract were used. No CAP model/API,
+dependencies, credential writes, live acceptance, native binding read or deployment
+changed. Existing CAP served-listener warning remains unsuppressed.
+
 ## Remaining scope and acceptance gates
 
 Task 4.4 remains open: implement/review actual CF/runtime instance discovery and
-routing, resolver/cache/pool epoch instrumentation, identity/response authority,
+routing, remaining resolver/pool instrumentation and identity/response authority,
 functional probes and safe reload/drain/continuity semantics. Recheck instance and
 epoch changes before retirement and after restart through the admitted runner;
 stored receipt metadata alone cannot detect later scaling.
 
-No default environment/binding lookup, CLI/HTTP probe, public management trigger,
+No new default environment/binding lookup, CLI/HTTP probe, public management trigger,
 key provisioning or operational registration is introduced. All new tests use
 fake instance sets/cached materials, generated keys and mocked transports. Keep
 unmapped and unsupported consumers blocked. See [progress](credential-rotation-progress.md).

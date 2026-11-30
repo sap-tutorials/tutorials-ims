@@ -59,6 +59,7 @@ function createHealer(opts = {}) {
   const {
     srvUrl,
     resolveSecret,
+    withResolvedSecret,
     fetchImpl = fetch,
     now = Date.now,
     ttlMs = DEFAULT_TTL_MS,
@@ -94,8 +95,7 @@ function createHealer(opts = {}) {
     return true
   }
 
-  async function _post(u, buffer, mimeType) {
-    const key = await resolveSecret(apiKeyAlias, { logTag })
+  async function send(key, u, buffer, mimeType) {
     if (!key) return // not configured → self-disable, no noise
     const url = `${srvUrl}/content/image?u=${encodeURIComponent(u)}`
     const res = await fetchImpl(url, {
@@ -108,6 +108,28 @@ function createHealer(opts = {}) {
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) warn(`${logTag} POST ${res.status} for ${u}`)
+    // Keep the selected credential lifetime until the response body settles.
+    // This is local request tracking, not proof an uncertain remote write stopped.
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader()
+      let bytes = 0
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          bytes += value.byteLength
+          if (bytes > 65536) throw new Error('heal response exceeds limit')
+        }
+      } finally {
+        try { await reader.cancel() } catch (_) { /* Cancellation is not an external-write fence. */ }
+        reader.releaseLock()
+      }
+    } else if (typeof res.arrayBuffer === 'function') await res.arrayBuffer()
+  }
+
+  async function _post(u, buffer, mimeType) {
+    if (typeof withResolvedSecret === 'function') return withResolvedSecret(apiKeyAlias, key => send(key, u, buffer, mimeType), { logTag })
+    return send(await resolveSecret(apiKeyAlias, { logTag }), u, buffer, mimeType)
   }
 
   /**
@@ -121,8 +143,8 @@ function createHealer(opts = {}) {
     if (!srvUrl || !u) return Promise.resolve()
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) return Promise.resolve()
     if (!claim(u)) return Promise.resolve()
-    return _post(u, buffer, mimeType).catch((err) => {
-      warn(`${logTag} heal threw for ${u}: ${(err && err.message) || err}`)
+    return _post(u, buffer, mimeType).catch(() => {
+      warn(`${logTag} heal failed for ${u}; details withheld`)
     })
   }
 
