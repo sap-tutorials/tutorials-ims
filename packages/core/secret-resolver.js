@@ -111,11 +111,30 @@ export async function withResolvedSecret(alias, action, opts = {}) {
   if (typeof action !== 'function') throw new TypeError('secret callback required');
   const entry = await resolveEntry(alias, opts);
   if (entry.value == null) return action(null, { cacheEpoch: null, source: observation('none') });
+  return useEntry(alias, entry, action);
+}
+async function useEntry(alias, entry, action) {
   let use = _state.activeUses.get(entry.cacheEpoch);
   if (!use) { use = { alias, cacheEpoch: entry.cacheEpoch, source: { ...entry.source }, count: 0 }; _state.activeUses.set(entry.cacheEpoch, use); }
   use.count++;
   try { return await action(entry.value, { cacheEpoch: entry.cacheEpoch, source: { ...entry.source } }); }
   finally { if (--use.count === 0) _state.activeUses.delete(entry.cacheEpoch); }
+}
+function cacheMismatch() { return Object.assign(new Error('Cached secret state is not current; probe rejected.'), { code: 'SECRET_CACHE_NOT_CURRENT' }); }
+function cachedEntry(alias, epoch) {
+  const entry = _state.cache.get(alias);
+  if (typeof epoch !== 'string' || !UUID.test(epoch) || !entry || entry.cacheEpoch !== epoch || entry.value == null || !(Date.now() < entry.expiresAt)) throw cacheMismatch();
+  return entry;
+}
+/** Private cache-only callback. Never refresh/fallback just to satisfy a probe. */
+export async function withCachedSecret(alias, expectedCacheEpoch, action) {
+  if (typeof action !== 'function') throw new TypeError('secret callback required');
+  const entry = cachedEntry(alias, expectedCacheEpoch), value = entry.value, source = JSON.stringify(entry.source);
+  return useEntry(alias, entry, async (material, metadata) => {
+    const result = await action(material, metadata);
+    if (cachedEntry(alias, expectedCacheEpoch) !== entry || entry.value !== value || JSON.stringify(entry.source) !== source) throw cacheMismatch();
+    return result;
+  });
 }
 export function secretResolutionSnapshot(alias) {
   const entry = _state.cache.get(alias);
