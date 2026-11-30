@@ -370,10 +370,10 @@ export function rewriteIsPublishedFilter(where) {
 //     tutorialRank: Map<slug, score>,
 //     _normalizeTut: (score) => number in [0, 1] }
 //
-// Wrapped in a per-instance LRU (5-minute TTL) with a single-flight guard:
-// concurrent neighborhood handlers share the in-flight promise, so N
-// simultaneous request-time misses fire only ONE `SELECT * FROM
-// ConceptRank / TutorialRank` pair.
+// Cached per instance for 5 minutes, with a single-flight guard per CAP
+// transaction context. Sharing pending reads across contexts can deadlock
+// SQLite: one caller holds its sole connection while awaiting a rank read
+// queued by another caller outside that transaction.
 //
 // Every fault path returns EMPTY_RANK_MAPS. The ranker's multiplier
 // collapses to 1.0 on empty maps, so any error here is equivalent to
@@ -387,12 +387,13 @@ const RANK_MAP_TTL_MS = 5 * 60 * 1000;
 // directly below. The pure ranker tests never exercise this code path.
 
 let _rankMapsCache = null;      // { at: number, value: {...} }
-let _rankMapsInFlight = null;   // Promise or null
+const NO_RANK_MAP_CONTEXT = {};
+let _rankMapsInFlight = new WeakMap(); // context -> Promise
 
 // Exposed for tests. Not for production callers.
 export function _resetRankMapsCacheForTest() {
   _rankMapsCache = null;
-  _rankMapsInFlight = null;
+  _rankMapsInFlight = new WeakMap();
 }
 
 async function _loadRankMapsFromDb() {
@@ -403,9 +404,10 @@ async function _loadRankMapsFromDb() {
   // isn't reached by the ranker unit tests.
   const cdsMod = await import('@sap/cds');
   const db = await cdsMod.default.connect.to('db');
+  // Explicit aliases give SQLite the same result keys as HANA.
   const [conceptRows, tutorialRows] = await Promise.all([
-    db.run('SELECT "SLUG", "SCORE" FROM "COM_SAP_DEVELOPERS_IMS_CONCEPTRANK"'),
-    db.run('SELECT "SLUG", "SCORE" FROM "COM_SAP_DEVELOPERS_IMS_TUTORIALRANK"'),
+    db.run('SELECT "SLUG" AS "SLUG", "SCORE" AS "SCORE" FROM "COM_SAP_DEVELOPERS_IMS_CONCEPTRANK"'),
+    db.run('SELECT "SLUG" AS "SLUG", "SCORE" AS "SCORE" FROM "COM_SAP_DEVELOPERS_IMS_TUTORIALRANK"'),
   ]);
 
   const conceptRank = new Map(
@@ -436,9 +438,11 @@ export async function loadRankMaps() {
   if (_rankMapsCache && now - _rankMapsCache.at < RANK_MAP_TTL_MS) {
     return _rankMapsCache.value;
   }
-  if (_rankMapsInFlight) return _rankMapsInFlight;
+  const context = cds.context?.context ?? NO_RANK_MAP_CONTEXT;
+  const inFlight = _rankMapsInFlight;
+  if (inFlight.has(context)) return inFlight.get(context);
 
-  _rankMapsInFlight = (async () => {
+  const pending = (async () => {
     try {
       const value = await _loadRankMapsFromDb();
       _rankMapsCache = { at: Date.now(), value };
@@ -452,11 +456,12 @@ export async function loadRankMaps() {
       // Fail-open. Do NOT cache the failure — next request retries.
       return EMPTY_RANK_MAPS;
     } finally {
-      _rankMapsInFlight = null;
+      inFlight.delete(context);
     }
   })();
 
-  return _rankMapsInFlight;
+  inFlight.set(context, pending);
+  return pending;
 }
 
 // ---------------------------------------------------------------------------
