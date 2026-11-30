@@ -3,7 +3,8 @@ import { createTransport } from 'nodemailer';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { resolveSecret } from './secret-resolver.js';
+import { withResolvedSecret } from './secret-resolver.js';
+import { randomUUID } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_DIR = join(__dirname, '..', 'templates', 'notification');
@@ -21,70 +22,96 @@ const _state = (globalThis[STATE_KEY] ??= {
   resolvedAt: 0,
   fromAddress: null,
 });
+_state.transportEpoch ??= null;
+_state.transportSources ??= {};
+_state.sourceKind ??= 'unknown';
+_state.generation ??= 0;
+_state.pendingResolutions ??= 0;
+_state.activeSends ??= new Map();
+_state.processNonce ??= randomUUID();
 
 const SMTP_ALIASES = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM', 'SMTP_PASS'];
 
-/**
- * Resolve all 5 SMTP transport fields via the shared secret-resolver (credstore-first,
- * env fallback, 5-min TTL cache, warn-once-per-window logging). Returns `null` for any
- * field the resolver couldn't find.
- *
- * Resolved sequentially (not Promise.all): the resolver's dynamic `import('./credstore.js')`
- * races with vi.mock's module-resolution under concurrent calls, so unit tests would
- * see only the first parallel alias hit the mocked credstore. Serial calls cost a
- * fraction of a millisecond once the cache is warm, and the behavior is identical in
- * production.
- */
-async function resolveSmtpConfig() {
-  const cfg = {};
-  for (const alias of SMTP_ALIASES) {
-    cfg[alias] = await resolveSecret(alias, { ttlMs: SMTP_TTL_MS, logTag: '[mail]' });
+// Opaque observations only; never transport/auth/configuration values or proofs.
+function copySources(sources) {
+  const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
+  return Object.fromEntries(SMTP_ALIASES.filter(alias => sources?.[alias]).map(alias => {
+    const entry = sources[alias], kind = ['credstore', 'env', 'test', 'unknown', 'none'].includes(entry.source?.kind) ? entry.source.kind : 'unknown';
+    return [alias, { cacheEpoch: uuid(entry.cacheEpoch) ? entry.cacheEpoch : null,
+      source: { kind, namespace: kind === 'credstore' ? 'tutorials' : null, recordId: uuid(entry.source?.recordId) ? entry.source.recordId : null, bindingIdentityVerified: false } }];
+  }));
+}
+// Preserve sequential alias resolution and hold each selected source through
+// construction. Cached transports retain those observations, not later labels.
+async function withSmtpConfig(action) {
+  const cfg = {}, sources = {};
+  const next = index => index === SMTP_ALIASES.length ? action(cfg, sources)
+    : withResolvedSecret(SMTP_ALIASES[index], async (value, metadata) => { cfg[SMTP_ALIASES[index]] = value; sources[SMTP_ALIASES[index]] = metadata; return next(index + 1); }, { ttlMs: SMTP_TTL_MS, logTag: '[mail]' });
+  return next(0);
+}
+async function getTransportRecord() {
+  if (_state.transporter && Date.now() - _state.resolvedAt < SMTP_TTL_MS) {
+    _state.transportEpoch ??= randomUUID();
+    return { transport: _state.transporter, fromAddress: _state.fromAddress, epoch: _state.transportEpoch, sources: copySources(_state.transportSources), sourceKind: _state.sourceKind };
   }
-  return cfg;
+  const generation = _state.generation, previousEpoch = _state.transportEpoch;
+  _state.pendingResolutions++;
+  try { return await withSmtpConfig(async (cfg, sources) => {
+    let record;
+    if (cfg.SMTP_HOST) {
+      if (!cfg.SMTP_PASS) return null;
+      // Default port shifts from 1025 (MailHog dev default) to 587 (SMTP submission).
+      // Local dev still works by setting SMTP_PORT=1025 explicitly (env var or
+      // credstore row). Spec edge case #8 covers the MailHog flow.
+      const port = Number(cfg.SMTP_PORT) || 587;
+      const transport = createTransport({
+        host: cfg.SMTP_HOST,
+        port,
+        secure: port === 465,
+        auth: { user: cfg.SMTP_USER, pass: cfg.SMTP_PASS },
+      });
+      record = { transport, fromAddress: cfg.SMTP_FROM || DEFAULT_FROM, epoch: randomUUID(), sources: copySources(sources), sourceKind: 'smtp-resolver' };
+    } else {
+      // Preserve the existing managed mail-service binding fallback.
+      try {
+        const xsenv = await import('@sap/xsenv');
+        xsenv.default.loadEnv();
+        const creds = xsenv.default.serviceCredentials({ tag: 'mail' });
+        const transport = createTransport({
+          host: creds.mail_host,
+          port: creds.mail_port,
+          secure: creds.mail_port === 465,
+          auth: { user: creds.mail_user, pass: creds.mail_password },
+        });
+        record = { transport, fromAddress: DEFAULT_FROM, epoch: randomUUID(), sources: {}, sourceKind: 'managed-mail-binding' };
+      } catch { return null; }
+    }
+    if (_state.generation === generation && _state.transportEpoch === previousEpoch) {
+      _state.transporter = record.transport; _state.fromAddress = record.fromAddress; _state.resolvedAt = Date.now();
+      _state.transportEpoch = record.epoch; _state.transportSources = record.sources; _state.sourceKind = record.sourceKind;
+    }
+    return record;
+  }); } finally { _state.pendingResolutions--; }
 }
 
-async function getTransporter() {
-  if (_state.transporter && Date.now() - _state.resolvedAt < SMTP_TTL_MS) {
-    return _state.transporter;
-  }
-
-  const cfg = await resolveSmtpConfig();
-  if (cfg.SMTP_HOST) {
-    if (!cfg.SMTP_PASS) return null;
-    // Default port shifts from 1025 (MailHog dev default) to 587 (SMTP submission).
-    // Local dev still works by setting SMTP_PORT=1025 explicitly (env var or
-    // credstore row). Spec edge case #8 covers the MailHog flow.
-    const port = Number(cfg.SMTP_PORT) || 587;
-    _state.transporter = createTransport({
-      host: cfg.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: { user: cfg.SMTP_USER, pass: cfg.SMTP_PASS },
-    });
-    _state.fromAddress = cfg.SMTP_FROM || DEFAULT_FROM;
-    _state.resolvedAt = Date.now();
-    return _state.transporter;
-  }
-
-  // Legacy fallback: managed mail-service binding tagged 'mail'. No project
-  // today binds one — kept as an escape hatch if SAP Cloud Mail Service or a
-  // similar managed offering ever appears in the subaccount entitlements.
-  try {
-    const xsenv = await import('@sap/xsenv');
-    xsenv.default.loadEnv();
-    const creds = xsenv.default.serviceCredentials({ tag: 'mail' });
-    _state.transporter = createTransport({
-      host: creds.mail_host,
-      port: creds.mail_port,
-      secure: creds.mail_port === 465,
-      auth: { user: creds.mail_user, pass: creds.mail_password },
-    });
-    _state.fromAddress = DEFAULT_FROM;
-    _state.resolvedAt = Date.now();
-    return _state.transporter;
-  } catch {
-    return null;
-  }
+async function withTransport(action) {
+  const record = await getTransportRecord();
+  if (!record) return action(null, _state.fromAddress || DEFAULT_FROM);
+  let use = _state.activeSends.get(record.epoch);
+  if (!use) { use = { transportEpoch: record.epoch, sourceKind: record.sourceKind, sources: copySources(record.sources), count: 0 }; _state.activeSends.set(record.epoch, use); }
+  use.count++;
+  try { return await action(record.transport, record.fromAddress || DEFAULT_FROM); }
+  finally { if (--use.count === 0) _state.activeSends.delete(record.epoch); }
+}
+export function mailTransportSnapshot() {
+  return { processNonce: _state.processNonce, cached: !!(_state.transporter && Date.now() - _state.resolvedAt < SMTP_TTL_MS), transportEpoch: _state.transportEpoch,
+    sourceKind: _state.sourceKind, sources: copySources(_state.transportSources), pendingResolutions: _state.pendingResolutions,
+    activeSends: [..._state.activeSends.values()].map(use => ({ ...use, sources: copySources(use.sources) })),
+    identityVerified: false, poolDrainVerified: false, operationalReady: false };
+}
+function safeMailFailure(error) {
+  const code = ['EAUTH', 'ESOCKET', 'ETIMEDOUT', 'ECONNECTION', 'ETLS', 'EENVELOPE', 'EMESSAGE', 'ESTREAM'].includes(error?.code) ? ` (${error.code})` : '';
+  return `Email send failed${code}; details withheld`;
 }
 
 export function loadTemplate(levelOrName) {
@@ -120,32 +147,33 @@ export async function sendNotificationEmail({ to, cc, subject, level, variables,
   // _state.fromAddress is populated by getTransporter() in both the credstore
   // path and the legacy mail-binding fallback path; null falls back to
   // DEFAULT_FROM to match pre-refactor behavior.
-  let transport;
   let mailOptions;
   try {
-    transport = await getTransporter();
-    mailOptions = {
-      from: _state.fromAddress || DEFAULT_FROM,
-      to: Array.isArray(to) ? to.join(', ') : to,
-      cc: cc?.length ? (Array.isArray(cc) ? cc.join(', ') : cc) : undefined,
-      subject,
-      html
-    };
-    if (!transport) {
-      LOG.warn('No mail transport configured — email queued for retry');
-      const { FailedEmails } = cds.entities('com.sap.developers.ims');
-      await INSERT.into(FailedEmails).entries({
-        to: mailOptions.to, cc: mailOptions.cc || '',
-        subject, body: html, errorMessage: 'No mail transport configured',
-        createdAt: new Date().toISOString(), retryCount: 0, status: 'PENDING'
-      });
-      return { success: false, error: 'No mail transport configured' };
-    }
-    await transport.sendMail(mailOptions);
-    LOG.info(`Email sent to ${mailOptions.to} — subject: ${subject}`);
-    return { success: true };
+    return await withTransport(async (transport, fromAddress) => {
+      mailOptions = {
+        from: fromAddress,
+        to: Array.isArray(to) ? to.join(', ') : to,
+        cc: cc?.length ? (Array.isArray(cc) ? cc.join(', ') : cc) : undefined,
+        subject,
+        html
+      };
+      if (!transport) {
+        LOG.warn('No mail transport configured — email queued for retry');
+        const { FailedEmails } = cds.entities('com.sap.developers.ims');
+        await INSERT.into(FailedEmails).entries({
+          to: mailOptions.to, cc: mailOptions.cc || '',
+          subject, body: html, errorMessage: 'No mail transport configured',
+          createdAt: new Date().toISOString(), retryCount: 0, status: 'PENDING'
+        });
+        return { success: false, error: 'No mail transport configured' };
+      }
+      await transport.sendMail(mailOptions);
+      LOG.info(`Email sent to ${mailOptions.to} — subject: ${subject}`);
+      return { success: true };
+    });
   } catch (err) {
-    LOG.error('Email send failed, storing for retry:', err.message);
+    const safe = safeMailFailure(err);
+    LOG.error('Email send failed, storing for retry:', safe);
     const { FailedEmails } = cds.entities('com.sap.developers.ims');
     // mailOptions may be undefined if the throw came from getTransporter()
     // before we built it. Fall back to the inputs in that case.
@@ -156,12 +184,12 @@ export async function sendNotificationEmail({ to, cc, subject, level, variables,
       cc: queueCc || '',
       subject,
       body: html,
-      errorMessage: err.message,
+      errorMessage: safe,
       createdAt: new Date().toISOString(),
       retryCount: 0,
       status: 'PENDING'
     });
-    return { success: false, error: err.message };
+    return { success: false, error: safe };
   }
 }
 
@@ -177,22 +205,23 @@ export async function retryFailedEmails() {
       continue;
     }
     try {
-      const transport = await getTransporter();
-      await transport.sendMail({
-        from: _state.fromAddress || DEFAULT_FROM,
-        to: msg.to,
-        cc: msg.cc || undefined,
-        subject: msg.subject,
-        html: msg.body
+      await withTransport(async (transport, fromAddress) => {
+        await transport.sendMail({
+          from: fromAddress,
+          to: msg.to,
+          cc: msg.cc || undefined,
+          subject: msg.subject,
+          html: msg.body
+        });
+        await DELETE.from(FailedEmails, msg.ID);
+        retried++;
       });
-      await DELETE.from(FailedEmails, msg.ID);
-      retried++;
     } catch (err) {
       const newCount = msg.retryCount + 1;
       const update = { retryCount: newCount };
       if (newCount >= msg.maxRetries) update.status = 'FAILED_PERMANENTLY';
       await UPDATE(FailedEmails, msg.ID).set(update);
-      LOG.warn(`Email retry failed (${newCount}/${msg.maxRetries}):`, err.message);
+      LOG.warn(`Email retry failed (${newCount}/${msg.maxRetries}):`, safeMailFailure(err));
     }
   }
   LOG.info(`Retried ${retried}/${pending.length} failed emails`);
@@ -201,12 +230,14 @@ export async function retryFailedEmails() {
 
 /** Test-only: clear cached transporter so unit tests can swap credstore mocks. */
 export function _resetForTests() {
+  _state.generation++;
   _state.transporter = null;
   _state.resolvedAt = 0;
   _state.fromAddress = null;
+  _state.transportEpoch = null; _state.transportSources = {}; _state.sourceKind = 'unknown'; _state.activeSends.clear();
 }
 
 /** Test-only: expose getTransporter so unit tests can assert on the resolved transport. */
 export async function _getTransporterForTests() {
-  return getTransporter();
+  return (await getTransportRecord())?.transport ?? null;
 }
