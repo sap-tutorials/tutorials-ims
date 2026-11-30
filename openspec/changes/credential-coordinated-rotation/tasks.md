@@ -9,6 +9,7 @@
 
 - [x] 2.1 Define and strictly validate metadata-only provider/destination/consumer/tracking scope, ownership, approval, capabilities and evidence validity; test malformed/unknown/duplicate targets.
 - [ ] 2.2 Correlate reviewed source/live metadata with manifest scope; test indirect workflows, unreviewed local copies, unmapped bindings, unsupported store scopes and drift as blockers.
+  Progress (November 30): workflow-expression discovery and safe source-gap regressions implemented; approved read-only DEV/CI metadata and store-presence baseline recorded. Complete live correlation, owners, environment fallback and consumer identity proofs remain unresolved; this task is not complete.
 - [x] 2.3 Implement a secret-free readiness report and immutable approved scope identity; test that unrelated environment credentials are never added automatically.
 
 ## 3. Coordinator and recovery
