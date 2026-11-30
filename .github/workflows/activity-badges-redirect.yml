@@ -1,0 +1,42 @@
+name: Activity badges redirect MTA
+
+on:
+  pull_request:
+    paths:
+      - 'approuter-activity-badges/**'
+      - 'mta-activity-badges-redirect.yaml'
+      - 'deploy/activity-badges-redirect-*.mtaext'
+      - '.github/workflows/activity-badges-redirect.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'approuter-activity-badges/**'
+      - 'mta-activity-badges-redirect.yaml'
+      - 'deploy/activity-badges-redirect-*.mtaext'
+      - '.github/workflows/activity-badges-redirect.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: approuter-activity-badges/package-lock.json
+      - name: Install standalone router dependencies
+        run: scripts/quiet-run.sh npm ci --prefix approuter-activity-badges
+      - name: Verify redirects and SAP router startup
+        run: scripts/quiet-run.sh node --test approuter-activity-badges/test/redirects.test.cjs approuter-activity-badges/test/server.test.cjs
+      - name: Install MTA Build Tool
+        run: scripts/quiet-run.sh npm install --global mbt
+      - name: Validate deployment extensions
+        run: |
+          scripts/quiet-run.sh mbt validate -f mta-activity-badges-redirect.yaml -e deploy/activity-badges-redirect-preview.mtaext -m schema
+          scripts/quiet-run.sh mbt validate -f mta-activity-badges-redirect.yaml -e deploy/activity-badges-redirect-prod.mtaext -m schema
+      - name: Package independent MTA
+        run: scripts/quiet-run.sh mbt build -f mta-activity-badges-redirect.yaml -t mta_archives --mtar activity-badges-redirect.mtar

@@ -1,0 +1,30 @@
+_schema-version: 3.3.0
+# Independent compatibility MTA; not built or deployed by the main tutorials MTA.
+ID: tutorials-activity-badges-redirect
+version: 1.0.0
+
+modules:
+  - name: activity-badges-redirect
+    type: approuter.nodejs
+    path: approuter-activity-badges
+    parameters:
+      app-name: activity-badges-redirect
+      memory: 256M
+      disk-quota: 512M
+      instances: 1
+      buildpack: nodejs_buildpack
+      stack: cflinuxfs5
+      # Explicit extensions own routes. A base deployment must not take live traffic.
+      no-route: true
+      health-check-type: http
+      health-check-http-endpoint: /healthz
+    properties:
+      NODE_ENV: production
+      REDIRECT_ORIGIN: https://developers.sap.com
+      REDIRECT_STATUS: '302'
+    build-parameters:
+      builder: custom
+      commands:
+        - npm ci --omit=dev
+      supported-platforms: [cf]
+      ignore: [test/, .quiet-logs/, README.md]
