@@ -93,7 +93,7 @@ comparison consumes that request; an unauthenticated attacker cannot consume it.
 - The client/adapter/consumer/drain/journal contracts below are mock-tested, not operationally admitted.
   Task 4.2 remains incomplete: authenticated distributed lease/exclusive-writer and
   consumer-admission integration, complete reviewed dependency mapping, authenticated
-  atomic journal storage, controlled worker and full acceptance remain open.
+  live atomic journal wiring, controlled worker and full acceptance remain open.
   Supplying callbacks returning `true` is not proof of these guarantees.
 - No GitHub or CF management credentials are put into the public application. The
   Web handler must be hosted only by the approved controlled-runner boundary.
@@ -271,8 +271,8 @@ so task 4.2 stays unchecked.
 - The injected storage must provide authenticated `read(scope)` and atomic
   `update(scope, transform)` under the same shared ownership as every writer.
   Separate unauthenticated read/write calls or a local file lock do not satisfy
-  this contract. No durable/distributed storage implementation is supplied here;
-  only memory-backed atomic mocks are used in tests.
+  this contract. The native-DB backend below now implements atomic metadata storage
+  with SQLite-memory tests; actual authority/wiring and HANA acceptance remain open.
 
 `scripts/lib/credential-github-consumer.mjs` adds `createGitHubConsumerAdapter` for
 one reviewed **workflow scope** and one repository-secret destination per consumer:
@@ -303,10 +303,76 @@ that arbitrary job-slot labels independently consumed the credential.
 All destination and consumer adapters for the same repository/run must use the same
 admitted durable run-journal storage. An empty or recreated journal, hand-written
 callbacks returning `true`, or omission of another writer/consumer cannot authorize
-retirement. The authenticated distributed backend, journal provisioning/initialization,
+retirement. Actual distributed authority/admission, live journal provisioning/initialization,
 interrupted-request resolution, owner renewal, consumer admission and live acceptance
 are still separate gates. No journal initialization or workflow cancellation command
 is exposed by this increment.
+
+## Atomic database journal backend
+
+`createCredentialProofJournalStore` in
+`scripts/lib/credential-proof-journal-store.mjs` implements the logical journal's
+`read(scope)` / `update(scope, transform)` interface. The separate private CDS table
+`CredentialRotationProofJournals` has a run/repository key, exact native home scope,
+repository/owner metadata, revision/time and bounded validated journal JSON. No
+tickets, nonces, JWTs, comparison bytes, credentials or value fingerprints are stored.
+There is no public service/action projection or seed data.
+
+The constructor requires an explicit DB service, manifest/run/home tracking target,
+physical binding/schema scope, reviewed GitHub repository/owner/workflow pins,
+`verifyBinding`, `verifyGitHubScope`, `assertOwnership` and separate `authorizeRead`.
+Callbacks must authenticate actual authority, not accept a hand-written JSON
+descriptor. No default connection, environment credentials, CLI token lookup or
+live provisioning is added.
+
+| Operation | Behavior |
+|---|---|
+| `initialize()` | Separate admitted metadata operation. Requires a valid persisted parent checkpoint and a new empty run for first creation. Existing history is checked, never reset. |
+| `read(scope)` | Separately authorized exact-scope historical read. Missing/corrupt/wrong-scope parent or journal fails closed; it never creates a journal. |
+| `update(scope, transform)` | Parent/journal row locks, latest-state synchronous transform, strict validation, monotonic history, conditional revision write and read-back in one DB transaction. |
+
+The persisted whole-run parent binds the exact manifest and physical home identity.
+Missing parent state, a different repository/owner/workflow set, invalid checkpoint
+or terminal parent blocks mutation. Native SQL operations use only `cds.ql` and the
+explicit DB service's transaction callback. DB/repository/write authority and
+current approval are checked before access, inside the transaction and afterward.
+Historical read authorization does not grant an execution lease or mutation rights.
+
+Monotonic updates cannot erase tracked run IDs or change/remove established
+bindings. Pending requests can be removed only through a matching new binding;
+new bindings require a previously pending request. Arbitrary clearing, invented
+bindings, stale full-snapshot replacement, credential-bearing/async transforms,
+corrupt JSON and over-capacity data fail before writes. Each transform runs against
+the locked **latest** state, so another writer's pending request cannot be lost.
+
+If a transaction commits but its acknowledgement is lost, the backend attempts
+only exact committed revision/read-back under fresh write authority. It never
+re-runs the transform or sends another GitHub dispatch. An intervening update or
+lost authority retains the ambiguity rather than overwriting newer metadata.
+Restart loses any local candidate; the durable pending request/history remains and
+must be inspected/resolved through the reviewed control protocol, not replayed.
+
+The whole-run store now checks existing journal rows before recording `completed`:
+known unresolved dispatches block that claim. **An already-irreversible retirement
+fact is still recordable** in retiring/recovery state; journal uncertainty must not
+erase evidence that the old credential has been revoked. This check does not replace
+fresh consumer/run proofs, drain, distributed admission/fencing or the core's
+retirement/completion predicates.
+
+This backend is code/in-memory tests only. It does not establish a distributed
+execution lease, prove all writers/consumers are mapped, cancel workflows, fence an
+uncertain GitHub secret write, deploy a receiver or initialize a live fixture. HANA
+locking/driver/failure acceptance, authenticated authority, live wiring and approval
+renewal remain required. Operational registration remains absent and task 4.2 stays
+unchecked. See [progress](credential-rotation-progress.md) for current delivery status.
+
+The native backend adds 21 SQLite-memory tests; the final 24-file scoped regression
+passes 532 tests with one platform-specific test skipped. The private journal model
+compiles to HANA DDL; static compilation is not HANA locking/failure acceptance.
+CDS guidance was checked before changes; full-model lookup still hits the existing
+duplicate DeveloperService artifact. Scoped CDS lint was attempted and remains
+unavailable without ESLint. No live identities, fixtures, workflows or DB schema
+were provisioned or deployed.
 
 ## Current verification limits
 

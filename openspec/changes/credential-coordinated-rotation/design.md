@@ -38,6 +38,8 @@ Alternative: a generic loop setting strings in stores. Rejected because a write 
 
 GitHub proof transport uses a controlled-runner-only receiver with short-lived, one-use audiences/challenges. Verify signed GitHub OIDC identity (immutable repository/owner IDs, workflow and commit pins, ref, run/attempt, runner/environment/reusable policy) and an in-memory keyed comparison bound to the core request and reported authentication result. Persist only the core metadata receipt, never JWTs or comparison bytes/artifacts. Receiver restart expires pending proof requests; replay uses a new challenge. Allocated requests must be bound to an authenticated dispatch run before acceptance. No public backend management credentials or live receiver is introduced by the primitive implementation.
 
+Private `CredentialRotationProofJournals` supplies atomic native-DB backing for logical journal metadata. An existing validated parent run and explicit DB/repository scope authority are mandatory. Initialization is separate and limited to a new empty parent; updates retain tracked runs/bindings and resolve pending requests only through a matching binding. Lost replies use exact revision/read-back under fresh authority without repeating transforms or dispatches. Known unresolved journal requests block recording whole-run completion, not recording an already-irreversible retirement fact. This metadata backend is not a distributed execution lease, external-write fence or live-admission registry.
+
 ### 3. Resumable lifecycle with strict retirement and completion predicates
 
 Lifecycle: `planned → ready → replacement-prepared → propagating → consumers-verified → metadata-reconciled → retirement-approved → retiring → retirement-verified → completed`.

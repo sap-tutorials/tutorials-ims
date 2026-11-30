@@ -3,9 +3,11 @@
 import cds from '@sap/cds';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError, validateCoordinatedRun, requiredEvidence } from './credential-coordinator.mjs';
+import { validateGitHubRunJournalState } from './credential-github-run-journal.mjs';
 
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const TABLE = 'com.sap.developers.ims.CredentialRotationRuns', SECRETS = 'com.sap.developers.ims.Secrets';
+const JOURNALS = 'com.sap.developers.ims.CredentialRotationProofJournals';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX = 1024 * 1024, MAX_REVISION = 2147483647;
 function check(ok, code = 'RUN_STORE_INVALID_STATE') { if (!ok) throw new CoordinationError(code); }
@@ -103,6 +105,15 @@ export function createCredentialRunStore({ manifest, runId, targetId, db, scope,
               && candidate.cutoverAt === null && candidate.retiredAt === null && candidate.receipts.length === 0, 'RUN_STORE_CONFLICT');
           }
           check(expectedRevision < MAX_REVISION);
+          if (candidate.phase === 'completed') {
+            const journals = await tx.run(SELECT.from(JOURNALS).where(locator));
+            for (const journal of journals) {
+              check(Object.entries(recordScope).every(([name, value]) => journal[name] === value), 'RUN_STORE_SCOPE_MISMATCH');
+              const body = parse(journal.journal);
+              const validated = validateGitHubRunJournalState({ runId, manifestIdentity: identity, repositoryId: journal.repositoryId, ownerId: journal.ownerId, workflows: body.scope?.workflows }, body);
+              check(validated.pendingRequestIds.length === 0, 'RUN_STORE_CONFLICT');
+            }
+          }
           const next = { ...recordScope, revision: expectedRevision + 1, phase: candidate.phase, updatedAt: date().toISOString(), manifest: manifestText, checkpoint: payload };
           await guard(true);
           if (row) check(await tx.run(UPDATE(TABLE).with({ revision: next.revision, phase: next.phase, updatedAt: next.updatedAt, checkpoint: payload }).where({ ...locator, revision: expectedRevision })) === 1, 'RUN_STORE_CONFLICT');
