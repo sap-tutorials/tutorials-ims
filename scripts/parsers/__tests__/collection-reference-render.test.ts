@@ -24,11 +24,12 @@ describe.skipIf(!hasHugo)('collection reference Hugo rendering', () => {
       }
       registerAllDirectives();
       const body = expandDirectives(
-        'See :mission[mission-odata-deep-dive] and :group[group-cap-and-mcp]{label="CAP and MCP tutorials"}.',
+        'See :mission[mission-odata-deep-dive] and :group[group-cap-and-mcp]{label="CAP and MCP tutorials"}. ' +
+        'Also :group[group-cap-and-mcp] and :mission[odata-deep-dive]{label="OData & <script>"}.',
         {
           slug: 'references',
           missionsBySlug: new Map([['odata-deep-dive', { title: 'OData Deep Dive' }]]),
-          groupsBySlug: new Map([['cap-and-mcp', { title: 'CAP & MCP' }]]),
+          groupsBySlug: new Map([['cap-and-mcp', { title: 'CAP & <MCP>' }]]),
         },
       );
       writeFileSync(join(dir, 'content', 'references.md'), `---\ntitle: References\n---\n${body}`);
@@ -38,6 +39,10 @@ describe.skipIf(!hasHugo)('collection reference Hugo rendering', () => {
       expect(html).toContain('>OData Deep Dive</a>');
       expect(html).toContain('href="/tutorials/group-cap-and-mcp"');
       expect(html).toContain('>CAP and MCP tutorials</a>');
+      expect(html).toContain('>CAP &amp; &lt;MCP&gt;</a>');
+      expect(html).toContain('>OData &amp; &lt;script&gt;</a>');
+      expect(html).not.toContain('<script>');
+      expect(html).not.toContain('&amp;amp;');
       expect(html).not.toContain('data-slug=');
       expect(html).not.toContain(':mission[');
       expect(html).not.toContain(':group[');

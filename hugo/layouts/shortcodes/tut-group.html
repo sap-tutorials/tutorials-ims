@@ -1,2 +1,3 @@
 {{/* Collection links omit data-slug: prereq-status hydrates tutorial progress only. */}}
-<a class="tut-xref" href="{{ .Get "href" }}" data-group-slug="{{ .Get "slug" }}">{{ .Get "label" }}</a>
+{{/* Decode parser parameter entities once; html/template still escapes the plain string. */}}
+<a class="tut-xref" href="{{ .Get "href" }}" data-group-slug="{{ .Get "slug" }}">{{ .Get "label" | htmlUnescape }}</a>
