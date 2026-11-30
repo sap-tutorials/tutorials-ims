@@ -192,6 +192,7 @@ export default defineConfig({
           { text: 'Content-publishing credentials', link: '/developers/operations/content-publishing-credential-map' },
           { text: 'Coordinated credential rotation', link: '/developers/operations/coordinated-credential-rotation' },
           { text: 'Coordinator protocol',         link: '/developers/operations/credential-coordinator-protocol' },
+          { text: 'Credential Store adapter',     link: '/developers/operations/credential-credstore-adapter' },
           { text: 'Credential inventory and policy', link: '/developers/operations/credential-inventory-and-policy' },
           { text: 'Credential rotation',       link: '/developers/operations/credential-rotation' },
           { text: 'Dedupe Step rows',          link: '/developers/operations/dedupe-step-rows' },

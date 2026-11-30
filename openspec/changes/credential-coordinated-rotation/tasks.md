@@ -24,7 +24,7 @@
 
 ## 4. Scoped destination and consumer adapters
 
-- [ ] 4.1 Verify Credential Store APIs against authoritative SAP guidance; implement namespace/environment-guarded write/read-back/recovery using approved runner bindings, with in-memory comparisons and mocked transport tests.
+- [x] 4.1 Verify Credential Store APIs against authoritative SAP guidance; implement explicit-binding namespace/environment-guarded conditional write/read-back and recovery, with in-memory comparisons and mocked transport tests. No live binding admission/registration or fixture use; those remain approval-gated. Read-only abort of an uncertain write is not supported without a separate fencing protocol.
 - [ ] 4.2 Integrate the existing GitHub repository-secret adapter with coordinated receipts and fresh trusted consumer proofs; preserve workflow trust, leases, stable drain and conflict protection.
 - [ ] 4.3 Look up CAP definitions/docs and choose minimal durable rotation-status metadata; implement authenticated environment-specific reconciliation without exposing management credentials in the backend.
 - [ ] 4.4 Define reviewed runtime probes and cache/pool reload/drain semantics; implement instance-aware verification and test stale instances, scaling, restarts and lost proof freshness.
