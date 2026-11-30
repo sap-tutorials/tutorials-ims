@@ -52,6 +52,8 @@ HANA `lastRotatedAt` is written only after verified propagation, not on replacem
 
 Selected target-history representation: private `CredentialRotationTracking`, keyed by run/target, stores immutable original metadata, expected current metadata/version, concrete DB binding/schema/row identity and a typed receipt ledger. `Secrets` and the corresponding history/receipt update atomically through an explicit admitted DB service. Target stages distinguish baseline, cutover, restored-original and post-retirement reconciliation; none claims whole-run completion. Separate private `CredentialRotationRuns` stores the validated full version-2 checkpoint and manifest with conditional revision/read-back, immutable scope/references, sticky retirement/direction and terminal protection. Independently authorized status reads expose only validated recorded state and never enable operational use. Live persistence/monitoring/admission integration remains follow-up work, not a JSON or timestamp-based completion claim.
 
+The internal execution-renewal contract verifies a dedicated short-lived signed grant against explicit trusted authority/audience and current admitted actor/lease identity. It binds the unchanged run, manifest, original approval/owner and lease epoch, and returns a process-local non-serializable authorization capability with public audit metadata only. Core and adapter approval guards can use it after the original window expires; all ownership, scope, evidence, retirement and acceptance gates remain mandatory. Actual issuer/operator/lease identity registration and distributed admission still require implementation/approval before live use.
+
 ### 4. Runtime continuity is measured per consumer, not assumed
 
 The local `invalidateSecret` call is insufficient for other processes. Runtime adapters must enumerate approved app/process instances and either verify a safe version-aware reload or enforce bounded cache/connection-pool drain plus replacement-identity probes. Verify instances handling traffic, and handle scale/restart changes by invalidating the previous proof set. CI consumers retain the existing stable queue drain and trusted workflow verification. Do not cancel jobs or restart every app indiscriminately.
@@ -81,6 +83,7 @@ After old-provider revocation, rollback to that credential is impossible: preser
 - Safety gating disrupts existing manual rotation → preserve read-only/metadata operations and document reviewed provisioning/repair separately; fail visibly instead of silently losing propagation.
 - Provider has no overlap/rollback → require a specific reviewed availability/drain plan or leave blocked.
 - A frozen manifest's approval expires during interruption → remain fail-closed; add authenticated, identity-bound approval renewal/admission before live use, not a force flag or unaudited manifest-hash rewrite.
+
 - App-owned publishing bearer is currently a single resolved token → prepared provider references alone do not establish backend overlap; require tested dual-key acceptance or complete consumer drain before live propagation.
 
 ## Migration Plan
@@ -99,4 +102,4 @@ After old-provider revocation, rollback to that credential is impossible: preser
 - Establish least-privilege runner bindings and permission to reconcile the correct environment's metadata; the workstation hybrid profile may target PROD.
 - Determine approved runtime identity probes and reload/drain semantics for each active app, QA channel, pool and signer.
 - Determine which initial provisioning/emergency repair workflows must remain available without presenting them as coordinated rotation.
-- Define the approved authority and renewal contract for an interrupted run whose frozen manifest approval has expired, without weakening immutable scope binding or enabling unsigned JSON overrides.
+- Approve and integrate the authority/operator/lease identity configuration for signed frozen-scope renewal, without accepting user-selected signing keys, weakening scope binding or enabling unsigned JSON overrides.

@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError, validateCoordinatedRun, requiredEvidence } from './credential-coordinator.mjs';
 import { validateGitHubRunJournalState } from './credential-github-run-journal.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const TABLE = 'com.sap.developers.ims.CredentialRotationRuns', SECRETS = 'com.sap.developers.ims.Secrets';
@@ -21,7 +22,7 @@ function json(value) { const text = JSON.stringify(canonical(value)); check(Buff
 function parse(text) { check(typeof text === 'string' && Buffer.byteLength(text) <= MAX); return JSON.parse(text); }
 function revision(value) { check(Number.isInteger(value) && value >= 0 && value <= MAX_REVISION); }
 
-export function createCredentialRunStore({ manifest, runId, targetId, db, scope, verifyBinding, assertOwnership, authorizeRead, now = () => new Date() } = {}) {
+export function createCredentialRunStore({ manifest, runId, targetId, db, scope, verifyBinding, assertOwnership, authorizeRead, executionApproval, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved), target = approved.tracking.find(item => item.id === targetId);
   shape(scope, ['environment', 'spaceGuid', 'serviceGuid', 'bindingGuid', 'databaseSchema', 'secretId']);
   check(target && scope.environment === target.environment && [runId, scope.spaceGuid, scope.serviceGuid, scope.bindingGuid, scope.secretId].every(value => typeof value === 'string' && UUID.test(value))
@@ -35,7 +36,7 @@ export function createCredentialRunStore({ manifest, runId, targetId, db, scope,
     check(!process.env.DEBUG && !process.env.NODE_DEBUG && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'RUN_STORE_SCOPE_MISMATCH');
     check(await verifyBinding(db, structuredClone(pinned)) === true, 'RUN_STORE_SCOPE_MISMATCH');
     if (write) {
-      check(Date.parse(approved.approval.approvedAt) <= date().getTime() && date().getTime() < Date.parse(approved.approval.expiresAt), 'COORDINATION_SCOPE_NOT_CURRENT');
+      check(hasCurrentExecutionApproval(approved, runId, executionApproval, date()), 'COORDINATION_SCOPE_NOT_CURRENT');
       check(await assertOwnership() === true, 'COORDINATION_OWNERSHIP_LOST');
     } else check(await authorizeRead(db, structuredClone(pinned), runId) === true, 'RUN_STORE_READ_DENIED');
   }

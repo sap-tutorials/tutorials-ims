@@ -2,6 +2,7 @@
 // environment credential lookup, live CLI entry point, or operational approval bypass.
 import { randomUUID } from 'node:crypto';
 import { assessManifest, manifestIdentity, validateManifest } from './credential-manifest.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -132,9 +133,10 @@ export function validateCoordinatedRun(state, manifest) {
   }
   return structuredClone(state);
 }
-function scopeBlockers(manifest, observation, now) {
+function scopeBlockers(manifest, observation, now, runId, executionApproval) {
   const report = assessManifest(manifest, { observation, now });
-  return report.blockers.filter(item => !['COORDINATED_ADAPTER_NOT_INTEGRATED', 'DEV_ACCEPTANCE_NOT_RECORDED'].includes(item.code));
+  return report.blockers.filter(item => !['COORDINATED_ADAPTER_NOT_INTEGRATED', 'DEV_ACCEPTANCE_NOT_RECORDED'].includes(item.code)
+    && !(item.code === 'APPROVAL_NOT_CURRENT' && hasCurrentExecutionApproval(manifest, runId, executionApproval, now)));
 }
 function evidenceBlockers(state, manifest, stage, now, omit = []) {
   const blockers = [];
@@ -151,9 +153,9 @@ function result(blockers) {
   // trusted-adapter installation or approved live acceptance. No runner is enabled.
   return { eligible: blockers.length === 0, operationalReady: false, blockers };
 }
-export function retirementReadiness(state, manifest, { observation, approval, now = new Date() } = {}) {
+export function retirementReadiness(state, manifest, { observation, approval, executionApproval, now = new Date() } = {}) {
   validateCoordinatedRun(state, manifest);
-  const blockers = [...scopeBlockers(manifest, observation, now), ...evidenceBlockers(state, manifest, 'cutover', now)];
+  const blockers = [...scopeBlockers(manifest, observation, now, state.runId, executionApproval), ...evidenceBlockers(state, manifest, 'cutover', now)];
   if (state.pending) blockers.push({ code: 'SIDE_EFFECT_UNSETTLED', target: state.pending.targetId });
   if (!state.cutoverAt) blockers.push({ code: 'CUTOVER_NOT_VERIFIED', target: null });
   else if (time(now) - Date.parse(state.cutoverAt) < manifest.continuity.minimumOverlapSeconds * 1000) blockers.push({ code: 'OVERLAP_NOT_ELAPSED', target: null });
@@ -171,31 +173,31 @@ export function retirementReadiness(state, manifest, { observation, approval, no
   if (!approved) blockers.push({ code: 'RETIREMENT_APPROVAL_REQUIRED', target: null });
   return result(blockers);
 }
-export function completionReadiness(state, manifest, { observation, now = new Date(), omitCleanup = false } = {}) {
+export function completionReadiness(state, manifest, { observation, executionApproval, now = new Date(), omitCleanup = false } = {}) {
   validateCoordinatedRun(state, manifest);
-  const blockers = [...scopeBlockers(manifest, observation, now), ...evidenceBlockers(state, manifest, 'completion', now, omitCleanup ? ['cleanup'] : [])];
+  const blockers = [...scopeBlockers(manifest, observation, now, state.runId, executionApproval), ...evidenceBlockers(state, manifest, 'completion', now, omitCleanup ? ['cleanup'] : [])];
   if (!state.retiredAt) blockers.push({ code: 'RETIREMENT_NOT_VERIFIED', target: null });
   if (state.pending) blockers.push({ code: 'SIDE_EFFECT_UNSETTLED', target: state.pending.targetId });
   return result(blockers);
 }
-export function rollbackReadiness(state, manifest, { observation, now = new Date() } = {}) {
+export function rollbackReadiness(state, manifest, { observation, executionApproval, now = new Date() } = {}) {
   validateCoordinatedRun(state, manifest);
-  const blockers = [...scopeBlockers(manifest, observation, now), ...evidenceBlockers(state, manifest, 'rollback', now)];
+  const blockers = [...scopeBlockers(manifest, observation, now, state.runId, executionApproval), ...evidenceBlockers(state, manifest, 'rollback', now)];
   if (state.retiredAt) blockers.push({ code: 'FORWARD_RECOVERY_REQUIRED', target: null });
   if (state.pending) blockers.push({ code: state.pending.operation === 'retire-old' ? 'RETIREMENT_UNCERTAIN' : 'SIDE_EFFECT_UNSETTLED', target: state.pending.targetId });
   return result(blockers);
 }
-export function markCutoverVerified(state, manifest, { observation, now = new Date() } = {}) {
+export function markCutoverVerified(state, manifest, { observation, executionApproval, now = new Date() } = {}) {
   validateCoordinatedRun(state, manifest);
   check(!state.pending && !state.retiredAt && state.direction === 'forward', 'CUTOVER_PHASE_INVALID');
-  check(scopeBlockers(manifest, observation, now).length === 0
+  check(scopeBlockers(manifest, observation, now, state.runId, executionApproval).length === 0
     && evidenceBlockers(state, manifest, 'cutover', now, ['tracking-new']).length === 0, 'CUTOVER_EVIDENCE_REQUIRED');
   state.cutoverAt ??= new Date(time(now)).toISOString();
   state.phase = 'propagation-verified';
   return validateCoordinatedRun(state, manifest);
 }
 
-export async function executeCoordinatedStep({ state, manifest, observation, operation, targetId, adapter, save, assertOwnership, approval, reconcileOnly = false, now = () => new Date() }) {
+export async function executeCoordinatedStep({ state, manifest, observation, operation, targetId, adapter, save, assertOwnership, approval, executionApproval, reconcileOnly = false, now = () => new Date() }) {
   validateCoordinatedRun(state, manifest);
   check(adapter && typeof adapter.execute === 'function' && typeof adapter.reconcile === 'function'
     && typeof save === 'function' && typeof assertOwnership === 'function', 'COORDINATION_ADAPTER_REQUIRED');
@@ -208,7 +210,7 @@ export async function executeCoordinatedStep({ state, manifest, observation, ope
   const persist = (value = state) => save(validateCoordinatedRun(value, manifest));
   const guard = async () => {
     try {
-      check(scopeBlockers(manifest, observation, now()).length === 0, 'COORDINATION_SCOPE_NOT_CURRENT');
+      check(scopeBlockers(manifest, observation, now(), state.runId, executionApproval).length === 0, 'COORDINATION_SCOPE_NOT_CURRENT');
       check(await assertOwnership() === true, 'COORDINATION_OWNERSHIP_LOST');
     } catch (error) { throw new CoordinationError(error instanceof CoordinationError ? error.code : 'COORDINATION_OWNERSHIP_UNVERIFIED'); }
   };
@@ -225,18 +227,18 @@ export async function executeCoordinatedStep({ state, manifest, observation, ope
         : operation === 'consumer-post-retire' ? ['destination-post-retire'] : state.retiredAt ? ['destination-new', 'destination-post-retire'] : ['destination-new'];
       check(consumer.destinations.every(id => destinationOps.some(name => fresh(receiptFor(state, { operation: name, targetId: id })?.verifiedAt, now()))), 'DESTINATION_NOT_VERIFIED');
     }
-    if (operation === 'retire-old') check(retirementReadiness(settled, manifest, { observation, approval, now: now() }).eligible, 'RETIREMENT_NOT_READY');
-    if (operation === 'cleanup') check(completionReadiness(settled, manifest, { observation, now: now(), omitCleanup: true }).eligible, 'COMPLETION_NOT_READY');
-    if (operation === 'remove-unused-replacement') check(rollbackReadiness(settled, manifest, { observation, now: now() }).eligible, 'ROLLBACK_NOT_READY');
+    if (operation === 'retire-old') check(retirementReadiness(settled, manifest, { observation, approval, executionApproval, now: now() }).eligible, 'RETIREMENT_NOT_READY');
+    if (operation === 'cleanup') check(completionReadiness(settled, manifest, { observation, executionApproval, now: now(), omitCleanup: true }).eligible, 'COMPLETION_NOT_READY');
+    if (operation === 'remove-unused-replacement') check(rollbackReadiness(settled, manifest, { observation, executionApproval, now: now() }).eligible, 'ROLLBACK_NOT_READY');
     if (operation.endsWith('-old') && operation !== 'retire-old') {
       check(!state.retiredAt, 'FORWARD_RECOVERY_REQUIRED');
       if (operation !== 'provider-old') check(fresh(receiptFor(state, { operation: 'provider-old', targetId: manifest.provider.id })?.verifiedAt, now()), 'ORIGINAL_NOT_VERIFIED');
     }
     if (operation.startsWith('tracking-new')) check(state.cutoverAt !== null, 'CUTOVER_NOT_VERIFIED');
     if (operation.includes('post-retire') || ['old-rejected', 'tracking-complete'].includes(operation)) check(state.retiredAt !== null, 'RETIREMENT_NOT_VERIFIED');
-    if (operation === 'tracking-complete') check(scopeBlockers(manifest, observation, now()).length === 0
+    if (operation === 'tracking-complete') check(scopeBlockers(manifest, observation, now(), state.runId, executionApproval).length === 0
       && evidenceBlockers(settled, manifest, 'completion', now(), ['tracking-complete', 'cleanup']).length === 0, 'COMPLETION_NOT_READY');
-    if (operation === 'tracking-old') check(scopeBlockers(manifest, observation, now()).length === 0
+    if (operation === 'tracking-old') check(scopeBlockers(manifest, observation, now(), state.runId, executionApproval).length === 0
       && evidenceBlockers(settled, manifest, 'rollback', now(), ['tracking-old']).length === 0, 'ROLLBACK_NOT_READY');
   };
   await guard();
@@ -291,7 +293,7 @@ export async function executeCoordinatedStep({ state, manifest, observation, ope
     if (operation === 'retire-old') { next.retiredAt = receipt.verifiedAt; next.phase = 'retiring'; }
     else if (operation === 'old-rejected') next.phase = 'retirement-verified';
     else if (operation === 'cleanup') {
-      check(completionReadiness(next, manifest, { observation, now: now() }).eligible, 'COMPLETION_NOT_READY');
+      check(completionReadiness(next, manifest, { observation, executionApproval, now: now() }).eligible, 'COMPLETION_NOT_READY');
       next.phase = 'completed';
     } else if (operation === 'remove-unused-replacement') next.phase = 'rolled-back';
     else if (rollbackOperation && operation !== 'provider-old') next.phase = 'rolling-back';

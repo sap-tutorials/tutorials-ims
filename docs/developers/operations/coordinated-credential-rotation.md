@@ -104,6 +104,11 @@ the private whole-run revisioned checkpoint/status store is implemented as an
 internal contract. Live persistence/monitoring wiring, authenticated admission and
 HANA acceptance remain open.
 
+[Execution approval renewal](credential-approval-renewal.md) now has a signed,
+run/manifest/executor/lease-bound internal contract shared by core and adapter guards.
+It preserves the frozen manifest and does not replace distributed ownership,
+retirement approval, live authority registration or accepted-scope readiness.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

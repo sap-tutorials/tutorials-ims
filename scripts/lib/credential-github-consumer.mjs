@@ -3,11 +3,12 @@
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError } from './credential-coordinator.mjs';
 import { obtainGitHubCredentialProof, verifyStableGitHubDrain } from './credential-github-dispatch.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 function check(ok, code = 'GITHUB_SCOPE_MISMATCH') { if (!ok) throw new CoordinationError(code); }
 export function createGitHubConsumerAdapter({ manifest, runId, references, consumerId, client, receiver, github, sources,
-  readMaterial, runJournal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, now = () => new Date() } = {}) {
+  readMaterial, runJournal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, executionApproval, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved);
   const consumer = approved.consumers.find(target => target.id === consumerId && target.type === 'ci-workflow');
   check(consumer && consumer.instances.length === 1 && consumer.destinations.length === 1 && approved.continuity.drain === 'stable-ci-queue'
@@ -25,8 +26,7 @@ export function createGitHubConsumerAdapter({ manifest, runId, references, consu
     && JSON.stringify(runJournal.scope.workflows) === JSON.stringify(workflows));
   async function guard(intent, context) {
     const current = now();
-    check(current instanceof Date && Number.isFinite(current.getTime()) && Date.parse(approved.approval.approvedAt) <= current.getTime()
-      && current.getTime() < Date.parse(approved.approval.expiresAt), 'COORDINATION_SCOPE_NOT_CURRENT');
+    check(hasCurrentExecutionApproval(approved, runId, executionApproval, current), 'COORDINATION_SCOPE_NOT_CURRENT');
     check(intent && context && UUID.test(intent.id) && UUID.test(intent.challenge) && context.runId === runId && context.manifestIdentity === identity
       && context.expectedReference === (intent.operation.endsWith('-old') ? refs.old : refs.replacement)
       && (['consumer-new', 'consumer-old', 'consumer-post-retire'].includes(intent.operation) && intent.targetId === `${consumerId}/${consumer.instances[0]}`
@@ -36,7 +36,7 @@ export function createGitHubConsumerAdapter({ manifest, runId, references, consu
     check(client.scope.repository === pins.repository && client.scope.repositoryId === pins.repositoryId && client.scope.ownerId === pins.ownerId);
     check(await assertLease() === true && await assertExclusiveWriter() === true && await assertAdmissionClosed() === true, 'GITHUB_LEASE_REQUIRED');
     await client.verifySources(source);
-    check(now().getTime() < Date.parse(approved.approval.expiresAt), 'COORDINATION_SCOPE_NOT_CURRENT');
+    check(hasCurrentExecutionApproval(approved, runId, executionApproval, now()), 'COORDINATION_SCOPE_NOT_CURRENT');
   }
   async function verify(intent, context) {
     await guard(intent, context);

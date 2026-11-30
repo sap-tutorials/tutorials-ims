@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError, validateCoordinatedRun } from './credential-coordinator.mjs';
 import { validateGitHubRunJournalState } from './credential-github-run-journal.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const TABLE = 'com.sap.developers.ims.CredentialRotationProofJournals', PARENT = 'com.sap.developers.ims.CredentialRotationRuns';
@@ -15,7 +16,7 @@ function parse(value) { check(typeof value === 'string' && Buffer.byteLength(val
 function text(value) { const data = JSON.stringify(value); check(Buffer.byteLength(data) <= MAX); return data; }
 
 export function createCredentialProofJournalStore({ manifest, runId, targetId, db, scope, github, verifyBinding, verifyGitHubScope,
-  assertOwnership, authorizeRead, now = () => new Date() } = {}) {
+  assertOwnership, authorizeRead, executionApproval, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved), target = approved.tracking.find(item => item.id === targetId);
   shape(scope, ['environment', 'spaceGuid', 'serviceGuid', 'bindingGuid', 'databaseSchema', 'secretId']);
   shape(github, ['repository', 'repositoryId', 'ownerId', 'workflows']);
@@ -37,7 +38,7 @@ export function createCredentialProofJournalStore({ manifest, runId, targetId, d
     check(await verifyBinding(db, structuredClone(physical)) === true);
     check(await verifyGitHubScope(structuredClone(pins), identity) === true);
     if (write) {
-      check(Date.parse(approved.approval.approvedAt) <= date().getTime() && date().getTime() < Date.parse(approved.approval.expiresAt), 'COORDINATION_SCOPE_NOT_CURRENT');
+      check(hasCurrentExecutionApproval(approved, runId, executionApproval, date()), 'COORDINATION_SCOPE_NOT_CURRENT');
       check(await assertOwnership() === true, 'COORDINATION_OWNERSHIP_LOST');
     } else check(await authorizeRead(db, structuredClone(physical), logical) === true, 'PROOF_JOURNAL_READ_DENIED');
   }
