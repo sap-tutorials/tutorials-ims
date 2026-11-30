@@ -1,6 +1,6 @@
 // Explicit repository-bound GitHub client. No auth keyring/env lookup, artifacts,
 // generic public request method, default repository, secret delete or live registration.
-import { execFileSync } from 'node:child_process';
+import * as childProcess from 'node:child_process';
 import { CoordinationError } from './credential-coordinator.mjs';
 import { validateGitHubProofTicket } from './credential-github-proof.mjs';
 
@@ -12,10 +12,46 @@ const ACTIVE = ['queued', 'in_progress', 'waiting', 'pending', 'requested'];
 function check(ok, code = 'GITHUB_SCOPE_MISMATCH') { if (!ok) throw new CoordinationError(code); }
 function safeRuntime() { check(!process.env.GH_DEBUG && !process.env.DEBUG && !process.env.NODE_DEBUG && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'GITHUB_UNSAFE_RUNTIME'); }
 async function discard(response) { try { await response?.body?.cancel(); } catch { /* Body already consumed. */ } }
-export function createScopedGitHubClient({ repository, repositoryId, ownerId, tokenProvider, assertLease, assertExclusiveWriter, fetcher = fetch, cli = execFileSync } = {}) {
+export function createScopedGitHubClient({ repository, repositoryId, ownerId, tokenProvider, assertLease, assertExclusiveWriter, fetcher = fetch, cli, spawnProcess } = {}) {
   check(typeof repository === 'string' && REPO.test(repository) && typeof repositoryId === 'string' && RUN.test(repositoryId)
     && typeof ownerId === 'string' && RUN.test(ownerId) && typeof tokenProvider === 'function' && typeof assertLease === 'function');
+  check(cli === undefined || typeof cli === 'function'); check(spawnProcess === undefined || typeof spawnProcess === 'function');
   const prefix = `/repos/${repository}`;
+  let activeWrites = 0;
+  async function writeSecret(alias, value, env) {
+    const args = ['secret', 'set', alias, '--repo', repository];
+    if (cli) {
+      // Explicit injected test/runner transport; it must be nonblocking in an
+      // admitted supervised runner. No synchronous production default remains.
+      activeWrites++;
+      try { await cli('gh', args, { input: value, encoding: 'utf8', timeout: 60000, stdio: ['pipe', 'ignore', 'ignore'], env }); }
+      finally { activeWrites--; }
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      let child, timer, settled = false, flushed = false, closed = false, exited = false;
+      const finish = failed => {
+        if (settled) return;
+        if (!failed && (!flushed || !closed)) return;
+        settled = true; clearTimeout(timer);
+        if (failed) { try { child?.kill(); } catch { /* Local termination is not an external-write fence. */ } reject(new CoordinationError('GITHUB_UPDATE_UNCERTAIN')); }
+        else resolve();
+      };
+      try {
+        child = (spawnProcess ?? childProcess.spawn)('gh', args, { env, shell: false, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+        activeWrites++;
+        timer = setTimeout(() => finish(true), 60000);
+        child.on('error', () => finish(true));
+        child.on('close', (code, signal) => {
+          if (!exited) { exited = true; activeWrites--; }
+          if (code !== 0 || signal) finish(true); else { closed = true; finish(false); }
+        });
+        check(child.stdin && typeof child.stdin.end === 'function', 'GITHUB_UPDATE_UNCERTAIN');
+        child.stdin.on('error', () => finish(true));
+        child.stdin.end(value, 'utf8', error => { if (error) finish(true); else { flushed = true; finish(false); } });
+      } catch { finish(true); }
+    });
+  }
   async function guard() {
     safeRuntime();
     try { check(await assertLease() === true, 'GITHUB_LEASE_REQUIRED'); }
@@ -47,6 +83,8 @@ export function createScopedGitHubClient({ repository, repositoryId, ownerId, to
   }
   const api = {
     scope: Object.freeze({ repository, repositoryId, ownerId }),
+    // Local process idleness only, not proof that an uncertain remote write stopped.
+    isWriteQuiescent: () => activeWrites === 0,
     async secretMetadata(alias) {
       check(typeof alias === 'string' && /^[A-Z][A-Z0-9_]{0,127}$/.test(alias));
       await verifyRepository();
@@ -127,8 +165,7 @@ export function createScopedGitHubClient({ repository, repositoryId, ownerId, to
         for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE']) if (process.env[key]) env[key] = process.env[key];
         // Existing CLI's sealed-box path, with explicit auth. The value is stdin,
         // never --body, shell interpolation, environment, disk or returned output.
-        cli('gh', ['secret', 'set', alias, '--repo', repository], { input: value, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024,
-          stdio: ['pipe', 'pipe', 'pipe'], env });
+        await writeSecret(alias, value, env);
         await guard(); check(await assertExclusiveWriter() === true, 'GITHUB_LEASE_REQUIRED');
       } catch (error) { throw new CoordinationError(error instanceof CoordinationError ? error.code : 'GITHUB_UPDATE_UNCERTAIN'); }
     },

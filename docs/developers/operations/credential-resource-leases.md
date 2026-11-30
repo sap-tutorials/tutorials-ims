@@ -125,8 +125,9 @@ composition without skipping ownership checks.
 Heartbeats require nonblocking asynchronous work. A synchronous CLI or CPU-blocking
 operation can prevent in-process timers from running; move it to an approved worker/
 async adapter and require appropriate external supervision before live admission.
-The current legacy synchronous GitHub CLI path is not certified for supervised
-live execution by these tests. Deadline checks still fail closed when execution
+The coordinated GitHub client's default path is now asynchronous and mock-tested
+with active lease heartbeats. Legacy/explicitly injected synchronous transports
+are still not certified for supervised live execution. Deadline checks fail closed when execution
 returns; they do not fence an already-in-flight external write.
 
 No automatic lease release/reset, force recovery, public runner endpoint, actual

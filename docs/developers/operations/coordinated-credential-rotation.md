@@ -120,6 +120,11 @@ memory integration tests. They fence failed/hung ownership renewal, track late w
 and reject release with durable pending state or changed proof sets. Live asynchronous
 adapter/connection-pool wiring, external supervision/fencing and authority remain open.
 
+The coordinated GitHub writer now awaits an asynchronous stdin-only child process,
+so in-process lease heartbeats can continue. Mocked timeout/late-success tests preserve
+write uncertainty and local non-quiescence until process close; no live write or
+external-write fencing/acceptance is inferred.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including
