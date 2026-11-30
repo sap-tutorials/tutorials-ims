@@ -42,6 +42,7 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [Credential Rotation](operations/credential-rotation.md) — supported commands, approvals, verification, rollback, and recovery
 - [Credential Inventory and Policy](operations/credential-inventory-and-policy.md) — read-only coverage and daily 21/30-day checks
 - [Coordinated Credential Rotation](operations/coordinated-credential-rotation.md) — operational gate, dependency readiness, and acceptance required before live use
+- [Credential Rotation Progress](operations/credential-rotation-progress.md) — all completed/open tasks, component deliveries, deployment/acceptance state and next steps
 - [Content-Publishing Credential Map](operations/content-publishing-credential-map.md) — read-only DEV/CI baseline and unresolved sharing/consumer verification
 - [Coordinator Protocol](operations/credential-coordinator-protocol.md) — internal checkpoints, proof gates and fake-adapter recovery tests; not live execution
 - [Credential Store Adapter](operations/credential-credstore-adapter.md) — verified API contract, per-binding conditional writes and mocked recovery tests; not live execution

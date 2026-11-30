@@ -27,7 +27,8 @@ Stages are `baseline-recorded`, `cutover-reconciled`, `original-restored` and
 `post-retirement-reconciled`. They are **not whole-run completion**. The existing
 coordinator still needs every destination/consumer/drain/tracking proof, retirement
 approval, old-key rejection, final reconciliation and cleanup. Durable mirroring of
-that full coordinator checkpoint/status and monitoring integration remain open.
+that full coordinator checkpoint/status now has the internal store contract below;
+actual authority, monitoring consumption and live integration remain open.
 
 ## CAP contracts checked before implementation
 
@@ -136,6 +137,67 @@ provider overlap, old-key rejection or complete mapping by inspecting HANA histo
 
 ## Verification and remaining gates
 
+### Whole-run persistence and status contract
+
+The separate private `CredentialRotationRuns` table stores a bounded validated
+manifest and **version-2 full coordinator checkpoint**, revision, phase and update
+time, with the exact home environment/binding/schema/tracking-row scope. It has no
+service projection, association, seed data, credential value or comparison column.
+It is distinct from `CredentialRotationTracking` target before-history.
+
+`createCredentialRunStore` in `scripts/lib/credential-run-store.mjs` requires an
+explicit existing DB service and physical scope/manifest/target plus `verifyBinding`,
+`assertOwnership` and a separate `authorizeRead` callback. It never calls a default
+`cds.connect`/hybrid profile or uses management credentials in the backend.
+
+| Method | Contract |
+|---|---|
+| `load()` | Authorized, validated read returning `{ revision, state }`; absent state is `{ revision: 0, state: null }`, not creation or success. |
+| `save(state, expectedRevision)` | Current approval/ownership and verified binding; strict secret-free checkpoint; conditional revision update and read-back within one DB transaction. |
+| `status()` | Separately authorized metadata-only summary of phase, revision, pending step and receipt count. `completionRecorded` is historical validated checkpoint evidence; `operationalReady` remains **false**. |
+
+Initialization accepts only a new empty prepared run. It does not upgrade/import
+legacy or historical completed checkpoints into the new contract. It locks the
+exact existing `Secrets` home row to serialize the first insert, then uses the run
+row lock and revision condition. It never stamps `Secrets` or updates target history.
+No local file lock is claimed as distributed ownership.
+
+Subsequent saves preserve immutable run identity/references/creation time, established
+cutover time, rollback direction and irreversible retirement timestamp/proof. A
+completed/rolled-back run cannot be rewritten to a nonterminal state. Terminal and
+cutover claims must satisfy the core evidence schema; missing/future receipts,
+wrong manifest/scope, extra value/fingerprint fields and inconsistent mirrored
+phase are rejected. Equivalent manifest collection order keeps the same approved
+scope identity. JSON is bounded to 1 MiB per manifest/checkpoint.
+
+The caller keeps the revision returned by each save. A stale **different** candidate
+never overwrites a newer checkpoint. An identical candidate at the current revision
+does not rewrite it; exact read-back of the immediately succeeding revision can
+settle a lost response without incrementing/replaying the write. Otherwise stop
+and reload/reconcile rather than blindly replacing the latest state.
+
+The core's `save` callback can use this revisioned contract. If a final save commits
+but acknowledgement is lost, the durable checkpoint—not a stale in-memory/local
+copy—must be inspected on restart. Live provider/consumer proofs still need fresh
+verification; storing their metadata does not make an expired proof fresh.
+
+Historical reads may be independently authorized after manifest approval expires
+without an execution lease; writes remain blocked pending authenticated approval
+renewal. That read capability does not authorize resume, mutation or retirement.
+Binding authority/read permissions/ownership callbacks are still test mocks until
+reviewed live admission is implemented. No status endpoint or public execution
+trigger is added by this contract.
+
+The whole-run store adds 26 isolated memory tests for checkpoint/revision conflicts,
+exact lost-write retry, terminal/retirement safeguards, privacy, authorized historical
+reads, corrupt/future state and actual core persistence transitions. The combined
+23-file scoped regression passes 511 tests with one skipped; the progress table
+also has a consistency test. Both private models compile to HANA DDL; scoped CDS
+lint remains unavailable without ESLint.
+
+For the full component/task/deployment table, see
+[Credential rotation progress](credential-rotation-progress.md).
+
 The scoped in-memory CAP tests cover exact scope, duplicate aliases, immutable
 before-history, owner/expiry/cutover semantics, read-back, silent writes, transaction
 failure/rollback, reply-loss/core resume, concurrent metadata drift, original-history
@@ -154,8 +216,8 @@ That is static compilation, **not live HDI deployment or HANA lock/precision pro
 Scoped `cds lint` was attempted and is unavailable because ESLint is not installed;
 dependencies were not changed and no passing lint result is claimed.
 
-Task 4.3 remains incomplete pending authenticated runner/database admission, full
-durable coordinator status/monitoring integration, ownership renewal, HANA-native
+Task 4.3 remains incomplete pending authenticated runner/database admission, live
+coordinator persistence/status/monitoring wiring, ownership renewal, HANA-native
 locking/timestamp/transaction fault acceptance and isolated complete-scope DEV
 acceptance. No schema/fixture provisioning, backend deployment, service-key creation
 or live mutation is authorized by these code/tests.
