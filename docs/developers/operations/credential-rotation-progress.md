@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3204](https://github.com/sap-tutorials/tutorials-ims/pull/3204), commit
-`f4f8dabdcf9aa33f573e91dae02aa410cf9b93eb`. The native AI Core CF client work described
+[PR #3205](https://github.com/sap-tutorials/tutorials-ims/pull/3205), commit
+`b030997cf2c500ebf761f6aad009ddf994bddd38`. The durable provider-journal work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -51,7 +51,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Per-process cache switching and tracked pool/use drain | Done in local helper/tests | [#3201](https://github.com/sap-tutorials/tutorials-ims/pull/3201) | Actual source/admission/pool/signer wiring, remote fencing, live continuity and acceptance. |
 | Worked multi-store/multi-instance and unsupported-copy operator examples | Done; documentation task 5.2 | [#3203](https://github.com/sap-tutorials/tutorials-ims/pull/3203) | No live approval/fixture/command capability implied. |
 | AI Core prepared-key lifecycle/core integration | Done in local/mock tests | [#3204](https://github.com/sap-tutorials/tutorials-ims/pull/3204); [contract](credential-aicore-lifecycle.md) | Issuance/durable jobs/material recovery, authority/fencing and full-scope continuity/acceptance. |
-| Explicit asynchronous AI Core CF transport/native mapping | **Current increment: client/mock integration tests** | `credential-aicore-cf-client.mjs`; [native contract](credential-aicore-lifecycle.md#native-cf-transport) | Complete live visibility/authority, durable external-job history and transient recovery, issuance and acceptance. |
+| Explicit asynchronous AI Core CF transport/native mapping | Done in local/mock tests | [#3205](https://github.com/sap-tutorials/tutorials-ims/pull/3205); [native contract](credential-aicore-lifecycle.md#native-cf-transport) | Complete live visibility/authority, external fencing/transient recovery, issuance and acceptance. |
+| Durable provider deletion journal + native/terminal/release integration | **Current increment: SQLite-memory/mock tests** | `credential-provider-journal-store.mjs`; [contract](credential-aicore-lifecycle.md#durable-provider-deletion-journal) | Live authority/HANA acceptance, unknown-job fencing/recovery and transient credential handoff. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -74,7 +75,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 2.2 Source/live correlation | Partial | Discovery/map implemented; owners, live scope and indirect/local/shared copies remain. |
 | 2.3 Readiness reporting | Complete | Immutable public scope identity and secret-free blockers; no environment auto-expansion. |
 | 3.1 Lifecycle predicates | Complete | Core intent/receipt, retirement/completion gates tested with fakes. |
-| 3.2 Ownership/admission | Partial | Locks, signed renewal, native leases/supervision/quiescence done in test scope; actual authority/wiring/external fencing and acceptance remain. |
+| 3.2 Ownership/admission | Partial | Locks, renewal, native leases/supervision/quiescence and provider-journal release gates done in test scope; actual authority/wiring/external fencing and acceptance remain. |
 | 3.3 Fault/restart protocol | Complete | Fake-adapter protocol faults covered; live adapter acceptance is separate. |
 | 3.4 Partial propagation/rollback | Complete | Fake-world protocol preserves overlap and refuses conflicts; real continuity still required. |
 | 3.5 Post-retirement forward recovery | Complete | Fake-world protocol preserves replacement after irreversible revocation. |
@@ -83,7 +84,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
 | 4.4 Runtime verification | Partial | Proof protocol and local state/reload/tracked-drain helper done; actual resolver/pool/source/identity wiring, continuity/fencing and acceptance remain. |
-| 4.5 Provider integration | Partial; **active** | Prepared-key lifecycle/core integration and explicit native CF transport/mapping/job safeguards tested; issuance/durable jobs/material recovery, live authority/fencing and complete acceptance remain. |
+| 4.5 Provider integration | Partial; **active** | Prepared lifecycle/native CF and durable job/intent history plus terminal/release gates tested; issuance/unknown-job/transient material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
 | 5.3 Final regression | Partial | Scoped tests run after each increment; final integrated adapter coverage remains. |
@@ -102,7 +103,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3204 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3205 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -116,8 +117,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** explicit native AI Core CF client (partial task 4.5), pinned native
-   identities/visible pagination/exact-key material/deletion jobs and quiescence safeguards.
+1. **Current:** durable provider deletion journal (partial task 4.5), pre-HTTP
+   reservation, immutable native job history and restart/terminal/release safeguards.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -134,7 +135,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **692 tests passed, one skipped across 33 scoped files**;
+Before this increment: **742 tests passed, one skipped across 34 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -223,7 +224,7 @@ provisioning, credential operations, runtime wiring, acceptance or deployment
 occurred. Task 4.5 is partial; formal progress stays **14/28** while this component
 adds delivered work. CLI/Admin readiness remains blocked.
 
-Current native AI Core CF client increment: **742 tests passed, one skipped across
+Previous native AI Core CF client increment: **742 tests passed, one skipped across
 34 scoped files**, including 50 new transport/pagination/native identity/material/
 job/uncertainty/quiescence/lifecycle/core tests. Exact managed-delete Location and
 terminal job/external-work checks, response limits, missing visibility/authority,
@@ -234,3 +235,18 @@ v3 docs after the SAP knowledge-server CF-resource search found no match. No liv
 CF/token/key/HANA call, credential, provisioning, authority/fixture, model/API or
 dependency change, runtime wiring, acceptance or deployment occurred. Formal
 progress stays **14/28**; task 4.5 remains partial with this component delivered.
+
+Current durable provider-journal increment: **775 tests passed, one skipped across
+35 scoped files**, including 33 new schema/native-memory storage/concurrency/fault/
+native-client/release/terminal tests. Reservations persist before HTTP; a lost reply
+never grants dispatch, and accepted job IDs survive restart without deletion retry.
+Unknown work blocks completion/rollback/release even after an external true assertion;
+already-proven retirement facts remain recordable. Five private models compile to
+HANA DDL. Seven JavaScript syntax checks and strict OpenSpec/whitespace checks pass.
+CDS lookup still hits the existing duplicate DeveloperService artifact; scoped
+inspection/compilation was used after that failure. Scoped CDS lint remains
+unavailable because ESLint is absent; no dependency was installed or lint pass
+claimed. No live database/CF/token/key call, provisioning, credential, authority/
+fixture, runtime wiring, acceptance or deployment occurred. Task 4.5 remains partial
+and formal progress stays **14/28**; unknown-job recovery/fencing and transient
+credential handoff are not replaced by this metadata ledger.

@@ -68,6 +68,24 @@ entity CredentialRotationProofJournals {
   journal                 : LargeString;
 }
 
+// Provider deletion metadata only. Missing job identity remains unresolved; no
+// native credential material, tokens, value-derived fingerprints or service API.
+entity CredentialRotationProviderJournals {
+  key runId               : UUID;
+  targetId                : String(96);
+  manifestIdentity        : String(64);
+  environment             : String(4);
+  spaceGuid               : UUID;
+  serviceGuid             : UUID;
+  bindingGuid             : UUID;
+  databaseSchema          : String(127);
+  secretId                : UUID;
+  alias                   : String(120);
+  revision                : Integer;
+  updatedAt               : Timestamp;
+  journal                 : LargeString;
+}
+
 // One row per physical resource in the approved central lease authority.
 // Expired held rows are never automatically transferred or cleared.
 entity CredentialRotationResourceLeases {
