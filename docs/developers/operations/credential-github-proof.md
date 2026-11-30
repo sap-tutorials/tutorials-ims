@@ -90,10 +90,10 @@ comparison consumes that request; an unauthenticated attacker cannot consume it.
   is configured. Code/tests do not authorize provisioning or fixture creation.
 - The private `authorize` callback must authenticate owner/scope/lease/admission and
   bind dispatch metadata. A hand-written JSON policy is not authorization.
-- The client/adapter/drain contracts below are mock-tested, not operationally admitted.
+- The client/adapter/consumer/drain/journal contracts below are mock-tested, not operationally admitted.
   Task 4.2 remains incomplete: authenticated distributed lease/exclusive-writer and
-  consumer-admission integration, complete reviewed dependency mapping, actual
-  consumer/drain receipt adapters, controlled worker and full acceptance remain open.
+  consumer-admission integration, complete reviewed dependency mapping, authenticated
+  atomic journal storage, controlled worker and full acceptance remain open.
   Supplying callbacks returning `true` is not proof of these guarantees.
 - No GitHub or CF management credentials are put into the public application. The
   Web handler must be hosted only by the approved controlled-runner boundary.
@@ -168,8 +168,9 @@ live writes remain unavailable.
 3. Uses the API-returned run ID, verifies immutable repository/owner IDs, exact
    workflow path, branch/SHA, event, attempt `1` and unique request-bound display title.
 4. Privately binds that exact run, journals the binding and waits for its signed
-   callback. `waitForRun` receives the ticket expiry and must implement a bounded
-   monitor; its reported success is not trusted as evidence.
+   callback. The bridge enforces the ticket deadline (maximum 300 seconds) across
+   dispatch/binding/journaling/monitoring/callback waits. `waitForRun` receives the
+   expiry and a local abort signal; its reported success is not trusted as evidence.
 5. Re-reads the run through the scoped client and requires completed/success **plus**
    the receiver's matching core receipt, then rechecks lease/source and journals only
    receipt metadata.
@@ -186,6 +187,11 @@ Lost dispatch replies stay uncertain; the bridge performs no automatic redispatc
 The journal must track every dispatched/requested proof job, including failed or
 uncertain runs. A new proof uses a fresh request and challenge as directed by the
 coordinator, not replayed comparison state. Receiver restart discards private state.
+Ticket timeout aborts local waiting, never cancels a workflow or fences an in-flight
+GitHub request. A run returned after timeout is not privately bound or silently
+accepted. Its durable pending request remains unresolved and blocks drain. Delayed
+storage/network work may still finish; the bridge checks its deadline before any
+subsequent dispatch/bind/receipt step and performs no automatic redispatch.
 
 ## Coordinator destination adapter and recovery
 
@@ -196,6 +202,9 @@ expired/future approval windows before and after source checks, and requires
 explicit material resolution, receiver, client, journal, monitor and lease/writer/
 closed-admission guards. No org/environment/local-file writer or implicit creation
 is supported.
+It additionally requires the shared `runJournal` below with exact run/manifest/
+repository/owner/workflow scope. Proof dispatch events go through that journal;
+the separate `journal` callback records destination-write metadata only.
 
 - Reconciliation proves the expected value through the bridge. A successful receipt
   can settle the intent without another write. Before/after metadata must be stable.
@@ -236,13 +245,72 @@ are rechecked independently even if listing endpoints omit them. Two empty snaps
 and final ownership/admission checks are required. Do not release admission or
 retire on this helper result alone: source/manifest/evidence must remain current.
 
-The helper returns public drain metadata, not a core consumer receipt. Binding
-drain evidence to each approved consumer/intent and maintaining the admission fence
-through retirement remain integration work, so task 4.2 stays unchecked.
+The helper returns public drain metadata. The internal consumer adapter below now
+binds it to a core receipt. Maintaining an authenticated admission fence through
+retirement, real worker/host integration and full acceptance remain outstanding,
+so task 4.2 stays unchecked.
+
+## Shared proof-run journal and CI consumer receipts
+
+`scripts/lib/credential-github-run-journal.mjs` adds `createGitHubRunJournal`:
+
+- Scope is exactly the core run, manifest identity, immutable repository/owner IDs
+  and full reviewed workflow set. An existing version-1 metadata record is required;
+  absent/malformed/wrong-scope storage fails closed, with no implicit provisioning.
+- The record contains only `scope`, `pendingRequestIds`, `bindings` and
+  `trackedRunIds`. Bindings contain request/run/attempt IDs; tickets, JWTs, comparisons
+  and credential material are not stored in this record. The separately approved
+  event journal receives only validated public dispatch tickets/core proof metadata.
+- `dispatch-requested` persists an unresolved request **before** downstream journaling
+  or dispatch. `dispatch-bound` atomically links an existing pending request to one
+  returned/verified run (attempt `1`), retains its run ID and clears only that request.
+  A failed update retains the earlier pending request; restart does not clear it.
+- Unknown/extra fields, replayed bindings, duplicate IDs, orphan proof receipts and
+  over-capacity history fail closed. Discovered jobs are merged atomically rather
+  than overwriting a newer binding/history snapshot.
+- The injected storage must provide authenticated `read(scope)` and atomic
+  `update(scope, transform)` under the same shared ownership as every writer.
+  Separate unauthenticated read/write calls or a local file lock do not satisfy
+  this contract. No durable/distributed storage implementation is supplied here;
+  only memory-backed atomic mocks are used in tests.
+
+`scripts/lib/credential-github-consumer.mjs` adds `createGitHubConsumerAdapter` for
+one reviewed **workflow scope** and one repository-secret destination per consumer:
+
+1. Validate/freeze manifest, references and source/identity pins. Match the actual
+   workflow resource and exact shared journal scope; enforce approval, lease,
+   exclusive writer and closed admission before/after verification.
+2. For `consumer-new`, `consumer-old` or `consumer-post-retire`, dispatch the actual
+   approved workflow through the OIDC bridge and shared run journal. Require fresh
+   authentication and stable before/after repository-secret metadata; never write
+   a secret or treat a dedicated verifier workflow as this consumer.
+3. For `drain-new` or `drain-old`, reject any unresolved dispatch before scanning,
+   check every reviewed workflow/status and durable tracked run, then recheck source,
+   admission and history. Newly bound/tracked runs or unresolved requests appearing
+   after the empty scan invalidate drain. Return a core receipt bound to the exact
+   run/manifest/consumer/intent/challenge/reference and observation time.
+4. Reconciliation always obtains fresh evidence; it does not reuse an expired receipt
+   or reconstruct a comparison after receiver restart. Original-value checks are
+   unavailable after retirement; post-retirement checks use replacement material only.
+
+The manifest instance ID here is an opaque label for the **whole pinned workflow
+scope**, not cryptographic proof of a particular job slot. This adapter requires
+exactly one instance and one repository-secret destination. Multiple job instances,
+multiple aliases, org/environment secrets or a different continuity mode need
+separate reviewed adapters. GitHub OIDC workflow/run/ref claims alone cannot prove
+that arbitrary job-slot labels independently consumed the credential.
+
+All destination and consumer adapters for the same repository/run must use the same
+admitted durable run-journal storage. An empty or recreated journal, hand-written
+callbacks returning `true`, or omission of another writer/consumer cannot authorize
+retirement. The authenticated distributed backend, journal provisioning/initialization,
+interrupted-request resolution, owner renewal, consumer admission and live acceptance
+are still separate gates. No journal initialization or workflow cancellation command
+is exposed by this increment.
 
 ## Current verification limits
 
-The four GitHub-focused unit files cover **106 tests**: explicit mocked CLI/HTTP,
+The earlier four GitHub-focused unit files covered **106 tests**: explicit mocked CLI/HTTP,
 repository/source drift, dispatch binding, negative/pending proofs, real coordinator
 checkpoint/restart semantics, conditional recovery refusal, rollback direction,
 all active-run drain statuses and a locally signed OIDC callback. Fake fixture
@@ -256,3 +324,14 @@ platform-specific symlink test skipped. The combined CAP test harness emitted a
 passed. Syntax checks passed for nine changed JavaScript modules/tests, strict
 OpenSpec validation and whitespace checks passed. No CDS/CAP handler/model/API was
 changed in this increment, so no new CDS lint result is claimed.
+
+The subsequent five-file GitHub-focused regression passed **137 tests**, adding
+metadata-journal/restart/conflict tests, real core consumer/drain receipts,
+workflow-instance limits, late-run/history races, ticket-deadline fault tests and
+a locally signed actual-workflow callback through the consumer/journal adapter.
+No live journal, distributed lock, workflow, receiver or fixture was provisioned.
+The final twenty-file scoped regression passed **458 tests**, with one
+platform-specific symlink test skipped. Eight changed JavaScript modules/tests
+passed syntax checks; strict OpenSpec and whitespace checks passed. The combined
+CAP served-listener warning remains unsuppressed. No CAP/CDS API/model changes or
+new CDS lint result are claimed for this increment.

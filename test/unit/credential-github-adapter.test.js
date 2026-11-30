@@ -20,13 +20,14 @@ function harness() {
     continuity: { minimumOverlapSeconds: 1800, drain: 'stable-ci-queue' } };
   const h = { manifest, runId: randomUUID(), references: { old: randomUUID(), replacement: randomUUID() }, targetId: 'github',
     github: { repository: REPO, repositoryId: '101', ownerId: '202', workflowRef: `${REPO}/${FILE}@refs/heads/DEV`, sha: SHA, workflowSha: SHA },
-    sources: { workflow: FILE, ref: 'refs/heads/DEV', sha: SHA }, journal: vi.fn(async () => {}), assertLease: vi.fn(async () => true),
+    sources: { workflow: FILE, ref: 'refs/heads/DEV', sha: SHA, files: { [FILE]: SHA } }, journal: vi.fn(async () => {}), assertLease: vi.fn(async () => true),
     assertExclusiveWriter: vi.fn(async () => true), assertAdmissionClosed: vi.fn(async () => true), waitForRun: vi.fn(),
     receiver: { issue: vi.fn(), bindRun: vi.fn(), wait: vi.fn() }, value: 'fixture-old', updatedAt: '2026-11-30T11:00:00Z',
     clock: new Date('2026-11-30T11:01:01.000Z') };
   h.now = () => h.clock;
   h.intent = { id: randomUUID(), challenge: randomUUID(), operation: 'destination-new', targetId: 'github' };
   h.context = { runId: h.runId, manifestIdentity: manifestIdentity(manifest), expectedReference: h.references.replacement, retiredAt: null, mayHaveExecuted: false };
+  h.runJournal = { scope: { runId: h.runId, manifestIdentity: h.context.manifestIdentity, repositoryId: '101', ownerId: '202', workflows: [FILE] }, record: vi.fn(async () => {}) };
   h.readMaterial = vi.fn(async ref => ref === h.references.old ? 'fixture-old' : 'fixture-new');
   h.client = { scope: { repository: REPO, repositoryId: '101', ownerId: '202' }, verifySources: vi.fn(async () => {}), dispatch: vi.fn(), run: vi.fn(),
     secretMetadata: vi.fn(async () => ({ name: 'CONTENT_API_KEY', updatedAt: h.updatedAt })),
@@ -72,6 +73,11 @@ describe('coordinated GitHub repository-secret adapter', () => {
   it('proves the old value before authorizing an initial write', async () => {
     const h = harness(); expect(await h.adapter.reconcile(h.intent, h.context)).toEqual({ state: 'not-applied' });
     expect(h.client.updateSecret).not.toHaveBeenCalled(); expect(obtainGitHubCredentialProof).toHaveBeenCalledTimes(2);
+    expect(obtainGitHubCredentialProof.mock.calls.every(([request]) => request.journal === h.runJournal.record)).toBe(true);
+  });
+  it('requires the same shared run-journal scope as consumer drain', () => {
+    const h = harness(); expect(() => createGitHubRepositorySecretAdapter({ ...h, runJournal: undefined })).toThrow();
+    h.runJournal.scope.ownerId = '999'; expect(() => createGitHubRepositorySecretAdapter(h)).toThrow();
   });
   it('writes only after durable intent and returns an authenticated replacement receipt', async () => {
     const h = harness(); const receipt = await h.adapter.execute(h.intent, h.context);

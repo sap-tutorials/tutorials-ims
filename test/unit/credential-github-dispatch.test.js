@@ -4,13 +4,14 @@ import { obtainGitHubCredentialProof, verifyStableGitHubDrain } from '../../scri
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(() => { throw new Error('External CLI disabled'); }) }));
 beforeEach(() => { vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('External HTTP disabled')); });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 const FILE = '.github/workflows/proof.yml', REPO = 'fixture-org/fixture-repo', SHA = 'a'.repeat(40);
 function harness() {
   const h = { runId: randomUUID(), intent: { id: randomUUID(), challenge: randomUUID(), operation: 'destination-new', targetId: 'github' },
     context: { manifestIdentity: 'b'.repeat(64), expectedReference: randomUUID() },
     github: { repository: REPO, repositoryId: '101', ownerId: '202', workflowRef: `${REPO}/${FILE}@refs/heads/DEV`, workflowSha: SHA, sha: SHA, ref: 'refs/heads/DEV' },
-    sources: { workflow: FILE, ref: 'refs/heads/DEV', sha: SHA }, journal: vi.fn(async () => {}), assertLease: vi.fn(async () => true) };
+    sources: { workflow: FILE, ref: 'refs/heads/DEV', sha: SHA }, journal: vi.fn(async () => {}), assertLease: vi.fn(async () => true),
+    now: () => new Date('2026-11-30T11:00:00.000Z') };
   h.ticket = { requestId: randomUUID(), expiresAt: '2026-11-30T11:02:00.000Z' };
   h.receipt = { runId: h.runId, manifestIdentity: h.context.manifestIdentity, intentId: h.intent.id, challenge: h.intent.challenge,
     reference: h.context.expectedReference, targetId: h.intent.targetId, operation: h.intent.operation, proofReference: randomUUID(), verified: true };
@@ -63,6 +64,33 @@ describe('GitHub proof dispatch bridge', () => {
   it('rechecks lease before dispatch after journaling', async () => {
     const h = harness(); h.journal.mockImplementation(async () => h.assertLease.mockResolvedValue(false));
     await expect(obtainGitHubCredentialProof(h)).rejects.toMatchObject({ code: 'GITHUB_LEASE_REQUIRED' }); expect(h.client.dispatch).not.toHaveBeenCalled();
+  });
+  it('bounds a hung monitor by ticket expiry and aborts only the local wait', async () => {
+    vi.useFakeTimers(); const h = harness(); h.waitForRun.mockImplementation(() => new Promise(() => {}));
+    const pending = obtainGitHubCredentialProof(h), rejected = expect(pending).rejects.toMatchObject({ code: 'GITHUB_PROOF_PENDING' });
+    await vi.advanceTimersByTimeAsync(120001); await rejected;
+    expect(h.waitForRun.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(h.client.dispatch).toHaveBeenCalledTimes(1); expect(h.journal.mock.calls.some(([record]) => record.phase === 'proof-verified')).toBe(false);
+  });
+  it('does not bind or re-dispatch a run returned after the deadline', async () => {
+    vi.useFakeTimers(); const h = harness(); let release;
+    h.client.dispatch.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const pending = obtainGitHubCredentialProof(h), rejected = expect(pending).rejects.toMatchObject({ code: 'GITHUB_PROOF_PENDING' });
+    await vi.advanceTimersByTimeAsync(120001); await rejected;
+    release({ runId: '303', runAttempt: '1' }); await vi.advanceTimersByTimeAsync(0);
+    expect(h.receiver.bindRun).not.toHaveBeenCalled(); expect(h.client.dispatch).toHaveBeenCalledTimes(1);
+    expect(h.journal.mock.calls.map(([record]) => record.phase)).toEqual(['dispatch-requested']);
+  });
+  it('bounds missing proof callbacks even when the API workflow completed successfully', async () => {
+    vi.useFakeTimers(); const h = harness(); h.receiver.wait.mockImplementation(() => new Promise(() => {}));
+    const pending = obtainGitHubCredentialProof(h), rejected = expect(pending).rejects.toMatchObject({ code: 'GITHUB_PROOF_PENDING' });
+    await vi.advanceTimersByTimeAsync(120001); await rejected;
+    expect(h.journal.mock.calls.some(([record]) => record.phase === 'proof-verified')).toBe(false);
+  });
+  it('rejects expired or overlong ticket lifetimes before dispatch', async () => {
+    const h = harness(); h.ticket.expiresAt = '2026-11-30T11:00:00.000Z';
+    await expect(obtainGitHubCredentialProof(h)).rejects.toMatchObject({ code: 'GITHUB_PROOF_PENDING' }); expect(h.client.dispatch).not.toHaveBeenCalled();
+    h.ticket.expiresAt = '2026-11-30T11:06:00.000Z'; await expect(obtainGitHubCredentialProof(h)).rejects.toThrow(); expect(h.client.dispatch).not.toHaveBeenCalled();
   });
 });
 function drain() {
