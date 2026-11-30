@@ -193,6 +193,7 @@ export default defineConfig({
           { text: 'Coordinated credential rotation', link: '/developers/operations/coordinated-credential-rotation' },
           { text: 'Coordinator protocol',         link: '/developers/operations/credential-coordinator-protocol' },
           { text: 'Credential Store adapter',     link: '/developers/operations/credential-credstore-adapter' },
+          { text: 'Credential tracking adapter',  link: '/developers/operations/credential-tracking-adapter' },
           { text: 'GitHub credential proof',      link: '/developers/operations/credential-github-proof' },
           { text: 'Credential inventory and policy', link: '/developers/operations/credential-inventory-and-policy' },
           { text: 'Credential rotation',       link: '/developers/operations/credential-rotation' },

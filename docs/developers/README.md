@@ -45,6 +45,7 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [Content-Publishing Credential Map](operations/content-publishing-credential-map.md) — read-only DEV/CI baseline and unresolved sharing/consumer verification
 - [Coordinator Protocol](operations/credential-coordinator-protocol.md) — internal checkpoints, proof gates and fake-adapter recovery tests; not live execution
 - [Credential Store Adapter](operations/credential-credstore-adapter.md) — verified API contract, per-binding conditional writes and mocked recovery tests; not live execution
+- [Credential Tracking Adapter](operations/credential-tracking-adapter.md) — private durable before-history and atomic environment-bound metadata reconciliation; in-memory tests, not live execution
 - [GitHub Credential Proof](operations/credential-github-proof.md) — OIDC proof, repository-secret/consumer adapters, shared run journal, bounded dispatch/drain and recovery limits; mock-tested, not live execution
 - [Secrets Tracking](operations/secrets-tracking.md) — registering owners/history without storing values in HANA
 

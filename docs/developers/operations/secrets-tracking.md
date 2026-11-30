@@ -19,6 +19,11 @@ Use [Credential inventory and policy](credential-inventory-and-policy.md) for re
 coverage and daily age/history checks, and [Credential rotation](credential-rotation.md)
 for the supported guarded rotation commands. Metadata registration is not rotation.
 
+The internal [credential tracking adapter](credential-tracking-adapter.md) adds a
+private before-history/receipt table and atomic environment-bound reconciliation.
+It is code/in-memory tests only, not a new Admin mutation action or deployed HANA
+capability. Its target stages do not certify everywhere-verified rotation.
+
 A daily cron at 04:11 UTC computes `daysRemaining` per row and surfaces warnings via the admin-shell notifications popover (bell icon, top-right of `/admin-ui/`).
 
 ## How to add a new tracked secret
