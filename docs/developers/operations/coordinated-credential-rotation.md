@@ -92,7 +92,8 @@ short-lived OIDC comparisons to explicit repository-secret writes, dispatch-run
 binding, real core receipts and fail-closed drain/recovery. They are mock-tested,
 not deployed or operationally registered. Internal actual-workflow consumer/drain
 receipt adapters now require a shared metadata-only proof-run journal and bounded
-ticket waits. Distributed writer/admission/atomic journal storage integration and
+ticket waits. The native-DB atomic journal backend is now implemented in memory
+tests and linked to persisted parent runs; distributed writer/admission/live journal wiring and
 acceptance keep task 4.2 incomplete.
 
 The [private tracking adapter](credential-tracking-adapter.md) adds immutable

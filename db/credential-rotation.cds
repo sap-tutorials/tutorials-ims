@@ -47,3 +47,23 @@ entity CredentialRotationRuns {
   manifest                : LargeString;
   checkpoint              : LargeString;
 }
+
+// Repository-specific proof-run metadata only; no tickets, tokens or comparisons.
+entity CredentialRotationProofJournals {
+  key runId               : UUID;
+  key repositoryId        : String(20);
+  targetId                : String(96);
+  manifestIdentity        : String(64);
+  environment             : String(4);
+  spaceGuid               : UUID;
+  serviceGuid             : UUID;
+  bindingGuid             : UUID;
+  databaseSchema          : String(127);
+  secretId                : UUID;
+  alias                   : String(120);
+  repository              : String(256);
+  ownerId                 : String(20);
+  revision                : Integer;
+  updatedAt               : Timestamp;
+  journal                 : LargeString;
+}

@@ -10,28 +10,35 @@ function check(ok) { if (!ok) throw new CoordinationError('GITHUB_DRAIN_UNKNOWN'
 function shape(value, keys) { check(value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).sort().join(',') === [...keys].sort().join(',')); }
 function ids(values, pattern) { check(Array.isArray(values) && values.length <= 1000 && values.every(value => typeof value === 'string' && pattern.test(value)) && new Set(values).size === values.length); }
 
-export function createGitHubRunJournal({ scope, storage, assertLease, journal } = {}) {
+function validatedScope(scope) {
   shape(scope, ['runId', 'manifestIdentity', 'repositoryId', 'ownerId', 'workflows']);
-  check(UUID.test(scope.runId) && /^[a-f0-9]{64}$/.test(scope.manifestIdentity) && RUN.test(scope.repositoryId) && RUN.test(scope.ownerId));
+  check(typeof scope.runId === 'string' && UUID.test(scope.runId) && typeof scope.manifestIdentity === 'string' && /^[a-f0-9]{64}$/.test(scope.manifestIdentity)
+    && [scope.repositoryId, scope.ownerId].every(value => typeof value === 'string' && RUN.test(value)));
   ids(scope.workflows, FILE); check(scope.workflows.length > 0 && scope.workflows.length <= 100);
-  check(storage && ['read', 'update'].every(method => typeof storage[method] === 'function') && typeof assertLease === 'function' && typeof journal === 'function');
   const pinned = structuredClone(scope); pinned.workflows.sort();
-  function validate(value) {
-    shape(value, ['version', 'scope', 'pendingRequestIds', 'bindings', 'trackedRunIds']);
-    check(value.version === 1); shape(value.scope, Object.keys(pinned));
-    check(Object.keys(pinned).filter(key => key !== 'workflows').every(key => value.scope[key] === pinned[key]));
-    ids(value.scope.workflows, FILE); check(JSON.stringify([...value.scope.workflows].sort()) === JSON.stringify(pinned.workflows));
-    ids(value.pendingRequestIds, UUID); ids(value.trackedRunIds, RUN);
-    check(Array.isArray(value.bindings) && value.bindings.length <= 1000);
-    for (const binding of value.bindings) {
-      shape(binding, ['requestId', 'runId', 'runAttempt']);
-      check(UUID.test(binding.requestId) && RUN.test(binding.runId) && binding.runAttempt === '1'
-        && !value.pendingRequestIds.includes(binding.requestId) && value.trackedRunIds.includes(binding.runId));
-    }
-    check(new Set(value.bindings.map(binding => binding.requestId)).size === value.bindings.length
-      && new Set(value.bindings.map(binding => binding.runId)).size === value.bindings.length);
-    return structuredClone(value);
+  return pinned;
+}
+export function validateGitHubRunJournalState(scope, value) {
+  const pinned = validatedScope(scope);
+  shape(value, ['version', 'scope', 'pendingRequestIds', 'bindings', 'trackedRunIds']);
+  check(value.version === 1); shape(value.scope, Object.keys(pinned));
+  check(Object.keys(pinned).filter(key => key !== 'workflows').every(key => value.scope[key] === pinned[key]));
+  ids(value.scope.workflows, FILE); check(JSON.stringify([...value.scope.workflows].sort()) === JSON.stringify(pinned.workflows));
+  ids(value.pendingRequestIds, UUID); ids(value.trackedRunIds, RUN);
+  check(Array.isArray(value.bindings) && value.bindings.length <= 1000);
+  for (const binding of value.bindings) {
+    shape(binding, ['requestId', 'runId', 'runAttempt']);
+    check(UUID.test(binding.requestId) && RUN.test(binding.runId) && binding.runAttempt === '1'
+      && !value.pendingRequestIds.includes(binding.requestId) && value.trackedRunIds.includes(binding.runId));
   }
+  check(new Set(value.bindings.map(binding => binding.requestId)).size === value.bindings.length
+    && new Set(value.bindings.map(binding => binding.runId)).size === value.bindings.length);
+  return structuredClone(value);
+}
+export function createGitHubRunJournal({ scope, storage, assertLease, journal } = {}) {
+  const pinned = validatedScope(scope);
+  check(storage && ['read', 'update'].every(method => typeof storage[method] === 'function') && typeof assertLease === 'function' && typeof journal === 'function');
+  const validate = value => validateGitHubRunJournalState(pinned, value);
   async function guard() { if (await assertLease() !== true) throw new CoordinationError('GITHUB_LEASE_REQUIRED'); }
   async function update(transform) {
     await guard();

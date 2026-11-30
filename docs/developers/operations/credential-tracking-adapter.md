@@ -188,6 +188,12 @@ Binding authority/read permissions/ownership callbacks are still test mocks unti
 reviewed live admission is implemented. No status endpoint or public execution
 trigger is added by this contract.
 
+The run store also checks existing private proof journals before recording
+`completed`; unresolved dispatches block completion. Recording an already-occurring
+irreversible retirement in retiring/recovery state remains possible, so uncertainty
+does not erase revocation evidence. This is not a substitute for live admission,
+fresh drain/consumer proofs or an external-write fence.
+
 The whole-run store adds 26 isolated memory tests for checkpoint/revision conflicts,
 exact lost-write retry, terminal/retirement safeguards, privacy, authorized historical
 reads, corrupt/future state and actual core persistence transitions. The combined
