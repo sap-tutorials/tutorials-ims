@@ -31,6 +31,15 @@ _state.activeUses ??= new Map();
 _state.pendingMints ??= 0;
 _state.untrackedResolutions ??= 0;
 _state.processNonce ??= randomUUID();
+_state.signingKey ??= null;
+
+function observedSigningKey(metadata) {
+  const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
+  const kind = ['credstore', 'env', 'test', 'unknown', 'none'].includes(metadata?.source?.kind) ? metadata.source.kind : 'unknown';
+  return { cacheEpoch: uuid(metadata?.cacheEpoch) ? metadata.cacheEpoch : null,
+    source: { kind, namespace: kind === 'credstore' ? 'tutorials' : null, recordId: uuid(metadata?.source?.recordId) ? metadata.source.recordId : null, bindingIdentityVerified: false } };
+}
+function copySigningKey(value) { return value ? { cacheEpoch: value.cacheEpoch, source: { ...value.source } } : null; }
 
 function warnOnce(msg) {
   const now = Date.now();
@@ -72,66 +81,67 @@ function normalizePem(raw) {
  */
 async function getInstallationRecord() {
   if (_state.token && Date.now() < _state.expiresAt) {
-    _state.cacheEpoch ??= randomUUID(); return { token: _state.token, expiresAt: _state.expiresAt, cacheEpoch: _state.cacheEpoch };
+    _state.cacheEpoch ??= randomUUID(); return { token: _state.token, expiresAt: _state.expiresAt, cacheEpoch: _state.cacheEpoch, signingKey: copySigningKey(_state.signingKey) };
   }
   const generation = _state.generation, previousEpoch = _state.cacheEpoch;
   _state.pendingMints++;
+  let configuration;
   try {
-    const [appId, installationId, privateKeyPem] = await Promise.all([
+    configuration = Promise.all([
       resolveSecret('TUTORIALS_APP_ID', { logTag: '[github-app-token]' }),
       resolveSecret('TUTORIALS_APP_INSTALLATION_ID', { logTag: '[github-app-token]' }),
-      resolveSecret('TUTORIALS_APP_PRIVATE_KEY', { logTag: '[github-app-token]' }),
     ]);
-    if (!appId || !installationId || !privateKeyPem) {
-      warnOnce('App credentials incomplete (need TUTORIALS_APP_ID + _INSTALLATION_ID + _PRIVATE_KEY) — falling back.');
-      return null;
-    }
+    // Observe rejection immediately if key resolution is delayed; the callback
+    // still awaits/handles the actual failure, and finally waits for all work.
+    void configuration.catch(() => {});
+    return await withResolvedSecret('TUTORIALS_APP_PRIVATE_KEY', async (privateKeyPem, metadata) => {
+      const [appId, installationId] = await configuration;
+      if (!appId || !installationId || !privateKeyPem) {
+        warnOnce('App credentials incomplete (need TUTORIALS_APP_ID + _INSTALLATION_ID + _PRIVATE_KEY) — falling back.');
+        return null;
+      }
 
-    // GitHub App private keys download as PKCS#1 RSA PEM; jose's importPKCS8
-    // only accepts PKCS#8 and threw on the real
-    // key (#1154 field fix). Node's createPrivateKey auto-detects PKCS#1 AND
-    // PKCS#8 (and the resulting KeyObject is accepted by jose's signer), so it
-    // works regardless of which format GitHub or a future rotation delivers.
-    // normalizePem() first repairs a key whose newlines the admin UI collapsed
-    // to spaces (else createPrivateKey throws DECODER routines::unsupported).
-    const key = createPrivateKey(normalizePem(privateKeyPem));
-    const nowSec = Math.floor(Date.now() / 1000);
-    const appJwt = await new SignJWT({})
-      .setProtectedHeader({ alg: 'RS256' })
-      .setIssuer(String(appId))
-      .setIssuedAt(nowSec - 60)          // clock-skew guard
-      .setExpirationTime(nowSec + 540)   // 9 min (GitHub caps at 10)
-      .sign(key);
+      // Native KeyObject accepts both PKCS#1 and PKCS#8. Preserve the existing
+      // normalization of whitespace-collapsed PEMs and App JWT wire format.
+      const key = createPrivateKey(normalizePem(privateKeyPem));
+      const nowSec = Math.floor(Date.now() / 1000);
+      const appJwt = await new SignJWT({})
+        .setProtectedHeader({ alg: 'RS256' })
+        .setIssuer(String(appId))
+        .setIssuedAt(nowSec - 60)
+        .setExpirationTime(nowSec + 540)
+        .sign(key);
 
-    const url = `${GITHUB_API}/app/installations/${installationId}/access_tokens`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${appJwt}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
-    if (!res.ok) {
-      await res.text().catch(() => '');
-      warnOnce(`installation-token exchange ${res.status}; details withheld`);
-      return null;
-    }
-    const json = await res.json();
-    if (!json?.token) {
-      warnOnce('installation-token response missing token field');
-      return null;
-    }
-    const realExpiryMs = json.expires_at ? Date.parse(json.expires_at) : (Date.now() + 3600_000);
-    const result = { token: json.token, expiresAt: realExpiryMs - EARLY_EXPIRY_MS, cacheEpoch: randomUUID() };
-    if (_state.generation === generation && _state.cacheEpoch === previousEpoch) {
-      _state.token = result.token; _state.expiresAt = result.expiresAt; _state.cacheEpoch = result.cacheEpoch;
-    }
-    return result;
+      const url = `${GITHUB_API}/app/installations/${installationId}/access_tokens`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${appJwt}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+      if (!res.ok) {
+        await res.text().catch(() => '');
+        warnOnce(`installation-token exchange ${res.status}; details withheld`);
+        return null;
+      }
+      const json = await res.json();
+      if (!json?.token) {
+        warnOnce('installation-token response missing token field');
+        return null;
+      }
+      const realExpiryMs = json.expires_at ? Date.parse(json.expires_at) : (Date.now() + 3600_000);
+      const result = { token: json.token, expiresAt: realExpiryMs - EARLY_EXPIRY_MS, cacheEpoch: randomUUID(), signingKey: observedSigningKey(metadata) };
+      if (_state.generation === generation && _state.cacheEpoch === previousEpoch) {
+        _state.token = result.token; _state.expiresAt = result.expiresAt; _state.cacheEpoch = result.cacheEpoch; _state.signingKey = result.signingKey;
+      }
+      return result;
+    }, { logTag: '[github-app-token]' });
   } catch (_) {
     warnOnce('mint failed (falling back); details withheld');
     return null;
-  } finally { _state.pendingMints--; }
+  } finally { if (configuration) await configuration.catch(() => {}); _state.pendingMints--; }
 }
 
 /** Compatibility token-only read; later use by the caller is not tracked. */
@@ -160,9 +170,9 @@ export async function withGithubToken(fallbackAlias, action, opts = {}) {
     const record = await getInstallationRecord();
     if (record?.token) {
       let use = _state.activeUses.get(record.cacheEpoch);
-      if (!use) { use = { cacheEpoch: record.cacheEpoch, count: 0 }; _state.activeUses.set(record.cacheEpoch, use); }
+      if (!use) { use = { cacheEpoch: record.cacheEpoch, count: 0, signingKey: copySigningKey(record.signingKey) }; _state.activeUses.set(record.cacheEpoch, use); }
       use.count++;
-      try { return await action(record.token, { sourceKind: 'github-app-installation-token', cacheEpoch: record.cacheEpoch }); }
+      try { return await action(record.token, { sourceKind: 'github-app-installation-token', cacheEpoch: record.cacheEpoch, signingKey: copySigningKey(record.signingKey) }); }
       finally { if (--use.count === 0) _state.activeUses.delete(record.cacheEpoch); }
     }
   }
@@ -171,7 +181,8 @@ export async function withGithubToken(fallbackAlias, action, opts = {}) {
 
 export function githubTokenSnapshot() {
   return { processNonce: _state.processNonce, cached: !!(_state.token && Date.now() < _state.expiresAt), cacheEpoch: _state.cacheEpoch,
-    pendingMints: _state.pendingMints, activeUses: [..._state.activeUses.values()].map(use => ({ ...use })), untrackedResolutions: _state.untrackedResolutions,
+    signingKey: copySigningKey(_state.signingKey), pendingMints: _state.pendingMints,
+    activeUses: [..._state.activeUses.values()].map(use => ({ ...use, signingKey: copySigningKey(use.signingKey) })), untrackedResolutions: _state.untrackedResolutions,
     sourceKind: 'github-app-installation-token', trackedWrappersOnly: true, identityVerified: false, poolDrainVerified: false, operationalReady: false };
 }
 
@@ -181,6 +192,7 @@ export function invalidateInstallationToken() {
   _state.token = null;
   _state.expiresAt = 0;
   _state.cacheEpoch = null;
+  _state.signingKey = null;
 }
 
 /** Test-only: clear cache + warn window. */
@@ -196,4 +208,5 @@ export function _primeForTests(token, expiresAtMs) {
   _state.token = token;
   _state.expiresAt = expiresAtMs;
   _state.cacheEpoch = randomUUID();
+  _state.signingKey = null;
 }

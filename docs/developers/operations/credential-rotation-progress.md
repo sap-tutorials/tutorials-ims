@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3208](https://github.com/sap-tutorials/tutorials-ims/pull/3208), commit
-`72b61dbb12f810bc8748f132815ed833ce5aa6af`. The actual backend resolver/dispatch wiring described
+[PR #3210](https://github.com/sap-tutorials/tutorials-ims/pull/3210), commit
+`3db33aa7ea1f8024c79790d218eb2b1f659e3d99`. The actual signing-key mint wiring described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -55,7 +55,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Durable provider deletion journal + native/terminal/release integration | Done in SQLite-memory/mock tests | [#3206](https://github.com/sap-tutorials/tutorials-ims/pull/3206); [contract](credential-aicore-lifecycle.md#durable-provider-deletion-journal) | Live authority/HANA acceptance, unknown-job fencing/recovery and transient credential handoff. |
 | Bounded native-source material retention | Done in local/mock tests | [#3207](https://github.com/sap-tutorials/tutorials-ims/pull/3207); [contract](credential-aicore-lifecycle.md#bounded-in-process-material-retention) | Approved custody host/authenticated cross-process handoff, lifetime/authority and restart acceptance; no process-loss recovery claimed. |
 | Actual approuter resolver + image-healer credential-use observations | Done in wired code/local tests | [#3208](https://github.com/sap-tutorials/tutorials-ims/pull/3208); [contract](credential-runtime-verification.md#actual-approuter-observations) | No deployment, complete native identity/source/pool/all-consumer proofs or live acceptance. |
-| Shared backend resolver + actual PAT/App rebuild-dispatch lifetime observations | **Current increment: wired code/local tests** | [contract](credential-runtime-verification.md#actual-backend-resolver-and-dispatch-observations) | Signing-key/bare callers, native source/identity/pools/multi-instance authority and deployment/acceptance remain open. |
+| Shared backend resolver + actual PAT/App rebuild-dispatch lifetime observations | Done in wired code/local tests | [#3210](https://github.com/sap-tutorials/tutorials-ims/pull/3210); [contract](credential-runtime-verification.md#actual-backend-resolver-and-dispatch-observations) | Bare callers, native source/identity/pools/multi-instance authority and deployment/acceptance remain open. |
+| Actual App signing-key mint lifetime + observed token/source association | **Current increment: wired code/local tests** | [contract](credential-runtime-verification.md#actual-signing-key-mint-lifetime) | Not attestation/key retirement or derived-token drain; other copies/callers/native authority/continuity/acceptance remain open. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -86,7 +87,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
-| 4.4 Runtime verification | Partial; **active** | Proof/state helpers and actual approuter/shared-backend/rebuild lifetime observations done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
+| 4.4 Runtime verification | Partial; **active** | Proof/state helpers and actual approuter/backend/rebuild/signing-key lifetime observations done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
 | 4.5 Provider integration | Partial | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
@@ -106,7 +107,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3208 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3210 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -120,8 +121,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** shared backend resolver + actual PAT/App rebuild-dispatch lifetime
-   observations (partial task 4.4), with unchanged behavior and explicit proof/coverage limits.
+1. **Current:** actual App signing-key mint lifetime + observed token/source
+   association (partial task 4.4), with unchanged behavior and explicit proof/coverage limits.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -138,7 +139,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **827 tests passed, one skipped across 38 scoped files**;
+Before this increment: **889 tests passed, one skipped across 44 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -281,7 +282,7 @@ credential/binding read, source write/reload, provider mutation, signing identit
 fixture, deployment or acceptance occurred. Task 4.4 is partial; formal progress
 stays **14/28** while this first actual consumer path is wired in code.
 
-Current backend resolver/PAT-App dispatch increment: **889 tests passed, one skipped
+Previous backend resolver/PAT-App dispatch increment: **889 tests passed, one skipped
 across 44 scoped files**, including 14 new source/native-reader/cache/mint/dispatch/
 body/bundle tests plus 48 existing rebuild/App/mail/reader regressions. The actual
 consumer holds the selected resolver or installation-token epoch through body
@@ -300,3 +301,19 @@ lifetimes remain open; task 4.4 stays partial and formal progress **14/28**.
 Final redacted Gitleaks passed across all 13 changed files after rewording an
 existing PEM placeholder comment that triggered the private-key rule. No actual
 credential material was found and no suppression or parsing change was introduced.
+
+Current App signing-key increment: **895 tests passed, one skipped across 45 scoped
+files**, including six new signing-key mint/source-association tests. The selected
+private-key entry remains tracked through signing and exchange/body completion;
+cached/in-flight tokens retain only the observed source epoch/metadata from their
+mint, never a later key's label. Older/primed token associations remain null and
+snapshots still decline native identity, pools and live readiness. Three JS syntax
+checks, strict OpenSpec and whitespace checks passed. The concurrent fixture's
+caller/request-order assumption was corrected without resetting unsettled-work
+counters. QA closure recheck found no dependency/copy gap. No model/API/dependency,
+live credential/key read/mint/retirement, provisioning, authority/fixture, acceptance
+or deployment changed. Other copies/config callers, derived-token continuity and
+native identity/drain remain open; task 4.4 stays partial, formal progress **14/28**.
+The redacted scan's existing PEM-placeholder comment finding was resolved by
+rewording comments only; generated-key assertions and parsing/signing behavior
+remain intact, with no rule suppression or actual credential finding.
