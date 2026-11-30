@@ -236,6 +236,52 @@ read/mint, credential persistence/retirement, native acceptance or deployment oc
 An existing PEM example in legacy test comments triggered the redacted scan; the
 comments were reworded without suppressions or changing generated-key assertions.
 
+## Actual SMTP transport observations
+
+`srv/lib/mail-client.js` now captures the five SMTP source-entry observations
+while constructing a transport and gives each actual transport cache entry a
+local epoch. Sends and failed-email retries track the exact selected transport
+through awaited `sendMail`/retry work; they do not re-resolve a newer password
+merely to make an old cached transport look current.
+
+Transport/source/From associations remain attached to old in-flight sends when
+cache expiry constructs a newer transport. Hot transports keep the existing
+five-minute behavior even if a resolver alias changes. Per-transport counters
+are metadata only; active maps/snapshots contain no transport/auth objects,
+passwords, host/user/from configuration values or credential-derived hashes.
+Sequential source selection, source fallback, port/TLS defaults, templates,
+recipient formatting and retry/max-retry behavior remain unchanged. Late
+construction cannot undo a newer/reset cache entry.
+
+The existing no-transport response/queue behavior remains; send failure diagnostics
+now return/store/log a bounded safe failure description (and whitelisted error
+code), not raw SMTP response text that might contain credentials. No message
+recipient/subject/body content is changed by this diagnostic sanitization.
+
+`mailTransportSnapshot()` returns process/cache/source/count observations only,
+with `identityVerified:false`, `poolDrainVerified:false`, `operationalReady:false`.
+Source epochs are observations from construction, not binding/source authority or
+atomic five-field cutover proof. The existing managed mail-binding fallback is
+explicitly uncorrelated (`sources:{}`); no fake credential-source mapping is made.
+
+**SMTP acceptance is not recipient delivery or verified pool/socket drain.** The
+transport still caches private auth material, and other copies/sockets/background
+delivery/consumers require reviewed continuity and lifetime verification. This
+increment does not close/cancel transports, rotate credentials, expose a control
+endpoint or enable a coordinated scope. Native identity/source/probe integration
+and full isolated acceptance remain open. Tests use fake mail transports, generated
+IDs and mocked CQL/settings/source callbacks only; no live mail/binding/DB operation.
+
+Verification: **923 passed, one skipped across 48 scoped files**, including nine
+new SMTP transport/send/retry tests and 27 existing SMTP/template/recipient tests.
+Three JS syntax checks, strict OpenSpec and whitespace checks passed. CAP model
+lookup still encounters the duplicate DeveloperService artifact; scoped inspection
+and released CQL guidance followed that failure. No model field/service API changed.
+Scoped CDS lint was attempted but remains unavailable without ESLint. QA closure
+recheck found no copy/import gap; no dependencies or generated bundles changed.
+No live send/credential read/write, transport cancel/drain, native acceptance or
+deployment occurred. Existing CAP served-listener warning remains unsuppressed.
+
 ## Remaining scope and acceptance gates
 
 Task 4.4 remains open: implement/review actual CF/runtime instance discovery and
