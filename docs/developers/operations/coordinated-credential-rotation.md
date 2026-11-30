@@ -71,6 +71,10 @@ The next implementation stage must collect independently authenticated metadata
 and reviewed source evidence, then execute and prove propagation. Do not treat
 hand-written snapshots as live inventory or authenticated consumer evidence.
 
+The [November 30 content-publishing map](content-publishing-credential-map.md)
+records actual read-only DEV/CI metadata, store presence, source hints and remaining
+ownership/sharing/verification gaps. It is not an approved complete scope or acceptance.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

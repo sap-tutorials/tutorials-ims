@@ -80,7 +80,10 @@ export function validateManifest(value) {
 
 function canonical(value) {
   if (Array.isArray(value)) {
-    const sorted = [...value].sort((a, b) => String(typeof a === 'string' ? a : a.id).localeCompare(String(typeof b === 'string' ? b : b.id)));
+    const sorted = [...value].sort((a, b) => {
+      const left = String(typeof a === 'string' ? a : a.id), right = String(typeof b === 'string' ? b : b.id);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     return sorted.map(canonical);
   }
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));

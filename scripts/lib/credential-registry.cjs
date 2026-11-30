@@ -7,7 +7,11 @@ function record(key, kind, description, consumers, { defaultTracked = true, loca
 }
 const CREDENTIAL_REGISTRY = [
   record('GITHUB_DISPATCH_TOKEN', 'github-pat', 'GitHub workflow-dispatch PAT; runtime resolves Credential Store first.', ['srv/lib/rebuild-trigger.js']),
-  record('CONTENT_API_KEY', 'content-api-key', 'Content publish/rollback bearer credential; shared CI copies must be inventoried.', ['packages/content/content-store.js', '.github/workflows/rebuild-content.yml']),
+  record('CONTENT_API_KEY', 'content-api-key', 'Content publish/rollback bearer credential; DEV/PROD CI routing, approuter healing and local copies require coordinated mapping.', [
+    'packages/content/content-store.js', 'approuter/lib/img-cdn-heal.js',
+    '.github/workflows/rebuild-content.yml', '.github/workflows/deploy.yml',
+    'scripts/publish-content.ts', 'scripts/backfill-images.ts', 'scripts/backfill-attachments.ts',
+  ], { location: 'credstore+github+local' }),
   record('SUBMISSION_SALT_SECRET', 'salt', 'IP-hash salt for feedback rate limits; rotation changes in-memory buckets.', ['srv/lib/feedback-salt.js']),
   record('SMTP_PASS', 'smtp-credential', 'Outbound contributor-notification SMTP password.', ['srv/lib/mail-client.js']),
   record('SMTP_HOST', 'smtp-config', 'SMTP relay hostname, not secret material.', ['srv/lib/mail-client.js'], { secret: false }),
@@ -23,7 +27,10 @@ const CREDENTIAL_REGISTRY = [
   record('PROVENANCE_SIGNING_KEY', 'signing-key', 'Provenance private signing key; old public-key overlap is required.', ['srv/lib/provenance-keys.js']),
   // Discovered aliases are catalogued but not automatically seeded: confirm feature
   // activation and ownership before opting into presence/history monitoring.
-  record('CONTENT_API_KEY_QA', 'content-api-key', 'QA content publisher credential.', ['srv-qa/server.js'], { defaultTracked: false }),
+  record('CONTENT_API_KEY_QA', 'content-api-key', 'QA publisher credential; store presence and environment fallback must be verified separately.', [
+    'srv-qa/server.js', '.github/workflows/rebuild-content-qa.yml', '.github/workflows/rebuild-content.yml',
+    'scripts/publish-content.ts', 'scripts/backfill-images.ts',
+  ], { defaultTracked: false, location: 'credstore+github+local' }),
   record('AKAMAI_FASTPURGE_EDGERC', 'external-api-key', 'Akamai purge credentials; provider-side rotation and cache consumers require review.', ['packages/content/fast-purge.js'], { defaultTracked: false }),
   record('SEMAPHORE_API_KEY', 'external-api-key', 'Semaphore integration credential.', ['srv/lib/semaphore-sync/client.js'], { defaultTracked: false }),
   record('KHOROS_API_TOKEN', 'external-api-key', 'Khoros transport credential.', ['srv/lib/khoros-transport.js'], { defaultTracked: false }),

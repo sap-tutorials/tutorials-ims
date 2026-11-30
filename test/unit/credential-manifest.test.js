@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { assessManifest, manifestIdentity, validateManifest } from '../../scripts/lib/credential-manifest.mjs';
 import { main, parseReadinessArgs } from '../../scripts/credential-readiness.mjs';
 
@@ -56,6 +56,13 @@ describe('credential dependency manifest', () => {
     expect(manifestIdentity(reordered)).toBe(manifestIdentity(manifest));
     reordered.tracking[0].environment = 'prod';
     expect(manifestIdentity(reordered)).not.toBe(manifestIdentity(manifest));
+  });
+  it('does not depend on the runner locale when computing immutable scope identity', () => {
+    const { manifest } = fixture();
+    const localeCompare = vi.spyOn(String.prototype, 'localeCompare').mockImplementation(() => { throw new Error('Locale-dependent ordering is forbidden'); });
+    let identity;
+    try { identity = manifestIdentity(manifest); } finally { localeCompare.mockRestore(); }
+    expect(identity).toMatch(/^[a-f0-9]{64}$/);
   });
 });
 
