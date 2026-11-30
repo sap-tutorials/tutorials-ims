@@ -38,7 +38,7 @@
 ## 6. Controlled DEV acceptance and enablement
 
 - [ ] 6.1 Confirm owner mappings, least-privilege runner identity/bindings and the complete first acceptance scope; obtain separate approval for isolated live fixtures and their cleanup.
-- [ ] 6.2 Open a reviewed implementation PR and promote approved changes to DEV; deploy the full build via deploy-watcher without executing a rotation implicitly.
+- [ ] 6.2 Review/merge the development-branch implementation PR into DEV; deploy the full build from fresh origin/DEV via deploy-watcher without executing a rotation implicitly. Promote DEV to main only through a separate PR after DEV testing/approval, before any approved production deployment.
 - [ ] 6.3 Rehearse isolated propagation across all fixture destinations and multiple runtime/CI consumers; verify HANA tracking and replacement identity before approved retirement.
 - [ ] 6.4 Rehearse store-write failure, metadata outage, stale consumer, executor restart and verified rollback; preserve availability and produce secret-free evidence.
 - [ ] 6.5 Verify old credential rejection, post-retirement consumer functionality, final metadata reconciliation and cleanup; record approval before enabling this complete scope for real use.

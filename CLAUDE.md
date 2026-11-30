@@ -114,7 +114,7 @@ Subsystem one-liners:
 
 - **Local deploy is envsubst-free** — All four secrets (`CONTENT_API_KEY`, `REBUILD_API_KEY`, `APPROUTER_URL`, `GITHUB_DISPATCH_TOKEN`) formerly injected via `envsubst` now live exclusively in the BTP Credential Store (or have been removed entirely, in APPROUTER_URL's case). Run `cf deploy mta_archives/*.mtar -e ../deploy/dev.mtaext -f` directly. Rotation happens through `/admin-ui/#secrets` on the target env's approuter. See [mta-deployment.md](docs/developers/operations/mta-deployment.md) "Local deploy no longer needs envsubst" for the full context.
 
-- **PR over direct merge** — Default to `gh pr create` from a feature branch; subagent code review is not a substitute for PR review. Only fast-merge to `main` if explicitly told to skip the PR.
+- **DEV-first development and promotion** — Start development branches from fresh `origin/DEV` and open feature PRs with `--base DEV`, not `main`. After review/merge, deploy DEV only from fresh `origin/DEV` using deploy-watcher and verify it there. Only after DEV testing/approval, open a promotion PR from `DEV` to `main`, then deploy the approved production release. Do not send untested feature work directly to `main`, merge a PR, or deploy without the required approval. Code review is not a substitute for DEV verification.
 
 - **`srv-qa` cp list audit** — When changing anything under `srv/lib/`, re-walk transitive `./` imports from `srv/lib/content-store.js` and confirm every dep is in `.deploy/mta.yaml`'s `srv-qa` `cp` list. Missing transitive deps crash QA boot at MTA deploy time.
 

@@ -80,7 +80,7 @@ After old-provider revocation, rollback to that credential is impossible: preser
 1. Add tests and a fail-closed operational-use gate before enabling further real tool rotations. No feature flag that simply bypasses missing coverage.
 2. Build manifest validation and coordinator with fake adapters and injected faults. Keep executable capabilities disabled until corresponding verification/recovery tests pass.
 3. Add scoped destination/consumer adapters and guarded metadata reconciliation. Validate environment bindings independently from `cf target`.
-4. Update both CLI and Admin safety paths and monitoring language. Deploy via reviewed DEV branch promotion and full deploy-watcher flow; deployment itself rotates nothing.
+4. Update both CLI and Admin safety paths and monitoring language on a development branch from `origin/DEV`; open its PR against `DEV`. After review/merge, deploy fresh `origin/DEV` with the full deploy-watcher flow; deployment itself rotates nothing. Only after DEV testing/approval, promote `DEV` to `main` through a separate PR before any approved production deployment.
 5. Rehearse an isolated DEV credential with all relevant store destinations, multiple runtime consumers, CI proof, HANA reconciliation, induced failure/restart and rollback. Obtain separate live-rehearsal approval; never reuse production/shared credentials as test fixtures.
 6. Enable operational use only for full manifest scopes with approved acceptance evidence. Unsupported scopes remain blocked. A deploy rollback can remove executable access but must not undo external credential writes; recovery uses recorded intents.
 

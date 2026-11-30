@@ -13,6 +13,7 @@ This is the AGENTS.md for the SAP Developers Tutorials platform codebase. AI cod
 **Read [CLAUDE.md](./CLAUDE.md) for the full project guide** — commands, architecture, gotchas, testing strategy. AGENTS.md is a pointer; CLAUDE.md is the canonical source.
 
 ## Quick conventions
+- Development flow: branch from `origin/DEV` → feature PR to `DEV` → deploy/test fresh `origin/DEV` with deploy-watcher → tested promotion PR from `DEV` to `main` → approved production deployment. Never default feature PRs to `main`.
 - Hugo content under `hugo/content/tutorials/` is generated — never hand-edit. Modify parsers in `scripts/parsers/` or upstream tutorials in the `sap-tutorials` GitHub org.
 - Tutorial HTML is served from HANA BLOBs, not static files. After Hugo build, run `npm run publish-content`.
 - Run only **scoped** unit tests locally (`npm test -- <file-or-pattern>` or `npx vitest run <path>`); the full suite pegs the machine and runs in CI (local agent hooks block it). `npm run test:hybrid` requires `cf login`.
