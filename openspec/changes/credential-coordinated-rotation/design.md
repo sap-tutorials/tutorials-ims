@@ -36,6 +36,8 @@ Credential Store credentials come from approved runner bindings; namespace and e
 
 Alternative: a generic loop setting strings in stores. Rejected because a write does not prove consumption, cache flush is instance-local, and provider retirement/rollback semantics differ.
 
+GitHub proof transport uses a controlled-runner-only receiver with short-lived, one-use audiences/challenges. Verify signed GitHub OIDC identity (immutable repository/owner IDs, workflow and commit pins, ref, run/attempt, runner/environment/reusable policy) and an in-memory keyed comparison bound to the core request and reported authentication result. Persist only the core metadata receipt, never JWTs or comparison bytes/artifacts. Receiver restart expires pending proof requests; replay uses a new challenge. Allocated requests must be bound to an authenticated dispatch run before acceptance. No public backend management credentials or live receiver is introduced by the primitive implementation.
+
 ### 3. Resumable lifecycle with strict retirement and completion predicates
 
 Lifecycle: `planned → ready → replacement-prepared → propagating → consumers-verified → metadata-reconciled → retirement-approved → retiring → retirement-verified → completed`.

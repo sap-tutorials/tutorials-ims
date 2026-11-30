@@ -83,6 +83,10 @@ mock-tested per-binding transport, atomic conditional writes and read-back/recov
 It is not registered for live execution and does not complete the remaining stores,
 consumer proofs, distributed admission, continuity or acceptance gates.
 
+The [GitHub proof primitives](credential-github-proof.md) add short-lived OIDC
+identity checks and in-memory comparisons without credential-fingerprint artifacts.
+They are not deployed, registered with the secret writer, or a complete task-4.2 adapter.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including
