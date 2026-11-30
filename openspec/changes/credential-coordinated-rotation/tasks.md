@@ -14,12 +14,13 @@
 
 ## 3. Coordinator and recovery
 
-- [ ] 3.1 Implement intent/receipt checkpoints and propagation/retirement/completion predicates with fake adapters; test every missing evidence condition.
+- [x] 3.1 Implement intent/receipt checkpoints and propagation/retirement/completion predicates with fake adapters; test every missing evidence condition.
 - [ ] 3.2 Reuse active-run locking and add fresh scope/evidence checks before side effects; test concurrent executor and stale approval rejection.
-- [ ] 3.3 Add fault injection before/after every destination side effect and tracking write; verify restart reconciles rather than blindly writes.
-- [ ] 3.4 Implement overlap-preserving partial propagation and verified multi-destination rollback; test unrelated concurrent writes block overwrite.
-- [ ] 3.5 Implement post-retirement forward-recovery status; prove the active replacement is never deleted after irreversible old-key revocation.
-- [ ] 3.6 Enforce sanitized adapter errors and secret-free new checkpoint/receipt schemas; test plaintext and credential-derived fingerprint exclusion.
+  Progress: local resource/run locks reuse stateStore, shared physical CI targets serialize across logical environments, and mandatory ownership/scope guards are tested. Distributed lease/approval admission integration and safe approval renewal for interrupted runs remain open; local locks are not a remote lease.
+- [x] 3.3 Add fault injection before/after every destination side effect and tracking write; verify restart reconciles rather than blindly writes (fake-adapter protocol tests; live adapter fault tests remain required).
+- [x] 3.4 Implement overlap-preserving partial propagation and verified multi-destination rollback; test unrelated concurrent writes block overwrite (fake stores/instances/history only; real overlap and durable baseline handling are adapter work).
+- [x] 3.5 Implement post-retirement forward-recovery status; prove the active replacement is never deleted after irreversible old-key revocation (fake-adapter protocol; no live retirement performed).
+- [x] 3.6 Enforce sanitized adapter errors and secret-free new checkpoint/receipt schemas; test plaintext and credential-derived fingerprint exclusion.
 
 ## 4. Scoped destination and consumer adapters
 
