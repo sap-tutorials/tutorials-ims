@@ -1309,6 +1309,72 @@ async function main() {
     console.log(`[snippets] fetched ${snippetMap.size} snippet(s) from ${uniqueRepos.length} repo(s)`)
   }
 
+  // Load CAP once before composition so smart references have titles on cold builds.
+  console.log('\nFetching mission & group reference catalogs...\n')
+  const capStart = performance.now()
+
+  let missions: Mission[] = []
+  let hierarchies: MissionHierarchy[] = []
+  let standaloneGroups: StandaloneGroup[] = []
+  let categories: CategoryMeta[] = []
+  let tutorialMetas: CatalogTutorialMeta[] = []
+  let featured: BrowseFeaturedEntry[] = []
+  let capCacheUsed = false
+  let coCompletions: Map<string, Map<string, number>> = new Map()
+
+  const forceRefresh = process.argv.includes('--force-cap')
+  const cached = forceRefresh ? null : loadCapCache()
+
+  if (cached) {
+    missions = cached.missions
+    hierarchies = cached.hierarchies
+    standaloneGroups = cached.standaloneGroups ?? []
+    categories = cached.categories ?? []
+    tutorialMetas = cached.tutorialMetas ?? []
+    featured = cached.featured ?? []
+    capCacheUsed = true
+    console.log(`  [cap] Using cached data (${missions.length} missions, ${standaloneGroups.length} standalone groups)`)
+  } else {
+    try {
+      const capBaseUrl = process.env.CAP_BASE_URL || 'http://localhost:4004'
+      const catalog = await fetchBuildCatalog(capBaseUrl)
+      missions = catalog.missions
+      hierarchies = catalog.hierarchies
+      standaloneGroups = catalog.standaloneGroups
+      categories = catalog.categories
+      tutorialMetas = catalog.tutorialMetas
+      featured = catalog.featured
+      saveCapCache(missions, hierarchies, standaloneGroups, categories, tutorialMetas, featured)
+      console.log(`  [cap] Fetched ${missions.length} missions, ${standaloneGroups.length} standalone groups`)
+      coCompletions = await fetchCoCompletions(capBaseUrl)
+      console.log(`  [cap] co-completion map: ${coCompletions.size} source slugs`)
+    } catch (err) {
+      // Fail loudly. A silent fall-through to "0 missions" produced builds
+      // where every Group/Mission page was missing — every navigator link
+      // then hit the runtime DB-render fallback (issue #77). The script must
+      // fail so CI doesn't ship a half-built site. Set ALLOW_EMPTY_CAP=1
+      // only for the rare smoke test that genuinely wants no mission/group
+      // pages.
+      const msg = err instanceof Error ? err.message : String(err)
+      if (process.env.ALLOW_EMPTY_CAP === '1') {
+        console.warn(`  [cap-warn] CAP fetch failed: ${msg}`)
+        console.warn('  [cap-warn] ALLOW_EMPTY_CAP=1 — continuing without missions/groups')
+      } else {
+        console.error(`\n  [cap-error] CAP fetch failed: ${msg}`)
+        console.error(`  [cap-error] CAP_BASE_URL=${process.env.CAP_BASE_URL || 'http://localhost:4004'}`)
+        console.error('  [cap-error] Hugo build would emit 0 mission/group pages — refusing to continue.')
+        console.error('  [cap-error] Set CAP_BASE_URL to a reachable srv, or pass ALLOW_EMPTY_CAP=1 to opt out.\n')
+        throw err
+      }
+    }
+  }
+
+  const capFetchMs = performance.now() - capStart
+  const missionsBySlug = new Map(missions.map(m => [m.slug.toLowerCase(), { title: m.title }]))
+  const groupsBySlug = new Map([
+    ...hierarchies.flatMap(h => h.groups), ...standaloneGroups,
+  ].map(g => [g.slug.toLowerCase(), { title: g.title }]))
+
   // #directive-xref-validation: existence + metadata catalog for the `:tutorial`
   // and `::requires` directives. Both validate their slug against ctx.catalogBySlug
   // and throw DirectiveParseError (→ fatal composeFailures) when it's present but
@@ -1499,6 +1565,8 @@ async function main() {
         repo: t.repo, branch: t.branch, slug: t.slug, target, rewriteImages: true,
         snippetMap,
         catalogBySlug,
+        missionsBySlug,
+        groupsBySlug,
         helpTitleCache,
       })
       const { title, description, youWillLearn, prerequisites, level, frontmatter } = composed
@@ -1951,66 +2019,8 @@ async function main() {
     )
   }
 
-  // ── Phase 4: Missions & Groups from CAP ──
-  console.log('\nPhase 4: Fetching missions & groups from CAP...\n')
-  const capStart = performance.now()
-
-  let missions: Mission[] = []
-  let hierarchies: MissionHierarchy[] = []
-  let standaloneGroups: StandaloneGroup[] = []
-  let categories: CategoryMeta[] = []
-  let tutorialMetas: CatalogTutorialMeta[] = []
-  let featured: BrowseFeaturedEntry[] = []
-  let capCacheUsed = false
-  let coCompletions: Map<string, Map<string, number>> = new Map()
-
-  const forceRefresh = process.argv.includes('--force-cap')
-  const cached = forceRefresh ? null : loadCapCache()
-
-  if (cached) {
-    missions = cached.missions
-    hierarchies = cached.hierarchies
-    standaloneGroups = cached.standaloneGroups ?? []
-    categories = cached.categories ?? []
-    tutorialMetas = cached.tutorialMetas ?? []
-    featured = cached.featured ?? []
-    capCacheUsed = true
-    console.log(`  [cap] Using cached data (${missions.length} missions, ${standaloneGroups.length} standalone groups)`)
-  } else {
-    try {
-      const capBaseUrl = process.env.CAP_BASE_URL || 'http://localhost:4004'
-      const catalog = await fetchBuildCatalog(capBaseUrl)
-      missions = catalog.missions
-      hierarchies = catalog.hierarchies
-      standaloneGroups = catalog.standaloneGroups
-      categories = catalog.categories
-      tutorialMetas = catalog.tutorialMetas
-      featured = catalog.featured
-      saveCapCache(missions, hierarchies, standaloneGroups, categories, tutorialMetas, featured)
-      console.log(`  [cap] Fetched ${missions.length} missions, ${standaloneGroups.length} standalone groups`)
-      coCompletions = await fetchCoCompletions(capBaseUrl)
-      console.log(`  [cap] co-completion map: ${coCompletions.size} source slugs`)
-    } catch (err) {
-      // Fail loudly. A silent fall-through to "0 missions" produced builds
-      // where every Group/Mission page was missing — every navigator link
-      // then hit the runtime DB-render fallback (issue #77). The script must
-      // fail so CI doesn't ship a half-built site. Set ALLOW_EMPTY_CAP=1
-      // only for the rare smoke test that genuinely wants no mission/group
-      // pages.
-      const msg = err instanceof Error ? err.message : String(err)
-      if (process.env.ALLOW_EMPTY_CAP === '1') {
-        console.warn(`  [cap-warn] CAP fetch failed: ${msg}`)
-        console.warn('  [cap-warn] ALLOW_EMPTY_CAP=1 — continuing without missions/groups')
-      } else {
-        console.error(`\n  [cap-error] CAP fetch failed: ${msg}`)
-        console.error(`  [cap-error] CAP_BASE_URL=${process.env.CAP_BASE_URL || 'http://localhost:4004'}`)
-        console.error('  [cap-error] Hugo build would emit 0 mission/group pages — refusing to continue.')
-        console.error('  [cap-error] Set CAP_BASE_URL to a reachable srv, or pass ALLOW_EMPTY_CAP=1 to opt out.\n')
-        throw err
-      }
-    }
-  }
-
+  // Phase 4: Generate mission/group pages from the already loaded catalog.
+  const capRenderStart = performance.now()
   const navBySlug = new Map(navEntries.map(n => [n.slug, n]))
   const missionsMeta: MissionMeta[] = []
   const allGroupRefs: GroupRef[] = []
@@ -2166,7 +2176,7 @@ async function main() {
     }
   }
 
-  const capMs = performance.now() - capStart
+  const capMs = capFetchMs + performance.now() - capRenderStart
   console.log(`\nCAP phase complete: ${missions.length} missions, ${allGroupRefs.length} groups, ${matchedTutorials} tutorials matched, ${unmatchedTutorials} unmatched, ${patchedCount} pages patched (${formatDuration(capMs)})`)
 
   // Task 2.1: emit hugo/data/browse.json for /browse/ SSR (issue #174 PR 2).

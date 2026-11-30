@@ -73,6 +73,8 @@ export interface ComposeOpts {
    * directives to resolve titles and metadata without loading the full nav JSON.
    */
   catalogBySlug?: Map<string, { title: string; time: number; level?: string }>
+  missionsBySlug?: Map<string, { title: string }>
+  groupsBySlug?: Map<string, { title: string }>
   /**
    * Pre-fetched help.sap.com page titles keyed by path.
    * Populated before the compose loop by fetchHelpTitles() and forwarded to
@@ -269,6 +271,8 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
     branch: opts.branch,
     snippetMap: opts.snippetMap,
     catalogBySlug: opts.catalogBySlug,
+    missionsBySlug: opts.missionsBySlug,
+    groupsBySlug: opts.groupsBySlug,
     helpTitleCache: opts.helpTitleCache,
   })
 
