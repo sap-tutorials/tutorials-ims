@@ -25,7 +25,7 @@ import {
   _resetForTests as _resetResolver,
   _primeForTests as _primeResolver,
 } from './secret-resolver.js';
-import { resolveGithubToken, invalidateInstallationToken } from './github-app-token.js';
+import { resolveGithubToken, withGithubToken, invalidateInstallationToken } from './github-app-token.js';
 import * as alerting from './alerting.js';
 
 const REPO_OWNER = 'sap-tutorials';
@@ -91,10 +91,15 @@ async function defaultDispatch(inputs, token) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ ref: 'main', inputs }),
+    signal: AbortSignal.timeout(30_000),
   });
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader(); let bytes = 0;
+    try { for (;;) { const { done, value } = await reader.read(); if (done) break; bytes += value.byteLength; if (bytes > 65536) throw new Error('GitHub dispatch response exceeds limit'); } }
+    finally { try { await reader.cancel(); } catch { /* Not a remote-write fence. */ } reader.releaseLock(); }
+  } else if (typeof res.arrayBuffer === 'function') await res.arrayBuffer();
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`GitHub dispatch ${res.status} ${res.statusText}: ${body.slice(0, 200)}`);
+    throw new Error(`GitHub dispatch failed (HTTP ${res.status}); details withheld`);
   }
   return { status: res.status };
 }
@@ -160,33 +165,35 @@ export async function scheduleRebuild(reason, opts = {}) {
     _state.pendingForceCapRefetch = false;
 
     try {
-      const token = await getDispatchToken();
-      if (!token) {
-        // No token reachable from credstore or env. Skip dispatch entirely;
-        // checkFeatureFlag() has already logged the gap at boot.
-        return;
-      }
-      const { rebuildTargetEnv } = await resolveTenantSettings();
-      const inputs = {
-        'trigger-source': reasonAtFire,
-        environment: rebuildTargetEnv,
-        mode: modeAtFire,
-      };
-      if (modeAtFire === 'slug-targeted' && slugsAtFire.length > 0) {
-        inputs.slugs = slugsAtFire.join(',');
-      }
-      if (forceCapRefetchAtFire) {
-        inputs['force-cap-refetch'] = true;
-      }
-      await _state.dispatchFn(inputs, token);
+      await withGithubToken('GITHUB_DISPATCH_TOKEN', async token => {
+        if (!token) {
+          // No token reachable from credstore or env. Skip dispatch entirely;
+          // checkFeatureFlag() has already logged the gap at boot.
+          return;
+        }
+        const { rebuildTargetEnv } = await resolveTenantSettings();
+        const inputs = {
+          'trigger-source': reasonAtFire,
+          environment: rebuildTargetEnv,
+          mode: modeAtFire,
+        };
+        if (modeAtFire === 'slug-targeted' && slugsAtFire.length > 0) {
+          inputs.slugs = slugsAtFire.join(',');
+        }
+        if (forceCapRefetchAtFire) {
+          inputs['force-cap-refetch'] = true;
+        }
+        await _state.dispatchFn(inputs, token);
+      }, { logTag: '[rebuild-trigger]' });
     } catch (err) {
-      console.error('[rebuild-trigger] dispatch failed:', err.message ?? err);
+      const safe = /^GitHub dispatch failed \(HTTP [1-5][0-9]{2}\); details withheld$/.test(err?.message || '') ? err.message : 'Rebuild dispatch failed; details withheld';
+      console.error('[rebuild-trigger] dispatch failed:', safe);
       void alerting.raise({
         eventType: 'RebuildDispatchFailed',
         severity: 'ERROR',
         category: 'ALERT',
         subject: 'Rebuild dispatch failed',
-        body: String(err?.message ?? err),
+        body: safe,
         resource: { resourceName: 'rebuild-dispatch', resourceType: 'service' },
       });
       // Do NOT rethrow. Admin save already succeeded; the next trigger

@@ -139,6 +139,63 @@ and the previously verified application API contract were used. No CAP model/API
 dependencies, credential writes, live acceptance, native binding read or deployment
 changed. Existing CAP served-listener warning remains unsuppressed.
 
+## Actual backend resolver and dispatch observations
+
+`packages/core/secret-resolver.js` now provides the same selected-entry
+`withResolvedSecret` and metadata-only `secretResolutionSnapshot` contract as the
+approuter. `packages/core/credstore.js` adds `readSecretRecord`, projecting only
+opaque record/namespace metadata alongside the **private** value. Existing
+`readSecret`/`resolveSecret` string/null/empty-string, source order and TTL behavior
+is preserved. Missing record IDs, env/test/older reader surfaces and bare-string
+consumers remain unverified; no binding or pool certification is introduced.
+
+The concrete backend consumer is `srv/lib/rebuild-trigger.js`, through
+`srv/lib/github-app-token.js`:
+
+| Path | Actual selected lifetime |
+|---|---|
+| PAT fallback | `withGithubToken` uses the core resolver's selected entry/epoch through tenant-setting resolution and the awaited dispatch, including bounded response-body settlement. |
+| GitHub App enabled/available | Hold the selected installation token's own cache epoch, not a fabricated PAT-alias receipt. Invalidation/new mint cannot relabel older in-flight work or let a late mint re-cache an invalidated token. |
+| Plain token callers | Supported unchanged; later lifetimes remain unknown and bare reads are counted only as observations. |
+| Failure/timeout | Admin save remains fail-open. Diagnostic/alert text omits raw bodies/credential-bearing exceptions; ended local work is not a fence for a remote accepted dispatch or queued workflow. |
+
+The existing App-first/PAT-fallback switch, App JWT format and token expiry policy,
+debounce/merge/slugs/target-env behavior and default workflow/ref are unchanged.
+This is the existing rebuild consumer, **not** a credential-rotation trigger or new
+generic execution endpoint. Source reads, token minting and workflow dispatch in
+tests are explicitly mocked; no live operation occurred.
+
+`githubTokenSnapshot` exposes only process/cache/count/source-kind observations,
+with `identityVerified:false`, `poolDrainVerified:false`, `trackedWrappersOnly:true`
+and `operationalReady:false`. Installation-token validity is not proof of signing-key
+rotation or retirement; App signing-key/config reads and all other bare consumers
+still need actual lifetime/ownership/continuity review. The separate core resolver
+snapshot shows their untracked reads; neither snapshot is a complete consumer census.
+
+The core barrel and backend shim expose the new names for the CF bundle fallback.
+The required QA copy-closure audit found no missing runtime dependency: QA reaches
+the core resolver through its content bundle and already ships core/content bundles.
+An in-memory CF-style build from the current source confirms the new named exports,
+without evaluating or writing generated bundles. Actual build/deployment/startup
+acceptance is still separate. This worktree inherits workspace links to the parent
+checkout; affected tests explicitly import current source rather than silently
+testing older linked code. No dependencies, symlinks or parent files were changed.
+
+Verification: **889 passed, one skipped across 44 scoped files**, including 14 new
+backend source/native-reader/App/PAT/dispatch/body/bundle tests and 48 existing
+rebuild/App/mail/reader regressions. Nine JS syntax checks, strict OpenSpec and
+whitespace checks passed. CAP logging guidance was checked before backend changes;
+no model/service API changed. Scoped CDS lint was attempted but ESLint remains
+absent, not a lint pass. Initial inherited-link and cold dynamic-import mock issues
+were corrected with explicit current-source fixtures and serial fake config warm-up;
+the installation-token cache/race test remains cold. Alerts/settings/HTTP are mocked
+in those fixtures; the first linked-export failure reached only a local SQLite
+alert-settings lookup, which the final fixtures now isolate. No live credential/token mint/dispatch/native DB call, provisioning,
+generated bundle write, native acceptance or deployment occurred.
+The redacted secret scan initially flagged an existing PEM placeholder comment;
+the example was reworded without changing parsing behavior or suppressing the rule.
+The final scan across all 13 changed files passed.
+
 ## Remaining scope and acceptance gates
 
 Task 4.4 remains open: implement/review actual CF/runtime instance discovery and

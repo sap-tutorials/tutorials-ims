@@ -12,8 +12,8 @@
 // Spec: docs/superpowers/specs/2026-07-22-1154-github-app-migration-design.md
 
 import { SignJWT } from 'jose';
-import { createPrivateKey } from 'node:crypto';
-import { resolveSecret } from './secret-resolver.js';
+import { createPrivateKey, randomUUID } from 'node:crypto';
+import { resolveSecret, withResolvedSecret } from './secret-resolver.js';
 
 const GITHUB_API = 'https://api.github.com';
 const EARLY_EXPIRY_MS = 5 * 60 * 1000;   // refresh 5 min before real expiry
@@ -25,6 +25,12 @@ const _state = (globalThis[STATE_KEY] ??= {
   expiresAt: 0,        // ms epoch, already minus EARLY_EXPIRY_MS
   warnedWindowAt: 0,
 });
+_state.cacheEpoch ??= null;
+_state.generation ??= 0;
+_state.activeUses ??= new Map();
+_state.pendingMints ??= 0;
+_state.untrackedResolutions ??= 0;
+_state.processNonce ??= randomUUID();
 
 function warnOnce(msg) {
   const now = Date.now();
@@ -37,8 +43,8 @@ function warnOnce(msg) {
 /**
  * Reconstruct a valid multi-line PEM from a value whose newlines were
  * collapsed to whitespace. The admin Secrets UI stored the pasted GitHub App
- * key as a single line ("-----BEGIN RSA PRIVATE KEY----- MIIE... -----END
- * RSA PRIVATE KEY-----"), which OpenSSL/createPrivateKey cannot decode
+ * key as a single-line PKCS#1 PEM (markers and base64 body on one line),
+ * which OpenSSL/createPrivateKey cannot decode
  * (DECODER routines::unsupported). We pull the BEGIN/END label + base64 body,
  * strip the injected whitespace, and re-wrap the body at 64 chars.
  *
@@ -62,12 +68,14 @@ function normalizePem(raw) {
  * Get a cached GitHub App installation token, minting a fresh one if the
  * cache is empty or within EARLY_EXPIRY_MS of expiry. Fail-open: returns
  * null on any fault (missing App creds, sign failure, non-2xx, network).
- * @returns {Promise<string|null>}
+ * @returns {Promise<object|null>} — private token/expiry/epoch record
  */
-export async function getInstallationToken() {
+async function getInstallationRecord() {
   if (_state.token && Date.now() < _state.expiresAt) {
-    return _state.token;
+    _state.cacheEpoch ??= randomUUID(); return { token: _state.token, expiresAt: _state.expiresAt, cacheEpoch: _state.cacheEpoch };
   }
+  const generation = _state.generation, previousEpoch = _state.cacheEpoch;
+  _state.pendingMints++;
   try {
     const [appId, installationId, privateKeyPem] = await Promise.all([
       resolveSecret('TUTORIALS_APP_ID', { logTag: '[github-app-token]' }),
@@ -79,8 +87,8 @@ export async function getInstallationToken() {
       return null;
     }
 
-    // GitHub App private keys download in PKCS#1 ("-----BEGIN RSA PRIVATE
-    // KEY-----"); jose's importPKCS8 only accepts PKCS#8 and threw on the real
+    // GitHub App private keys download as PKCS#1 RSA PEM; jose's importPKCS8
+    // only accepts PKCS#8 and threw on the real
     // key (#1154 field fix). Node's createPrivateKey auto-detects PKCS#1 AND
     // PKCS#8 (and the resulting KeyObject is accepted by jose's signer), so it
     // works regardless of which format GitHub or a future rotation delivers.
@@ -105,8 +113,8 @@ export async function getInstallationToken() {
       },
     });
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      warnOnce(`installation-token exchange ${res.status}: ${body.slice(0, 200)}`);
+      await res.text().catch(() => '');
+      warnOnce(`installation-token exchange ${res.status}; details withheld`);
       return null;
     }
     const json = await res.json();
@@ -115,13 +123,20 @@ export async function getInstallationToken() {
       return null;
     }
     const realExpiryMs = json.expires_at ? Date.parse(json.expires_at) : (Date.now() + 3600_000);
-    _state.token = json.token;
-    _state.expiresAt = realExpiryMs - EARLY_EXPIRY_MS;
-    return _state.token;
-  } catch (err) {
-    warnOnce(`mint failed (falling back): ${err.message ?? err}`);
+    const result = { token: json.token, expiresAt: realExpiryMs - EARLY_EXPIRY_MS, cacheEpoch: randomUUID() };
+    if (_state.generation === generation && _state.cacheEpoch === previousEpoch) {
+      _state.token = result.token; _state.expiresAt = result.expiresAt; _state.cacheEpoch = result.cacheEpoch;
+    }
+    return result;
+  } catch (_) {
+    warnOnce('mint failed (falling back); details withheld');
     return null;
-  }
+  } finally { _state.pendingMints--; }
+}
+
+/** Compatibility token-only read; later use by the caller is not tracked. */
+export async function getInstallationToken() {
+  const record = await getInstallationRecord(); if (record?.token) _state.untrackedResolutions++; return record?.token ?? null;
 }
 
 /**
@@ -139,21 +154,46 @@ export async function resolveGithubToken(fallbackAlias, opts = {}) {
   return resolveSecret(fallbackAlias, opts);
 }
 
+export async function withGithubToken(fallbackAlias, action, opts = {}) {
+  if (typeof action !== 'function') throw new TypeError('token callback required');
+  if (process.env.USE_GITHUB_APP === 'true') {
+    const record = await getInstallationRecord();
+    if (record?.token) {
+      let use = _state.activeUses.get(record.cacheEpoch);
+      if (!use) { use = { cacheEpoch: record.cacheEpoch, count: 0 }; _state.activeUses.set(record.cacheEpoch, use); }
+      use.count++;
+      try { return await action(record.token, { sourceKind: 'github-app-installation-token', cacheEpoch: record.cacheEpoch }); }
+      finally { if (--use.count === 0) _state.activeUses.delete(record.cacheEpoch); }
+    }
+  }
+  return withResolvedSecret(fallbackAlias, (token, metadata) => action(token, { sourceKind: 'resolver', ...metadata }), opts);
+}
+
+export function githubTokenSnapshot() {
+  return { processNonce: _state.processNonce, cached: !!(_state.token && Date.now() < _state.expiresAt), cacheEpoch: _state.cacheEpoch,
+    pendingMints: _state.pendingMints, activeUses: [..._state.activeUses.values()].map(use => ({ ...use })), untrackedResolutions: _state.untrackedResolutions,
+    sourceKind: 'github-app-installation-token', trackedWrappersOnly: true, identityVerified: false, poolDrainVerified: false, operationalReady: false };
+}
+
 /** Force-flush the cached installation token (admin rotation hook). */
 export function invalidateInstallationToken() {
+  _state.generation++;
   _state.token = null;
   _state.expiresAt = 0;
+  _state.cacheEpoch = null;
 }
 
 /** Test-only: clear cache + warn window. */
 export function _resetForTests() {
-  _state.token = null;
-  _state.expiresAt = 0;
+  invalidateInstallationToken();
+  _state.activeUses.clear(); _state.untrackedResolutions = 0;
   _state.warnedWindowAt = 0;
 }
 
 /** Test-only: prime the cache without minting. */
 export function _primeForTests(token, expiresAtMs) {
+  _state.generation++;
   _state.token = token;
   _state.expiresAt = expiresAtMs;
+  _state.cacheEpoch = randomUUID();
 }

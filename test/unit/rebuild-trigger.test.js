@@ -8,9 +8,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Note: rebuild-trigger.js imports './credstore.js' lazily inside getDispatchToken.
 // vi.mock the module so unit tests don't need a real BTP binding.
-vi.mock('@tutorials/core/credstore.js', () => ({
-  readSecret: vi.fn().mockResolvedValue(null),  // default: credstore has no value
-}));
+const { secretReader } = vi.hoisted(() => ({ secretReader: vi.fn().mockResolvedValue(null) }));
+vi.mock('@tutorials/core/credstore.js', () => ({ readSecret: secretReader }));
+vi.mock('../../packages/core/credstore.js', () => ({ readSecret: secretReader }));
+// Inherited worktree node_modules links may point at the parent checkout. Test
+// the current source, while keeping both legacy mocks on the same fake reader.
+vi.mock('../../srv/lib/secret-resolver.js', () => import('../../packages/core/secret-resolver.js'));
 
 // Isolate the dispatch path from real DB work. scheduleRebuild's debounced
 // callback calls resolveTenantSettings(), which otherwise triggers a cold
@@ -22,6 +25,7 @@ vi.mock('@tutorials/core/credstore.js', () => ({
 vi.mock('../../srv/lib/runtime-config/tenant-settings.js', () => ({
   resolveTenantSettings: vi.fn().mockResolvedValue({ rebuildTargetEnv: 'dev' }),
 }));
+vi.mock('../../srv/lib/alerting.js', () => ({ raise: vi.fn().mockResolvedValue({}) }));
 
 // Flag-on path: rebuild-trigger should dispatch using the App installation token.
 vi.mock('../../srv/lib/github-app-token.js', async (importOriginal) => {

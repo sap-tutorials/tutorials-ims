@@ -20,6 +20,7 @@
 // as srv/lib/credstore.js + srv/lib/mail-client.js. See the
 // [feedback_module_singletons_in_vitest_cds] memory.
 
+import { randomUUID } from 'node:crypto';
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 
 const STATE_KEY = Symbol.for('com.sap.developers.ims:secret-resolver');
@@ -27,6 +28,13 @@ const _state = (globalThis[STATE_KEY] ??= {
   // Map<alias, { value: string|null, expiresAt: number, warnedWindowAt: number }>
   cache: new Map(),
 });
+_state.activeUses ??= new Map();
+_state.pendingLookups ??= new Map();
+_state.untrackedResolutions ??= new Map();
+_state.processNonce ??= randomUUID();
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+function observation(kind, recordId = null) { return { kind, namespace: kind === 'credstore' ? 'tutorials' : null, recordId, bindingIdentityVerified: false }; }
+function count(map, alias, delta) { const next = (map.get(alias) || 0) + delta; if (next > 0) map.set(alias, next); else map.delete(alias); }
 
 function entryFor(alias) {
   let entry = _state.cache.get(alias);
@@ -38,7 +46,7 @@ function entryFor(alias) {
 }
 
 /**
- * Resolve a secret value by alias.
+ * Resolve a private cache entry by alias for string or tracked-use callers.
  *
  * Resolution order:
  *   1) In-memory cache (TTL = `opts.ttlMs` or 5 minutes)
@@ -57,40 +65,64 @@ function entryFor(alias) {
  * @param {object} [opts]
  * @param {number} [opts.ttlMs] — cache TTL, default 5 min
  * @param {string} [opts.logTag] — prefix for the one-shot warning ("[rebuild-trigger]" etc.)
- * @returns {Promise<string|null>}
+ * @returns {Promise<object>} — private value/source/epoch entry, not a public snapshot
  */
-export async function resolveSecret(alias, opts = {}) {
+async function resolveEntry(alias, opts = {}) {
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
   const logTag = opts.logTag ?? '[secret-resolver]';
   const entry = entryFor(alias);
 
   if (entry.value != null && Date.now() < entry.expiresAt) {
-    return entry.value;
+    entry.cacheEpoch ??= randomUUID(); entry.source ??= observation('unknown'); return entry;
   }
 
-  let value = null;
+  count(_state.pendingLookups, alias, 1);
   try {
     // Dynamic import: credstore.js touches @sap/xsenv at import-time which
     // in some unit-test paths (no binding present) is fine but adds boot
     // latency we don't need to pay if the secret is unused. Existing
     // rebuild-trigger.js / mail-client.js do exactly this.
-    const { readSecret } = await import('./credstore.js');
-    value = await readSecret(alias);
-  } catch (err) {
-    const now = Date.now();
-    if (now - entry.warnedWindowAt > ttlMs) {
-      console.warn(`${logTag} credstore lookup failed for ${alias} (falling back to env): ${err.message ?? err}`);
-      entry.warnedWindowAt = now;
+    let value = null, source = observation('credstore');
+    try {
+      const credstore = await import('./credstore.js');
+      if ('readSecretRecord' in credstore && typeof credstore.readSecretRecord === 'function') {
+        const record = await credstore.readSecretRecord(alias); value = record?.value ?? null;
+        source = observation('credstore', typeof record?.source?.recordId === 'string' && UUID.test(record.source.recordId) ? record.source.recordId : null);
+      } else value = await credstore.readSecret(alias); // Older/test boundary: no verified source metadata.
+    } catch (_) {
+      const now = Date.now();
+      if (now - entry.warnedWindowAt > ttlMs) {
+        console.warn(`${logTag} credstore lookup failed for ${alias} (falling back to env); details withheld`);
+        entry.warnedWindowAt = now;
+      }
     }
-  }
-  if (value == null) {
-    value = process.env[alias] ?? null;
-  }
-  if (value != null) {
-    entry.value = value;
-    entry.expiresAt = Date.now() + ttlMs;
-  }
-  return value;
+    if (value == null) { value = process.env[alias] ?? null; source = observation(value == null ? 'none' : 'env'); }
+    const result = { value, source, cacheEpoch: value == null ? null : randomUUID(), expiresAt: value == null ? 0 : Date.now() + ttlMs, warnedWindowAt: entry.warnedWindowAt };
+    if (value != null && _state.cache.get(alias) === entry) _state.cache.set(alias, result);
+    return result;
+  } finally { count(_state.pendingLookups, alias, -1); }
+}
+
+/** Compatibility entry point; the caller's later lifetime remains untracked. */
+export async function resolveSecret(alias, opts = {}) {
+  const entry = await resolveEntry(alias, opts); if (entry.value != null) count(_state.untrackedResolutions, alias, 1); return entry.value;
+}
+export async function withResolvedSecret(alias, action, opts = {}) {
+  if (typeof action !== 'function') throw new TypeError('secret callback required');
+  const entry = await resolveEntry(alias, opts);
+  if (entry.value == null) return action(null, { cacheEpoch: null, source: observation('none') });
+  let use = _state.activeUses.get(entry.cacheEpoch);
+  if (!use) { use = { alias, cacheEpoch: entry.cacheEpoch, source: { ...entry.source }, count: 0 }; _state.activeUses.set(entry.cacheEpoch, use); }
+  use.count++;
+  try { return await action(entry.value, { cacheEpoch: entry.cacheEpoch, source: { ...entry.source } }); }
+  finally { if (--use.count === 0) _state.activeUses.delete(entry.cacheEpoch); }
+}
+export function secretResolutionSnapshot(alias) {
+  const entry = _state.cache.get(alias);
+  return { processNonce: _state.processNonce, alias, cached: entry?.value != null && Date.now() < entry.expiresAt, cacheEpoch: entry?.cacheEpoch || null,
+    source: entry?.source ? { ...entry.source } : null, pendingLookups: _state.pendingLookups.get(alias) || 0,
+    activeUses: [..._state.activeUses.values()].filter(use => use.alias === alias).map(use => ({ cacheEpoch: use.cacheEpoch, source: { ...use.source }, count: use.count })),
+    untrackedResolutions: _state.untrackedResolutions.get(alias) || 0, trackedWrappersOnly: true, poolDrainVerified: false, operationalReady: false };
 }
 
 /**
@@ -108,6 +140,7 @@ export function invalidateSecret(alias) {
 /** Test-only: clear all cached values + warn-windows. */
 export function _resetForTests() {
   _state.cache.clear();
+  _state.activeUses.clear(); _state.pendingLookups.clear(); _state.untrackedResolutions.clear();
 }
 
 /**
@@ -128,5 +161,6 @@ export function _primeForTests(alias, value, { ttlMs = DEFAULT_TTL_MS } = {}) {
     value,
     expiresAt: Date.now() + ttlMs,
     warnedWindowAt: 0,
+    cacheEpoch: randomUUID(), source: observation('test'),
   });
 }
