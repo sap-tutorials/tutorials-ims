@@ -19,17 +19,18 @@ function hashOf(html) {
 }
 
 describe('Content Pipeline Lifecycle', () => {
-  let ContentFiles, ContentManifest;
+  let ContentFiles, ContentManifest, Tutorials;
   const API_KEY = 'test-lifecycle-key-99999';
 
   beforeAll(() => {
     process.env.CONTENT_API_KEY = API_KEY;
-    ({ ContentFiles, ContentManifest } = cds.entities('com.sap.developers.ims'));
+    ({ ContentFiles, ContentManifest, Tutorials } = cds.entities('com.sap.developers.ims'));
   });
 
   beforeEach(async () => {
     await DELETE.from(ContentFiles);
     await DELETE.from(ContentManifest);
+    await DELETE.from(Tutorials);
     const { JobLocks } = cds.entities('com.sap.developers.ims');
     await DELETE.from(JobLocks);
   });
@@ -39,6 +40,11 @@ describe('Content Pipeline Lifecycle', () => {
     const html = `<html><body><h1>Brand New Tutorial</h1><p>Step 1 content</p></body></html>`;
 
     it('publish → manifest → serve → nav → hashes lifecycle', async () => {
+      // Public navigation requires catalog metadata, not just published HTML.
+      await INSERT.into(Tutorials).entries({
+        ID: cds.utils.uuid(), slug, title: 'Brand New Tutorial', status: 'ACTIVE', visibility: 'LISTED'
+      });
+
       // --- Publish stage ---
       const publishRes = await project.axios.post('/content/publish', {
         trigger: 'ci@new-tutorial-commit',
@@ -97,6 +103,10 @@ describe('Content Pipeline Lifecycle', () => {
         'new-tut-beta': '<h1>Beta</h1><p>Second tutorial</p>',
         'new-tut-gamma': '<h1>Gamma</h1><p>Third tutorial</p>'
       };
+
+      await INSERT.into(Tutorials).entries(Object.keys(tutorials).map(slug => ({
+        ID: cds.utils.uuid(), slug, title: slug, status: 'ACTIVE', visibility: 'LISTED'
+      })));
 
       const publishRes = await project.axios.post('/content/publish', {
         trigger: 'ci@batch-create',
