@@ -109,6 +109,12 @@ run/manifest/executor/lease-bound internal contract shared by core and adapter g
 It preserves the frozen manifest and does not replace distributed ownership,
 retirement approval, live authority registration or accepted-scope readiness.
 
+[Physical-resource leases](credential-resource-leases.md) now provide an internal
+central-DB ownership contract for the whole resource set. Native identity/epoch,
+expiry and quiescence are enforced; expired holders are not automatically adopted
+or cleared. Actual central authority/admission, runner heartbeat/quiescence/fencing
+wiring and HANA/cluster acceptance remain open.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including
