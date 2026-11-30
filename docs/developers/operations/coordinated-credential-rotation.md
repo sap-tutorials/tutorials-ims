@@ -115,6 +115,11 @@ expiry and quiescence are enforced; expired holders are not automatically adopte
 or cleared. Actual central authority/admission, runner heartbeat/quiescence/fencing
 wiring and HANA/cluster acceptance remain open.
 
+The lease supervisor and durable quiescence witness now have local/mock and native
+memory integration tests. They fence failed/hung ownership renewal, track late work,
+and reject release with durable pending state or changed proof sets. Live asynchronous
+adapter/connection-pool wiring, external supervision/fencing and authority remain open.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

@@ -86,6 +86,62 @@ Do not retire an old credential or claim completion on lease ownership alone.
 
 ## Verification and remaining work
 
+### Supervised execution and a durable release witness
+
+`createCredentialLeaseSupervisor` in `scripts/lib/credential-lease-supervisor.mjs`
+starts heartbeat/deadline timers only inside `run(action)`. It permits one active
+action, confirms native identity/expiry, bounds ownership/renewal calls, and keeps
+only one heartbeat in flight. A failed/hung heartbeat or deadline fences the
+supervisor permanently and aborts its local signal. Late replies do not unfence,
+re-arm timers, transfer ownership or authorize another action.
+
+The action receives `signal`, `assertOwnership` and `runRequest`. Credential-bearing
+requests must be awaited and registered through the request wrapper **after** the
+core's durable intent save. Returned promises, registered requests and native calls
+are tracked until they actually settle; abort/timeout is not proof of server-side
+rollback. Fire-and-forget registered work prevents a clean result. All other external
+work must be accounted for by the admitted runner; bypassing this wrapper is not a
+safe execution path. Raw errors/payloads are not logged or placed in receipts.
+
+`createCredentialQuiescenceProbe` in `scripts/lib/credential-quiescence-probe.mjs`
+is a read-only witness for native release. It checks the exact run/manifest/native
+identity/resource set, local settled/non-fenced supervision, a valid durable core
+checkpoint with no pending intent, and native proof-journal storage for every
+declared repository with no unresolved requests. A separate required verifier must
+confirm actual in-flight work, workflows/runtime drains and other external callers
+are clear. Core revision/state and journal run sets are read again; changes reject
+the witness. Empty queues or local idleness alone do not authorize release.
+
+**Connection/lock wiring matters:** lease authority checks nested inside metadata
+transactions must use a separate approved central-control database service/pool,
+not recursively acquire another transaction from the same service/pool. All
+participants still share that one central authority; this is not a separate lease
+authority per environment. Native release already holds/verifies lease-row locks;
+its quiescence witness must use native read-only journal storage, not the logical
+journal's lease-acquiring read. Read/authority callbacks must not recursively lock
+those lease rows. The native SQLite-memory integration verifies the separate-pool
+composition without skipping ownership checks.
+
+Heartbeats require nonblocking asynchronous work. A synchronous CLI or CPU-blocking
+operation can prevent in-process timers from running; move it to an approved worker/
+async adapter and require appropriate external supervision before live admission.
+The current legacy synchronous GitHub CLI path is not certified for supervised
+live execution by these tests. Deadline checks still fail closed when execution
+returns; they do not fence an already-in-flight external write.
+
+No automatic lease release/reset, force recovery, public runner endpoint, actual
+authority registration or workflow cancellation is supplied. Fenced/unsettled
+execution remains a recovery/acceptance blocker. Core/provider/runtime predicates
+and complete-scope acceptance still apply.
+
+The supervision/witness increment passes 16 local fault/metadata tests and one
+native integration test with separate control/metadata services. The final 28-file
+scoped regression passes 595 tests with one skipped. Initial tests exposed an
+infinite-deadline sentinel error and same-service nested transaction stall; these
+were fixed with the proper initial sentinel and separate-service/pool composition,
+then rerun successfully. No native ownership check was bypassed. No CDS model
+change or new lint/HANA acceptance result is claimed.
+
 Tests use generated/local signing keys, explicitly deployed SQLite-memory schema,
 and mocked CLI/HTTP/authority functions. They cover simultaneous acquisition, shared
 DEV/PROD resources, whole-set conflicts/rollback, native core ownership checks,
