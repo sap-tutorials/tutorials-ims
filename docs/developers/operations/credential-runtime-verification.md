@@ -282,6 +282,48 @@ recheck found no copy/import gap; no dependencies or generated bundles changed.
 No live send/credential read/write, transport cancel/drain, native acceptance or
 deployment occurred. Existing CAP served-listener warning remains unsuppressed.
 
+## Actual-cache-only access for private probes
+
+The backend core resolver and approuter resolver now expose
+`withCachedSecret(alias, expectedCacheEpoch, action)` for trusted in-process
+integration. It reads only the existing eligible cached entry; it never imports
+the Credential Store reader, performs a source lookup, uses an environment fallback,
+re-primes a cache or manufactures an epoch to satisfy the probe.
+
+The requested epoch must match the actual entry before access. Missing, expired or
+invalid cache/epoch state rejects before the action. The selected entry remains
+use-tracked while the callback awaits. Afterward, invalidation/replacement, expiry,
+material mutation or source-metadata drift rejects the callback result instead of
+returning a proof for changed state; counts still settle in `finally`. Existing
+`resolveSecret` and `withResolvedSecret` source/fallback behavior is unchanged.
+
+This is **private access, not authorization or a probe endpoint**. Cache epochs
+are observable local IDs, not access capabilities. An actual receiver still needs
+approved scope/native identity, response signing/authentication, bounded callbacks,
+provider/source/version mapping and pool/drain admission. Callback material is
+sensitive, must remain in memory and must not be retained or logged. The observer's
+identity/pool/full-consumer/live-readiness flags remain unverified.
+
+Tests feed these actual cached values into the existing transient runtime proof
+primitive. A stale cache does not match the expected replacement even when a newer
+store/env value is available; the real current cached material can match without
+copying comparison/token/private-value artifacts into receipts. The injected test
+identity/channel/authentication callbacks are mocks, not live authority. Cached
+SMTP transports and installation-token/signing caches are separate holders and
+are not silently certified by this resolver-only callback.
+
+The current-source core barrel/bundle exposes the new name; the QA audit requires
+no file-copy change. The QA shim's existing caller uses only ordinary resolution,
+so it is not expanded into a probe surface. No generated bundle execution/write,
+HTTP endpoint, reload, credential mutation, signer/host provision or deployment.
+
+Verification: **940 passed, one skipped across 49 scoped files**, including 17 new
+actual-cache/proof/bundle tests. Five JS syntax checks, strict OpenSpec and whitespace
+checks passed. QA closure requires no copy change; current-source in-memory bundle
+exports are verified. Native source/HTTP/default binding reads are disabled in the
+new fixtures. No model/CAP API/dependency change, new lint/native acceptance claim,
+credential read/write outside fake cache, authority, reload or deployment occurred.
+
 ## Remaining scope and acceptance gates
 
 Task 4.4 remains open: implement/review actual CF/runtime instance discovery and

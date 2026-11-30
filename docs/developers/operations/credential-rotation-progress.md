@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3212](https://github.com/sap-tutorials/tutorials-ims/pull/3212), commit
-`3ff4cb2a88b673be07f82f780977e67fe66addc9`. The actual SMTP transport wiring described
+[PR #3213](https://github.com/sap-tutorials/tutorials-ims/pull/3213), commit
+`1316fab2bb78de182b1bc2948962d9941e00bb5d`. The cache-only proof-access work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -57,7 +57,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Actual approuter resolver + image-healer credential-use observations | Done in wired code/local tests | [#3208](https://github.com/sap-tutorials/tutorials-ims/pull/3208); [contract](credential-runtime-verification.md#actual-approuter-observations) | No deployment, complete native identity/source/pool/all-consumer proofs or live acceptance. |
 | Shared backend resolver + actual PAT/App rebuild-dispatch lifetime observations | Done in wired code/local tests | [#3210](https://github.com/sap-tutorials/tutorials-ims/pull/3210); [contract](credential-runtime-verification.md#actual-backend-resolver-and-dispatch-observations) | Bare callers, native source/identity/pools/multi-instance authority and deployment/acceptance remain open. |
 | Actual App signing-key mint lifetime + observed token/source association | Done in wired code/local tests | [#3212](https://github.com/sap-tutorials/tutorials-ims/pull/3212); [contract](credential-runtime-verification.md#actual-signing-key-mint-lifetime) | Not attestation/key retirement or derived-token drain; other copies/callers/native authority/continuity/acceptance remain open. |
-| Actual SMTP transport/source/send/retry lifetime observations | **Current increment: wired code/local tests** | [contract](credential-runtime-verification.md#actual-smtp-transport-observations) | No transport close/cancel, socket/pool/delivery/native binding proof or live acceptance. |
+| Actual SMTP transport/source/send/retry lifetime observations | Done in wired code/local tests | [#3213](https://github.com/sap-tutorials/tutorials-ims/pull/3213); [contract](credential-runtime-verification.md#actual-smtp-transport-observations) | No transport close/cancel, socket/pool/delivery/native binding proof or live acceptance. |
+| Actual resolver cache-only private proof access | **Current increment: callback/protocol integration tests** | [contract](credential-runtime-verification.md#actual-cache-only-access-for-private-probes) | No public endpoint, native response/identity/source/pool/other-holder authority or live acceptance. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -88,7 +89,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
-| 4.4 Runtime verification | Partial; **active** | Proof/state helpers and actual approuter/backend/rebuild/signing-key/SMTP lifetime observations done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
+| 4.4 Runtime verification | Partial; **active** | Proof/state helpers, actual resolver/cache-only access and consumer lifetimes done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
 | 4.5 Provider integration | Partial | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
@@ -108,7 +109,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3212 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3213 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -122,8 +123,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** actual SMTP transport/source/send/retry lifetime observations
-   (partial task 4.4), preserving behavior and explicitly declining pool/delivery proof.
+1. **Current:** actual-cache-only private proof access (partial task 4.4),
+   preventing source refresh from masking stale cache and retaining scope/authority blockers.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -140,7 +141,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **895 tests passed, one skipped across 45 scoped files**;
+Before this increment: **923 tests passed, one skipped across 48 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -319,7 +320,7 @@ The redacted scan's existing PEM-placeholder comment finding was resolved by
 rewording comments only; generated-key assertions and parsing/signing behavior
 remain intact, with no rule suppression or actual credential finding.
 
-Current SMTP transport increment: **923 tests passed, one skipped across 48 scoped
+Previous SMTP transport increment: **923 tests passed, one skipped across 48 scoped
 files**, including nine new actual cached-transport/send/retry tests and 27 existing
 SMTP/template/recipient tests. The selected transport retains its original source/
 From/epoch associations through old work while expiry builds a newer transport;
@@ -333,3 +334,17 @@ without ESLint; no lint pass/dependency change is claimed. QA closure audit foun
 no copy/import gap. No live mail/credential/DB operation, transport close/cancel,
 authority/fixture/provisioning, native acceptance or deployment occurred. Task 4.4
 remains partial and formal progress **14/28**.
+
+Current cache-only proof-access increment: **940 tests passed, one skipped across
+49 scoped files**, including 17 new cache/proof/bundle tests. Backend/approuter
+callbacks read only an existing selected epoch and actual cached material, without
+source lookup/env fallback or re-priming. Missing/expired/wrong/invalidation/same-epoch
+material or metadata drift rejects late results while use counts settle. Actual
+cached values feed the existing transient proof primitive; stale material cannot
+pass as replacement just because a newer source exists. Five JS syntax checks,
+strict OpenSpec and whitespace pass. QA closure/barrel exports checked in memory;
+no generated write/evaluation, dependency/model/CAP API change or new lint/native
+acceptance claim. No live source/credential read/write, endpoint/signer/authority,
+reload, provider mutation, provisioning or deployment occurred. Other cache holders,
+native identity/source/pool admission and complete scope acceptance remain open;
+task 4.4 stays partial, formal progress **14/28**.
