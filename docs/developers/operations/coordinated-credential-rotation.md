@@ -4,6 +4,10 @@ For the full completed/todo table, component delivery evidence and next steps, s
 [Credential rotation progress](credential-rotation-progress.md). Task completion,
 merged code, deployed code and live acceptance are reported separately there.
 
+[Worked operator examples](credential-rotation-examples.md) provide validated
+fictional multi-store/multi-instance planning and unsupported-copy/recovery cases.
+They are documentation, not accepted live scopes or provisioning/rotation permission.
+
 **Operational use is blocked.** A successful store write or an AI CI-only cutover
 is not "updated everywhere". New real CLI apply/resume/retire commands and direct
 Admin credential set/rotate/clear actions must not bypass coordinated propagation.

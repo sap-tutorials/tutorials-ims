@@ -36,7 +36,8 @@
 ## 5. Documentation and local regression
 
 - [ ] 5.1 Update the rotation/inventory/tracking runbooks with exact supported scopes, readiness blockers, coordinated commands, evidence, approval, rollback and forward recovery; distinguish monitoring from operational readiness.
-- [ ] 5.2 Add operator examples for Credential Store + GitHub + HANA + multiple consumers and for unsupported local/org/environment/binding targets; do not include credential values.
+- [x] 5.2 Add operator examples for Credential Store + GitHub + HANA + multiple consumers and for unsupported local/org/environment/binding targets; do not include credential values.
+  Completed: copyable fictional schema/observation/unsupported-target files and worked planning/approval/verification/rollback/forward-recovery examples validated by scoped tests. Explicitly plan-only; no credentials, live scopes or provisioning/rotation authority supplied.
 - [ ] 5.3 Run only scoped coordinator, adapter, Admin authorization, policy and legacy rotation tests through quiet-run; fix regressions and record verification limits.
 - [x] 5.4 Run syntax/diff and redacted secret scans; attempt scoped CDS lint if CAP changes are made, without suppressing unavailable tooling.
 
