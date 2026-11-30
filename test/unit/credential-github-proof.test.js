@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { randomUUID } from 'node:crypto';
 import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } from 'jose';
 import { createGitHubOIDCVerifier, createGitHubProofReceiver, buildGitHubCredentialProof, sendGitHubCredentialProof } from '../../scripts/lib/credential-github-proof.mjs';
+import { obtainGitHubCredentialProof } from '../../scripts/lib/credential-github-dispatch.mjs';
+import { manifestIdentity } from '../../scripts/lib/credential-manifest.mjs';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(() => { throw new Error('External CLI disabled in proof tests'); }) }));
 const RUN = '11111111-1111-4111-8111-111111111111', REF = '22222222-2222-4222-8222-222222222222';
@@ -49,6 +51,25 @@ function harness(options = {}) {
 }
 
 describe('ephemeral GitHub credential proof receiver', () => {
+  it('connects a dispatched API run to a real local signed OIDC callback and core receipt', async () => {
+    const h = harness(); h.github.workflowSha = h.github.sha;
+    const intent = { id: randomUUID(), challenge: randomUUID(), operation: 'destination-new', targetId: 'github' };
+    let ticket, completed = false;
+    const client = { scope: { repository: h.github.repository, repositoryId: '101', ownerId: '202' }, verifySources: vi.fn(async () => {}),
+      dispatch: vi.fn(async (workflow, ref, value) => { ticket = value; expect(workflow).toBe('.github/workflows/proof.yml'); return { runId: '303', runAttempt: '1' }; }),
+      run: vi.fn(async () => ({ id: 303, run_attempt: 1, repository: { full_name: h.github.repository, id: 101, owner: { id: 202 } },
+        path: '.github/workflows/proof.yml', head_sha: h.github.sha, head_branch: 'DEV', event: 'workflow_dispatch',
+        display_title: `Credential coordination proof ${ticket.requestId}`, status: completed ? 'completed' : 'queued', conclusion: completed ? 'success' : null })) };
+    const journal = vi.fn(async () => {});
+    const receipt = await obtainGitHubCredentialProof({ receiver: h.receiver, client, manifest: h.manifest, runId: RUN, intent,
+      context: { manifestIdentity: manifestIdentity(h.manifest), expectedReference: REF },
+      github: h.github, sources: { workflow: '.github/workflows/proof.yml', ref: h.github.ref, sha: h.github.sha }, material: SECRET,
+      journal, assertLease: async () => true, waitForRun: async () => {
+        await h.receiver.submit(ticket.requestId, await h.token(ticket), await h.body(ticket)); completed = true;
+      } });
+    expect(receipt).toMatchObject({ runId: RUN, intentId: intent.id, challenge: intent.challenge, verified: true });
+    expect(JSON.stringify(journal.mock.calls)).not.toContain(SECRET); expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
   it('accepts signed/pinned OIDC plus an in-memory comparison and returns only core metadata', async () => {
     const h = harness(), ticket = await h.issue(), body = await h.body(ticket), token = await h.token(ticket);
     const waiting = h.receiver.wait(ticket.requestId);

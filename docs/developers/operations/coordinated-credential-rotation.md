@@ -83,9 +83,11 @@ mock-tested per-binding transport, atomic conditional writes and read-back/recov
 It is not registered for live execution and does not complete the remaining stores,
 consumer proofs, distributed admission, continuity or acceptance gates.
 
-The [GitHub proof primitives](credential-github-proof.md) add short-lived OIDC
-identity checks and in-memory comparisons without credential-fingerprint artifacts.
-They are not deployed, registered with the secret writer, or a complete task-4.2 adapter.
+The [GitHub proof/client/adapter contracts](credential-github-proof.md) connect
+short-lived OIDC comparisons to explicit repository-secret writes, dispatch-run
+binding, real core receipts and fail-closed drain/recovery. They are mock-tested,
+not deployed or operationally registered. Distributed writer/admission integration,
+actual consumer/drain receipts and acceptance keep task 4.2 incomplete.
 
 ## Required acceptance before use
 

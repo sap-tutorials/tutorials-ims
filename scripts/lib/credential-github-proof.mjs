@@ -52,6 +52,7 @@ function ticketShape(ticket) {
   check(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
     && url.pathname === `/credential-proofs/${ticket.requestId}`);
 }
+export function validateGitHubProofTicket(ticket) { ticketShape(ticket); return structuredClone(ticket); }
 async function bodyText(request) {
   const reader = request.body?.getReader(); check(reader); const parts = []; let size = 0;
   try {
