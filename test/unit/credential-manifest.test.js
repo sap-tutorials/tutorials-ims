@@ -43,6 +43,9 @@ describe('credential dependency manifest', () => {
     m => { m.consumers[0].instances = []; },
     m => { m.tracking = []; },
     m => { m.provider.environment = 'foreign'; },
+    m => { m.provider.resource = 'https://user:sensitive-test-marker@example.test'; },
+    m => { m.provider.resource = 'user:sensitive-test-marker@example.test'; },
+    m => { m.provider.resource = 'http://example.test'; },
     m => { m.approval.approvedAt = '2026-02-30T22:00:00.000Z'; },
     m => { m.continuity.minimumOverlapSeconds = -1; },
   ])('rejects malformed, duplicate or credential-bearing input with sanitized errors', mutate => {

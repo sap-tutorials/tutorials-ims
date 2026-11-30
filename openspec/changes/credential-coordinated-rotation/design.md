@@ -74,6 +74,8 @@ After old-provider revocation, rollback to that credential is impossible: preser
 - Credential Store access could expose values → in-memory comparisons only, redacted error contracts, no tracing or credential hashes in new checkpoints.
 - Safety gating disrupts existing manual rotation → preserve read-only/metadata operations and document reviewed provisioning/repair separately; fail visibly instead of silently losing propagation.
 - Provider has no overlap/rollback → require a specific reviewed availability/drain plan or leave blocked.
+- A frozen manifest's approval expires during interruption → remain fail-closed; add authenticated, identity-bound approval renewal/admission before live use, not a force flag or unaudited manifest-hash rewrite.
+- App-owned publishing bearer is currently a single resolved token → prepared provider references alone do not establish backend overlap; require tested dual-key acceptance or complete consumer drain before live propagation.
 
 ## Migration Plan
 
@@ -91,3 +93,4 @@ After old-provider revocation, rollback to that credential is impossible: preser
 - Establish least-privilege runner bindings and permission to reconcile the correct environment's metadata; the workstation hybrid profile may target PROD.
 - Determine approved runtime identity probes and reload/drain semantics for each active app, QA channel, pool and signer.
 - Determine which initial provisioning/emergency repair workflows must remain available without presenting them as coordinated rotation.
+- Define the approved authority and renewal contract for an interrupted run whose frozen manifest approval has expired, without weakening immutable scope binding or enabling unsigned JSON overrides.

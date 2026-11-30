@@ -24,6 +24,17 @@ function shape(value, fields) {
     && Object.keys(value).sort().join(',') === [...fields].sort().join(','));
 }
 function text(value, pattern) { require(typeof value === 'string' && pattern.test(value)); }
+function resource(value) {
+  text(value, RESOURCE);
+  if (value.includes('://')) {
+    let url;
+    try { url = new URL(value); } catch { throw new ManifestError(); }
+    require(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash);
+  } else {
+    // Reject credentials disguised as an opaque user:password@host locator.
+    require(!/^[^/\\]*:[^/\\]*@/.test(value));
+  }
+}
 function date(value) {
   require(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
@@ -40,7 +51,7 @@ function node(value, category) {
   shape(value, fields);
   text(value.id, ID);
   require(TYPES[category].includes(value.type) && ENVIRONMENTS.includes(value.environment));
-  text(value.resource, RESOURCE);
+  resource(value.resource);
   if (fields.includes('alias')) text(value.alias, ALIAS);
   if (category === 'consumers') {
     list(value.destinations, ref => text(ref, ID));

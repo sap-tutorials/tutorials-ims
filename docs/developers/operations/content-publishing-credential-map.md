@@ -19,6 +19,10 @@ provisioning, production access, or production changes.
   CI/runtime value equality, QA effective fallback state, or any consumer's fresh
   authentication. Deployment may replace bindings, so recheck the final binding
   identities/presence before later acceptance.
+- A post-deploy check at **07:45 UTC** discovered and verified the current main DEV
+  binding rather than reusing the old ID. The result was unchanged: main alias present,
+  QA alias absent in that verified context. Values/hashes were again not displayed
+  or saved; QA effective fallback and CI/runtime equality remain unverified.
 - Repository secret metadata lists both aliases. Store update timestamps:
   `CONTENT_API_KEY`: July 23; `CONTENT_API_KEY_QA`: July 25. These timestamps do not
   prove issuance, verified rotation history, or current credential age.

@@ -3,7 +3,10 @@
 **Operational use is blocked.** A successful store write or an AI CI-only cutover
 is not "updated everywhere". New real CLI apply/resume/retire commands and direct
 Admin credential set/rotate/clear actions must not bypass coordinated propagation.
-This first implementation increment is not deployed and does not enable live rotation.
+Safeguards from #3182 were fully deployed and smoke-verified on DEV on November 30
+from `d12e611be` (deploy-watcher run `tutorials-ims-dev-20261130-014047`, version 1.45.0).
+That artifact did not include the later #3183 mapping code or the current
+[internal coordinator protocol](credential-coordinator-protocol.md). None enables live rotation.
 
 ## Available in this increment
 
