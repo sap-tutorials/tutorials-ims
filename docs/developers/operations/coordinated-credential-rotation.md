@@ -1,5 +1,9 @@
 # Coordinated credential rotation — implementation status
 
+For the full completed/todo table, component delivery evidence and next steps, see
+[Credential rotation progress](credential-rotation-progress.md). Task completion,
+merged code, deployed code and live acceptance are reported separately there.
+
 **Operational use is blocked.** A successful store write or an AI CI-only cutover
 is not "updated everywhere". New real CLI apply/resume/retire commands and direct
 Admin credential set/rotate/clear actions must not bypass coordinated propagation.
@@ -95,7 +99,9 @@ The [private tracking adapter](credential-tracking-adapter.md) adds immutable
 before-history and atomic owner/expiry/cutover/receipt reconciliation against an
 explicitly verified DB binding. It is in-memory tested, not connected to live HANA
 or operationally registered. Target reconciliation is not whole-run completion;
-full durable status/monitoring, authenticated admission and HANA acceptance remain open.
+the private whole-run revisioned checkpoint/status store is implemented as an
+internal contract. Live persistence/monitoring wiring, authenticated admission and
+HANA acceptance remain open.
 
 ## Required acceptance before use
 
