@@ -3,9 +3,10 @@ import { generateKeyPair, exportPKCS8, jwtVerify, importSPKI, exportSPKI } from 
 import { generateKeyPairSync } from 'node:crypto';
 
 // secret-resolver is the only dependency — mock it so no credstore/env needed.
-vi.mock('../../srv/lib/secret-resolver.js', () => ({
-  resolveSecret: vi.fn(),
-}));
+vi.mock('../../srv/lib/secret-resolver.js', () => {
+  const resolveSecret = vi.fn();
+  return { resolveSecret, withResolvedSecret: async (alias, action, opts) => action(await resolveSecret(alias, opts), { cacheEpoch: null, source: null }) };
+});
 import { resolveSecret } from '../../srv/lib/secret-resolver.js';
 import {
   getInstallationToken, resolveGithubToken,
@@ -54,7 +55,7 @@ it('mints an installation token with a correctly-signed RS256 App JWT', async ()
 });
 
 // #1154 field bug: GitHub App private keys download in PKCS#1 format
-// ("-----BEGIN RSA PRIVATE KEY-----"). jose's importPKCS8 only accepts
+// (RSA PEM label). jose's importPKCS8 only accepts
 // PKCS#8, so the runtime mint failed-open to the PAT on the real key.
 // The module must accept BOTH formats. This test uses a real PKCS#1 key
 // (as GitHub delivers) and asserts a valid JWT is still minted + verifiable.
@@ -90,7 +91,7 @@ it('mints from a PKCS#1 (BEGIN RSA PRIVATE KEY) key as GitHub delivers it', asyn
 
 // #1154 field bug #2: the admin Secrets UI collapsed the pasted PEM's
 // newlines to spaces, so the stored value is a single line
-// "-----BEGIN RSA PRIVATE KEY----- MIIEp... -----END RSA PRIVATE KEY-----".
+// containing PEM markers and the base64 body on one line.
 // OpenSSL's createPrivateKey then throws DECODER routines::unsupported.
 // The module must reconstruct a valid multi-line PEM from the mangled form.
 it('mints from a whitespace-mangled single-line PEM (admin-UI newline stripping)', async () => {

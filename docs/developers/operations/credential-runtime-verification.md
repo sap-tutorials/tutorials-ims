@@ -168,8 +168,9 @@ tests are explicitly mocked; no live operation occurred.
 `githubTokenSnapshot` exposes only process/cache/count/source-kind observations,
 with `identityVerified:false`, `poolDrainVerified:false`, `trackedWrappersOnly:true`
 and `operationalReady:false`. Installation-token validity is not proof of signing-key
-rotation or retirement; App signing-key/config reads and all other bare consumers
-still need actual lifetime/ownership/continuity review. The separate core resolver
+rotation or retirement; App config reads and all other bare consumers
+still need actual lifetime/ownership/continuity review. Signing-key mint lifetimes
+are now wired as described below. The separate core resolver
 snapshot shows their untracked reads; neither snapshot is a complete consumer census.
 
 The core barrel and backend shim expose the new names for the CF bundle fallback.
@@ -195,6 +196,45 @@ generated bundle write, native acceptance or deployment occurred.
 The redacted secret scan initially flagged an existing PEM placeholder comment;
 the example was reworded without changing parsing behavior or suppressing the rule.
 The final scan across all 13 changed files passed.
+
+## Actual signing-key mint lifetime
+
+The GitHub App minter now wraps `TUTORIALS_APP_PRIVATE_KEY` with the shared
+resolver's `withResolvedSecret` callback through JWT signing and installation-token
+exchange/body completion. Invalidation/new source lookup cannot relabel a pending
+old-key mint or end its observed use early. Configuration lookups still start in
+parallel, and all pending configuration work is awaited even on failure; the App
+JWT format, PEM normalization, token expiry and App/PAT fail-open behavior remain.
+
+Each newly minted private token record carries an observed `signingKey` containing
+only its source cache epoch and whitelisted source metadata. The token cache,
+tracked token uses and defensive snapshots retain that association from mint time;
+they never infer it from whichever key happens to be cached later. Older/primed
+tokens keep a null association. No private key, token, JWT, source payload or
+value-derived fingerprint is in those observations.
+
+This is **local observed provenance, not attestation or retirement proof**. Ending
+the signing operation does not invalidate an installation token minted with that
+key. Cached or in-flight older tokens still require approved validity/drain/
+continuity checks, and all other signing-key copies/consumers, config reads, pools,
+native binding/response identity and complete runtime scope remain unverified.
+Snapshots continue to report `identityVerified:false`, `poolDrainVerified:false`
+and `operationalReady:false`; no new key rotation, endpoint or registration exists.
+
+Tests use generated local RSA keys, exact cached-source readers and mocked exchange
+responses. They cover key invalidation while a body waits, old/new token-source
+associations, concurrent mints, failure cleanup, unknown older provenance and
+defensive secret-free metadata. They do not create an App or mint a real token.
+
+Verification: **895 passed, one skipped across 45 scoped files**, including six
+new signing-key/source-association tests. Three JS syntax checks, strict OpenSpec
+and whitespace checks passed. An initial concurrent fixture assumed caller order
+matched RSA-signing/request order; it now awaits whichever response completes and
+settles both mints without clearing pending-work counters. The QA closure recheck
+found no new import/copy gap. No model/API/dependency/authority change, live key
+read/mint, credential persistence/retirement, native acceptance or deployment occurred.
+An existing PEM example in legacy test comments triggered the redacted scan; the
+comments were reworded without suppressions or changing generated-key assertions.
 
 ## Remaining scope and acceptance gates
 
