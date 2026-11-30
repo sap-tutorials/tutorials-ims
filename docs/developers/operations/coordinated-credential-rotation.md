@@ -8,6 +8,10 @@ merged code, deployed code and live acceptance are reported separately there.
 fictional multi-store/multi-instance planning and unsupported-copy/recovery cases.
 They are documentation, not accepted live scopes or provisioning/rotation permission.
 
+[AI Core prepared-key lifecycle](credential-aicore-lifecycle.md) documents the
+internal provider adapter, exact authentication/rejection and uncertain-deletion
+contracts. Issuance, native authority/recovery plumbing and acceptance remain open.
+
 **Operational use is blocked.** A successful store write or an AI CI-only cutover
 is not "updated everywhere". New real CLI apply/resume/retire commands and direct
 Admin credential set/rotate/clear actions must not bypass coordinated propagation.

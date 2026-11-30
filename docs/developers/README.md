@@ -44,6 +44,7 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [Coordinated Credential Rotation](operations/coordinated-credential-rotation.md) — operational gate, dependency readiness, and acceptance required before live use
 - [Credential Rotation Progress](operations/credential-rotation-progress.md) — all completed/open tasks, component deliveries, deployment/acceptance state and next steps
 - [Worked Rotation Examples](operations/credential-rotation-examples.md) — validated fictional multi-store/multi-instance and unsupported-copy planning, approval and recovery examples; no live authorization
+- [AI Core Prepared-Key Lifecycle](operations/credential-aicore-lifecycle.md) — internal provider adapter, exact rejection and uncertain-deletion recovery contracts; no live enablement
 - [Execution Approval Renewal](operations/credential-approval-renewal.md) — signed, memory-only renewal of a frozen scope; no force flag, lease transfer or live enablement
 - [Physical-Resource Leases](operations/credential-resource-leases.md) — central native-DB ownership, full-set contention, heartbeat/quiescence and no expired takeover; memory tests only
 - [Runtime Instance Verification](operations/credential-runtime-verification.md) — transient authenticated cached-material proofs and instance/epoch drift checks; no live reload/probe registration
