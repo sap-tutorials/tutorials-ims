@@ -131,6 +131,11 @@ epochs, transient material comparisons and aggregate drain. Live discovery/routi
 identity/instrumentation, safe reload/continuity and retirement-time revalidation
 remain required; no runtime reload or live probe was performed.
 
+The local runtime state helper now implements admitted version-aware cache switching,
+tracked old-use/pool drain and proof generation from the actual cached entry. It is
+not wired into deployed resolvers/pools, and does not create backend key overlap or
+certify native identity/continuity. Only local fake-source/pool/key tests were used.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

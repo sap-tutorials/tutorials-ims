@@ -68,6 +68,8 @@ Provider-specific signing/JWKS overlap, encryption-key retention, and salt seman
 
 The initial runtime adapter is verification-only. It binds one-use transient material comparison proofs to the exact declared slot/incarnation/cache/pool epochs and authenticated response body, and checks the complete snapshot before/after probes. Each consumer receipt covers only its selected instance; aggregate drain probes every instance. Stale/missing/scaled/restarted/changed-epoch instances block progress. Actual native routing/identity, epoch instrumentation and version-aware reload/continuity remain separate implementation/admission requirements, not inferred from signed labels or successful store reads.
 
+The local per-process state helper supplies cache/use/pool epoch mechanics: admitted version/authentication/material rechecks before switch, serialized reload, captured old work retained until settled, and actual pool-drain callback before clearing old-version metadata/advancing epoch. Proofs use the cached entry rather than a fresh source fetch. It does not wire live resolvers/pools or provide remote source fencing, native signing identity or dual-key acceptance; those remain mandatory live-adapter/acceptance work.
+
 ### 5. Shared safety policy for CLI and Admin entry points
 
 Read-only inventory, metadata edits, and isolated canary cleanup remain available. Operational CLI apply/retire paths require the new complete-scope readiness contract. Existing completed checkpoints remain readable but do not acquire new evidence automatically.

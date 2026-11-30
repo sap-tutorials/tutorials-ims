@@ -100,6 +100,55 @@ key provisioning or operational registration is introduced. All new tests use
 fake instance sets/cached materials, generated keys and mocked transports. Keep
 unmapped and unsupported consumers blocked. See [progress](credential-rotation-progress.md).
 
+## Controlled per-process state helper
+
+`createRuntimeCredentialState` in `scripts/lib/credential-runtime-state.mjs` adds
+the local cache/epoch/old-work state behind those proofs. It is **not wired into
+the live backend/approuter resolvers or pools**, has no public endpoint/default
+source, and creates no keys or credentials. It requires explicit instance identity,
+scoped `readSource`, functional `authenticate`, `assertAdmission`, actual `drainPool`
+and approved `signResponse` callbacks.
+
+| Method | Contract |
+|---|---|
+| `initialize({expectedSourceVersion})` | Read/authenticate/recheck the exact approved source version and material, then establish an in-memory cache epoch; no tracking timestamp or automatic pool-drain claim. |
+| `withCredential(action)` | Trusted in-process use of the current cached material; track its full awaited lifetime against that cache entry. No HTTP credential getter is provided. |
+| `reload({expectedSourceVersion})` | Serialize the switch, verify admission/authentication and re-read source version/material. Preserve old cached availability on pre-switch failure; invalidate drain on a successful switch. |
+| `drain()` | Refuse a drained result while old tracked uses remain. Verify actual old pools through the required callback and recheck admission before advancing pool epoch/clearing old-version metadata. |
+| `snapshot()` / `status()` | Instance/epoch or count/boolean metadata only, never material/value fingerprints. |
+| `prove(ticket)` | Authenticate and compare using the **actual cached entry**, sign only the private proof response, and reject an instance/cache/pool change during proof creation. |
+
+Old tracked work retains its captured value until it finishes; new work uses the
+new cached value. A source update alone cannot make an old cache's proof look new.
+Old material references are cleared after their tracked use count reaches zero,
+while old source-version metadata remains until the pool check succeeds. Current
+replacement work need not be canceled just to retire old pool/use state.
+
+This requires proper wrapping of **all** credential-bearing request/connection
+lifetimes: returning before work finishes, retaining material for later untracked
+use or lying about pools cannot certify drain. Actual source-version authority,
+in-flight/pool instrumentation, native runtime identity, signed-response authority
+and admitted mutation ownership must be implemented/reviewed in the live adapter.
+The callback mocks in tests do not supply that authority. Remote/source write
+fencing is still required; repeated reads are not a distributed CAS transaction.
+
+Same-version identical reloads preserve cache epoch; changed material under the
+same version, a newer source/version during admission or authentication, concurrent
+switches and lost admission are rejected. A failed pool check leaves drain false.
+Restart creates a new incarnation/state that must initialize and pass fresh proofs.
+The helper does not persist material, manufacture before-history, create dual-token
+backend acceptance, restore a retired key or choose its own scope/signing authority.
+
+Task 4.4 remains partial: the local state/proof implementation is testable, but
+actual backend/approuter source/resolver/pool wiring, identity discovery/routing,
+safe provider continuity, fencing and full isolated DEV acceptance remain open.
+
+The local state helper adds 15 tests; the final scoped regression passes 643 tests
+across 31 files with one skipped. Generated local keys and fake source/pool/admission
+functions only. Syntax/OpenSpec/whitespace checks pass; no new CDS model/lint/native
+runtime acceptance result is claimed. Existing CAP served-listener warning remains
+unsuppressed.
+
 The final regression passes **628 tests across 30 scoped files**, with one skipped;
 20 runtime-specific tests pass. Three changed JS files pass syntax checks; strict
 OpenSpec and whitespace checks pass. The existing combined CAP served-listener
