@@ -91,6 +91,12 @@ receipt adapters now require a shared metadata-only proof-run journal and bounde
 ticket waits. Distributed writer/admission/atomic journal storage integration and
 acceptance keep task 4.2 incomplete.
 
+The [private tracking adapter](credential-tracking-adapter.md) adds immutable
+before-history and atomic owner/expiry/cutover/receipt reconciliation against an
+explicitly verified DB binding. It is in-memory tested, not connected to live HANA
+or operationally registered. Target reconciliation is not whole-run completion;
+full durable status/monitoring, authenticated admission and HANA acceptance remain open.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

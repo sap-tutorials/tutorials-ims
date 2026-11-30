@@ -48,6 +48,8 @@ The retirement predicate requires every required destination and consumer verifi
 
 HANA `lastRotatedAt` is written only after verified propagation, not on replacement creation. Completion is an independent run status; `lastRotatedAt` alone is never evidence of retirement. Final status must survive restart and be independently verifiable by monitoring. Select the smallest existing audit/checkpoint or additive metadata representation during implementation after CDS lookup; do not use expiry fields for operational state.
 
+Selected target-history representation: private `CredentialRotationTracking`, keyed by run/target, stores immutable original metadata, expected current metadata/version, concrete DB binding/schema/row identity and a typed receipt ledger. `Secrets` and the corresponding history/receipt update atomically through an explicit admitted DB service. Target stages distinguish baseline, cutover, restored-original and post-retirement reconciliation; none claims whole-run completion. Full durable coordinator-status mirroring and monitoring/admission integration remain follow-up work, not a JSON or timestamp-based completion claim.
+
 ### 4. Runtime continuity is measured per consumer, not assumed
 
 The local `invalidateSecret` call is insufficient for other processes. Runtime adapters must enumerate approved app/process instances and either verify a safe version-aware reload or enforce bounded cache/connection-pool drain plus replacement-identity probes. Verify instances handling traffic, and handle scale/restart changes by invalidating the previous proof set. CI consumers retain the existing stable queue drain and trusted workflow verification. Do not cancel jobs or restart every app indiscriminately.

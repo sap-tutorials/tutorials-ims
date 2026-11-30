@@ -7,6 +7,7 @@ using from './devtoberfest';
 using from './homepage';
 using from './channels';
 using from './ktt';
+using from './credential-rotation';
 
 // Sequence-backed business ID for backward compatibility with legacy integer IDs
 aspect LegacyKeyed {
