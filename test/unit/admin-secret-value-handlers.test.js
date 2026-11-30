@@ -116,7 +116,7 @@ function fakeRes({ status = 200, body = '' } = {}) {
 }
 
 describe('setSecretValue (#465)', () => {
-  it('happy-path: writes credstore + stamps lastRotatedAt', async () => {
+  it('configuration-only write verifies credstore without stamping a rotation', async () => {
     // #1018: writer path now issues a POST followed by a GET (read-back
     // verify). The mock returns 201 to the write and a real JWE envelope
     // matching `newval` to the read — same value → guard passes.
@@ -124,21 +124,23 @@ describe('setSecretValue (#465)', () => {
       if ((init?.method ?? 'GET') === 'POST') {
         expect(String(url)).toContain('/password');
         const body = JSON.parse(init.body);
-        expect(body).toEqual({ name: 'TEST_SET_OK', value: 'newval' });
+        expect(body).toEqual({ name: 'SMTP_HOST', value: 'newval' });
         return fakeRes({ status: 201 });
       }
       // read-back
       const jwe = await makeJwe(JSON.stringify({ value: 'newval' }));
       return fakeRes({ status: 200, body: jwe });
     };
-    const { ID } = await seedSecret({ key: 'TEST_SET_OK' });
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'smtp-config' });
     const result = await callAction('setSecretValue', ID, { value: 'newval' });
     expect(result.written).toBe(true);
-    expect(result.lastRotatedAt).toBeTruthy();
+    expect(result.lastRotatedAt).toBeNull();
+    const { Secrets } = cds.entities('com.sap.developers.ims');
+    expect((await SELECT.one.from(Secrets).where({ ID })).lastRotatedAt).toBeNull();
   });
 
   it('rejects empty value with 400', async () => {
-    const { ID } = await seedSecret({ key: 'TEST_SET_REJECT' });
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'smtp-config' });
     await expect(callAction('setSecretValue', ID, { value: '' }))
       .rejects.toMatchObject({ code: 400 });
   });
@@ -154,7 +156,7 @@ describe('setSecretValue (#465)', () => {
       }
       return fakeRes({ status: 404 });     // …but value not readable
     };
-    const { ID } = await seedSecret({ key: 'TEST_SET_MISS_1018' });
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'smtp-config' });
     await expect(callAction('setSecretValue', ID, { value: 'newval' }))
       .rejects.toMatchObject({ code: 500 });
   });
@@ -167,7 +169,7 @@ describe('setSecretValue (#465)', () => {
       const jwe = await makeJwe(JSON.stringify({ value: 'STALE_DIFFERENT_VALUE' }));
       return fakeRes({ status: 200, body: jwe });
     };
-    const { ID } = await seedSecret({ key: 'TEST_SET_MISMATCH_1018' });
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'smtp-config' });
     await expect(callAction('setSecretValue', ID, { value: 'newval' }))
       .rejects.toMatchObject({ code: 500 });
   });
@@ -201,83 +203,84 @@ describe('externally managed CI credential', () => {
   });
 });
 
+describe('coordinated rotation safety gate', () => {
+  it.each(['CONTENT_API_KEY', 'TUTORIALS_APP_PRIVATE_KEY', 'SMTP_PASS', 'UNMAPPED_CREDENTIAL'])('blocks direct mutation of %s without store access or timestamp changes', async key => {
+    const { ID } = await seedSecret({ key });
+    for (const action of ['setSecretValue', 'rotateSecretValue', 'clearSecretValue']) {
+      await expect(callAction(action, ID, action === 'setSecretValue' ? { value: 'test-replacement' } : {}))
+        .rejects.toMatchObject({ code: 409, message: expect.stringContaining('coordinated') });
+    }
+    const { Secrets } = cds.entities('com.sap.developers.ims');
+    expect((await SELECT.one.from(Secrets).where({ ID })).lastRotatedAt).toBeNull();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('does not trust a credential kind relabeled as configuration', async () => {
+    const { ID } = await seedSecret({ key: 'CONTENT_API_KEY', kind: 'smtp-config' });
+    await expect(callAction('setSecretValue', ID, { value: 'test-replacement' })).rejects.toMatchObject({ code: 409 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('keeps direct mutation restricted to Admin callers before the readiness check', async () => {
+    const { ID } = await seedSecret({ key: 'CONTENT_API_KEY' });
+    const srv = await cds.connect.to('AdminService');
+    await expect(srv.tx({ user: { id: 'non-admin@test', roles: [] } }, tx => tx.send({
+      event: 'setSecretValue', entity: 'AdminService.Secrets', params: [{ ID }], data: { value: 'test-replacement' },
+    }))).rejects.toMatchObject({ code: 403 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it('preserves authorized metadata edits without accessing a credential', async () => {
+    const { ID } = await seedSecret({ key: 'CONTENT_API_KEY' });
+    const srv = await cds.connect.to('AdminService');
+    await srv.tx({ user: ADMIN_USER }, tx => tx.update('Secrets', ID).set({ description: 'verified metadata edit', rotationOwner: 'owner@example.test' }));
+    const { Secrets } = cds.entities('com.sap.developers.ims');
+    const row = await SELECT.one.from(Secrets).where({ ID });
+    expect(row).toMatchObject({ description: 'verified metadata edit', rotationOwner: 'owner@example.test', lastRotatedAt: null });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('rotateSecretValue (#465)', () => {
-  it('self-gen kind (salt): mints 64-char hex + writes', async () => {
-    let observedValue = null;
-    _fetchHandler = async (url, init) => {
-      if ((init?.method ?? 'GET') === 'POST') {
-        const body = JSON.parse(init.body);
-        observedValue = body.value;
-        return fakeRes({ status: 201 });
-      }
-      // read-back — echo the just-written value so the #1018 guard passes
-      const jwe = await makeJwe(JSON.stringify({ value: observedValue }));
-      return fakeRes({ status: 200, body: jwe });
-    };
+  it('self-gen salt requires coordinated execution without minting or writing', async () => {
     const { ID } = await seedSecret({ key: 'TEST_ROT_SALT', kind: 'salt' });
-    const result = await callAction('rotateSecretValue', ID);
-    expect(result.rotated).toBe(true);
-    expect(result.reason).toBe('self-generated');
-    expect(result.newValue).toMatch(/^[0-9a-f]{64}$/);
-    expect(observedValue).toBe(result.newValue);
+    await expect(callAction('rotateSecretValue', ID)).rejects.toMatchObject({ code: 409 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('self-gen kind (content-api-key): same shape', async () => {
-    let observedValue = null;
-    _fetchHandler = async (url, init) => {
-      if ((init?.method ?? 'GET') === 'POST') {
-        observedValue = JSON.parse(init.body).value;
-        return fakeRes({ status: 201 });
-      }
-      const jwe = await makeJwe(JSON.stringify({ value: observedValue }));
-      return fakeRes({ status: 200, body: jwe });
-    };
+  it('self-gen content API key cannot bypass shared-copy coordination', async () => {
     const { ID } = await seedSecret({ key: 'TEST_ROT_API', kind: 'content-api-key' });
-    const result = await callAction('rotateSecretValue', ID);
-    expect(result.rotated).toBe(true);
-    expect(result.newValue).toMatch(/^[0-9a-f]{64}$/);
+    await expect(callAction('rotateSecretValue', ID)).rejects.toMatchObject({ code: 409 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('vendor-side kind (github-pat): returns rotated:false + rotationDocsUrl', async () => {
+  it('vendor-side kind requires the same coordination, not a misleading rotation response', async () => {
     // Vendor-side path never calls fetch — leave handler null so any
     // accidental call would throw and fail the test loudly.
     const { ID } = await seedSecret({
       key: 'TEST_ROT_GH', kind: 'github-pat',
       rotationDocsUrl: 'https://docs.example.com/rotate',
     });
-    const result = await callAction('rotateSecretValue', ID);
-    expect(result.rotated).toBe(false);
-    expect(result.reason).toBe('vendor-side');
-    expect(result.rotationDocsUrl).toBe('https://docs.example.com/rotate');
+    await expect(callAction('rotateSecretValue', ID)).rejects.toMatchObject({ code: 409 });
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  // #1018 — self-gen rotation must also gate on read-back verify.
-  it('#1018: self-gen rotation with missing read-back fails with 500', async () => {
-    _fetchHandler = async (url, init) => {
-      if ((init?.method ?? 'GET') === 'POST') {
-        return fakeRes({ status: 201 });
-      }
-      return fakeRes({ status: 404 });   // read-back can't see the write
-    };
-    const { ID } = await seedSecret({ key: 'TEST_ROT_MISS_1018', kind: 'salt' });
-    await expect(callAction('rotateSecretValue', ID))
-      .rejects.toMatchObject({ code: 500 });
+  it('does not generate a value for a configuration identifier with a misleading kind', async () => {
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'salt' });
+    await expect(callAction('rotateSecretValue', ID)).rejects.toMatchObject({ code: 409 });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });
 
 describe('clearSecretValue (#465)', () => {
-  it('happy-path: deletes credstore entry', async () => {
+  it('configuration-only clear deletes the non-credential entry', async () => {
     let observed = null;
     _fetchHandler = async (url, init) => {
       observed = { url: String(url), method: init.method };
       return fakeRes({ status: 200 });
     };
-    const { ID } = await seedSecret({ key: 'TEST_CLEAR' });
+    const { ID } = await seedSecret({ key: 'SMTP_HOST', kind: 'smtp-config' });
     const result = await callAction('clearSecretValue', ID);
     expect(result.cleared).toBe(true);
     expect(observed.method).toBe('DELETE');
-    expect(observed.url).toContain('name=TEST_CLEAR');
+    expect(observed.url).toContain('name=SMTP_HOST');
   });
 });
 
@@ -324,20 +327,20 @@ describe('installation-token cache flush on App-credential rotation (#1154)', ()
     return globalThis[APP_TOKEN_KEY]?.token ?? null;
   }
 
-  it('setSecretValue on TUTORIALS_APP_PRIVATE_KEY flushes installation-token cache', async () => {
+  it('setSecretValue on TUTORIALS_APP_ID flushes installation-token cache without calling it a rotation', async () => {
     _fetchHandler = async (url, init) => {
       if ((init?.method ?? 'GET') === 'POST') return fakeRes({ status: 201 });
       const jwe = await makeJwe(JSON.stringify({ value: 'new-pem' }));
       return fakeRes({ status: 200, body: jwe });
     };
-    const { ID } = await seedSecret({ key: 'TUTORIALS_APP_PRIVATE_KEY', kind: 'github-app-pem' });
+    const { ID } = await seedSecret({ key: 'TUTORIALS_APP_ID', kind: 'github-app-config' });
     primeTokenCache('should-be-flushed');
     expect(readTokenCache()).toBe('should-be-flushed');
     await callAction('setSecretValue', ID, { value: 'new-pem' });
     expect(readTokenCache()).toBeNull();
   });
 
-  it('setSecretValue on a non-App key (SMTP_PASS) does NOT flush installation-token cache', async () => {
+  it('blocked SMTP_PASS mutation does not flush installation-token cache or write a value', async () => {
     _fetchHandler = async (url, init) => {
       if ((init?.method ?? 'GET') === 'POST') return fakeRes({ status: 201 });
       const jwe = await makeJwe(JSON.stringify({ value: 'smtp-val' }));
@@ -345,8 +348,9 @@ describe('installation-token cache flush on App-credential rotation (#1154)', ()
     };
     const { ID } = await seedSecret({ key: 'SMTP_PASS', kind: 'salt' });
     primeTokenCache('keep-me');
-    await callAction('setSecretValue', ID, { value: 'smtp-val' });
+    await expect(callAction('setSecretValue', ID, { value: 'smtp-val' })).rejects.toMatchObject({ code: 409 });
     expect(readTokenCache()).toBe('keep-me');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });
 

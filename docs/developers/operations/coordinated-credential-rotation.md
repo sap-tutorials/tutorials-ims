@@ -1,0 +1,131 @@
+# Coordinated credential rotation — implementation status
+
+**Operational use is blocked.** A successful store write or an AI CI-only cutover
+is not "updated everywhere". New real CLI apply/resume/retire commands and direct
+Admin credential set/rotate/clear actions must not bypass coordinated propagation.
+This first implementation increment is not deployed and does not enable live rotation.
+
+## Available in this increment
+
+- The CLI rejects new real AI CI cutover/resume/retirement before provider access,
+  even with legacy CI-only acknowledgements. Isolated DEV canaries, metadata plans
+  and explicit rollback of existing runs remain available.
+- Admin credential mutations reject with 409 before Credential Store access or a
+  rotation timestamp write. Unknown aliases are treated as credentials, regardless
+  of a caller-edited kind. Rotation of configuration identifiers is also blocked;
+  authorized direct set/clear of known configuration identifiers remains available.
+- Configuration writes retain read-back/cache handling but do not stamp
+  `lastRotatedAt`. Metadata edits and authorized read-only presence/reveal paths
+  retain existing authorization. No emergency credential provisioning/repair bypass
+  is introduced: it needs a separately approved, audited operation.
+- A strict, metadata-only dependency manifest validator and read-only readiness CLI
+  compare an approved scope with a supplied planning observation snapshot.
+
+```text
+npm run credentials:readiness -- --help
+npm run credentials:readiness -- --manifest manifest.json
+npm run credentials:readiness -- --manifest manifest.json --observation observation.json --check
+```
+
+Exit **0** means a metadata report was produced, not operational approval. With
+`--check`, **2** means operational readiness is blocked. **1** means invalid input
+or a read/validation failure. There are no mutation, force or readiness-override flags.
+Inputs must be regular JSON files no larger than 1 MiB; symlinks are rejected.
+Errors withhold raw data and paths. Keep values and credential-derived fingerprints
+out of both inputs. Reports include a digest of **public manifest metadata only**,
+not credential material; any approved-scope change changes that identity.
+
+`scopeReady` means the supplied snapshot matches the approved metadata scope and
+its dates are current. It does **not** authenticate the snapshot, prove owner approval,
+probe a consumer, or establish complete live discovery. `operationalReady` remains
+**false**: no coordinated execution/acceptance registry is integrated. A fabricated
+snapshot, matching file paths or user-supplied approval reference cannot enable a run.
+
+## Dependency manifest contract
+
+Schema version 1 contains only these fields:
+
+| Field | Meaning |
+|---|---|
+| `id`, `revision`, `key` | Immutable approved scope identity/revision and a known secret alias. |
+| `owner`, `approval` | Owner plus approval reference, `approvedAt`, `expiresAt`; actual authority verification is runner work, not a JSON assertion. |
+| `provider` | Unique ID, provider type, environment and concrete metadata resource locator. |
+| `destinations` | Unique IDs, storage types, environments, concrete resources/namespaces and aliases. |
+| `consumers` | Unique IDs, runtime/CI/external type, concrete resource, destination references and required instance/ref IDs. |
+| `tracking` | Explicit CAP metadata targets and environment/alias, not inferred workstation hybrid bindings. |
+| `continuity` | Minimum overlap seconds and reviewed drain mode; adapters must enforce provider-specific semantics. |
+
+Every destination must have a mapped consumer. Every consumer must reference known
+destinations and list concrete instances/refs. Duplicate IDs/locators, unknown types,
+unknown/config-only credential aliases, malformed dates and unexpected fields are
+rejected. Collection ordering does not change scope identity.
+
+Observation files contain `version`, `observedAt`, `provider`, `destinations`,
+`consumers`, `tracking`, and enumerated `gaps`. The node shapes match the manifest.
+Missing observations, missing/unapproved targets, namespace/environment/instance drift,
+stale/future snapshots and expired approvals block scope readiness. Unsupported
+Credential Store/GitHub org/environment/local-file/binding/runtime/provider paths
+are never silently omitted: their capabilities remain operational blockers.
+
+The next implementation stage must collect independently authenticated metadata
+and reviewed source evidence, then execute and prove propagation. Do not treat
+hand-written snapshots as live inventory or authenticated consumer evidence.
+
+## Required acceptance before use
+
+1. Owner-approved complete mapping for the selected actual credential, including
+   copies outside the main backend and any shared environment/organization scope.
+2. Provider replacement with tested overlap and recovery semantics.
+3. Verified updates to every required Credential Store/GitHub/other destination.
+4. Fresh identity and functional checks for every runtime instance and CI scope,
+   including caches, pools, scale changes and stable drain where applicable.
+5. Environment-guarded HANA metadata reconciliation; a failure must leave the run
+   incomplete and retain old/new overlap.
+6. Explicit retirement approval only after all evidence passes; old-provider
+   rejection, post-retirement checks and final reconciliation before completion.
+7. Fault-injected partial-write/restart/rollback and post-retirement forward recovery
+   tests, secret-free evidence, followed by separately approved isolated DEV acceptance.
+
+Unsupported/unmapped scopes stay blocked even after another scope passes acceptance.
+The November 29 DEV monitoring rollout and manual notification/Unknown-presence UI
+checks do not meet these execution requirements.
+
+## Test isolation incident and recovery — November 29
+
+The initial entry-point regression mistakenly inherited authenticated workstation
+CF/GitHub access. It created two coordination keys and dispatched a read-only mapping
+proof before the missing gate was implemented. Checkpoint run
+`e2fac405-f181-4383-a5c0-ee15b51b6483` remained unmapped: no replacement, secret write,
+cutover or retirement occurred. The test process was confirmed stopped and the proof
+completed. Cleanup verified exact run/invocation labels, resource identities and the
+original five-binding baseline, removed only those two keys, restored the baseline,
+and retained the checkpoint as rolled back. No active application/CI credential changed.
+The test run's generated proof artifact was deleted without reading its contents;
+the GitHub run remains as a metadata audit record with zero retained artifacts.
+
+Entry-point tests now stub both external CLI execution and HTTP; they must never
+inherit live workstation access. Live rehearsals are a separate approval-gated stage,
+not unit tests. Keep this incident as evidence of why gate-before-access and test
+isolation are both required.
+
+## Verification of this increment
+
+Ten scoped unit files passed on November 29: **232 passed, one platform-specific
+symlink test skipped**. This includes the real in-memory AdminService runtime,
+authorization/metadata-edit guards, configuration read-back, isolated canary and
+legacy CI state-machine regressions, plus strict manifest/readiness tests. No
+coordinated real-provider execution or multi-instance acceptance is claimed.
+The final focused three-file rerun also passed all 67 tests. Syntax checks,
+`git diff --check`, strict OpenSpec validation, and redacted Gitleaks checks across
+all 19 changed/new files passed.
+
+CAP documentation was checked before handler changes. Model lookup still fails
+with the pre-existing duplicate `DeveloperService.get_my_tutorials` artifact;
+the scoped action definitions were inspected after that failure. No CDS schema or
+authorization annotations were changed. CDS lint remains unavailable without
+the project's ESLint dependency; it is not silently treated as a passing result.
+
+Implementation tasks and acceptance scenarios:
+[`credential-coordinated-rotation`](../../../openspec/changes/credential-coordinated-rotation/).
+The canonical source paths are under `openspec/changes/credential-coordinated-rotation/`
+at the repository root.

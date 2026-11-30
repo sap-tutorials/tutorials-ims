@@ -23,6 +23,13 @@ export class RotationError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 function fail(code, message) { throw new RotationError(code, message); }
+// There is deliberately no bypass flag. Full propagation adapters and DEV acceptance
+// must be integrated before enabling another real cutover or retirement.
+export function assertOperationalRotationAllowed(options) {
+  if (options.consumer === 'ai-author' && !['plan', 'rollback'].includes(options.action)) {
+    fail('COORDINATED_ROTATION_REQUIRED', 'Real rotation is blocked until all destinations, consumers and tracking updates are coordinated and verified. Read-only plans, isolated canaries and explicit rollback of existing runs remain available.');
+  }
+}
 function requireGuid(guid) {
   if (typeof guid !== 'string' || !UUID.test(guid)) fail('INVALID_METADATA', 'Invalid resource identifier; raw data withheld.');
   return guid;
@@ -485,17 +492,17 @@ export async function runCanary({ client, context, state, save, probe = probeCre
 export async function main(args = process.argv.slice(2)) {
   const options = parseArgs(args);
   if (options.help) {
-    console.log('DEV AI Core tools: default canary; real CI needs a published verifier and coordinated writers. App bindings are never rotated.\n'
+    console.log('DEV AI Core tools: isolated canary and read-only plans. Real cutover/resume/retirement is blocked pending everywhere-verified coordination. Existing-run rollback remains available. App bindings are never rotated.\n'
       + 'npm run credentials:rotate -- --env dev --plan\n'
       + 'npm run credentials:rotate -- --env dev --apply --confirm tutorial-system/dev\n'
       + 'npm run credentials:rotate -- --resume RUN_UUID --confirm tutorial-system/dev\n'
       + 'npm run credentials:rotate -- --abort RUN_UUID --confirm tutorial-system/dev\n'
       + 'npm run credentials:rotate -- --consumer ai-author --plan\n'
-      + 'Real CI cutover: --consumer ai-author --apply --confirm tutorial-system/dev --confirm-shared-ci sap-tutorials/tutorials-ims --confirm-write-coordination lease-required\n'
-      + 'Retirement: --consumer ai-author --retire RUN_UUID --confirm tutorial-system/dev --confirm-shared-ci sap-tutorials/tutorials-ims --confirm-write-coordination lease-required --confirm-current-key OLD_KEY_NAME --confirm-consumers ci-only\n'
+      + 'Legacy real CI apply/resume/retire commands are disabled; old acknowledgements cannot bypass the readiness gate.\n'
       + 'Uncertain executor recovery additionally requires --recover-executor INVOCATION_UUID --confirm-prior-execution-stopped audit-complete (only after stopping/auditing the old writer).');
     return;
   }
+  assertOperationalRotationAllowed(options);
   if (options.consumer === 'ai-author') {
     const { mainAiAuthor } = await import('./lib/credential-rotation-ai-author.mjs');
     return mainAiAuthor(options);

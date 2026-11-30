@@ -41,6 +41,7 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [IAS Setup](operations/ias-setup.md) — Option A/B authentication on a subaccount
 - [Credential Rotation](operations/credential-rotation.md) — supported commands, approvals, verification, rollback, and recovery
 - [Credential Inventory and Policy](operations/credential-inventory-and-policy.md) — read-only coverage and daily 21/30-day checks
+- [Coordinated Credential Rotation](operations/coordinated-credential-rotation.md) — operational gate, dependency readiness, and acceptance required before live use
 - [Secrets Tracking](operations/secrets-tracking.md) — registering owners/history without storing values in HANA
 
 ## Reference
