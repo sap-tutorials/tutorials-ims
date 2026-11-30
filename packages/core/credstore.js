@@ -213,10 +213,10 @@ function assertAlias(alias) {
   }
 }
 
-/** Read a secret value by alias. Returns the plaintext value, or null if
+/** Read a private value/source record by alias. Returns a record, or null if
  *  the entry doesn't exist (404). Throws on any other error so caller can
  *  surface it. */
-export async function readSecret(alias) {
+export async function readSecretRecord(alias) {
   assertAlias(alias);
   const b = getBinding();
   const url = `${b.url}/password?name=${encodeURIComponent(alias)}`;
@@ -240,8 +240,12 @@ export async function readSecret(alias) {
   if (typeof envelope.value !== 'string') {
     throw new Error(`credstore read ${alias}: malformed envelope (missing value)`);
   }
-  return envelope.value;
+  const recordId = typeof envelope.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(envelope.id) ? envelope.id : null;
+  return { value: envelope.value, source: { kind: 'credstore', namespace: NAMESPACE, recordId, bindingIdentityVerified: false } };
 }
+
+/** Compatibility read: retain the existing private string/null contract. */
+export async function readSecret(alias) { return (await readSecretRecord(alias))?.value ?? null; }
 
 /** Write a secret value by alias. Creates the entry if missing, updates if
  *  present. JSON.stringify on the body handles values containing quotes,

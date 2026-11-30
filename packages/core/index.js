@@ -15,9 +15,9 @@ export { getNextLegacyId, resetCounters } from './legacy-id.js';
 
 // Moved in Task 6 — re-export public surface; skip test-helper duplicates.
 // secret-resolver.js
-export { resolveSecret, invalidateSecret } from './secret-resolver.js';
+export { resolveSecret, withResolvedSecret, secretResolutionSnapshot, invalidateSecret } from './secret-resolver.js';
 // credstore.js
-export { readSecret, writeSecret, deleteSecret } from './credstore.js';
+export { readSecret, readSecretRecord, writeSecret, deleteSecret } from './credstore.js';
 // metrics.js (FLAG_TTL_MS conflict: metrics doesn't export it — no conflict here)
 export { counter, gauge, observe, snapshot, rotate, emitLogLine } from './metrics.js';
 // alerting.js
