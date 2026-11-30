@@ -2,6 +2,9 @@ sap.ui.define([
   "sap/ui/core/mvc/Controller",
   "sap/ui/core/Fragment",
   "sap/ui/model/json/JSONModel",
+  "sap/ui/model/Filter",
+  "sap/ui/model/FilterOperator",
+  "sap/ui/model/Sorter",
   "sap/m/MessageToast",
   "sap/m/MessageBox",
   "sap/m/Dialog",
@@ -12,7 +15,7 @@ sap.ui.define([
   "sap/m/Text",
   "sap/m/Link",
   "sap/tutorials/admin/shell/lib/odata-batch"
-], function (Controller, Fragment, JSONModel, MessageToast, MessageBox, Dialog, Button, Input, Label, VBox, Text, Link, odataBatch) {
+], function (Controller, Fragment, JSONModel, Filter, FilterOperator, Sorter, MessageToast, MessageBox, Dialog, Button, Input, Label, VBox, Text, Link, odataBatch) {
   "use strict";
 
   function deriveExpiryState(expiresAt) {
@@ -46,10 +49,14 @@ sap.ui.define([
     onInit: function () {
       this.getView().setModel(new JSONModel({ items: [] }), "secrets");
       this.getView().setModel(new JSONModel({}), "dialog");
+      this.getView().setModel(new JSONModel({
+        query: "", kind: "", valueState: "", sortBy: "key", descending: false, kinds: []
+      }), "tableSettings");
       this._loadSecrets();
     },
 
     _loadSecrets: function () {
+      var self = this;
       var oModel = this.getView().getModel("secrets");
       fetch("/admin/Secrets", {
         credentials: "include",
@@ -73,6 +80,11 @@ sap.ui.define([
             return row;
           });
           oModel.setData({ items: items });
+          var kinds = Array.from(new Set(items.map(function (row) { return row.kind; }).filter(Boolean))).sort();
+          self.getView().getModel("tableSettings").setProperty("/kinds",
+            [{ key: "", text: self.getView().getModel("i18n").getResourceBundle().getText("allKinds") }]
+              .concat(kinds.map(function (kind) { return { key: kind, text: kind }; })));
+          self.onTableSettingsChange();
         })
         .catch(function (err) {
           MessageToast.show("Failed to load secrets: " + err.message);
@@ -80,6 +92,29 @@ sap.ui.define([
     },
 
     onRefresh: function () { this._loadSecrets(); },
+
+    onSearch: function (oEvent) {
+      this.getView().getModel("tableSettings").setProperty("/query", oEvent.getParameter("newValue") || "");
+      this.onTableSettingsChange();
+    },
+
+    onTableSettingsChange: function () {
+      var settings = this.getView().getModel("tableSettings").getData();
+      var filters = [];
+      var query = settings.query.trim().toLowerCase();
+      if (query) {
+        filters.push(new Filter({ filters: ["key", "description", "rotationOwner"].map(function (field) {
+          return new Filter({ path: field, test: function (value) {
+            return String(value || "").toLowerCase().indexOf(query) !== -1;
+          } });
+        }), and: false }));
+      }
+      if (settings.kind) filters.push(new Filter("kind", FilterOperator.EQ, settings.kind));
+      if (settings.valueState) filters.push(new Filter("valueStateText", FilterOperator.EQ, settings.valueState));
+      var binding = this.byId("secretsTable").getBinding("items");
+      binding.filter(filters, "Application");
+      binding.sort([new Sorter(settings.sortBy, settings.descending), new Sorter("key", false)]);
+    },
 
     onAdd: function () {
       this.getView().getModel("dialog").setData({
