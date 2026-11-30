@@ -1,0 +1,45 @@
+## 1. Operational safety gate
+
+- [x] 1.1 Add scoped tests proving real CLI apply/retire calls cannot mutate without complete-scope readiness, while inventory and isolated canary behavior remain available.
+- [x] 1.2 Implement the fail-closed CLI gate and preserve historical checkpoint readability without upgrading its completion claims.
+- [x] 1.3 Check CAP model/API guidance and add Admin tests proving credential replacement/self-rotation cannot bypass coordination; preserve authorization and metadata/config edits. Credential provisioning/repair remains blocked until a separately approved operation is defined (no new bypass).
+- [x] 1.4 Implement the Admin blocked response and safe operation distinction; verify no store write or misleading rotation stamp occurs on rejection.
+
+## 2. Manifest and readiness
+
+- [x] 2.1 Define and strictly validate metadata-only provider/destination/consumer/tracking scope, ownership, approval, capabilities and evidence validity; test malformed/unknown/duplicate targets.
+- [ ] 2.2 Correlate reviewed source/live metadata with manifest scope; test indirect workflows, unreviewed local copies, unmapped bindings, unsupported store scopes and drift as blockers.
+- [x] 2.3 Implement a secret-free readiness report and immutable approved scope identity; test that unrelated environment credentials are never added automatically.
+
+## 3. Coordinator and recovery
+
+- [ ] 3.1 Implement intent/receipt checkpoints and propagation/retirement/completion predicates with fake adapters; test every missing evidence condition.
+- [ ] 3.2 Reuse active-run locking and add fresh scope/evidence checks before side effects; test concurrent executor and stale approval rejection.
+- [ ] 3.3 Add fault injection before/after every destination side effect and tracking write; verify restart reconciles rather than blindly writes.
+- [ ] 3.4 Implement overlap-preserving partial propagation and verified multi-destination rollback; test unrelated concurrent writes block overwrite.
+- [ ] 3.5 Implement post-retirement forward-recovery status; prove the active replacement is never deleted after irreversible old-key revocation.
+- [ ] 3.6 Enforce sanitized adapter errors and secret-free new checkpoint/receipt schemas; test plaintext and credential-derived fingerprint exclusion.
+
+## 4. Scoped destination and consumer adapters
+
+- [ ] 4.1 Verify Credential Store APIs against authoritative SAP guidance; implement namespace/environment-guarded write/read-back/recovery using approved runner bindings, with in-memory comparisons and mocked transport tests.
+- [ ] 4.2 Integrate the existing GitHub repository-secret adapter with coordinated receipts and fresh trusted consumer proofs; preserve workflow trust, leases, stable drain and conflict protection.
+- [ ] 4.3 Look up CAP definitions/docs and choose minimal durable rotation-status metadata; implement authenticated environment-specific reconciliation without exposing management credentials in the backend.
+- [ ] 4.4 Define reviewed runtime probes and cache/pool reload/drain semantics; implement instance-aware verification and test stale instances, scaling, restarts and lost proof freshness.
+- [ ] 4.5 Integrate the AI Core provider lifecycle without weakening replacement authentication or old-key rejection checks; leave missing provider/store/consumer capabilities plan-only.
+
+## 5. Documentation and local regression
+
+- [ ] 5.1 Update the rotation/inventory/tracking runbooks with exact supported scopes, readiness blockers, coordinated commands, evidence, approval, rollback and forward recovery; distinguish monitoring from operational readiness.
+- [ ] 5.2 Add operator examples for Credential Store + GitHub + HANA + multiple consumers and for unsupported local/org/environment/binding targets; do not include credential values.
+- [ ] 5.3 Run only scoped coordinator, adapter, Admin authorization, policy and legacy rotation tests through quiet-run; fix regressions and record verification limits.
+- [x] 5.4 Run syntax/diff and redacted secret scans; attempt scoped CDS lint if CAP changes are made, without suppressing unavailable tooling.
+
+## 6. Controlled DEV acceptance and enablement
+
+- [ ] 6.1 Confirm owner mappings, least-privilege runner identity/bindings and the complete first acceptance scope; obtain separate approval for isolated live fixtures and their cleanup.
+- [ ] 6.2 Open a reviewed implementation PR and promote approved changes to DEV; deploy the full build via deploy-watcher without executing a rotation implicitly.
+- [ ] 6.3 Rehearse isolated propagation across all fixture destinations and multiple runtime/CI consumers; verify HANA tracking and replacement identity before approved retirement.
+- [ ] 6.4 Rehearse store-write failure, metadata outage, stale consumer, executor restart and verified rollback; preserve availability and produce secret-free evidence.
+- [ ] 6.5 Verify old credential rejection, post-retirement consumer functionality, final metadata reconciliation and cleanup; record approval before enabling this complete scope for real use.
+- [ ] 6.6 Keep every unmapped/unsupported scope blocked and document unresolved ownership/provider work; do not infer universal readiness from one passing fixture.

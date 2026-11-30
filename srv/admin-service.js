@@ -14,7 +14,7 @@ import { makeAltGroupHandler } from './handlers/completion-path-items-altgroup.j
 import * as advocateHandlers from './handlers/advocate-handlers.js';
 import * as devtoberfestBannerHandlers from './handlers/devtoberfest-banner-handlers.js';
 import * as eventLogoHandlers from './handlers/event-logo-handlers.js';
-import { collectSecretWarnings, populateSecretPresence, managesCredstorePresence } from './lib/credential-policy.js';
+import { collectSecretWarnings, populateSecretPresence, managesCredstorePresence, rotationRequired } from './lib/credential-policy.js';
 import { readSecret, writeSecret, deleteSecret } from './lib/credstore.js';
 import { invalidateSecret } from './lib/secret-resolver.js';
 import { checkSecretPresence, invalidatePresence } from './lib/secret-presence.js';
@@ -3051,6 +3051,9 @@ export default class AdminService extends cds.ApplicationService {
       const row = await SELECT.one.from(Secrets).where({ ID: id });
       if (!row) req.reject(404, 'Secret not found');
       if (!managesCredstorePresence(row.key)) return req.reject(409, 'This credential is managed in GitHub, not Credential Store. Use the credential-rotation operator tool.');
+      if (req.event === 'rotateSecretValue' || ['setSecretValue', 'clearSecretValue'].includes(req.event) && rotationRequired(row)) {
+        return req.reject(409, 'Credential changes require coordinated propagation and verification of all destinations, consumers and tracking records. Operational rotation is blocked until that workflow is available; direct changes cannot bypass it.');
+      }
       return row;
     };
 
@@ -3173,11 +3176,8 @@ export default class AdminService extends cds.ApplicationService {
         user: req.user?.id,
         secretKey: row.key,
       });
-      const lastRotatedAt = await stampRotated(row.ID);
-      // CRUD interceptor on Secrets fires for the UPDATE on lastRotatedAt
-      // → captured by @PersonalData.EntitySemantics: 'Other'; no explicit
-      // audit event needed here.
-      return { written: true, lastRotatedAt };
+      // Allowed direct writes are configuration identifiers, not verified rotations.
+      return { written: true, lastRotatedAt: null };
     });
 
     // ────────────────────────────────────────────────────────────────────

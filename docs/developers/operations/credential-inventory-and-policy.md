@@ -13,13 +13,18 @@ identify evidence gaps and due work for an authorized operator.
 | Runtime inventory | 30 known aliases with storage/consumer/guide metadata; not a live Credential Store dump. |
 | Daily server check | Existing 04:11 UTC job checks registered `Secrets` rows for age, expiry, history and applicable presence. |
 | Admin notifications | Same policy as the job, with reason-aware text and external-store value presence shown as Unknown. |
-| Real automated rotation | `ai-author` only; guarded cutover/retirement commands in the rotation guide. |
+| Real automated rotation | New real apply/resume/retire paths are gated pending coordinated propagation and acceptance; isolated canaries and existing-run rollback remain available. |
 | Other provider rotation | Inventory plan/continuity guidance only. `rotationPlan.adapter` is a classification, **not** a supported CLI consumer flag. |
 
 The new server/Admin behavior requires deployment after review/merge. There is no
 database migration for age tracking: `Secrets.lastRotatedAt`, `expiresAt`, and ownership
 fields already exist. Admin-shell changes require a **full DEV deploy**, not a backend-only
 deploy, so the new formatter ships with the backend. No deployment is performed by this guide.
+
+The November 29 DEV monitoring deployment and manual notification/Unknown-presence
+checks passed. The subsequent [coordinated-rotation safeguards](coordinated-credential-rotation.md)
+are a separate implementation increment, not yet deployed; monitoring success does
+not enable operational rotation.
 
 ## Run a read-only inventory
 
@@ -114,8 +119,10 @@ metadata edits (owner/date/guide) remain available to Admin users.
 
 The server checks **registered metadata**, not all CF/GitHub resources. CLI inventory
 does not automatically import those resources into HANA. `lastRotatedAt` must be recorded
-after the approved rotation procedure. Value operations stamp a checked store-write time;
-that alone does not prove provider-side revocation or that every consumer was updated.
+after the approved rotation procedure. Direct credential mutation is blocked by the
+coordinated-rotation safeguard increment; permitted configuration writes do not stamp
+a rotation. The legacy store-write timestamp alone never proved provider-side revocation
+or that every consumer was updated.
 
 ## Registry, optional features, and recording history
 
