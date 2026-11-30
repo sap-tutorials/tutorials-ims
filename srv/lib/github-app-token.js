@@ -169,14 +169,34 @@ export async function withGithubToken(fallbackAlias, action, opts = {}) {
   if (process.env.USE_GITHUB_APP === 'true') {
     const record = await getInstallationRecord();
     if (record?.token) {
-      let use = _state.activeUses.get(record.cacheEpoch);
-      if (!use) { use = { cacheEpoch: record.cacheEpoch, count: 0, signingKey: copySigningKey(record.signingKey) }; _state.activeUses.set(record.cacheEpoch, use); }
-      use.count++;
-      try { return await action(record.token, { sourceKind: 'github-app-installation-token', cacheEpoch: record.cacheEpoch, signingKey: copySigningKey(record.signingKey) }); }
-      finally { if (--use.count === 0) _state.activeUses.delete(record.cacheEpoch); }
+      return useInstallationRecord(record, action);
     }
   }
   return withResolvedSecret(fallbackAlias, (token, metadata) => action(token, { sourceKind: 'resolver', ...metadata }), opts);
+}
+async function useInstallationRecord(record, action) {
+  let use = _state.activeUses.get(record.cacheEpoch);
+  if (!use) { use = { cacheEpoch: record.cacheEpoch, count: 0, signingKey: copySigningKey(record.signingKey) }; _state.activeUses.set(record.cacheEpoch, use); }
+  use.count++;
+  try { return await action(record.token, { sourceKind: 'github-app-installation-token', cacheEpoch: record.cacheEpoch, signingKey: copySigningKey(record.signingKey) }); }
+  finally { if (--use.count === 0) _state.activeUses.delete(record.cacheEpoch); }
+}
+function tokenCacheMismatch() { return Object.assign(new Error('Cached installation token is not current; probe rejected.'), { code: 'TOKEN_CACHE_NOT_CURRENT' }); }
+function cachedInstallationRecord(epoch) {
+  if (typeof epoch !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(epoch)
+    || _state.cacheEpoch !== epoch || !_state.token || !(Date.now() < _state.expiresAt)) throw tokenCacheMismatch();
+  return { token: _state.token, expiresAt: _state.expiresAt, generation: _state.generation, cacheEpoch: epoch, signingKey: copySigningKey(_state.signingKey) };
+}
+// Private holder-only callback; no config/key lookup, mint, fallback or source change.
+export async function withCachedInstallationToken(expectedCacheEpoch, action) {
+  if (typeof action !== 'function') throw new TypeError('token callback required');
+  const record = cachedInstallationRecord(expectedCacheEpoch), source = JSON.stringify(record.signingKey);
+  return useInstallationRecord(record, async (token, metadata) => {
+    const result = await action(token, metadata), current = cachedInstallationRecord(expectedCacheEpoch);
+    if (current.token !== token || current.expiresAt !== record.expiresAt || current.generation !== record.generation
+      || JSON.stringify(current.signingKey) !== source) throw tokenCacheMismatch();
+    return result;
+  });
 }
 
 export function githubTokenSnapshot() {

@@ -324,6 +324,62 @@ exports are verified. Native source/HTTP/default binding reads are disabled in t
 new fixtures. No model/CAP API/dependency change, new lint/native acceptance claim,
 credential read/write outside fake cache, authority, reload or deployment occurred.
 
+## Separate cache-only installation-token and SMTP holder access
+
+`srv/lib/github-app-token.js` exposes
+`withCachedInstallationToken(expectedCacheEpoch, action)`, and
+`srv/lib/mail-client.js` exposes
+`withCachedMailTransport(expectedTransportEpoch, action)`. These trusted in-process
+callbacks select only an existing eligible holder with its existing opaque epoch;
+they never look up configuration/keys, mint a token, fall back to a PAT/binding,
+rebuild a transport or manufacture an epoch. The SMTP callback does not call
+`verify`, `sendMail` or `close` automatically.
+
+The token callback receives the actual cached token and defensive source-kind/
+cache-epoch/signing-key observations. The SMTP callback receives the actual cached
+transport and defensive transport-epoch/source-kind/source observations, not copied
+SMTP credentials. Uses join the existing `activeUses`/`activeSends` counters through
+awaited callback settlement. Those counters include private holder callbacks as
+well as ordinary token uses/mail sends; they do not count native sockets or
+detached/background operations. Concurrent callbacks settle independently.
+
+Missing, malformed/wrong epoch or expired state rejects before invoking the action
+with `TOKEN_CACHE_NOT_CURRENT` or `TRANSPORT_CACHE_NOT_CURRENT`. After successful
+callback settlement, token/transport replacement, expiry, generation or observed
+source drift rejects the late result. Same-epoch token value/expiry changes and
+SMTP transport identity/From/resolution-time changes also reject. Counters settle
+in `finally`, including action rejection; callback errors remain private to their
+trusted caller, which must sanitize them before any external logging/receipt.
+Ordinary flag-gated mint/PAT fallback and mail source/TTL/template/retry paths retain
+their existing behavior.
+
+**Holder selection is not authentication or drain proof.** Installation tokens are
+derived credentials, not the App signing key; unknown older token/key associations
+remain null. A selected transport object and its recorded source observations do
+not attest its mutable internal auth/configuration, SMTP sockets, accepted mail or
+recipient delivery. No native pool/socket drain or replacement authentication is
+certified. All snapshot identity/pool/operational flags remain false.
+
+These callbacks are not authorization capabilities, remote receivers or complete
+runtime proofs. Approved identity/source/reference mapping, callback timeouts and
+full operation/body settlement, native bounded functional/authentication/pool
+checks, signed responses, instance discovery and continuity acceptance remain
+required. Callbacks must keep material/transport references/results private and
+must not retain them or detach work. No token/key retirement or transport closing
+is introduced. Tests use fake caches/transports and a generated local RSA key with
+mocked token exchange only; external HTTP, native bindings and DB reads are disabled.
+QA closure recheck requires no new copy/barrel/dependency or generated bundle change.
+
+Verification: **964 passed, one skipped across 50 scoped files**, including 24 new
+holder-access tests. Three JS syntax checks, strict OpenSpec and whitespace checks
+passed; redacted Gitleaks passed across all seven changed files. Structural diff and
+focused safeguard review found no blocking issue; final targeted/progress rerun:
+40 passed across four files. Existing CAP served-listener warning remains unsuppressed. No model/CAP API
+change or new lint/native acceptance claim. No live credential/config/key read,
+token exchange/mail send/DB operation, transport close/cancel, endpoint/identity/
+signer/fixture provision, reload, provider mutation or deployment occurred. Task 4.4
+remains partial, formal progress **14/28**.
+
 ## Remaining scope and acceptance gates
 
 Task 4.4 remains open: implement/review actual CF/runtime instance discovery and
