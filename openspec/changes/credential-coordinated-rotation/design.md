@@ -86,6 +86,8 @@ Maintain old/new provider overlap until all consumers pass. On partial propagati
 
 After old-provider revocation, rollback to that credential is impossible: preserve the active replacement and use forward recovery. Re-obtain values only from approved bindings/provider access or an approved transient secret handoff; never persist rollback plaintext. A provider for which recoverability cannot be established blocks readiness.
 
+The local AI Core material session warms both pinned native binding-secret references with fresh authentication and native/journal rechecks before deletion reservation. It pins the run/native transport/lease identity, retains bounded private buffers under a fixed timer, and rechecks admission/expiry around reads and OAuth/API requests. Status is metadata only, not approval; close/expiry/conflict drops buffers without provider mutation, and late work cannot refill a closed session. It cannot survive process loss, import material from checkpoint JSON, adopt a new lease identity or provide authenticated remote handoff. Complete-scope live readiness still requires an approved custody/recovery host and sufficient lifetime before retirement, not an in-memory helper substituted for restart recovery.
+
 ## Risks / Trade-offs
 
 - Hidden copies → explicit owner-reviewed scope and discovery limits; unsupported or unknown copies block, rather than claiming global discovery.

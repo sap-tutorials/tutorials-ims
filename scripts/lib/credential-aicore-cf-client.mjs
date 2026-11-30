@@ -160,6 +160,7 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
   }
   return Object.freeze({
     scope: bound,
+    source: Object.freeze({ cfApi: origin, pins: native }),
     readSnapshot: () => operation(snapshot),
     async readKeyMaterial(keyGuid) {
       ownedKey(keyGuid);

@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3205](https://github.com/sap-tutorials/tutorials-ims/pull/3205), commit
-`b030997cf2c500ebf761f6aad009ddf994bddd38`. The durable provider-journal work described
+[PR #3206](https://github.com/sap-tutorials/tutorials-ims/pull/3206), commit
+`2602d175d7e18def176df4e069888058d4e81aa4`. The bounded material-session work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -52,7 +52,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Worked multi-store/multi-instance and unsupported-copy operator examples | Done; documentation task 5.2 | [#3203](https://github.com/sap-tutorials/tutorials-ims/pull/3203) | No live approval/fixture/command capability implied. |
 | AI Core prepared-key lifecycle/core integration | Done in local/mock tests | [#3204](https://github.com/sap-tutorials/tutorials-ims/pull/3204); [contract](credential-aicore-lifecycle.md) | Issuance/durable jobs/material recovery, authority/fencing and full-scope continuity/acceptance. |
 | Explicit asynchronous AI Core CF transport/native mapping | Done in local/mock tests | [#3205](https://github.com/sap-tutorials/tutorials-ims/pull/3205); [native contract](credential-aicore-lifecycle.md#native-cf-transport) | Complete live visibility/authority, external fencing/transient recovery, issuance and acceptance. |
-| Durable provider deletion journal + native/terminal/release integration | **Current increment: SQLite-memory/mock tests** | `credential-provider-journal-store.mjs`; [contract](credential-aicore-lifecycle.md#durable-provider-deletion-journal) | Live authority/HANA acceptance, unknown-job fencing/recovery and transient credential handoff. |
+| Durable provider deletion journal + native/terminal/release integration | Done in SQLite-memory/mock tests | [#3206](https://github.com/sap-tutorials/tutorials-ims/pull/3206); [contract](credential-aicore-lifecycle.md#durable-provider-deletion-journal) | Live authority/HANA acceptance, unknown-job fencing/recovery and transient credential handoff. |
+| Bounded native-source material retention | **Current increment: local helper/mock integration tests** | `credential-aicore-material-session.mjs`; [contract](credential-aicore-lifecycle.md#bounded-in-process-material-retention) | Approved custody host/authenticated cross-process handoff, lifetime/authority and restart acceptance; no process-loss recovery claimed. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -84,7 +85,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
 | 4.4 Runtime verification | Partial | Proof protocol and local state/reload/tracked-drain helper done; actual resolver/pool/source/identity wiring, continuity/fencing and acceptance remain. |
-| 4.5 Provider integration | Partial; **active** | Prepared lifecycle/native CF and durable job/intent history plus terminal/release gates tested; issuance/unknown-job/transient material recovery, live authority/fencing and complete acceptance remain. |
+| 4.5 Provider integration | Partial; **active** | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
 | 5.3 Final regression | Partial | Scoped tests run after each increment; final integrated adapter coverage remains. |
@@ -103,7 +104,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3205 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3206 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -117,8 +118,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** durable provider deletion journal (partial task 4.5), pre-HTTP
-   reservation, immutable native job history and restart/terminal/release safeguards.
+1. **Current:** bounded material retention (partial task 4.5), native authenticated
+   warm-up and retained-original rejection with explicit expiry/process-loss limits.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -135,7 +136,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **742 tests passed, one skipped across 34 scoped files**;
+Before this increment: **775 tests passed, one skipped across 35 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -236,7 +237,7 @@ CF/token/key/HANA call, credential, provisioning, authority/fixture, model/API o
 dependency change, runtime wiring, acceptance or deployment occurred. Formal
 progress stays **14/28**; task 4.5 remains partial with this component delivered.
 
-Current durable provider-journal increment: **775 tests passed, one skipped across
+Previous durable provider-journal increment: **775 tests passed, one skipped across
 35 scoped files**, including 33 new schema/native-memory storage/concurrency/fault/
 native-client/release/terminal tests. Reservations persist before HTTP; a lost reply
 never grants dispatch, and accepted job IDs survive restart without deletion retry.
@@ -250,3 +251,16 @@ claimed. No live database/CF/token/key call, provisioning, credential, authority
 fixture, runtime wiring, acceptance or deployment occurred. Task 4.5 remains partial
 and formal progress stays **14/28**; unknown-job recovery/fencing and transient
 credential handoff are not replaced by this metadata ledger.
+
+Current bounded material-session increment: **804 tests passed, one skipped across
+36 scoped files**, including 29 new retention/native-source/lease/expiry/late-work/
+provider/core tests. Native warm-up retains both independent authenticated references
+only after stable source/journal checks, with fixed expiry and no persistence or
+renewal. Cached originals support rejection after deletion; fresh sessions remain
+blocked after native loss/reservation. The initial fixture drift assertion was
+corrected to retain its original reference rather than mutate the selected input.
+Four JS syntax checks and strict OpenSpec/whitespace checks passed. No model/CAP API
+or dependency changed; no new CDS-lint/native acceptance result is claimed. No live
+credential read/write, custody host/handoff, fixture/identity, runtime wiring or
+deployment occurred. Process-loss recovery, external fencing, issuance and complete
+scope acceptance remain open; task 4.5 stays partial and formal progress **14/28**.
