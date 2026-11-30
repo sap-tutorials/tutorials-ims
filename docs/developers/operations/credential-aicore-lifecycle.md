@@ -112,12 +112,13 @@ deletions. There is no reset/unfence method.
 
 A reviewed restart/recovery must preserve the unchanged durable run/intent/native
 reference mapping and reacquire approved authority plus transient old material.
-A newly constructed client has no historical job memory; its required external
+A newly constructed client without the optional journal has no historical job memory; its required external
 work verifier must cover durable/external/late jobs from **all earlier executors**,
 not infer emptiness from `jobs: []`. Even a known COMPLETE job is not sufficient
-to fence unknown earlier requests. Durable provider-job history and live external
-recovery/fencing authority are not implemented here; cleanup stays blocked until
-they are genuinely established. Mocked same-run recovery is not that authority.
+to fence unknown earlier requests. The durable metadata component below now retains
+attempts/jobs; live external recovery/fencing authority is still unimplemented and
+cleanup stays blocked until it is genuinely established. Mocked same-run recovery
+is not that authority.
 
 The native API contracts were checked read-only against CF v3 documentation:
 [service instance](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#the-service-instance-object),
@@ -129,6 +130,60 @@ and [job states](https://v3-apidocs.cloudfoundry.org/version/3.200.0/index.html#
 SAP knowledge-server CF-resource search returned no match; its current BTP
 guidance and the authoritative CF API reference were used. No live CF inspection
 or token retrieval was performed.
+
+## Durable provider deletion journal
+
+`credential-provider-journal-store.mjs` supplies an explicit CAP database store for
+the strict metadata schema in `credential-provider-journal.mjs`. Private
+`CredentialRotationProviderJournals` stores one revisioned journal per parent run;
+it has no service projection, credential fields or auto-provisioning path. The core
+version-2 checkpoint is unchanged. This is tested with explicit SQLite-memory
+fixtures, **not deployed or accepted on HANA**.
+
+Construction pins the existing tracking DB binding/schema/row plus the complete
+provider API/native key/plan/offering/broker/reference mapping and frozen run/manifest
+identity. DB binding and native scope verification, current execution approval,
+ownership and separately authorized reads are required. Live callbacks/lease identity
+and binding authority still need approved implementations; a JSON scope is not one.
+
+| Store method | Invariant |
+|---|---|
+| `initialize()` | Separate initialization for an existing new empty prepared parent only. Existing history is returned, never reset. Missing storage after work began is an error, not an empty journal. |
+| `reserveDeletion(keyGuid)` | Requires the exact durable parent intent/operation/key/direction with `mayHaveExecuted:true`. Locks parent/journal and atomically inserts one immutable attempt per key, with `jobGuid:null`, **before HTTP dispatch**. Only an acknowledged new insertion returns `true`; existing reservations return no dispatch grant. A committed-but-lost reply never grants a retry. |
+| `recordJob(keyGuid, jobGuid)` | Bind a native accepted job to the same still-pending parent intent and exact key. No fabricated alternate job, rebind or history deletion. A lost metadata reply settles only by exact revision/candidate read-back under fresh authority, without repeating a transform or native DELETE. |
+| `read()` | Strict run/native/reference/time/metadata validation through a read-only transaction and separately authorized binding/scope access; no ownership/lease reacquisition. It preserves unknown attempts after process restart. |
+
+The optional `journal` dependency of `createAiCoreCfClient` must match its frozen
+native/API/pin scope. When supplied, the client reserves durably before dispatch,
+records the native accepted job before returning, hydrates every earlier job at
+quiescence and compares journal snapshots before/after verification. Missing or
+unknown job identity blocks quiescence even if a caller returns `true` for external
+work or the old process remembers an accepted job locally. No DELETE occurs on
+reservation failure; failed job persistence retains the already-possible effect.
+
+**No-journal clients remain the earlier local/mock contract, not a live-capable
+fallback.** AI Core whole-run completion/rollback now requires an existing valid
+provider journal with no unknown job IDs and a recorded attempt matching the terminal
+provider receipt's intent. This checks history coverage, **not** provider rejection
+or native job completion; those fresh native/consumer/external proofs remain required.
+Unknown provider work does not prevent persisting an already-proven irreversible
+retirement fact, but it prevents reporting terminal completion.
+
+The release witness now requires the native provider store for AI Core. It reads
+the journal without lease-acquiring logical readers, blocks unknown attempts,
+passes all earlier provider attempts to the external-work verifier, and requires
+stable run/journal snapshots before/after. The verifier must actually cover native
+job state, unknown/late work and all relevant executors—not assert that a list is
+empty. Use the separate approved control/metadata service pools described in the
+lease runbook; read callbacks must not recursively acquire the release lease.
+
+There is deliberately no clear/reset/unknown-job adoption operation. A reservation
+with no job ID does not prove dispatch happened, but cannot safely authorize
+automatic retry, rollback cleanup or release. Approved external fencing/native
+job recovery remains open. Known job IDs survive restart; transient original
+credential material does **not** live in this journal and still needs a separately
+reviewed recovery path. Issuance, live authority, native HANA/cluster acceptance and
+complete-scope enablement remain open. Historical AI CI records are not upgraded.
 
 ## Uncertainty and restart recovery
 
@@ -171,7 +226,7 @@ not installed or used as a new dependency.
 
 These increments cover prepared-key lifecycle/core integration and the explicit
 native HTTP client with mocked transport/fault tests only. Task 4.5 remains partial:
-issuance, durable provider-job history and material-recovery plumbing, live identity/admission/fencing, complete consumer
+issuance, approved unknown-job recovery and transient material-recovery plumbing, live identity/admission/fencing, complete consumer
 continuity, executable acceptance registry and isolated DEV acceptance are open.
 The historical AI CI lifecycle remains separate and gated; this adapter is not
 registered in readiness and no new CLI/Admin operational path is exposed.
@@ -187,10 +242,19 @@ return-value issue was fixed without weakening mocked external-access denial.
 The pre-existing combined CAP `served` listener warning remains unsuppressed.
 No CDS/CAP model change or new CDS-lint/native acceptance result is claimed.
 
-Current native-client verification: **742 tests passed, one skipped across 34 scoped
+Previous native-client verification: **742 tests passed, one skipped across 34 scoped
 files**, including 50 new native scope/pagination/details/delete-job/uncertainty/
 quiescence/restart/lifecycle/core tests. All CF/OAuth/API calls use explicit mocked
 transports/fake materials. The final provider/client/progress tests and static/
 privacy checks are recorded in the [progress dashboard](credential-rotation-progress.md).
 No CF target/token/key access, native HANA calls, provisioning, live authority,
 credentials, runtime wiring, acceptance, dependencies or deployment was changed.
+
+Current provider-journal verification: **775 passed, one skipped across 35 scoped
+files**, including 33 new provider-journal/schema/native-memory/fault/integration
+tests. Five private models compile to HANA DDL; seven JS syntax checks and strict
+OpenSpec/whitespace validation passed. Scoped CDS lint was attempted but ESLint is
+not installed; that is not a lint pass. Full-model CDS lookup still encounters the
+existing duplicate DeveloperService artifact; scoped inspection/compilation followed
+the failed lookup. No live HANA/CF operation, credentials, provisioning, authority,
+native acceptance, dependencies or deployment changed.

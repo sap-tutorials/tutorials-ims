@@ -3,9 +3,10 @@ import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { validateCoordinatedRun, CoordinationError } from './credential-coordinator.mjs';
 import { validateGitHubRunJournalState } from './credential-github-run-journal.mjs';
 import { coordinationLeaseIds } from './credential-resource-identity.mjs';
+import { validateProviderJournal } from './credential-provider-journal.mjs';
 
 function check(ok) { if (!ok) throw new CoordinationError('RESOURCE_LEASE_NOT_QUIESCENT'); }
-export function createCredentialQuiescenceProbe({ manifest, runId, identity, supervisor, runStore, proofJournals, verifyNoOutstandingWork } = {}) {
+export function createCredentialQuiescenceProbe({ manifest, runId, identity, supervisor, runStore, proofJournals, providerJournal, verifyNoOutstandingWork } = {}) {
   const approved = validateManifest(manifest), hash = manifestIdentity(approved);
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   check(supervisor && typeof supervisor.isQuiescent === 'function' && supervisor.identity
@@ -20,6 +21,9 @@ export function createCredentialQuiescenceProbe({ manifest, runId, identity, sup
       && item.journal.scope?.runId === runId && item.journal.scope.manifestIdentity === hash));
   check(Object.entries(executor).every(([key, value]) => supervisor.identity[key] === value));
   const journals = [...proofJournals];
+  if (approved.provider.type === 'ai-core') check(providerJournal && typeof providerJournal.read === 'function'
+    && providerJournal.scope?.runId === runId && providerJournal.scope.manifestIdentity === hash
+    && providerJournal.scope.native?.serviceGuid === approved.provider.resource && providerJournal.scope.native.environment === approved.provider.environment);
   async function snapshot() {
     const run = await runStore.load();
     check(run?.state && Number.isInteger(run.revision) && run.revision > 0);
@@ -32,7 +36,10 @@ export function createCredentialQuiescenceProbe({ manifest, runId, identity, sup
       const value = validateGitHubRunJournalState(item.journal.scope, await item.journal.read(item.journal.scope));
       check(value.pendingRequestIds.length === 0); proof.push(value);
     }
-    return { revision: run.revision, state, proof };
+    const provider = approved.provider.type === 'ai-core' ? validateProviderJournal(providerJournal.scope, await providerJournal.read()) : null;
+    if (provider) check(provider.attempts.every(item => item.jobGuid !== null)
+      && Object.keys(state.references).every(name => provider.scope.references[name] === state.references[name]));
+    return { revision: run.revision, state, proof, provider };
   }
   return async context => {
     try {
@@ -43,7 +50,8 @@ export function createCredentialQuiescenceProbe({ manifest, runId, identity, sup
       check(supervisor.isQuiescent());
       const before = await snapshot();
       check(await verifyNoOutstandingWork({ runId, manifestIdentity: hash, identity: structuredClone(executor),
-        trackedRunIds: [...new Set(before.proof.flatMap(item => item.trackedRunIds))].sort() }) === true);
+        trackedRunIds: [...new Set(before.proof.flatMap(item => item.trackedRunIds))].sort(),
+        ...(before.provider ? { providerAttempts: structuredClone(before.provider.attempts) } : {}) }) === true);
       const after = await snapshot();
       check(JSON.stringify(before) === JSON.stringify(after) && supervisor.isQuiescent()); return true;
     } catch { return false; }

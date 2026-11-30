@@ -4,11 +4,13 @@ import cds from '@sap/cds';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError, validateCoordinatedRun, requiredEvidence } from './credential-coordinator.mjs';
 import { validateGitHubRunJournalState } from './credential-github-run-journal.mjs';
+import { validateProviderJournal } from './credential-provider-journal.mjs';
 import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const TABLE = 'com.sap.developers.ims.CredentialRotationRuns', SECRETS = 'com.sap.developers.ims.Secrets';
 const JOURNALS = 'com.sap.developers.ims.CredentialRotationProofJournals';
+const PROVIDER_JOURNALS = 'com.sap.developers.ims.CredentialRotationProviderJournals';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX = 1024 * 1024, MAX_REVISION = 2147483647;
 function check(ok, code = 'RUN_STORE_INVALID_STATE') { if (!ok) throw new CoordinationError(code); }
@@ -114,6 +116,22 @@ export function createCredentialRunStore({ manifest, runId, targetId, db, scope,
               const validated = validateGitHubRunJournalState({ runId, manifestIdentity: identity, repositoryId: journal.repositoryId, ownerId: journal.ownerId, workflows: body.scope?.workflows }, body);
               check(validated.pendingRequestIds.length === 0, 'RUN_STORE_CONFLICT');
             }
+          }
+          if (['completed', 'rolled-back'].includes(candidate.phase) && approved.provider.type === 'ai-core') {
+            const journal = await tx.run(SELECT.one.from(PROVIDER_JOURNALS).where(locator));
+            check(journal && Object.entries(recordScope).every(([name, value]) => journal[name] === value)
+              && Number.isInteger(journal.revision) && journal.revision > 0 && journal.revision <= MAX_REVISION
+              && typeof journal.updatedAt === 'string' && Number.isFinite(Date.parse(journal.updatedAt)) && Date.parse(journal.updatedAt) >= Date.parse(candidate.createdAt)
+              && Date.parse(journal.updatedAt) <= date().getTime(), 'RUN_STORE_SCOPE_MISMATCH');
+            const body = parse(journal.journal), validated = validateProviderJournal(body.scope, body);
+            check(validated.scope.runId === runId && validated.scope.manifestIdentity === identity
+              && validated.scope.native.serviceGuid === approved.provider.resource && validated.scope.native.environment === approved.provider.environment
+              && Object.keys(candidate.references).every(name => validated.scope.references[name] === candidate.references[name])
+              && validated.attempts.every(item => item.jobGuid !== null && Date.parse(item.startedAt) >= Date.parse(candidate.createdAt)
+                && Date.parse(item.startedAt) <= date().getTime()), 'RUN_STORE_CONFLICT');
+            const operation = candidate.phase === 'completed' ? 'retire-old' : 'remove-unused-replacement';
+            const receipt = candidate.receipts.find(item => item.operation === operation && item.targetId === approved.provider.id);
+            check(receipt && validated.attempts.some(item => item.operation === operation && item.intentId === receipt.intentId), 'RUN_STORE_CONFLICT');
           }
           const next = { ...recordScope, revision: expectedRevision + 1, phase: candidate.phase, updatedAt: date().toISOString(), manifest: manifestText, checkpoint: payload };
           await guard(true);

@@ -2,6 +2,7 @@
 // creation, public request escape hatch, operational registration or retry/reset.
 import { CoordinationError } from './credential-coordinator.mjs';
 import { validateCredentials } from '../credential-rotation.mjs';
+import { validateProviderJournalScope, validateProviderJournal } from './credential-provider-journal.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -26,7 +27,7 @@ async function json(response) {
 function stamp(value) { check(typeof value === 'string' && DATE.test(value) && Number.isFinite(Date.parse(value))
   && new Date(value).toISOString() === value.replace('Z', '.000Z')); return value; }
 
-export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assertAccess, verifyExternalWork, fetcher } = {}) {
+export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assertAccess, verifyExternalWork, fetcher, journal } = {}) {
   check(scope && Object.getPrototypeOf(scope) === Object.prototype
     && Object.keys(scope).sort().join(',') === ['environment', 'spaceGuid', 'serviceGuid', 'oldKeyGuid', 'replacementKeyGuid'].sort().join(',')
     && ['dev', 'qa', 'prod'].includes(scope.environment) && ['spaceGuid', 'serviceGuid', 'oldKeyGuid', 'replacementKeyGuid'].every(name => uuid(scope[name]))
@@ -42,6 +43,9 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
     origin = url.origin;
   } catch { throw new CoordinationError('AICORE_SCOPE_MISMATCH'); }
   const bound = Object.freeze(structuredClone(scope)), native = Object.freeze(structuredClone(pins));
+  const durable = journal === undefined ? null : validateProviderJournalScope(journal?.scope);
+  if (durable) check(['read', 'reserveDeletion', 'recordJob'].every(name => typeof journal[name] === 'function') && durable.cfApi === origin
+    && Object.keys(bound).every(name => durable.native[name] === bound[name]) && Object.keys(native).every(name => durable.pins[name] === native[name]), 'PROVIDER_JOURNAL_SCOPE_MISMATCH');
   const keysPath = '/v3/service_credential_bindings', jobs = new Map(), attempted = new Set();
   let active = 0, epoch = 0, uncertain = false, probing = false;
   const ownedKey = guid => check(guid === bound.oldKeyGuid || guid === bound.replacementKeyGuid, 'AICORE_SCOPE_MISMATCH');
@@ -60,7 +64,7 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
     return url.pathname;
   }
   async function request(path, method = 'GET', keyGuid = null) {
-    let response, dispatched = false;
+    let response, dispatched = false, reserved = false;
     try {
       await authorize(method, path);
       let token;
@@ -69,6 +73,10 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
       await authorize(method, path);
       if (method === 'DELETE') {
         ownedKey(keyGuid); check(!uncertain && !attempted.has(keyGuid), 'AICORE_DELETE_UNCERTAIN');
+        if (durable) {
+          check(await journal.reserveDeletion(keyGuid) === true, 'AICORE_DELETE_UNCERTAIN'); reserved = true;
+          await authorize(method, path); check(!uncertain && !attempted.has(keyGuid), 'AICORE_DELETE_UNCERTAIN');
+        }
         attempted.add(keyGuid); dispatched = true;
       }
       response = await fetcher(new URL(path, origin), { method, redirect: 'manual', signal: AbortSignal.timeout(30000),
@@ -79,13 +87,14 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
         check(response.status === 202, 'AICORE_DELETE_UNCERTAIN');
         const path = jobPath(response.headers.get('location')), guid = path.split('/').at(-1);
         check(!jobs.has(guid)); jobs.set(guid, keyGuid);
+        if (durable) await journal.recordJob(keyGuid, guid);
         await discard(response); await authorize(method, `${keysPath}/${keyGuid}`);
         return null;
       }
       check(response.status === 200, 'AICORE_CF_REQUEST_FAILED');
       const value = await json(response); await authorize(method, path); return value;
     } catch (error) {
-      if (dispatched) uncertain = true;
+      if (dispatched || reserved) uncertain = true;
       await discard(response);
       throw new CoordinationError(error instanceof CoordinationError ? error.code : dispatched ? 'AICORE_DELETE_UNCERTAIN' : 'AICORE_CF_REQUEST_FAILED');
     }
@@ -140,6 +149,15 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
     }
     return true;
   }
+  async function hydrate() {
+    if (!durable) return null;
+    const value = validateProviderJournal(durable, await journal.read());
+    for (const attempt of value.attempts) {
+      if (attempt.jobGuid === null) return null;
+      check(!jobs.has(attempt.jobGuid) || jobs.get(attempt.jobGuid) === attempt.keyGuid, 'PROVIDER_JOURNAL_CONFLICT'); jobs.set(attempt.jobGuid, attempt.keyGuid);
+    }
+    return value;
+  }
   return Object.freeze({
     scope: bound,
     readSnapshot: () => operation(snapshot),
@@ -169,6 +187,7 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
       probing = true;
       try {
         const observed = epoch;
+        const before = await hydrate(); if (durable && before === null) return false;
         // Admission marker only; no collection GET /v3/jobs is sent. Native
         // requests below target only the exact remembered job UUIDs.
         await authorize('GET', '/v3/jobs');
@@ -180,6 +199,7 @@ export function createAiCoreCfClient({ scope, cfApi, pins, tokenProvider, assert
         if (external !== true || active !== 0 || uncertain || observed !== epoch) return false;
         if (!await jobsComplete()) return false;
         await authorize('GET', '/v3/jobs');
+        if (durable && JSON.stringify(before) !== JSON.stringify(await hydrate())) return false;
         return active === 0 && !uncertain && observed === epoch;
       } finally { probing = false; }
     },
