@@ -185,6 +185,60 @@ credential material does **not** live in this journal and still needs a separate
 reviewed recovery path. Issuance, live authority, native HANA/cluster acceptance and
 complete-scope enablement remain open. Historical AI CI records are not upgraded.
 
+## Bounded in-process material retention
+
+`credential-aicore-material-session.mjs` provides `createAiCoreMaterialSession` for
+the prepared-key adapter's `readMaterial` callback. **Local custody only, not an
+authenticated cross-process handoff, durable credential store or live readiness
+capability.** It performs no provider mutation, file/DB secret write or environment
+credential lookup. A successful warm-up never stamps rotation history.
+
+Construction requires the frozen manifest, native provider journal, explicit native
+client, pinned actor/lease/epoch identity, admission callback, explicit OAuth/API
+transport and `retentionSeconds` (60–21,600). The session pins the journal's run,
+manifest, references and native key/space/service mapping to the client's actual
+immutable `source` metadata (`cfApi` and plan/offering/broker pins), not UUID labels
+alone. Live client/identity/binding authority still requires reviewed implementation.
+
+| Method | Boundary |
+|---|---|
+| `warmUp()` | Before any deletion reservation, fetch both exact native binding-secret records, require independent clients/secrets and matching approved endpoints, authenticate each with fresh OAuth and read-only AI Core API calls, and recheck native/journal snapshots before committing either retained copy. Partial failure exposes neither reference; ready sessions never re-snapshot/overwrite originals. |
+| `readMaterial(reference, expectedMapping?)` | Only either pinned reference under current admission and matching run/native/role mapping when supplied by the adapter. Return a defensive private copy, not a receipt. Recheck admission/expiry/scope after copying; denied/closed/expired reads do not return the clone. No fallback to arbitrary files, metadata JSON or a newly selected native key. |
+| `status()` | Secret-free session/run/manifest IDs, phase, own pending activity, expiry and retained-reference count; `operationalReady:false`. Ready means copies retained, not current provider/consumer authentication or full compliance. |
+| `close()` | Clear retained buffers without deleting either provider key. In-flight warm/read callbacks remain busy until settled; late results cannot refill a closed session. |
+
+The deadline is fixed at construction. A bounded unreferenced timer clears retained
+buffers even when idle; wall-clock expiry checks also apply, and clock rollback
+fences the session rather than extending it. No renewal/reset/import/export endpoint
+exists. Warm-up rechecks admission before and after each OAuth/API HTTP call, so
+expiry/admission loss during a token reply cannot authorize the subsequent API read.
+Debug/insecure TLS paths are rejected before secret access.
+
+The committed session cache uses private Buffers bounded to 64 KiB per record,
+overwritten on close/expiry/conflict. In-flight JavaScript/native-response strings and
+copies already returned to admitted callers **cannot be guaranteed erased or
+revoked**. Callers must protect those copies, disable logging/dumps, fully await
+credential-bearing use and integrate real supervisor/pool/request tracking. Session
+busy counts its own warm/read methods, not all downstream consumer lifetimes; it is
+not a lease-release or remote-quiescence proof. Admission denial blocks reads but
+does not overwrite an already-retained original; only the same pinned identity is
+presented for later revalidation, never an automatically adopted actor/lease epoch.
+
+Pass `session.readMaterial` to the existing prepared-key lifecycle adapter only
+after approved warm-up. The adapter still performs fresh provider authentication,
+old-client rejection, native-key and full-scope/retirement guards. A retained original
+can support those rejection probes after its native key is removed; it cannot make
+the removed credential valid or authorize rollback after revocation.
+
+**Restart remains a blocker.** A new session has no material, and the provider
+journal contains only metadata. New warm-up is refused after any deletion reservation;
+if the native original disappeared without retained custody, source read fails.
+Closing/expiry/process loss can therefore make original rejection unavailable. An
+accepted operational scope must establish a separately approved authenticated
+handoff/custody host and sufficient lifetime before retirement, not trust this
+single-process helper as restart recovery. Approve the holder itself as a sensitive
+credential copy in the dependency/custody map; no hidden copy is implicitly approved.
+
 ## Uncertainty and restart recovery
 
 The core persists deletion intent before execution. Initial reconciliation grants
@@ -224,8 +278,8 @@ confirms the `/v2` API base; the published SAP SDK's
 confirms the `GET /admin/resourceGroups` path. The SDK was inspected read-only,
 not installed or used as a new dependency.
 
-These increments cover prepared-key lifecycle/core integration and the explicit
-native HTTP client with mocked transport/fault tests only. Task 4.5 remains partial:
+These increments cover prepared-key lifecycle/core integration, the explicit native
+HTTP client/journal and bounded local material custody with mocked tests only. Task 4.5 remains partial:
 issuance, approved unknown-job recovery and transient material-recovery plumbing, live identity/admission/fencing, complete consumer
 continuity, executable acceptance registry and isolated DEV acceptance are open.
 The historical AI CI lifecycle remains separate and gated; this adapter is not
@@ -250,7 +304,7 @@ privacy checks are recorded in the [progress dashboard](credential-rotation-prog
 No CF target/token/key access, native HANA calls, provisioning, live authority,
 credentials, runtime wiring, acceptance, dependencies or deployment was changed.
 
-Current provider-journal verification: **775 passed, one skipped across 35 scoped
+Previous provider-journal verification: **775 passed, one skipped across 35 scoped
 files**, including 33 new provider-journal/schema/native-memory/fault/integration
 tests. Five private models compile to HANA DDL; seven JS syntax checks and strict
 OpenSpec/whitespace validation passed. Scoped CDS lint was attempted but ESLint is
@@ -258,3 +312,11 @@ not installed; that is not a lint pass. Full-model CDS lookup still encounters t
 existing duplicate DeveloperService artifact; scoped inspection/compilation followed
 the failed lookup. No live HANA/CF operation, credentials, provisioning, authority,
 native acceptance, dependencies or deployment changed.
+
+Current material-session verification: **804 passed, one skipped across 36 scoped
+files**, including 29 new retention/source/identity/expiry/late-work/lifecycle/core
+tests. Four JS syntax checks, strict OpenSpec and whitespace validation passed.
+An initial fixture assertion accidentally mutated its own reference along with the
+journal scope; the original reference was captured and the strict drift test rerun.
+No CDS/CAP model/API/dependency change, credential persistence, real CF/OAuth read,
+provider mutation, custody host/handoff, native acceptance or deployment occurred.
