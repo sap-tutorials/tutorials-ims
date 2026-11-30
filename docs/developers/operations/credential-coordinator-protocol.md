@@ -124,3 +124,7 @@ and schema/error leak exclusion. No live SDK calls or acceptance fixtures are us
 The focused core/store/manifest/gate run passed **92 tests**. Syntax checks and
 redacted secret scanning passed; AST-grep was unavailable on PATH, so callback
 location review used the permitted text-search fallback plus structural diff review.
+After alignment with current DEV, all **13 scoped unit files passed: 294 tests
+passed, one platform-specific symlink test skipped**. Strict OpenSpec validation
+and the protocol sidebar/config syntax checks passed. No live provider execution,
+authenticated mutation test, or full documentation-site build is claimed.
