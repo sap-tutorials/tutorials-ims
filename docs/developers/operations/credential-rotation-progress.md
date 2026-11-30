@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3197](https://github.com/sap-tutorials/tutorials-ims/pull/3197), commit
-`858b2b2b86683e61333938c7b70daf92478cab1f`. The asynchronous GitHub writer described
+[PR #3199](https://github.com/sap-tutorials/tutorials-ims/pull/3199), commit
+`07be3185fd28ce90a68990af584551d7e6ee60da`. The runtime verification work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -46,8 +46,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Signed frozen-scope execution approval renewal | Done in local key/memory tests | [#3195](https://github.com/sap-tutorials/tutorials-ims/pull/3195) | Approved issuer/operator/lease identity and live admission. |
 | Central full-set resource ownership leases | Done in SQLite-memory scope | [#3196](https://github.com/sap-tutorials/tutorials-ims/pull/3196) | Actual central authority/admission, runner/fencing wiring and HANA/cluster acceptance. |
 | Lease supervision and durable quiescence witness | Done in local/native-memory tests | [#3197](https://github.com/sap-tutorials/tutorials-ims/pull/3197) | Actual authority/pool wiring, external work/fencing and HANA/cluster acceptance. |
-| Nonblocking GitHub stdin writer and child quiescence | **Current increment: code/tests** | `scripts/lib/credential-github-client.mjs` | Actual CLI/API/worker acceptance and distributed authority/wiring. |
-| Runtime instance/cache/pool verification | Todo | Mapping identifies backend cache and approuter consumers | Reviewed probes, instance enumeration, reload/drain, scale/restart handling. |
+| Nonblocking GitHub stdin writer and child quiescence | Done in mocked process/heartbeat tests | [#3199](https://github.com/sap-tutorials/tutorials-ims/pull/3199) | Actual CLI/API/worker acceptance and distributed authority/wiring. |
+| Runtime instance/cache/pool verification | **Current increment: read-only protocol/tests** | `scripts/lib/credential-runtime-verification.mjs` | Actual discovery/routing/identity, epoch instrumentation, reload/drain/continuity and acceptance. |
 | Provider lifecycle integration | Todo | Historical AI CI rotation exists | Connect lifecycle to complete-scope coordinator without weakening overlap/rejection proofs. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
@@ -77,9 +77,9 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 3.5 Post-retirement forward recovery | Complete | Fake-world protocol preserves replacement after irreversible revocation. |
 | 3.6 Error/checkpoint privacy | Complete | Strict metadata schema and sanitized adapter errors. |
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
-| 4.2 GitHub integration | Partial; **active** | Proof/consumer/drain/journal/DB components done; nonblocking default writer in this increment; actual authority/live worker/API acceptance remain. |
+| 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
-| 4.4 Runtime verification | Todo | Implement reviewed per-instance cache/pool reload/drain/probes. |
+| 4.4 Runtime verification | Partial; **active** | Read-only authenticated instance/epoch/material/drain protocol in this increment; actual probes/discovery/identity/instrumentation/reload/continuity remain. |
 | 4.5 Provider integration | Todo | Wire AI Core lifecycle and provider-specific continuity/rejection into the new coordinator. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Todo | Complete-scope worked examples and unsupported-target examples remain. |
@@ -99,7 +99,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3197 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3199 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -113,8 +113,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** nonblocking scoped GitHub child writer, stdin/output privacy,
-   timeout/late-reply uncertainty, local child quiescence and heartbeat integration.
+1. **Current:** runtime proof/adapter protocol, exact instances/incarnations/cache/pool
+   epochs, stale material, scaling/restart drift, bounded sessions and core cutover guards.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -131,7 +131,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **595 tests passed, one skipped across 28 scoped files**;
+Before this increment: **608 tests passed, one skipped across 29 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -180,9 +180,16 @@ both were corrected and rerun without weakening ownership checks. No model or li
 authority/fixture/workflow/credential/deployment was changed. Blocking/sync
 adapters and actual pool/fencing supervision remain live-admission blockers.
 
-Current async-writer increment: **608 tests passed, one skipped across 29 scoped
+Previous async-writer increment: **608 tests passed, one skipped across 29 scoped
 files**, including 13 child-process/privacy/heartbeat tests. The default coordinated
 writer no longer blocks the event loop. Stdin flush/close, failures/timeouts, late
 events, local non-quiescence and supervisor fencing are tested with fake processes
 and HTTP; no live CLI write, encryption/API round-trip or worker acceptance occurred.
 Syntax/OpenSpec/whitespace checks passed. No CDS model or deployment changed.
+
+Current runtime-verification increment: **628 tests passed, one skipped across 30
+scoped files**, including 20 runtime proof/adapter tests. Generated local RSA/JWKS,
+fake instance sets/materials and mocked transports cover stale peers, scale/restart/
+cache/pool epochs, response authentication, expiry/replay and core cutover/pending
+gates. No live probes/reload/instrumentation, signing identity, model or deployment
+was changed. Three JS syntax checks, OpenSpec and whitespace checks passed.

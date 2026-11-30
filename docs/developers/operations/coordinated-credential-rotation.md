@@ -125,6 +125,12 @@ so in-process lease heartbeats can continue. Mocked timeout/late-success tests p
 write uncertainty and local non-quiescence until process close; no live write or
 external-write fencing/acceptance is inferred.
 
+[Runtime instance verification](credential-runtime-verification.md) now has an
+internal read-only proof/adapter protocol for exact instance/incarnation/cache/pool
+epochs, transient material comparisons and aggregate drain. Live discovery/routing,
+identity/instrumentation, safe reload/continuity and retirement-time revalidation
+remain required; no runtime reload or live probe was performed.
+
 ## Required acceptance before use
 
 1. Owner-approved complete mapping for the selected actual credential, including

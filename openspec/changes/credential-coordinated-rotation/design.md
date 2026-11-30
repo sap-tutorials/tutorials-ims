@@ -66,6 +66,8 @@ The local `invalidateSecret` call is insufficient for other processes. Runtime a
 
 Provider-specific signing/JWKS overlap, encryption-key retention, and salt semantics require a tested continuity adapter. No generic string replacement can certify these cases.
 
+The initial runtime adapter is verification-only. It binds one-use transient material comparison proofs to the exact declared slot/incarnation/cache/pool epochs and authenticated response body, and checks the complete snapshot before/after probes. Each consumer receipt covers only its selected instance; aggregate drain probes every instance. Stale/missing/scaled/restarted/changed-epoch instances block progress. Actual native routing/identity, epoch instrumentation and version-aware reload/continuity remain separate implementation/admission requirements, not inferred from signed labels or successful store reads.
+
 ### 5. Shared safety policy for CLI and Admin entry points
 
 Read-only inventory, metadata edits, and isolated canary cleanup remain available. Operational CLI apply/retire paths require the new complete-scope readiness contract. Existing completed checkpoints remain readable but do not acquire new evidence automatically.
