@@ -715,6 +715,8 @@ export interface ExpandDirectivesContext {
    * directives to resolve titles and metadata without loading the full nav JSON.
    */
   catalogBySlug?: Map<string, { title: string; time: number; level?: string }>;
+  missionsBySlug?: Map<string, { title: string }>;
+  groupsBySlug?: Map<string, { title: string }>;
   /**
    * Snippet source map: snippetKey → raw markdown source.
    * Populated by the fetch pipeline before `expandDirectives` is called.

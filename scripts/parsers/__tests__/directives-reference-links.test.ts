@@ -6,9 +6,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { expandDirectives, renderDirectivesAsText, DirectiveParseError } from '../directives.js';
 import type { ExpandDirectivesContext } from '../directives.js';
+import { composeTutorial } from '../compose.js';
 import { registerDirective, resetRegistry } from '../directive-registry.js';
 import {
   TUTORIAL_REF_DEF,
+  MISSION_REF_DEF,
+  GROUP_REF_DEF,
   NOTE_REF_DEF,
   HELP_REF_DEF,
   API_REF_DEF,
@@ -20,6 +23,8 @@ import {
 beforeEach(() => {
   resetRegistry();
   registerDirective(TUTORIAL_REF_DEF);
+  registerDirective(MISSION_REF_DEF);
+  registerDirective(GROUP_REF_DEF);
   registerDirective(NOTE_REF_DEF);
   registerDirective(HELP_REF_DEF);
   registerDirective(API_REF_DEF);
@@ -31,6 +36,52 @@ afterEach(() => {
 });
 
 // ─── :tutorial ───────────────────────────────────────────────────────────
+
+describe.each(['mission', 'group'] as const)(':%s directive', (name) => {
+  const key = name === 'mission' ? 'missionsBySlug' : 'groupsBySlug';
+  const ctx: ExpandDirectivesContext = {
+    slug: 'source',
+    [key]: new Map([['odata-deep-dive', { title: 'Explore OData' }]]),
+  };
+
+  it('resolves the title and canonical URL for catalog and page slugs', () => {
+    for (const slug of ['OData-Deep-Dive', `${name}-odata-deep-dive`]) {
+      const result = expandDirectives(`:${name}[${slug}]`, ctx);
+      expect(result).toContain(`tut-${name}`);
+      expect(result).toContain('label="Explore OData"');
+      expect(result).toContain(`href="/tutorials/${name}-odata-deep-dive"`);
+    }
+  });
+
+  it('supports an explicit label', () => {
+    expect(expandDirectives(`:${name}[odata-deep-dive]{label="Start here"}`, ctx))
+      .toContain('label="Start here"');
+  });
+
+  it('fails unknown references even when the tutorial catalog contains the slug', () => {
+    expect(() => expandDirectives(`:${name}[tutorial-only]`, {
+      ...ctx, catalogBySlug: new Map([['tutorial-only', { title: 'Tutorial', time: 5 }]]),
+    })).toThrow(DirectiveParseError);
+    try {
+      expandDirectives(`:${name}[missing]`, ctx);
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'invalid-attr' });
+    }
+  });
+
+  it('falls back without a catalog and preserves explicit labels in plain text', () => {
+    const result = expandDirectives(`:${name}[${name}-example]`, { slug: 'preview' });
+    expect(result).toContain('label="example"');
+    expect(result).toContain(`href="/tutorials/${name}-example"`);
+    expect(renderDirectivesAsText(`:${name}[example]{label="Start here"}`)).toBe('Start here');
+    expect(renderDirectivesAsText(`:${name}[example]`)).toBe('example');
+  });
+
+  it('does not expand code examples', () => {
+    const md = `\`:${name}[missing]\``;
+    expect(expandDirectives(md, ctx)).toBe(md);
+  });
+});
 
 describe(':tutorial directive', () => {
   it('known slug → renders with catalog title as label', () => {
@@ -272,6 +323,26 @@ describe(':since directive', () => {
 // ─── Cross-directive: mixed inline usage ─────────────────────────────────────
 
 describe('mixed inline reference directives', () => {
+  it('composes mission and group references through the production registry', () => {
+    const result = composeTutorial([
+      '---', 'parser: v2', 'title: References', 'time: 5',
+      'tags: [tutorial>beginner]', 'primary_tag: tutorial>beginner',
+      'author_name: Tester', 'author_profile: https://example.com', '---',
+      '# References', '', '### Step 1', '',
+      'See :mission[mission-odata-deep-dive] and :group[group-cap-and-mcp].',
+    ].join('\n'), {
+      repo: 'test', branch: 'main', slug: 'references', target: 'hugo', rewriteImages: false,
+      missionsBySlug: new Map([['odata-deep-dive', { title: 'OData Deep Dive' }]]),
+      groupsBySlug: new Map([['cap-and-mcp', { title: 'CAP and MCP' }]]),
+    });
+    expect(result.body).toContain('href="/tutorials/mission-odata-deep-dive"');
+    expect(result.body).toContain('label="OData Deep Dive"');
+    expect(result.body).toContain('href="/tutorials/group-cap-and-mcp"');
+    expect(result.body).toContain('label="CAP and MCP"');
+    expect(result.body).not.toContain(':mission[');
+    expect(result.body).not.toContain(':group[');
+  });
+
   it('multiple reference directives on one line expand independently', () => {
     const ctx: ExpandDirectivesContext = {
       slug: 'test-tutorial',

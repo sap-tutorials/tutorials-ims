@@ -26,6 +26,49 @@ import apiLibsJson from './api-libs.json';
 // file is needed next to the built parsers.bundle.mjs.
 const API_LIBS: Record<string, string> = apiLibsJson as Record<string, string>;
 
+/** Mission/group references use their own catalogs, never the tutorial catalog. */
+function collectionReference(name: 'mission' | 'group'): DirectiveDef {
+  return {
+    name,
+    kinds: ['inline'],
+    summary: `Cross-reference to a ${name} by slug.`,
+    label: { required: true, markdown: false },
+    attrs: { label: { type: 'string', required: false } },
+    since: '1.0.0',
+    expand(nodeUnknown, ctxUnknown) {
+      const node = nodeUnknown as DirectiveNode;
+      const ctx = ctxUnknown as ExpandDirectivesContext;
+      const rawSlug = (node.label ?? '').toLowerCase();
+      const catalog = name === 'mission' ? ctx.missionsBySlug : ctx.groupsBySlug;
+      // Accept the page slug used in author links as well as the catalog slug.
+      const slug = catalog?.has(rawSlug) ? rawSlug : rawSlug.replace(new RegExp(`^${name}-`), '');
+      const entry = catalog?.get(slug);
+      if (catalog !== undefined && !entry) {
+        throw new DirectiveParseError(
+          `${name === 'mission' ? 'Mission' : 'Group'} slug "${slug}" not found in catalog`,
+          ctx.slug, node.line, node.column, name, 'invalid-attr',
+        );
+      }
+      node.attrs['_slug'] = slug;
+      node.label = typeof node.attrs['label'] === 'string' && node.attrs['label']
+        ? node.attrs['label'] : entry?.title || slug;
+      return '';
+    },
+    render(nodeUnknown) {
+      const node = nodeUnknown as DirectiveNode;
+      const slug = String(node.attrs['_slug'] ?? (node.label ?? '').toLowerCase());
+      return { params: { slug, href: `/tutorials/${name}-${slug}` } };
+    },
+    toText(nodeUnknown) {
+      const node = nodeUnknown as DirectiveNode;
+      return String(node.attrs['label'] || node.label || '');
+    },
+  };
+}
+
+export const MISSION_REF_DEF = collectionReference('mission');
+export const GROUP_REF_DEF = collectionReference('group');
+
 // ─── :tutorial-ref[slug]{label?} ─────────────────────────────────────────────
 //
 // node.label = the raw slug (e.g. "hana-cloud-tutorial-1")

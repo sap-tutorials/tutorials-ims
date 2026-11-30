@@ -36,7 +36,7 @@ export const EXPECTED_DIRECTIVE_NAMES: readonly string[] = [
   'api', 'ask', 'cast', 'compare', 'details', 'diagram', 'figure', 'help',
   'hint', 'icon', 'image', 'include', 'kbd', 'menu', 'note', 'requires',
   'result', 'since', 'solution', 'spoiler', 'troubleshoot', 'tutorial', 'ui',
-  'walkthrough',
+  'walkthrough', 'mission', 'group',
 ];
 
 /**
