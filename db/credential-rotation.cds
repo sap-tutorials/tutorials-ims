@@ -67,3 +67,23 @@ entity CredentialRotationProofJournals {
   updatedAt               : Timestamp;
   journal                 : LargeString;
 }
+
+// One row per physical resource in the approved central lease authority.
+// Expired held rows are never automatically transferred or cleared.
+entity CredentialRotationResourceLeases {
+  key resourceId          : UUID;
+  controlId               : UUID;
+  environment             : String(4);
+  spaceGuid               : UUID;
+  serviceGuid             : UUID;
+  bindingGuid             : UUID;
+  databaseSchema          : String(127);
+  revision                : Integer;
+  leaseEpoch              : Integer;
+  status                  : String(16);
+  runId                   : UUID;
+  manifestIdentity        : String(64);
+  actorId                 : UUID;
+  leaseId                 : UUID;
+  expiresAt               : Timestamp;
+}

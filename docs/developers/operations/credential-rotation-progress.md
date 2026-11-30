@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3192](https://github.com/sap-tutorials/tutorials-ims/pull/3192), commit
-`0772aa8812fb87e9a34b862a2a76f6c704da9898`. The signed execution-renewal work described
+[PR #3195](https://github.com/sap-tutorials/tutorials-ims/pull/3195), commit
+`2e7c87965f269c5b1b3500bed8f58b183bd454f0`. The central resource-lease work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -43,7 +43,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | HANA target before-history and atomic metadata reconciliation | Done in SQLite-memory scope | [#3190](https://github.com/sap-tutorials/tutorials-ims/pull/3190) | HANA-native lock/precision acceptance and actual binding authority. |
 | Whole-run durable checkpoint/status store | Done in SQLite-memory scope | [#3191](https://github.com/sap-tutorials/tutorials-ims/pull/3191) | Actual DB/read/write authority, monitoring consumption and HANA acceptance. |
 | Atomic GitHub proof-journal database backend | Done in SQLite-memory scope | [#3192](https://github.com/sap-tutorials/tutorials-ims/pull/3192) | Actual DB/GitHub scope authority, distributed admission and HANA acceptance. |
-| Signed frozen-scope execution approval renewal | **Current increment: code/tests** | `scripts/lib/credential-execution-approval.mjs` | Approved issuer/operator/lease identity, distributed ownership and live admission. |
+| Signed frozen-scope execution approval renewal | Done in local key/memory tests | [#3195](https://github.com/sap-tutorials/tutorials-ims/pull/3195) | Approved issuer/operator/lease identity and live admission. |
+| Central full-set resource ownership leases | **Current increment: code/tests** | `scripts/lib/credential-resource-leases.mjs` | Actual central authority/admission, heartbeat/quiescence/fencing wiring and HANA/cluster acceptance. |
 | Runtime instance/cache/pool verification | Todo | Mapping identifies backend cache and approuter consumers | Reviewed probes, instance enumeration, reload/drain, scale/restart handling. |
 | Provider lifecycle integration | Todo | Historical AI CI rotation exists | Connect lifecycle to complete-scope coordinator without weakening overlap/rejection proofs. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
@@ -68,7 +69,7 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 2.2 Source/live correlation | Partial | Discovery/map implemented; owners, live scope and indirect/local/shared copies remain. |
 | 2.3 Readiness reporting | Complete | Immutable public scope identity and secret-free blockers; no environment auto-expansion. |
 | 3.1 Lifecycle predicates | Complete | Core intent/receipt, retirement/completion gates tested with fakes. |
-| 3.2 Ownership/admission | Partial; **active** | Local locks/guards done; signed renewal contract in this increment; actual distributed lease/admission and authority integration remain. |
+| 3.2 Ownership/admission | Partial; **active** | Local locks and signed renewal done; native full-set leases in this increment; actual authority/admission, heartbeat/quiescence/fencing and live wiring remain. |
 | 3.3 Fault/restart protocol | Complete | Fake-adapter protocol faults covered; live adapter acceptance is separate. |
 | 3.4 Partial propagation/rollback | Complete | Fake-world protocol preserves overlap and refuses conflicts; real continuity still required. |
 | 3.5 Post-retirement forward recovery | Complete | Fake-world protocol preserves replacement after irreversible revocation. |
@@ -96,7 +97,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3192 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3195 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -110,10 +111,10 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** signed execution-renewal contract, unchanged run/manifest/executor/
-   lease binding, copied-grant rejection and core/native/GitHub guard integration.
-2. Authenticated distributed ownership/admission, real issuer/operator/lease-identity
-   registration and live journal/persistence wiring. Mocks are not reviewed live authority.
+1. **Current:** native full-set physical-resource leases, contention, expiry/heartbeat,
+   quiescence release, native renewal identity and no automatic expired takeover.
+2. Actual central authority/admission, issuer/operator/lease-identity registration,
+   heartbeat/quiescence/fencing and live journal/persistence wiring. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
    blockers for single-token content authentication until continuity is tested.
 4. Complete owner-reviewed map, final operator examples and integrated failure tests.
@@ -128,7 +129,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **532 tests passed, one skipped across 24 scoped files**;
+Before this increment: **556 tests passed, one skipped across 25 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -153,10 +154,18 @@ updates, ownership loss, completion blocking and preserving irreversible facts.
 All three private models compile to HANA DDL. No live authority, HANA acceptance,
 workflow/fixture provisioning, deployment or operational enablement was performed.
 
-Current signed-renewal increment: **556 tests passed, one skipped across 25 scoped
+Previous signed-renewal increment: **556 tests passed, one skipped across 25 scoped
 files**, including 24 renewal tests. Tests cover signature/identity/time/permission
 checks, copied-capability rejection, unchanged manifest identity, missing ownership/
 mapping/retirement guards, mid-step expiry, and native/GitHub adapter integration.
 Eight JavaScript syntax checks, OpenSpec and whitespace checks passed. No CDS model,
 trust configuration, issuer/identity, live token, fixture or deployment was changed.
 Scoped CDS lint was retried and remains unavailable without ESLint.
+
+Current central-lease increment: **578 tests passed, one skipped across 26 scoped
+files**, including 22 resource-lease tests. Tests cover full-set contention, shared
+environment targets, concurrent acquisition, expiry/heartbeat timing, quiescence,
+new epochs, native renewal identity, rollback/read-back and core ownership guards.
+All four private models compile to HANA DDL. No central authority, resources,
+identity/fixtures, native HANA acceptance, operational registration or deployment
+was performed. Scoped CDS lint remains unavailable without ESLint.

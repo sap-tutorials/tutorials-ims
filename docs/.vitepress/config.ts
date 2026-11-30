@@ -193,6 +193,7 @@ export default defineConfig({
           { text: 'Coordinated credential rotation', link: '/developers/operations/coordinated-credential-rotation' },
           { text: 'Credential rotation progress', link: '/developers/operations/credential-rotation-progress' },
           { text: 'Execution approval renewal', link: '/developers/operations/credential-approval-renewal' },
+          { text: 'Physical-resource leases', link: '/developers/operations/credential-resource-leases' },
           { text: 'Coordinator protocol',         link: '/developers/operations/credential-coordinator-protocol' },
           { text: 'Credential Store adapter',     link: '/developers/operations/credential-credstore-adapter' },
           { text: 'Credential tracking adapter',  link: '/developers/operations/credential-tracking-adapter' },
