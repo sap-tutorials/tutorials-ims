@@ -1,8 +1,8 @@
 # Credential rotation — progress and remaining work
 
 **Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3191](https://github.com/sap-tutorials/tutorials-ims/pull/3191), commit
-`c441d175ed80447afacbeee6fdc9c4687863994e`. The atomic proof-journal backend described
+[PR #3192](https://github.com/sap-tutorials/tutorials-ims/pull/3192), commit
+`0772aa8812fb87e9a34b862a2a76f6c704da9898`. The signed execution-renewal work described
 below is the current development increment until its feature PR is merged.
 
 **Operational rotation remains blocked.** This page separates code implementation,
@@ -42,7 +42,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | GitHub workflow consumer/drain receipts and run journal | Done as internal contracts | [#3189](https://github.com/sap-tutorials/tutorials-ims/pull/3189) | Live journal/admission/worker integration and authority. |
 | HANA target before-history and atomic metadata reconciliation | Done in SQLite-memory scope | [#3190](https://github.com/sap-tutorials/tutorials-ims/pull/3190) | HANA-native lock/precision acceptance and actual binding authority. |
 | Whole-run durable checkpoint/status store | Done in SQLite-memory scope | [#3191](https://github.com/sap-tutorials/tutorials-ims/pull/3191) | Actual DB/read/write authority, monitoring consumption and HANA acceptance. |
-| Atomic GitHub proof-journal database backend | **Current increment: code/tests** | `scripts/lib/credential-proof-journal-store.mjs` | Actual DB/GitHub scope authority, distributed admission and HANA acceptance. |
+| Atomic GitHub proof-journal database backend | Done in SQLite-memory scope | [#3192](https://github.com/sap-tutorials/tutorials-ims/pull/3192) | Actual DB/GitHub scope authority, distributed admission and HANA acceptance. |
+| Signed frozen-scope execution approval renewal | **Current increment: code/tests** | `scripts/lib/credential-execution-approval.mjs` | Approved issuer/operator/lease identity, distributed ownership and live admission. |
 | Runtime instance/cache/pool verification | Todo | Mapping identifies backend cache and approuter consumers | Reviewed probes, instance enumeration, reload/drain, scale/restart handling. |
 | Provider lifecycle integration | Todo | Historical AI CI rotation exists | Connect lifecycle to complete-scope coordinator without weakening overlap/rejection proofs. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
@@ -67,13 +68,13 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 2.2 Source/live correlation | Partial | Discovery/map implemented; owners, live scope and indirect/local/shared copies remain. |
 | 2.3 Readiness reporting | Complete | Immutable public scope identity and secret-free blockers; no environment auto-expansion. |
 | 3.1 Lifecycle predicates | Complete | Core intent/receipt, retirement/completion gates tested with fakes. |
-| 3.2 Ownership/admission | Partial | Local locks and guards done; distributed lease/admission and signed approval renewal remain. |
+| 3.2 Ownership/admission | Partial; **active** | Local locks/guards done; signed renewal contract in this increment; actual distributed lease/admission and authority integration remain. |
 | 3.3 Fault/restart protocol | Complete | Fake-adapter protocol faults covered; live adapter acceptance is separate. |
 | 3.4 Partial propagation/rollback | Complete | Fake-world protocol preserves overlap and refuses conflicts; real continuity still required. |
 | 3.5 Post-retirement forward recovery | Complete | Fake-world protocol preserves replacement after irreversible revocation. |
 | 3.6 Error/checkpoint privacy | Complete | Strict metadata schema and sanitized adapter errors. |
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
-| 4.2 GitHub integration | Partial; **active** | Proof/writer/consumer/drain/journal components done; atomic DB backend in this increment; distributed authority/live wiring and worker remain. |
+| 4.2 GitHub integration | Partial | Proof/writer/consumer/drain/journal/DB components done in test scope; distributed authority/live wiring and worker remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
 | 4.4 Runtime verification | Todo | Implement reviewed per-instance cache/pool reload/drain/probes. |
 | 4.5 Provider integration | Todo | Wire AI Core lifecycle and provider-specific continuity/rejection into the new coordinator. |
@@ -95,7 +96,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3191 at the baseline above. Current increment still needs review/merge. |
+| DEV code | Merged through #3192 at the baseline above. Current increment still needs review/merge. |
 | DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
 | Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -109,10 +110,10 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** atomic GitHub proof-journal database backend, monotonic history,
-   concurrent updates/restart/read-back, and completion blocking for unresolved dispatches.
-2. Authenticated distributed ownership/admission/approval renewal and live journal/
-   persistence wiring. Callback mocks must be replaced by real reviewed authority.
+1. **Current:** signed execution-renewal contract, unchanged run/manifest/executor/
+   lease binding, copied-grant rejection and core/native/GitHub guard integration.
+2. Authenticated distributed ownership/admission, real issuer/operator/lease-identity
+   registration and live journal/persistence wiring. Mocks are not reviewed live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
    blockers for single-token content authentication until continuity is tested.
 4. Complete owner-reviewed map, final operator examples and integrated failure tests.
@@ -127,7 +128,7 @@ Code/tests can continue without pretending those inputs have been resolved.
 
 ## Verification baseline and tooling limits
 
-Before this increment: **511 tests passed, one skipped across 23 scoped files**;
+Before this increment: **532 tests passed, one skipped across 24 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
 or live HANA lock/transaction proof occurred.
 
@@ -145,9 +146,17 @@ or acceptance is implied. `test/unit/credential-progress.test.js` checks all 28 
 IDs, checkbox statuses, headline counts and sidebar registration against OpenSpec
 so an updated task list cannot silently leave this table's formal counts stale.
 
-Current atomic-journal increment: **532 tests passed, one skipped across 24 scoped
+Previous atomic-journal increment: **532 tests passed, one skipped across 24 scoped
 files**, including 21 native journal-backend tests. Tests cover concurrent transforms,
 logical journal restart, monotonic history, exact lost-reply read-back, intervening
 updates, ownership loss, completion blocking and preserving irreversible facts.
 All three private models compile to HANA DDL. No live authority, HANA acceptance,
 workflow/fixture provisioning, deployment or operational enablement was performed.
+
+Current signed-renewal increment: **556 tests passed, one skipped across 25 scoped
+files**, including 24 renewal tests. Tests cover signature/identity/time/permission
+checks, copied-capability rejection, unchanged manifest identity, missing ownership/
+mapping/retirement guards, mid-step expiry, and native/GitHub adapter integration.
+Eight JavaScript syntax checks, OpenSpec and whitespace checks passed. No CDS model,
+trust configuration, issuer/identity, live token, fixture or deployment was changed.
+Scoped CDS lint was retried and remains unavailable without ESLint.

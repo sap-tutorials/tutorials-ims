@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import { randomUUID } from 'node:crypto';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError } from './credential-coordinator.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const SECRETS = 'com.sap.developers.ims.Secrets', HISTORY = 'com.sap.developers.ims.CredentialRotationTracking';
@@ -29,7 +30,7 @@ function same(a, b) { return Object.keys(a).every(key => a[key] === b[key]); }
 function snapshot(row, prefix) { return Object.fromEntries(['LastRotatedAt', 'RotationOwner', 'ExpiresAt', 'ModifiedAt'].map(key => [key[0].toLowerCase() + key.slice(1), row[`${prefix}${key}`] ?? null])); }
 function flattened(value, prefix) { return Object.fromEntries(Object.entries(value).map(([key, item]) => [`${prefix}${key[0].toUpperCase()}${key.slice(1)}`, item])); }
 
-export function createCredentialTrackingClient({ manifest, runId, references, targetId, db, scope, verifyBinding, assertOwnership, readProviderMetadata, now = () => new Date() } = {}) {
+export function createCredentialTrackingClient({ manifest, runId, references, targetId, db, scope, verifyBinding, assertOwnership, readProviderMetadata, executionApproval, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved), target = approved.tracking.find(item => item.id === targetId);
   shape(scope, ['environment', 'spaceGuid', 'serviceGuid', 'bindingGuid', 'databaseSchema', 'secretId']);
   check(target && scope.environment === target.environment && [scope.spaceGuid, scope.serviceGuid, scope.bindingGuid, scope.secretId, runId].every(value => typeof value === 'string' && UUID.test(value))
@@ -42,8 +43,7 @@ export function createCredentialTrackingClient({ manifest, runId, references, ta
   function date() { const value = now(); check(value instanceof Date && Number.isFinite(value.getTime())); return value; }
   async function guard() {
     check(!process.env.DEBUG && !process.env.NODE_DEBUG && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'TRACKING_SCOPE_MISMATCH');
-    const time = date().getTime();
-    check(Date.parse(approved.approval.approvedAt) <= time && time < Date.parse(approved.approval.expiresAt), 'COORDINATION_SCOPE_NOT_CURRENT');
+    check(hasCurrentExecutionApproval(approved, runId, executionApproval, date()), 'COORDINATION_SCOPE_NOT_CURRENT');
     check(await verifyBinding(db, structuredClone(pinned)) === true, 'TRACKING_SCOPE_MISMATCH');
     check(await assertOwnership() === true, 'COORDINATION_OWNERSHIP_LOST');
   }

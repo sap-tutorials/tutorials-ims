@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { validateManifest, manifestIdentity } from './credential-manifest.mjs';
 import { CoordinationError } from './credential-coordinator.mjs';
 import { obtainGitHubCredentialProof } from './credential-github-dispatch.mjs';
+import { hasCurrentExecutionApproval } from './credential-execution-approval.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 function check(ok, code = 'GITHUB_SCOPE_MISMATCH') { if (!ok) throw new CoordinationError(code); }
@@ -14,7 +15,7 @@ function different(left, right) {
   finally { a.fill(0); b.fill(0); }
 }
 export function createGitHubRepositorySecretAdapter({ manifest, runId, references, targetId, client, readMaterial,
-  receiver, github, sources, journal, runJournal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, now = () => new Date() } = {}) {
+  receiver, github, sources, journal, runJournal, assertLease, assertExclusiveWriter, assertAdmissionClosed, waitForRun, executionApproval, now = () => new Date() } = {}) {
   const approved = validateManifest(manifest), identity = manifestIdentity(approved);
   const target = approved.destinations.find(item => item.id === targetId && item.type === 'github-repository-secret');
   check(target && UUID.test(runId) && references && UUID.test(references.old) && UUID.test(references.replacement) && references.old !== references.replacement
@@ -32,8 +33,7 @@ export function createGitHubRepositorySecretAdapter({ manifest, runId, reference
     && JSON.stringify(runJournal.scope.workflows) === JSON.stringify(workflows));
   function approvalCurrent() {
     const current = now();
-    check(current instanceof Date && Number.isFinite(current.getTime()) && Date.parse(approved.approval.approvedAt) <= current.getTime()
-      && Date.parse(approved.approval.expiresAt) > current.getTime(), 'COORDINATION_SCOPE_NOT_CURRENT');
+    check(hasCurrentExecutionApproval(approved, runId, executionApproval, current), 'COORDINATION_SCOPE_NOT_CURRENT');
   }
   async function guard(intent, context) {
     approvalCurrent();
