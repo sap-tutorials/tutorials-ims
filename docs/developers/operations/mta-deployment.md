@@ -4,6 +4,11 @@ Complete deployment procedure for standing up the tutorials-ims stack in a CF sp
 
 ## Architecture
 
+The legacy SAP Community Activity Badges hostname has its own independent,
+service-free redirect MTA (`mta-activity-badges-redirect.yaml`). It deploys in the
+old **DevRel and Community Tools / prod** landscape, separately from the stack
+below. See [preview, cutover, and rollback](activity-badges-redirect.md).
+
 The stack is **three separately-deployed MTAs** sharing one set of service instances:
 
 ```text

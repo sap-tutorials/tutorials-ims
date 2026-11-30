@@ -1,0 +1,12 @@
+_schema-version: 3.3.0
+ID: tutorials-activity-badges-redirect-preview
+extends: tutorials-activity-badges-redirect
+
+# SAME old foundation/org/space as the legacy app, but a new verification hostname.
+# Applying prod afterwards updates this same MTA/app, not a second deployment.
+modules:
+  - name: activity-badges-redirect
+    parameters:
+      no-route: false
+      routes:
+        - route: devrel-tools-prod-scn-badges-redirect-preview.cfapps.eu10.hana.ondemand.com
