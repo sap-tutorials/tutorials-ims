@@ -1,9 +1,9 @@
 # Credential rotation — progress and remaining work
 
 **Updated: December 1, 2026.** Baseline: merged DEV through
-[PR #3215](https://github.com/sap-tutorials/tutorials-ims/pull/3215), commit
-`599abd1b5a9916b41dac5baa09e12eb1413fdbb2`. Current work is the integrated controlled-host
-execution path on `feat/credential-coordinated-execution`, pending DEV review; not deployed.
+[PR #3216](https://github.com/sap-tutorials/tutorials-ims/pull/3216), commit
+`a4a929a64977a9d303044f9fb8fd32558b6b25c0`, deployed to DEV. Current work restores
+authorized manual store-only updates on `fix/credential-manual-update`; not yet deployed.
 
 **Operational rotation remains blocked.** This page separates code implementation,
 deployment and live acceptance. Merging a PR or passing unit tests is not approval
@@ -31,7 +31,7 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Component | Implemented/tested | Evidence | Remaining dependency |
 |---|---|---|---|
 | Inventory and 21/30-day monitoring | Done | [#3179](https://github.com/sap-tutorials/tutorials-ims/pull/3179), inventory/policy tests | Complete owners/history/consumer mapping; unknown is not compliant. |
-| CLI/Admin no-bypass safeguards | Done; DEV deployed | [#3182](https://github.com/sap-tutorials/tutorials-ims/pull/3182) | Keep enforced; no new operational registration yet. |
+| CLI/Admin operation safeguards | Done; DEV deployed; manual-save correction pending | [#3182](https://github.com/sap-tutorials/tutorials-ims/pull/3182) | Manual saves must remain store-only; automatic rotation/retirement stays gated, with no operational registration. |
 | Manifest schema and readiness report | Done | #3182; strict schema/scope tests | Authenticated live observations and mapping, not hand-written approval JSON. |
 | Content-publishing dependency discovery | Partial | [#3183](https://github.com/sap-tutorials/tutorials-ims/pull/3183) and read-only map | Shared DEV/PROD alias, QA fallback, local/external copies and owners unresolved. |
 | Coordinator intent/receipt/recovery protocol | Done in documented fake-adapter scope | [#3185](https://github.com/sap-tutorials/tutorials-ims/pull/3185) | Live distributed admission, binding and provider/runtime integration. |
@@ -60,7 +60,7 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Actual SMTP transport/source/send/retry lifetime observations | Done in wired code/local tests | [#3213](https://github.com/sap-tutorials/tutorials-ims/pull/3213); [contract](credential-runtime-verification.md#actual-smtp-transport-observations) | No transport close/cancel, socket/pool/delivery/native binding proof or live acceptance. |
 | Actual resolver cache-only private proof access | Done in wired code/local tests | [#3214](https://github.com/sap-tutorials/tutorials-ims/pull/3214); [contract](credential-runtime-verification.md#actual-cache-only-access-for-private-probes) | No public endpoint, native response/identity/source/pool/other-holder authority or live acceptance. |
 | Actual installation-token/SMTP cache-only private holder access | Done in wired code/local tests | [#3215](https://github.com/sap-tutorials/tutorials-ims/pull/3215); [contract](credential-runtime-verification.md#separate-cache-only-installation-token-and-smtp-holder-access) | No automatic mint/rebuild/authentication/send; mutable transport internals, sockets, derived-token continuity, native source/identity and acceptance remain unverified. |
-| Integrated controlled-host apply/resume/rollback/retire execution | **Implemented/tested; DEV review pending** | `scripts/credential-coordinated-rotation.mjs`; `scripts/lib/credential-coordinated-execution.mjs` | Prepared-provider native adapter composition and whole-path fixtures; live host/admission/source/receiver/custody, issuance and full acceptance remain blocked. |
+| Integrated controlled-host apply/resume/rollback/retire execution | Implemented/tested; merged | [#3216](https://github.com/sap-tutorials/tutorials-ims/pull/3216) | Application changes deployed; privileged host/admission/source/receiver/custody, issuance and full acceptance remain blocked. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -77,8 +77,8 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 |---|---|---|
 | 1.1 CLI safety tests | Complete | Real apply/retire blocked; isolated canaries/read-only plans preserved. |
 | 1.2 CLI fail-closed gate | Complete | Historical checkpoint claims unchanged; no CI-only bypass. |
-| 1.3 Admin authorization/safety tests | Complete | CAP guidance checked; credential/configuration distinction tested. |
-| 1.4 Admin mutation guard | Complete | No rejected store mutation or misleading rotation stamp. |
+| 1.3 Admin authorization/safety tests | Complete | Manual store-only writes remain authorized; automated rotation/clearing stays gated. |
+| 1.4 Admin operation guard | Complete | Manual writes verify read-back without a rotation stamp; gated actions do not mutate. |
 | 2.1 Manifest schema | Complete | Strict metadata-only, duplicate/unknown/scope validation. |
 | 2.2 Source/live correlation | Partial | Discovery/map implemented; owners, live scope and indirect/local/shared copies remain. |
 | 2.3 Readiness reporting | Complete | Immutable public scope identity and secret-free blockers; no environment auto-expansion. |
@@ -111,12 +111,12 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3213 at the baseline above. Current increment still needs review/merge. |
-| DEV application deployment | Last performed deployment was #3182 at `d12e611be`; deploy-watcher `tutorials-ims-dev-20261130-014047`, version 1.45.0; 343 smoke tests passed. |
-| Later coordinator/store/proof/tracking code | Not included in that deployed artifact. No later deployment was performed in these increments. |
+| DEV code | Merged through #3216 at `a4a929a64`; manual-save correction still needs review/merge. |
+| DEV application deployment | deploy-watcher `tutorials-ims-dev-20261201-083227`, version 1.45.0; deployed SHA `a4a929a64` verified, 343 smoke tests passed (72 skipped, 1 todo); chat enabled. |
+| Coordinator/store/proof/tracking integration | Application changes deployed; controlled runner and live authority/acceptance remain unregistered. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
 | Live coordinated acceptance | Not performed. Unit mocks/SQLite memory tests are not this acceptance. |
-| Operational CLI/Admin enablement | Blocked. No accepted executable-scope registration exists. |
+| Coordinated CLI/Admin rotation enablement | Blocked. No accepted executable-scope registration exists. |
 | PROD promotion/deployment | No promotion/deployment of these later adapters was performed. Requires tested DEV and separate approval. |
 
 Historical AI CI cutover/canaries are useful evidence for their original limited
@@ -125,8 +125,8 @@ integration and are not relabeled as “updated everywhere”.
 
 ## Next work, in order
 
-1. **Current:** actual-cache-only private proof access (partial task 4.4),
-   preventing source refresh from masking stale cache and retaining scope/authority blockers.
+1. **Current:** restore authorized manual store-only Admin value updates without
+   verified rotation stamps or misleading UI completion; retain automatic-operation gates.
 2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
    adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
 3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
@@ -379,3 +379,10 @@ lost store/GitHub/checkpoint replies, final-step resume, renewed branded approva
 native callback lifetimes beyond local proof expiry. Eight syntax checks pass;
 focused safety review finds no remaining blocking issue. Live host/identity/source/
 custody, issuance, HANA/cluster acceptance and deployment are not supplied or enabled.
+
+Manual-save correction: **1001 passed, one skipped across 52 scoped files**.
+Manual credential writes now retain Admin authorization, read-back, cache invalidation
+and audit without changing verified rotation history; UI wording is store-only.
+Five syntax checks and strict OpenSpec pass. Scoped CDS lint remains unavailable
+without ESLint. Added browser coverage intercepts mutations; it was not run against
+DEV. No live secret read/write or deployment occurred for this correction.

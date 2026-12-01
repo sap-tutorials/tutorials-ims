@@ -3051,8 +3051,8 @@ export default class AdminService extends cds.ApplicationService {
       const row = await SELECT.one.from(Secrets).where({ ID: id });
       if (!row) req.reject(404, 'Secret not found');
       if (!managesCredstorePresence(row.key)) return req.reject(409, 'This credential is managed in GitHub, not Credential Store. Use the credential-rotation operator tool.');
-      if (req.event === 'rotateSecretValue' || ['setSecretValue', 'clearSecretValue'].includes(req.event) && rotationRequired(row)) {
-        return req.reject(409, 'Credential changes require coordinated propagation and verification of all destinations, consumers and tracking records. Operational rotation is blocked until that workflow is available; direct changes cannot bypass it.');
+      if (req.event === 'rotateSecretValue' || req.event === 'clearSecretValue' && rotationRequired(row)) {
+        return req.reject(409, 'Automatic rotation and credential clearing require coordinated propagation and verification of all destinations, consumers and tracking records. Manual value updates remain available as store-only changes, not completed coordinated rotation.');
       }
       return row;
     };
@@ -3128,8 +3128,8 @@ export default class AdminService extends cds.ApplicationService {
       let observed;
       try {
         observed = await readSecret(alias);
-      } catch (err) {
-        return req.reject(500, `credstore write ${alias}: read-back failed: ${err.message ?? err}`);
+      } catch {
+        return req.reject(500, 'Credential Store read-back failed; verify the stored value before retrying.');
       }
       if (observed !== expected) {
         return req.reject(500, `credstore write ${alias}: read-back mismatch (write claimed success but value did not persist)`);
@@ -3143,7 +3143,8 @@ export default class AdminService extends cds.ApplicationService {
       if (!value || typeof value !== 'string') {
         return req.reject(400, 'value (non-empty string) is required');
       }
-      await writeSecret(row.key, value);
+      try { await writeSecret(row.key, value); }
+      catch { return req.reject(500, 'Credential Store write failed; verify the stored value before retrying.'); }
       // #1018: read-back guard — see verifyWritten helper above for the
       // 2026-07-06 CONTENT_API_KEY silent-failure context.
       await verifyWritten(req, row.key, value);
@@ -3166,17 +3167,14 @@ export default class AdminService extends cds.ApplicationService {
       // reflect the save on the next refresh (≤5 min TTL) instead of
       // waiting up to the resolver's separate window.
       invalidatePresence(row.key);
-      // IMPORTANT 2 (quality-review): emit audit event immediately after the
-      // external credstore mutation succeeds. The subsequent stampRotated() is
-      // a HANA UPDATE that may fail / abort — if it does, the credstore has
-      // the new value but the CRUD interceptor never fires (UPDATE didn't
-      // commit). Without this explicit event, a successful write would
-      // produce ZERO audit trail. Order: external mutation → audit → metadata.
+      // Audit the verified external write explicitly; no HANA rotation stamp or
+      // metadata UPDATE is issued by this manual store-only operation.
       await auditEvent('SecretValueWritten', {
         user: req.user?.id,
         secretKey: row.key,
       });
-      // Allowed direct writes are configuration identifiers, not verified rotations.
+      if (rotationRequired(row)) req.warn('Value saved to Credential Store only. Other copies and cached consumers may still need updating; coordinated rotation has not been verified.');
+      // Manual/configuration writes are not verified all-consumer rotations.
       return { written: true, lastRotatedAt: null };
     });
 

@@ -36,4 +36,38 @@ describe.skipIf(!hasBaseUrl() || !hasCredentials())('e2e: Secrets table', () => 
       await table.getByText('ALPHA_FIXTURE', { exact: true }).waitFor();
     } finally { await context.close(); }
   });
+
+  it('explains and saves a manual store-only value without issuing any real mutation', async () => {
+    const { context, page } = await newPage(browser);
+    const ID = '11111111-1111-4111-8111-111111111111'; let saved = false;
+    try {
+      await page.route('**/admin/**', async route => {
+        const request = route.request(), path = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') {
+          if (path === `/admin/Secrets(${ID})/AdminService.setSecretValue` && request.method() === 'POST') {
+            expect(request.postDataJSON()).toEqual({ value: 'fixture-only-manual-value' }); saved = true;
+            return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ written: true, lastRotatedAt: null }) });
+          }
+          return route.fulfill({ status: 403, body: 'Live mutations disabled in this test' });
+        }
+        if (path === '/admin/Secrets') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ value: [
+          { ID, key: 'CONTENT_API_KEY', description: 'Fixture only', kind: 'content-api-key', hasValue: true, lastRotatedAt: '2026-11-01T00:00:00.000Z' }
+        ] }) });
+        if (path === '/admin/') return route.fulfill({ contentType: 'application/json', headers: { 'x-csrf-token': 'fixture-only-token' }, body: '{}' });
+        if (path.includes('revealSecretValue')) return route.fulfill({ status: 403, body: 'Live reveals disabled in this test' });
+        return route.fallback();
+      });
+      await page.goto('/admin-ui/#secrets', { waitUntil: 'domcontentloaded' });
+      const table = page.locator('[id$="--secretsTable"]');
+      await table.getByText('CONTENT_API_KEY', { exact: true }).waitFor();
+      await table.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Set Value', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Set Secret Value', exact: true });
+      await dialog.getByText(/This updates Credential Store only/).waitFor();
+      const input = dialog.getByPlaceholder('New secret value'); expect(await input.getAttribute('type')).toBe('password');
+      await input.fill('fixture-only-manual-value'); await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByText('Value saved to Credential Store.', { exact: true }).waitFor(); expect(saved).toBe(true);
+      expect(await page.getByText('Rotation complete.', { exact: true }).count()).toBe(0);
+    } finally { await context.close(); }
+  });
 });

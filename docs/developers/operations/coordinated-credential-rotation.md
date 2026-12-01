@@ -15,24 +15,22 @@ contracts. Issuance, native authority/recovery plumbing and acceptance remain op
 **Operational use is blocked.** A successful store write or an AI CI-only cutover
 is not "updated everywhere". New real CLI apply/resume/retire commands and direct
 Admin credential set/rotate/clear actions must not bypass coordinated propagation.
-Safeguards from #3182 were fully deployed and smoke-verified on DEV on November 30
-from `d12e611be` (deploy-watcher run `tutorials-ims-dev-20261130-014047`, version 1.45.0).
-That artifact did not include the later #3183 mapping code or the current
-[internal coordinator protocol](credential-coordinator-protocol.md). None enables live rotation.
+DEV was fully deployed through #3216 on December 1 from `a4a929a64`
+(deploy-watcher `tutorials-ims-dev-20261201-083227`, version 1.45.0; 343 smoke tests
+passed). The manual-update correction below still requires review/merge and
+redeployment. Neither deployment nor a manual save enables coordinated rotation.
 
 ## Available in this increment
 
 - The CLI rejects new real AI CI cutover/resume/retirement before provider access,
   even with legacy CI-only acknowledgements. Isolated DEV canaries, metadata plans
   and explicit rollback of existing runs remain available.
-- Admin credential mutations reject with 409 before Credential Store access or a
-  rotation timestamp write. Unknown aliases are treated as credentials, regardless
-  of a caller-edited kind. Rotation of configuration identifiers is also blocked;
-  authorized direct set/clear of known configuration identifiers remains available.
-- Configuration writes retain read-back/cache handling but do not stamp
-  `lastRotatedAt`. Metadata edits and authorized read-only presence/reveal paths
-  retain existing authorization. No emergency credential provisioning/repair bypass
-  is introduced: it needs a separately approved, audited operation.
+- Authorized manual Admin value updates are store-only: they verify read-back,
+  invalidate local caches and audit the write, but preserve verified rotation history
+  and warn that other copies/cached consumers may still need updating. Automatic
+  rotation and credential clearing remain blocked; known configuration identifiers
+  can still be cleared. Externally managed CI aliases remain excluded from Credential
+  Store operations. Authorization, metadata edits and read-only presence/reveal stay intact.
 - A strict, metadata-only dependency manifest validator and read-only readiness CLI
   compare an approved scope with a supplied planning observation snapshot.
 
