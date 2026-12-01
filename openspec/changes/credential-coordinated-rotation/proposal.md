@@ -1,3 +1,12 @@
+## Status — shelved December 1, 2026
+
+Retain merged inventory, age monitoring, safety gates and authorized manual
+store-only updates. No coordinated scope has passed live acceptance or is enabled.
+The unfinished Admin/job/worker implementation is preserved on
+`archive/credential-service-key-worker-wip-20261201`, outside the DEV closeout PR.
+Do not provision or deploy it. Open tasks remain open; this is not a completed-change
+archive. See [closeout and platform-rotation boundaries](../../../docs/developers/operations/credential-rotation-progress.md).
+
 ## Why
 
 The current rotation CLI proves an AI CI cutover but does not reconcile HANA tracking, while Admin value actions update Credential Store without coordinating external copies or every runtime instance. The operator requires verified updates everywhere before using the tool for further real rotations; partial success must not be reported as completion.
