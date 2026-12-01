@@ -32,6 +32,7 @@ const shouldProcessImage = require('./lib/img-cdn-should-process')
 const { buildImageOriginUrl } = require('./lib/img-cdn-origin')
 const { ImgCache, IMG_CDN_CACHE_CONTROL } = require('./lib/img-cdn-cache')
 const { fetchImageResponse } = require('./lib/img-cdn-fetch')
+const { resolveImageGithubToken } = require('./lib/github-image-token')
 const { createHealer } = require('./lib/img-cdn-heal')
 
 // srv-api URL: in CF it's provided via the `destinations` env var (JSON
@@ -227,7 +228,7 @@ async function loadOriginalBytes(u, target) {
   // GitHub fallback (anonymous-first, token-on-404, retry on 429/5xx — see img-cdn-fetch.js)
   const upstream = await fetchImageResponse(u, {
     safeFetch,
-    resolveSecret,
+    resolveImageGithubToken,
     host: target.hostname,
     allowedHosts: IMG_CDN_HOSTS,
     timeoutMs: IMG_CDN_TIMEOUT_MS,

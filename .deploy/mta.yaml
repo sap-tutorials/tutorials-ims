@@ -147,6 +147,9 @@ modules:
       # Actions:write + Contents:write for this path to succeed; see
       # docs/developers/operations/github-app-setup.md.
       USE_GITHUB_APP: 'false'
+      # #3217: independent image policy; no implicit PAT dependency.
+      IMG_GITHUB_AUTH_MODE: 'app'
+      IMG_GITHUB_OWNER: 'sap-tutorials'
       # NOTE: the on/off feature flags MCP_AUTH_ENABLED, MCP_PAT_MINT_ENABLED,
       # MCP_PHASE3_ENABLED, MCP_RESOURCES_ENABLED, MCP_PROMPTS_ENABLED,
       # MCP_ADMIN_TOOLS_ENABLED, METRICS_ENABLED, KG_PAGERANK_ENABLED,
@@ -224,6 +227,8 @@ modules:
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
       USE_GITHUB_APP: 'false'
+      IMG_GITHUB_AUTH_MODE: 'app'
+      IMG_GITHUB_OWNER: 'sap-tutorials'
       # #2524 — QA shares the one tutorials-redis-websocket instance with
       # tutorials-srv. Override the adapter channel-key prefix so QA and primary
       # broadcasts never collide on the shared Redis. package.json sets
@@ -252,6 +257,7 @@ modules:
       timeout: 30m
       commands:
         - npm install
+        - node ../scripts/check-image-github-app-packaging.cjs
         # cp -r is union, not sync — it ADDS files but never DELETES them. Renames in
         # any source directory would leave ghost files in approuter/static/ that ship
         # with every deploy until manually removed (caught Tom 2026-06-18 PR #405:
@@ -332,6 +338,8 @@ modules:
       instances: 1                  # Lower bound; Autoscaler manages up to instance_max_count via binding-level config in requires below (#749)
     properties:
       XS_APP_LOG_LEVEL: info
+      IMG_GITHUB_AUTH_MODE: 'app'
+      IMG_GITHUB_OWNER: 'sap-tutorials'
       # Public MCP XSUAA issuer (non-secret) that approuter/lib/well-known-oauth.js
       # advertises in the .well-known OAuth discovery docs mcp-remote reads for
       # PKCE. Supplied as env — NOT a 2nd xsuaa binding (see requires note) — so

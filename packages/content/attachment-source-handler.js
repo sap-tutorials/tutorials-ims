@@ -17,7 +17,7 @@
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 import { safeFetch } from '@tutorials/core/safe-fetch.js'
-import { resolveSecret } from '@tutorials/core/secret-resolver.js'
+import { resolveImageGithubToken } from '@tutorials/core/github-image-token.js'
 import { channelFor, warmAttachments, resolveAttachmentSourceUrl } from './attachment-warm-utils.js'
 
 const require = createRequire(import.meta.url)
@@ -34,7 +34,7 @@ const _inflight = new Map()
 /**
  * Warm the attachment store for `urls` referenced by tutorial `slug`.
  * Assembles the real ingestAttachment deps at module scope (attachmentStore,
- * fetchImageResponse, safeFetch, resolveSecret) and delegates to the
+ * fetchImageResponse, safeFetch, resolveImageGithubToken) and delegates to the
  * pure warmAttachments orchestrator from attachment-warm-utils.js.
  *
  * Non-fatal per URL: warmAttachments catches any throw or `failed` result and
@@ -49,7 +49,7 @@ export function warmAttachmentsLive(urls, { slug }) {
     ingestAttachment(url, {
       slug: s,
       channel,
-      deps: { fetchImageResponse, safeFetch, resolveSecret, store: attachmentStore },
+      deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: attachmentStore },
     })
   return warmAttachments(urls, { slug, ingestFn })
 }
@@ -91,7 +91,7 @@ export async function attachmentSourceHandler(req, res) {
       p = ingestAttachment(u, {
         slug: '',
         channel,
-        deps: { fetchImageResponse, safeFetch, resolveSecret, store: attachmentStore },
+        deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: attachmentStore },
       }).finally(() => _inflight.delete(u))
       _inflight.set(u, p)
     }

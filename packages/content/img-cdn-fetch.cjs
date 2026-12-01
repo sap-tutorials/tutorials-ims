@@ -10,15 +10,16 @@ const { isRetryableStatus, backoffMs, parseRetryAfterMs } = require('./img-cdn-r
  *     public repos and must ride GitHub's high-limit anonymous Fastly CDN path
  *     — attaching a token routes them to a stricter per-token secondary rate
  *     limit that a ~16-image page burst trips (→ 429 → broken image). So we
- *     fetch anonymously first and only fall back to the credstore token when an
+ *     fetch anonymously first and resolve a scoped App token only when an
  *     anonymous fetch **404s**, which is exactly what a *private* `-Contribution`
  *     QA-preview repo returns to an anonymous caller. Public content never sends
- *     the token; private QA content still resolves.
+ *     the token; private QA content still resolves. PAT use is explicit in
+ *     IMG_GITHUB_AUTH_MODE, enforced by the injected token resolver.
  *
  *  2. **Retry on transient 429/5xx** with equal-jitter backoff, so a momentary
  *     rate-limit is ridden out instead of relayed as a broken image.
  *
- * Dependencies (`safeFetch`, `resolveSecret`, `sleep`) are injected so this is
+ * Dependencies (`safeFetch`, `resolveImageGithubToken`, `sleep`) are injected so this is
  * unit-testable without the network or the clock.
  *
  * @returns {Promise<Response>} the final upstream Response (ok or not).
@@ -26,7 +27,7 @@ const { isRetryableStatus, backoffMs, parseRetryAfterMs } = require('./img-cdn-r
 async function fetchImageResponse(u, opts) {
   const {
     safeFetch,
-    resolveSecret,
+    resolveImageGithubToken,
     host,
     allowedHosts,
     timeoutMs,
@@ -57,8 +58,13 @@ async function fetchImageResponse(u, opts) {
   // token. A genuinely-missing public file also 404s and just 404s again; the
   // cost is one extra authed fetch on a rare path.
   if (res.status === 404 && host === 'raw.githubusercontent.com') {
-    const token = await resolveSecret(tokenAlias, { logTag: '[img-cdn]' })
-    if (token) res = await fetchWithRetry(token)
+    const token = await resolveImageGithubToken(u, { tokenAlias, logTag: '[img-cdn]' })
+    if (token) {
+      res = await fetchWithRetry(token)
+      if (res.status === 401 || res.status === 403) {
+        console.warn(`[img-cdn] GitHub image authentication failed (HTTP ${res.status})`)
+      }
+    }
   }
   return res
 }

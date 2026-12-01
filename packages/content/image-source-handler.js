@@ -17,7 +17,7 @@
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 import { safeFetch } from '@tutorials/core/safe-fetch.js'
-import { resolveSecret } from '@tutorials/core/secret-resolver.js'
+import { resolveImageGithubToken } from '@tutorials/core/github-image-token.js'
 import { channelFor, warmImages } from './image-warm-utils.js'
 
 export { channelFor } from './image-warm-utils.js'
@@ -36,7 +36,7 @@ const _inflight = new Map()
 /**
  * Warm the image store for `urls` referenced by tutorial `slug`.
  * Assembles the real ingestImage deps at module scope (imageStore,
- * fetchImageResponse, safeFetch, resolveSecret) and delegates to the
+ * fetchImageResponse, safeFetch, resolveImageGithubToken) and delegates to the
  * pure warmImages orchestrator from image-warm-utils.js.
  *
  * Non-fatal per URL: warmImages catches any throw or `failed` result and
@@ -51,7 +51,7 @@ export function warmImagesLive(urls, { slug }) {
     ingestImage(url, {
       slug: s,
       channel,
-      deps: { fetchImageResponse, safeFetch, resolveSecret, store: imageStore },
+      deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: imageStore },
     })
   return warmImages(urls, { slug, ingestFn })
 }
@@ -79,7 +79,7 @@ export async function imageSourceHandler(req, res) {
       p = ingestImage(u, {
         slug: '',
         channel,
-        deps: { fetchImageResponse, safeFetch, resolveSecret, store: imageStore },
+        deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: imageStore },
       }).finally(() => _inflight.delete(u))
       _inflight.set(u, p)
     }

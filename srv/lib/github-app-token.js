@@ -12,8 +12,16 @@
 // Spec: docs/superpowers/specs/2026-07-22-1154-github-app-migration-design.md
 
 import { SignJWT } from 'jose';
+import { createRequire } from 'node:module';
 import { createPrivateKey, randomUUID } from 'node:crypto';
 import { resolveSecret, withResolvedSecret } from './secret-resolver.js';
+
+// Preserve builder credential-use tracking while invalidating the extracted
+// read-only image-token engine in this process on the same admin rotation hook.
+const require = createRequire(import.meta.url);
+let imageTokenEngine;
+try { imageTokenEngine = require('@tutorials/core/github-app-token.cjs'); }
+catch { imageTokenEngine = require('./_shared/github-app-token.cjs'); }
 
 const GITHUB_API = 'https://api.github.com';
 const EARLY_EXPIRY_MS = 5 * 60 * 1000;   // refresh 5 min before real expiry
@@ -208,6 +216,7 @@ export function githubTokenSnapshot() {
 
 /** Force-flush the cached installation token (admin rotation hook). */
 export function invalidateInstallationToken() {
+  imageTokenEngine.invalidateInstallationToken();
   _state.generation++;
   _state.token = null;
   _state.expiresAt = 0;
@@ -217,6 +226,7 @@ export function invalidateInstallationToken() {
 
 /** Test-only: clear cache + warn window. */
 export function _resetForTests() {
+  imageTokenEngine._resetForTests();
   invalidateInstallationToken();
   _state.activeUses.clear(); _state.untrackedResolutions = 0;
   _state.warnedWindowAt = 0;
