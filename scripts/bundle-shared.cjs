@@ -28,6 +28,15 @@ fs.mkdirSync(outDir, { recursive: true });
 const outDirMcp = 'srv-mcp/lib/_shared';
 fs.mkdirSync(outDirMcp, { recursive: true });
 
+// Shared minting engine: backend facade and standalone approuter both require
+// a local CJS file. The ESM core/content bundles also inline the same engine.
+// Its global Symbol keeps rotation/refresh state shared across those copies.
+const githubTokenEngine = require.resolve('@tutorials/core/github-app-token.cjs');
+for (const dir of [outDir, 'srv-qa/lib/_shared', 'approuter/lib']) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(githubTokenEngine, path.join(dir, 'github-app-token.cjs'));
+}
+
 // 7 .cjs files from packages/content that must be copied beside the bundle.
 const CONTENT_CJS = [
   'attachment-ingest.cjs',

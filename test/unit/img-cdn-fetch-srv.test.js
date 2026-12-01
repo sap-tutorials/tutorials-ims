@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const { fetchImageResponse } = require('../../srv/lib/img-cdn-fetch.cjs')
 
 // End-to-end guard for the mobile /img-cdn 429 fix: anonymous-first token
-// policy + retry-on-429. Uses fake safeFetch/resolveSecret/sleep so no network
+// policy + retry-on-429. Uses fake safeFetch/resolveImageGithubToken/sleep so no network
 // or real timers are involved.
 function fakeRes(status, { headers = {}, retryAfter } = {}) {
   const h = new Map(Object.entries(headers))
@@ -21,14 +21,54 @@ const RAW = 'raw.githubusercontent.com'
 const noSleep = () => Promise.resolve()
 
 describe('fetchImageResponse — token policy + retry', () => {
+  it('passes the source URL and PAT alias to the App-aware resolver only after anonymous 404', async () => {
+    const resolveImageGithubToken = vi.fn(async () => 'ghs_image')
+    const safeFetch = vi.fn().mockResolvedValueOnce(fakeRes(404)).mockResolvedValueOnce(fakeRes(429))
+      .mockResolvedValueOnce(fakeRes(200))
+    const u = 'https://raw.githubusercontent.com/sap-tutorials/repo-Contribution/main/file.png'
+    const res = await fetchImageResponse(u, {
+      safeFetch, resolveImageGithubToken, tokenAlias: 'IMAGE_PAT', host: RAW,
+      allowedHosts: new Set([RAW]), timeoutMs: 1000, maxRedirects: 1, maxRetries: 2, sleep: noSleep,
+    })
+    expect(res.status).toBe(200)
+    expect(resolveImageGithubToken).toHaveBeenCalledWith(u, { tokenAlias: 'IMAGE_PAT', logTag: '[img-cdn]' })
+    expect(safeFetch.mock.calls.map(([, opts]) => opts.fetchInit.headers.Authorization))
+      .toEqual([undefined, 'Bearer ghs_image', 'Bearer ghs_image'])
+    expect(safeFetch.mock.calls[1][1]).toMatchObject({ allowedHosts: new Set([RAW]), maxRedirects: 1 })
+  })
+
+  it('keeps a missing file as 404 even when App authentication is available', async () => {
+    const safeFetch = vi.fn(async () => fakeRes(404))
+    const res = await fetchImageResponse('https://raw.githubusercontent.com/sap-tutorials/repo/main/missing.png', {
+      safeFetch, resolveImageGithubToken: async () => 'ghs_image', host: RAW,
+      allowedHosts: new Set([RAW]), timeoutMs: 1000, sleep: noSleep,
+    })
+    expect(res.status).toBe(404)
+    expect(safeFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports authentication failures without logging the token', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const safeFetch = vi.fn().mockResolvedValueOnce(fakeRes(404)).mockResolvedValueOnce(fakeRes(401))
+      const res = await fetchImageResponse('https://raw.githubusercontent.com/sap-tutorials/repo/main/image.png', {
+        safeFetch, resolveImageGithubToken: async () => 'SECRET', host: RAW,
+        allowedHosts: new Set([RAW]), timeoutMs: 1000, sleep: noSleep,
+      })
+      expect(res.status).toBe(401)
+      expect(warn).toHaveBeenCalledWith('[img-cdn] GitHub image authentication failed (HTTP 401)')
+      expect(warn.mock.calls.flat().join(' ')).not.toContain('SECRET')
+    } finally { warn.mockRestore() }
+  })
+
   it('public image: fetches anonymously, never sends a token', async () => {
     const calls = []
     const safeFetch = async (u, opts) => { calls.push(opts.fetchInit.headers); return fakeRes(200) }
     let tokenAsked = false
-    const resolveSecret = async () => { tokenAsked = true; return 'SECRET' }
+    const resolveImageGithubToken = async () => { tokenAsked = true; return 'SECRET' }
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveSecret, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 
@@ -44,10 +84,10 @@ describe('fetchImageResponse — token policy + retry', () => {
       calls.push(opts.fetchInit.headers)
       return calls.length === 1 ? fakeRes(404) : fakeRes(200)
     }
-    const resolveSecret = async () => 'QA-TOKEN'
+    const resolveImageGithubToken = async () => 'QA-TOKEN'
 
     const res = await fetchImageResponse('https://x/qa.png', {
-      safeFetch, resolveSecret, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 
@@ -59,10 +99,10 @@ describe('fetchImageResponse — token policy + retry', () => {
 
   it('anon 404 with no token available: returns the 404, no crash', async () => {
     const safeFetch = async () => fakeRes(404)
-    const resolveSecret = async () => null // credstore miss
+    const resolveImageGithubToken = async () => null // credstore miss
 
     const res = await fetchImageResponse('https://x/missing.png', {
-      safeFetch, resolveSecret, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
     expect(res.status).toBe(404)
@@ -71,11 +111,11 @@ describe('fetchImageResponse — token policy + retry', () => {
   it('retries a transient 429 then succeeds (the core mobile fix)', async () => {
     let n = 0
     const safeFetch = async () => { n++; return n < 3 ? fakeRes(429) : fakeRes(200) }
-    const resolveSecret = async () => 'SECRET'
+    const resolveImageGithubToken = async () => 'SECRET'
     const slept = []
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveSecret, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: (ms) => { slept.push(ms); return Promise.resolve() },
     })
 
@@ -87,10 +127,10 @@ describe('fetchImageResponse — token policy + retry', () => {
   it('gives up after maxRetries and returns the last 429 (no infinite loop)', async () => {
     let n = 0
     const safeFetch = async () => { n++; return fakeRes(429) }
-    const resolveSecret = async () => 'SECRET'
+    const resolveImageGithubToken = async () => 'SECRET'
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveSecret, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 
@@ -101,10 +141,10 @@ describe('fetchImageResponse — token policy + retry', () => {
   it('a non-raw host never triggers the token fallback on 404', async () => {
     const safeFetch = async () => fakeRes(404)
     let tokenAsked = false
-    const resolveSecret = async () => { tokenAsked = true; return 'SECRET' }
+    const resolveImageGithubToken = async () => { tokenAsked = true; return 'SECRET' }
 
     const res = await fetchImageResponse('https://other/y.png', {
-      safeFetch, resolveSecret, host: 'other.example.com', allowedHosts: new Set(['other.example.com']),
+      safeFetch, resolveImageGithubToken, host: 'other.example.com', allowedHosts: new Set(['other.example.com']),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
     expect(res.status).toBe(404)

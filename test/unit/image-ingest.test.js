@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { ingestImage } = require('../../srv/lib/image-ingest.cjs')
@@ -15,12 +15,28 @@ function fakeStore(initialHash) {
 }
 
 describe('ingestImage', () => {
+  it('forwards App resolution through real image fetching and stores the private original', async () => {
+    const { fetchImageResponse } = require('../../packages/content/img-cdn-fetch.cjs')
+    const resolveImageGithubToken = vi.fn(async () => 'ghs_image')
+    const safeFetch = vi.fn().mockResolvedValueOnce({ status: 404, ok: false, headers: { get: () => null } })
+      .mockResolvedValueOnce(okResponse())
+    const store = fakeStore(null)
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/repo-Contribution/main/new.png'
+    const result = await ingestImage(url, { slug: 's', channel: 'qa', deps: {
+      fetchImageResponse, safeFetch, resolveImageGithubToken, store,
+    } })
+    expect(result.action).toBe('stored')
+    expect(store.state.puts).toBe(1)
+    expect(resolveImageGithubToken).toHaveBeenCalledWith(url, { tokenAlias: 'TUTORIALS_GITHUB_TOKEN', logTag: '[img-cdn]' })
+    expect(safeFetch.mock.calls[1][1].fetchInit.headers.Authorization).toBe('Bearer ghs_image')
+  })
+
   const RAW = 'raw.githubusercontent.com'
   const base = { slug: 's', channel: 'prod' }
   it('stores when the image is new', async () => {
     const store = fakeStore(null)
     const r = await ingestImage(`https://${RAW}/o/r/main/x.png`, { ...base, deps: {
-      fetchImageResponse: async () => okResponse(), safeFetch: {}, resolveSecret: async () => null, store,
+      fetchImageResponse: async () => okResponse(), safeFetch: {}, resolveImageGithubToken: async () => null, store,
     }})
     expect(r.action).toBe('stored'); expect(store.state.puts).toBe(1)
   })
@@ -28,7 +44,7 @@ describe('ingestImage', () => {
     const known = require('node:crypto').createHash('sha256').update(png).digest('hex')
     const store = fakeStore(known)
     const r = await ingestImage(`https://${RAW}/o/r/main/x.png`, { ...base, deps: {
-      fetchImageResponse: async () => okResponse(), safeFetch: {}, resolveSecret: async () => null, store,
+      fetchImageResponse: async () => okResponse(), safeFetch: {}, resolveImageGithubToken: async () => null, store,
     }})
     expect(r.action).toBe('unchanged'); expect(store.state.puts).toBe(0)
   })
@@ -36,7 +52,7 @@ describe('ingestImage', () => {
     const store = fakeStore(null)
     const r = await ingestImage(`https://${RAW}/o/r/main/x.png`, { ...base, deps: {
       fetchImageResponse: async () => ({ ok: false, status: 429, headers: { get: () => null } }),
-      safeFetch: {}, resolveSecret: async () => null, store,
+      safeFetch: {}, resolveImageGithubToken: async () => null, store,
     }})
     expect(r.action).toBe('failed'); expect(r.status).toBe(429); expect(store.state.puts).toBe(0)
   })
@@ -49,7 +65,7 @@ describe('ingestImage', () => {
         headers: { get: (h) => h === 'content-length' ? String(oversize) : 'image/png' },
         arrayBuffer: async () => { throw new Error('should not buffer') },
       }),
-      safeFetch: {}, resolveSecret: async () => null, store,
+      safeFetch: {}, resolveImageGithubToken: async () => null, store,
     }})
     expect(r.action).toBe('failed'); expect(r.status).toBe(413); expect(store.state.puts).toBe(0)
   })
@@ -62,7 +78,7 @@ describe('ingestImage', () => {
         headers: { get: (h) => h === 'content-length' ? null : 'image/png' },
         arrayBuffer: async () => oversize,
       }),
-      safeFetch: {}, resolveSecret: async () => null, store,
+      safeFetch: {}, resolveImageGithubToken: async () => null, store,
     }})
     expect(r.action).toBe('failed'); expect(r.status).toBe(413); expect(store.state.puts).toBe(0)
   })
