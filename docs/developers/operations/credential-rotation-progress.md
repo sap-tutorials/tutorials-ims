@@ -1,15 +1,56 @@
 # Credential rotation — progress and remaining work
 
-**Updated: December 1, 2026.** Baseline: merged DEV through
-[PR #3216](https://github.com/sap-tutorials/tutorials-ims/pull/3216), commit
-`a4a929a64977a9d303044f9fb8fd32558b6b25c0`, deployed to DEV. Current work restores
-authorized manual store-only updates on `fix/credential-manual-update`; not yet deployed.
+**Updated: December 1, 2026. Status: coordinated rotation shelved.**
+Keep the merged inventory, 21/30-day monitoring, safeguards and authorized manual
+store-only updates. Do not enable coordinated rotation or deploy the unfinished
+worker. This is a scope closeout, not completed live rotation acceptance.
+
+The closeout branch starts from fresh `origin/DEV` at `7eddc73f4`. The manual-update
+fix [#3219](https://github.com/sap-tutorials/tutorials-ims/pull/3219) is merged at
+`d766f9c6d`. The last verified DEV application deployment remains #3216,
+`a4a929a64`, version 1.45.0; merged and deployed are different states.
+
+## Retained baseline and parked work
+
+- **Retained:** merged application code and private helper contracts; inventory,
+  age alerts, masked manual value entry, read-back, local cache invalidation and
+  audit. A manual save does not certify propagation or reset verified rotation age.
+- **Parked:** all new Admin Start/Monitor controls, target/job models, worker API,
+  worker authorization scopes, native key preparation, host packaging/deployment
+  descriptors and associated boundary/lease changes. Preserved on
+  `archive/credential-service-key-worker-wip-20261201` at
+  [preservation commit `f36c1fea4`](https://github.com/sap-tutorials/tutorials-ims/commit/f36c1fea42df905a9b03218122a4ed061cb67a13);
+  not part of the closeout PR. The snapshot is unfinished work, not a release.
+- **No live enablement:** this phase provisioned no worker resources, created or
+  retired no keys and changed no active CI secret. Existing credentials stay intact.
+- **No blanket rollback:** keeping the merged code does not require running a
+  coordinator. The unfinished worker intentionally cannot execute and must not be
+  deployed as a dormant process.
+
+## Platform rotation and remaining operator responsibility
+
+SAP documents blue-green as a way to obtain new binding-scoped credentials,
+including [Credential Store access credentials](https://github.com/SAP-docs/btp-credential-store/blob/main/docs/security/rotation-of-service-binding-credentials-c5ce03a.md).
+This does **not** rotate values inside Credential Store. XSUAA
+[binding secrets](https://github.com/SAP-docs/btp-cloud-platform/blob/main/docs/50-administration-and-ops/rotate-binding-secrets-618441b.md)
+are renewed by replacement bindings; legacy instance secrets are not. Other
+services' underlying credential behavior is broker-specific.
+
+Named [service keys require separately configured renewal](https://github.com/SAP-docs/btp-cloud-platform/blob/main/docs/30-development/service-keys-32297f1.md);
+blue-green alone does not update their external copies, GitHub PATs, SMTP passwords
+or signing keys. Those exceptions retain owner-managed rotation procedures and
+age alerts. Never equate a deployment timestamp with their verified rotation age.
+
+The local deploy script defaults to in-place; the CI path uses blue-green.
+Confirm the actual path, binding credential type, successful promotion, old-binding
+cleanup and renewal intervals before treating a credential as covered by the
+30-day policy (preferred target: 21 days). No new unattended rotation is enabled.
 
 **Operational rotation remains blocked.** This page separates code implementation,
 deployment and live acceptance. Merging a PR or passing unit tests is not approval
 to rotate credentials, provision fixtures or deploy to production.
 
-## Checklist progress and component delivery
+## Historical implementation checklist (not a completion claim)
 
 The formal OpenSpec list has **14 complete tasks and 14 open tasks**. Several open
 tasks combine multiple components with integration obligations. We deliberately
@@ -31,7 +72,7 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Component | Implemented/tested | Evidence | Remaining dependency |
 |---|---|---|---|
 | Inventory and 21/30-day monitoring | Done | [#3179](https://github.com/sap-tutorials/tutorials-ims/pull/3179), inventory/policy tests | Complete owners/history/consumer mapping; unknown is not compliant. |
-| CLI/Admin operation safeguards | Done; DEV deployed; manual-save correction pending | [#3182](https://github.com/sap-tutorials/tutorials-ims/pull/3182) | Manual saves must remain store-only; automatic rotation/retirement stays gated, with no operational registration. |
+| CLI/Admin operation safeguards | Done; manual-save correction merged, not yet DEV deployed | [#3182](https://github.com/sap-tutorials/tutorials-ims/pull/3182), [#3219](https://github.com/sap-tutorials/tutorials-ims/pull/3219) | Manual saves remain store-only; automatic rotation/retirement stays gated, with no operational registration. |
 | Manifest schema and readiness report | Done | #3182; strict schema/scope tests | Authenticated live observations and mapping, not hand-written approval JSON. |
 | Content-publishing dependency discovery | Partial | [#3183](https://github.com/sap-tutorials/tutorials-ims/pull/3183) and read-only map | Shared DEV/PROD alias, QA fallback, local/external copies and owners unresolved. |
 | Coordinator intent/receipt/recovery protocol | Done in documented fake-adapter scope | [#3185](https://github.com/sap-tutorials/tutorials-ims/pull/3185) | Live distributed admission, binding and provider/runtime integration. |
@@ -91,14 +132,14 @@ rewrite the formal task boundaries or manufacture acceptance evidence.
 | 4.1 Credential Store adapter | Complete | Verified exact-version API, explicit binding, mocked write/read-back/recovery. |
 | 4.2 GitHub integration | Partial | Proof/consumer/drain/journal/DB and nonblocking writer components done; actual authority/live worker/API acceptance remain. |
 | 4.3 HANA status/reconciliation | Partial | Target history and whole-run store done in memory tests; binding/admission/monitoring integration and HANA acceptance remain. |
-| 4.4 Runtime verification | Partial; **active** | Proof/state helpers, actual resolver/cache-only access and consumer lifetimes done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
+| 4.4 Runtime verification | Partial; shelved | Proof/state helpers, actual resolver/cache-only access and consumer lifetimes done; remaining callers/pools/native authority/probe/continuity/fencing and acceptance remain. |
 | 4.5 Provider integration | Partial | Lifecycle/native CF/journal and bounded material retention tested; issuance/unknown-job/cross-process material recovery, live authority/fencing and complete acceptance remain. |
 | 5.1 Final runbooks | Partial | Component runbooks/progress documented; final executable command/recovery guide remains. |
 | 5.2 Operator examples | Complete | Validated fictional multi-store/multi-instance and unsupported-copy planning/approval/verification/recovery examples; no credentials/live authorization. |
 | 5.3 Final regression | Partial | Scoped tests run after each increment; final integrated adapter coverage remains. |
 | 5.4 Static/privacy checks | Complete | Syntax/diff/secret checks; CDS lint attempted, unavailable tooling reported. |
 | 6.1 Scope/runner/fixture approval | Approval-gated | Owner-reviewed full map and least-privilege identities/bindings/fixtures required. |
-| 6.2 DEV deploy/promotion | Partial; approval-gated | Feature PRs merged; safeguards deployed; later adapters/full build not deployed or promoted. |
+| 6.2 DEV deploy/promotion | Partial; approval-gated | Application code through #3216 deployed; manual-save correction #3219 merged but not yet deployed; coordinated acceptance and PROD promotion remain incomplete. |
 | 6.3 Full propagation rehearsal | Approval-gated | All destinations/consumers/tracking/retirement prerequisites must be ready first. |
 | 6.4 Failure/restart/rollback rehearsal | Approval-gated | Live isolated fixtures and reviewed fault/cleanup plan required. |
 | 6.5 Retirement/final reconciliation | Approval-gated | Explicit retirement, old-key rejection, post-retirement checks and cleanup proof required. |
@@ -111,7 +152,7 @@ The authoritative checkbox list is
 
 | Stage | Last verified state |
 |---|---|
-| DEV code | Merged through #3216 at `a4a929a64`; manual-save correction still needs review/merge. |
+| DEV code | Closeout baseline `7eddc73f4`; includes manual-save correction #3219 at `d766f9c6d`. |
 | DEV application deployment | deploy-watcher `tutorials-ims-dev-20261201-083227`, version 1.45.0; deployed SHA `a4a929a64` verified, 343 smoke tests passed (72 skipped, 1 todo); chat enabled. |
 | Coordinator/store/proof/tracking integration | Application changes deployed; controlled runner and live authority/acceptance remain unregistered. |
 | Complete-scope DEV fixtures | Not provisioned or approved. |
@@ -123,25 +164,40 @@ Historical AI CI cutover/canaries are useful evidence for their original limited
 scope only. They do not certify the new complete-scope coordinator or HANA/runtime
 integration and are not relabeled as “updated everywhere”.
 
-## Next work, in order
+## Closeout and DEV verification
 
-1. **Current:** restore authorized manual store-only Admin value updates without
-   verified rotation stamps or misleading UI completion; retain automatic-operation gates.
-2. Actual central authority/admission, issuer/operator/lease identity, asynchronous
-   adapters/connection-pool wiring and external supervision/fencing. Mocks are not live authority.
-3. Runtime instance/cache/pool probes and provider lifecycle integration; retain
-   blockers for single-token content authentication until continuity is tested.
-4. Complete owner-reviewed map, final executable runbooks and integrated failure tests.
-5. After separate approval, full fresh-DEV deployment and isolated complete-scope
-   propagation/failure/rollback/retirement acceptance. Only then consider enabling
-   a specific accepted scope, not every catalogue alias.
+1. Run scoped regressions for the retained Admin, policy, resolver/cache and
+   consumer paths on the fresh DEV-based closeout branch. Passing local tests is
+   not a live stability guarantee.
+2. Review the closeout PR to `DEV`. It introduces no worker, schema, scope or
+   runtime changes. Its secret-scan CI correction checks the full reachable
+   history of the checked-out revision, not unrelated fetched branches. Leave
+   the unfinished implementation on its parked branch.
+3. After merge and separate deployment approval, deploy fresh `origin/DEV` via
+   deploy-watcher using a full application/Admin build; verify smoke checks,
+   inventory display, manual-save behavior, and normal credential consumers.
+   Use only an approved isolated value for any write check, not an active secret.
+4. Keep coordinated operations gated. Reopening requires a new bounded scope
+   decision and live acceptance plan; this change's unfinished tasks remain open.
 
-Owner/approval-dependent inputs remain: shared `CONTENT_API_KEY` destinations,
-QA fallback/binding state, external/local consumers, runner/receiver identity and
-host, actual HANA binding authority, fixture scope and cleanup/retirement approvals.
-Code/tests can continue without pretending those inputs have been resolved.
+## Closeout verification — December 1, 2026
 
-## Verification baseline and tooling limits
+On the fresh DEV-based closeout branch, **345 tests passed across 21 scoped files**
+with at most two workers. Coverage includes inventory/policy/age alerts, Admin
+manual saves and table behavior, secret presence, approuter/backend resolution,
+signing/SMTP/cache observations and the retained coordinator/lease contracts.
+The documentation/OpenSpec consistency test also passed. No live secret writes or
+hybrid database tests were run.
+
+Fresh-worktree shared/parser bundles were generated before the successful run;
+they are ignored build outputs, not closeout changes. In addition to status
+documentation, the PR corrects CI secret-scan history selection and adds a
+workflow regression test; it changes no application code. Local Node 26.5.0 produced package
+engine warnings (the project pins Node 22.23.4); the existing 11 `served` listeners
+warning remains unsuppressed. CI and approved DEV deployment checks remain
+separate validation stages.
+
+## Historical verification baseline and tooling limits
 
 Before this increment: **923 tests passed, one skipped across 48 scoped files**;
 26 tracking and 26 whole-run store tests passed. Private models compiled; no HDI deployment
