@@ -49,13 +49,13 @@ const REST_API_BASE = 'https://api.github.com'
 // platform itself; sandbox / sandbox-Contribution are Sage/BAS test fixtures.
 // Plus non-content org repos that pass the name heuristic but hold NO
 // tutorials/ tree (verified 2026-07-22): `.github` is the org profile repo and
-// `tutorial-actions` is shared GitHub Actions — a push to either must NOT fire
+// `tutorial-actions` and `tutorial-ci` contain shared GitHub Actions — a push must NOT fire
 // a prod content rebuild. (The build's own discovery filters by presence of a
-// tutorials/ tree; this installer classifies by name, so these two need
+// tutorials/ tree; this installer classifies by name, so these tooling repos need
 // explicit exclusion until the installer gains the same tree check.)
 export const EXCLUDED_REPOS = new Set([
   'tutorials-ims', 'sandbox', 'sandbox-Contribution',
-  '.github', 'tutorial-actions',
+  '.github', 'tutorial-actions', 'tutorial-ci',
 ])
 
 // Mirror scripts/parsers/github.ts INCLUDED_PRIVATE_REPOS: private repos are
