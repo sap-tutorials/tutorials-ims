@@ -1,0 +1,5 @@
+# Non-credential resource identifiers: the same Cloud Foundry old service-key
+# UUID in the historical DEV profile and its validation constant. These exact
+# fingerprints do not suppress findings in later commits or other locations.
+f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/profile.dev.json:generic-api-key:17
+f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/src/config.mjs:generic-api-key:27
