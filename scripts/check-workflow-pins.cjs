@@ -46,6 +46,11 @@ function checkWorkflowSource(source, file) {
   function inspect(object, path) {
     if (!object || !Object.hasOwn(object, 'uses')) return;
     const value = object.uses;
+    const notifyTemplate = ['.github/workflows/notify-qa.yml.template', 'docs/authors/tutorial-repo-dispatch.yml'].includes(file);
+    if (notifyTemplate && typeof value === 'string' && !LOCAL_ACTION.test(value) &&
+        !['actions', 'sap-tutorials'].includes(value.split('/')[0].toLowerCase())) {
+      errors.push(file + ': notify templates must use owned code or a GitHub platform Action; found ' + value);
+    }
     if (typeof value === 'string' &&
         (REMOTE_PIN.test(value) || LOCAL_ACTION.test(value) || DOCKER_PIN.test(value))) return;
     const node = document.getIn([...path, 'uses'], true);
