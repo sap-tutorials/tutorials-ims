@@ -168,7 +168,7 @@ describe('preRelease nav feed', () => {
     expect(slugs).not.toContain('gated-inactive');
   });
 
-  it('omits published HTML without catalog metadata from both nav feeds', async () => {
+  it('keeps published HTML without catalog metadata in the public fallback only', async () => {
     await seedTutorial('listed-a', { visibility: 'LISTED' });
     await seedTutorial('gated-a', { visibility: 'ROLE_GATED' });
     await seedTutorial('metadata-missing', { visibility: 'ROLE_GATED' });
@@ -177,7 +177,9 @@ describe('preRelease nav feed', () => {
 
     const publicRes = mockRes();
     await navHandler(mockReq(), publicRes);
-    expect(publicRes.body.tutorials.map(t => t.slug)).toEqual(['listed-a']);
+    // #3175 restored the legacy public fallback for published slugs without
+    // catalog metadata; the gated feed still requires an explicit ROLE_GATED row.
+    expect(publicRes.body.tutorials.map(t => t.slug)).toEqual(['listed-a', 'metadata-missing']);
 
     const gatedRes = mockRes();
     await preReleaseNavHandler(mockReq(), gatedRes, { gated: true });
