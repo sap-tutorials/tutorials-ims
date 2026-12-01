@@ -170,7 +170,9 @@ integration and are not relabeled as “updated everywhere”.
    consumer paths on the fresh DEV-based closeout branch. Passing local tests is
    not a live stability guarantee.
 2. Review the closeout PR to `DEV`. It introduces no worker, schema, scope or
-   runtime changes. Leave the unfinished implementation on its parked branch.
+   runtime changes. Its secret-scan CI correction checks the full reachable
+   history of the checked-out revision, not unrelated fetched branches. Leave
+   the unfinished implementation on its parked branch.
 3. After merge and separate deployment approval, deploy fresh `origin/DEV` via
    deploy-watcher using a full application/Admin build; verify smoke checks,
    inventory display, manual-save behavior, and normal credential consumers.
@@ -188,8 +190,9 @@ The documentation/OpenSpec consistency test also passed. No live secret writes o
 hybrid database tests were run.
 
 Fresh-worktree shared/parser bundles were generated before the successful run;
-they are ignored build outputs, not closeout changes. Only this page and the
-proposal status change are included in the PR. Local Node 26.5.0 produced package
+they are ignored build outputs, not closeout changes. In addition to status
+documentation, the PR corrects CI secret-scan history selection and adds a
+workflow regression test; it changes no application code. Local Node 26.5.0 produced package
 engine warnings (the project pins Node 22.23.4); the existing 11 `served` listeners
 warning remains unsuppressed. CI and approved DEV deployment checks remain
 separate validation stages.
