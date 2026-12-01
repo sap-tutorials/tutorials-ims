@@ -1,0 +1,20 @@
+{
+  "name": "@tutorials/credential-rotation-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": { "#native-control": "./scripts/lib/service-key-job-worker.mjs" },
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "check": "node src/main.mjs --check-config",
+    "test": "node --test test/host.test.mjs"
+  },
+  "dependencies": {
+    "@sap-cloud-sdk/connectivity": "4.9.1",
+    "@sap/cds": "^10.2.0",
+    "@cap-js/hana": "^3.1.2",
+    "jose": "6.2.12"
+  },
+  "cds": { "requires": { "kinds": { "hana": { "impl": "@cap-js/hana" } } } }
+}

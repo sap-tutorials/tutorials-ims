@@ -20,6 +20,16 @@ describe('controlled lease supervision', () => {
     const h = harness(); expect(vi.getTimerCount()).toBe(0); expect(await h.supervisor.run(async () => 42)).toBe(42);
     expect(vi.getTimerCount()).toBe(0); expect(h.supervisor.isQuiescent()).toBe(true); expect(h.lease.release).not.toHaveBeenCalled();
   });
+  it('fences immediately when its parent aborts and retains an ignored in-flight request', async () => {
+    const h = harness(), parent = new AbortController(); let finish;
+    const supervisor = createCredentialLeaseSupervisor({ lease: h.lease, getExecutionApproval: async () => undefined,
+      leaseSeconds: 30, heartbeatSeconds: 5, requestSeconds: 2, signal: parent.signal });
+    const pending = supervisor.run(context => context.runRequest(() => new Promise(resolve => { finish = resolve; }), { seconds: 60 }));
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'LEASE_WORK_UNSETTLED' }); await vi.advanceTimersByTimeAsync(0); parent.abort(); await rejected;
+    expect(supervisor.status()).toMatchObject({ fenced: true, pendingWork: 1 }); const renewals = h.lease.renew.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10000); expect(h.lease.renew).toHaveBeenCalledTimes(renewals);
+    finish(true); await vi.advanceTimersByTimeAsync(0); expect(supervisor.isQuiescent()).toBe(false); expect(h.lease.release).not.toHaveBeenCalled();
+  });
   it('heartbeats nonblocking long work without allowing overlapping actions', async () => {
     const h = harness(); let release;
     const pending = h.supervisor.run(() => new Promise(resolve => { release = resolve; })); await vi.advanceTimersByTimeAsync(0);

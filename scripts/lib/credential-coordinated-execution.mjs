@@ -141,7 +141,8 @@ export function createCoordinatedExecution({ manifest, runId, references, runSto
       && (item.targetId === consumer.id || consumer.instances.some(instance => `${consumer.id}/${instance}` === item.targetId)))));
   const readOnly = new Set(readOnlyOperations.map(item => `${item.operation}:${item.targetId}`));
   for (const target of approved.tracking) check(typeof adapters.tracking[target.id].prepare === 'function');
-  const supervisor = createCredentialLeaseSupervisor({ ...supervision, lease, getExecutionApproval, now });
+  const parentController = new AbortController(); let parentBoundary = null;
+  const supervisor = createCredentialLeaseSupervisor({ ...supervision, lease, getExecutionApproval, now, signal: parentController.signal });
   let state = null, revision = null, busy = false, storageUncertain = false;
 
   function decode(current) {
@@ -171,6 +172,10 @@ export function createCoordinatedExecution({ manifest, runId, references, runSto
           approval: approval == null ? null : structuredClone(approval) });
         const guard = async () => {
           check(!session.signal.aborted, 'LEASE_SUPERVISION_LOST');
+          if (parentBoundary) {
+            check(!parentBoundary.signal.aborted, 'LEASE_WORK_UNSETTLED');
+            check(await parentBoundary.assertAdmission() === true && !parentBoundary.signal.aborted, 'COORDINATION_SCOPE_NOT_CURRENT');
+          }
           currentExecutionApproval = await session.runRequest(() => getExecutionApproval());
           // This is authenticated host admission, including accepted executable
           // scope and operator authority; a manifest/receipt boolean is insufficient.
@@ -282,6 +287,12 @@ export function createCoordinatedExecution({ manifest, runId, references, runSto
   }
   return Object.freeze({
     runId, manifestIdentity: hash,
+    bindExecutionBoundary(boundary) {
+      check(!busy && parentBoundary === null && boundary?.signal instanceof AbortSignal && typeof boundary.assertAdmission === 'function', 'LEASE_WORK_UNSETTLED');
+      parentBoundary = Object.freeze({ signal: boundary.signal, assertAdmission: boundary.assertAdmission });
+      const abort = () => parentController.abort(); boundary.signal.addEventListener('abort', abort, { once: true });
+      if (boundary.signal.aborted) abort();
+    },
     apply: () => lifecycle('apply'), resume: approval => lifecycle('resume', approval),
     retire: approval => lifecycle('retire', approval), rollback: () => lifecycle('rollback'),
     async status() {

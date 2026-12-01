@@ -25,6 +25,9 @@ using { external.devtoberfest as external_dtf } from '../db/external/devtoberfes
 // gives a small safety margin without inviting abuse.
 @cds.server.body_parser.limit: '8mb'
 service AdminService {
+  @readonly entity ServiceKeyRotationTargets as projection on ims.ServiceKeyRotationTargets;
+  @readonly entity ServiceKeyRotationJobs as projection on ims.ServiceKeyRotationJobs excluding { claimId, targetSnapshot };
+  action requestServiceKeyRotation(targetId: UUID) returns { ID: UUID; status: String(40); };
 
   // Full CRUD entity projections
   // @cds.search declares searchable elements for OData $search → HANA

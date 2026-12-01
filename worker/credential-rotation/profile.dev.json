@@ -1,0 +1,25 @@
+{
+  "environment": "dev",
+  "bindings": {
+    "destination": "tutorials-credential-worker-destination-dev",
+    "xsuaa": "tutorials-credential-worker-xsuaa-dev",
+    "hana": "tutorials-hana"
+  },
+  "destinations": {
+    "control": "credential-worker-control-dev",
+    "cf": "credential-worker-cf-dev"
+  },
+  "controlUrl": "https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com/credential-worker/",
+  "cfApi": "https://api.cf.eu10-005.hana.ondemand.com",
+  "source": {
+    "serviceName": "tutorials-aicore",
+    "serviceGuid": "78c0840a-3613-4a19-be4f-5cd52760090e",
+    "oldKeyGuid": "ce3afec1-13ea-4577-a8b8-0469549e3ec7",
+    "keyName": "tutorials-ai-author-fb67eb56-1d04-4978-91ec-f6c61415b12e",
+    "repository": "sap-tutorials/tutorials-ims",
+    "alias": "AI_AUTHOR_AICORE_SERVICE_KEY"
+  },
+  "pins": null,
+  "scopeAuthority": null,
+  "retirementApproved": false
+}

@@ -105,3 +105,46 @@ entity CredentialRotationResourceLeases {
   leaseId                 : UUID;
   expiresAt               : Timestamp;
 }
+
+// Registered metadata only. Worker registration is separate from Admin requests;
+// neither a row nor a queued request establishes operational acceptance.
+@assert.unique.physicalKey: [ cfApi, serviceGuid, oldKeyGuid ]
+entity ServiceKeyRotationTargets {
+  key ID                  : UUID;
+  cfApi                   : String(200);
+  version                 : Integer;
+  environment             : String(4);
+  profile                 : String(32);
+  orgGuid                 : UUID;
+  spaceGuid               : UUID;
+  serviceGuid             : UUID;
+  oldKeyGuid              : UUID;
+  servicePlanGuid         : UUID;
+  serviceOfferingGuid     : UUID;
+  serviceBrokerGuid       : UUID;
+  serviceName             : String(120);
+  keyName                 : String(120);
+}
+
+// Durable control-plane requests, not generic cron locks or credential custody.
+entity ServiceKeyRotationJobs {
+  key ID                  : UUID;
+  targetId                : UUID;
+  targetVersion           : Integer;
+  environment             : String(4);
+  serviceName             : String(120);
+  keyName                 : String(120);
+  requestedBy             : String(255);
+  createdAt               : Timestamp;
+  updatedAt               : Timestamp;
+  status                  : String(40);
+  revision                : Integer;
+  claimId                 : UUID;
+  claimedBy               : String(255);
+  creationReservedAt      : Timestamp;
+  creationJobGuid         : UUID;
+  replacementKeyGuid      : UUID;
+  proofReference          : UUID;
+  errorCode               : String(64);
+  targetSnapshot          : LargeString;
+}

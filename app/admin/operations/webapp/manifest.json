@@ -54,7 +54,9 @@
         { "pattern": "PipelineLog:?query:", "name": "PipelineLogList", "target": "PipelineLogList" },
         { "pattern": "PipelineLog({key}):?query:", "name": "PipelineLogDetail", "target": "PipelineLogDetail" },
         { "pattern": "JobExecutionLog:?query:", "name": "JobExecutionLogList", "target": "JobExecutionLogList" },
-        { "pattern": "JobExecutionLog({key}):?query:", "name": "JobExecutionLogDetail", "target": "JobExecutionLogDetail" }
+        { "pattern": "JobExecutionLog({key}):?query:", "name": "JobExecutionLogDetail", "target": "JobExecutionLogDetail" },
+        { "pattern": "ServiceKeyRotationJobs:?query:", "name": "ServiceKeyRotationJobsList", "target": "ServiceKeyRotationJobsList" },
+        { "pattern": "ServiceKeyRotationJobs({key}):?query:", "name": "ServiceKeyRotationJobsDetail", "target": "ServiceKeyRotationJobsDetail" }
       ],
       "targets": {
         "FeaturedTasksList": {
@@ -190,6 +192,23 @@
               }
             }
           }
+        },
+        "ServiceKeyRotationJobsList": {
+          "type": "Component",
+          "id": "ServiceKeyRotationJobsList",
+          "name": "sap.fe.templates.ListReport",
+          "options": { "settings": {
+            "contextPath": "/ServiceKeyRotationJobs", "initialLoad": "Enabled",
+            "navigation": { "ServiceKeyRotationJobs": { "detail": { "route": "ServiceKeyRotationJobsDetail" } } },
+            "controlConfiguration": { "@com.sap.vocabularies.UI.v1.LineItem": { "actions": {
+              "startServiceKeyRotation": { "press": "sap.tutorials.admin.operations.ext.ServiceKeyActions.onStart", "text": "Start service-key rotation", "visible": true, "enabled": true },
+              "monitorServiceKeyRotation": { "press": "sap.tutorials.admin.operations.ext.ServiceKeyActions.onMonitor", "text": "Monitor job", "visible": true, "enabled": true, "requiresSelection": true }
+            } } }
+          } }
+        },
+        "ServiceKeyRotationJobsDetail": {
+          "type": "Component", "id": "ServiceKeyRotationJobsDetail", "name": "sap.fe.templates.ObjectPage",
+          "options": { "settings": { "contextPath": "/ServiceKeyRotationJobs", "editableHeaderContent": false } }
         },
         "JobExecutionLogDetail": {
           "type": "Component",

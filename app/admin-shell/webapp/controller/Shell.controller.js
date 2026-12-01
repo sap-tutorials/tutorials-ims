@@ -27,6 +27,7 @@ sap.ui.define([
     operations: "operations",
     pipelinelog: "pipelinelog",
     joblog: "joblog",
+    serviceKeyRotation: "serviceKeyRotation",
     accounts: "accounts",
     changelog: "changelog",
     privacyAudit: "privacyAudit",
@@ -93,6 +94,7 @@ sap.ui.define([
     operations: "Operations",
     pipelinelog: "Pipeline Log",
     joblog: "Job Log",
+    serviceKeyRotation: "BTP Service-Key Rotation",
     accounts: "Account Merges",
     changelog: "Change Log",
     privacyAudit: "Privacy Audit",
@@ -217,6 +219,9 @@ sap.ui.define([
       }
       if (sKey === "joblog") {
         HashChanger.getInstance().setHash("joblog&/op/JobExecutionLog");
+      }
+      if (sKey === "serviceKeyRotation") {
+        HashChanger.getInstance().setHash("serviceKeyRotation&/op/ServiceKeyRotationJobs");
       }
       if (sKey === "homepageRedirects") {
         HashChanger.getInstance().setHash("homepageRedirects&/hp/Redirects");
@@ -680,6 +685,9 @@ sap.ui.define([
         }
         if (sHash.indexOf("JobExecutionLog") !== -1) {
           sNavKey = "joblog";
+        }
+        if (sHash.indexOf("ServiceKeyRotationJobs") !== -1) {
+          sNavKey = "serviceKeyRotation";
         }
       }
 

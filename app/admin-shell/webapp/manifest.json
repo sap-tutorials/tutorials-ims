@@ -633,6 +633,11 @@
           ]
         },
         {
+          "name": "serviceKeyRotation",
+          "pattern": "serviceKeyRotation",
+          "target": [ { "name": "operationsTarget", "prefix": "op" } ]
+        },
+        {
           "name": "accounts",
           "pattern": "accounts",
           "target": [

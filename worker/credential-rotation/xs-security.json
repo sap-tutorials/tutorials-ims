@@ -1,0 +1,8 @@
+{
+  "xsappname": "tutorials-credential-worker-dev",
+  "tenant-mode": "dedicated",
+  "scopes": [],
+  "role-templates": [],
+  "authorities": ["$XSAPPNAME(application,tutorials).CredentialRotationWorker"],
+  "oauth2-configuration": { "credential-types": ["binding-secret"] }
+}

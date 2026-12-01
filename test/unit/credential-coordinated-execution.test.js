@@ -270,6 +270,20 @@ describe('coordinated native-adapter execution', () => {
     await started; await expect(h.command('resume')).rejects.toMatchObject({ code: 'LEASE_ACTION_BUSY' });
     finish(Response.json({ access_token: 'fixture-old-access' })); await failedCache; expect(h.writes).toEqual([1, 1]);
   });
+  it('inherits a worker boundary and cannot renew or start later writes after that worker aborts', async () => {
+    const h = await harness(), parent = new AbortController(); let finish, began;
+    const started = new Promise(resolve => { began = resolve; });
+    h.execution.bindExecutionBoundary({ signal: parent.signal, assertAdmission: async () => true });
+    h.providerFetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; began(); }));
+    vi.useFakeTimers();
+    try {
+      const pending = h.command('apply'), rejected = expect(pending).rejects.toMatchObject({ code: 'LEASE_WORK_UNSETTLED' });
+      await started; parent.abort(); await rejected; const renewed = h.lease.renew.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5000); expect(h.lease.renew).toHaveBeenCalledTimes(renewed);
+      finish(Response.json({ access_token: 'fixture-old-access' })); await vi.advanceTimersByTimeAsync(0);
+      expect(h.writes).toEqual([0, 0]); expect(h.execution.supervisionStatus().fenced).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
   it('keeps the standalone command unregistered and rejects caller-selected bypass flags before host access', async () => {
     const createExecution = vi.fn();
     await expect(runCommand(['--apply', randomUUID()])).rejects.toMatchObject({ code: 'COORDINATED_RUNNER_NOT_REGISTERED' });

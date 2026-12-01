@@ -1464,6 +1464,22 @@ annotate AdminService.JobExecutionLog with @(
 );
 
 // --- JobLogItems (per-record output captured during a scheduled-job run) ---
+annotate AdminService.ServiceKeyRotationJobs with @(
+  UI: {
+    HeaderInfo: { TypeName: 'Service-Key Rotation Job', TypeNamePlural: 'Service-Key Rotation Jobs', Title: { Value: serviceName }, Description: { Value: status } },
+    SelectionFields: [ status, environment, serviceName ],
+    LineItem: [ { Value: createdAt }, { Value: serviceName }, { Value: keyName }, { Value: status }, { Value: updatedAt }, { Value: errorCode } ],
+    Sort: [{ Property: createdAt, Descending: true }],
+    Facets: [{ $Type: 'UI.ReferenceFacet', ID: 'ServiceKeyJob', Target: '@UI.FieldGroup#Job', Label: 'Job progress' }],
+    FieldGroup #Job: { Data: [ { Value: ID }, { Value: targetId }, { Value: environment }, { Value: serviceName }, { Value: keyName },
+      { Value: status }, { Value: requestedBy }, { Value: createdAt }, { Value: updatedAt }, { Value: creationReservedAt },
+      { Value: creationJobGuid }, { Value: replacementKeyGuid }, { Value: errorCode } ] }
+  },
+  Capabilities.DeleteRestrictions.Deletable: false,
+  Capabilities.InsertRestrictions.Insertable: false,
+  Capabilities.UpdateRestrictions.Updatable: false
+);
+
 annotate AdminService.JobLogItems with {
   itemKey  @Common.Label: 'Item';
   itemKind @Common.Label: 'Kind'    @Common.ValueListWithFixedValues;

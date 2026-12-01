@@ -66,6 +66,7 @@ import { SEMAPHORE_CONFIG_KEYS, SEMAPHORE_CONFIG_KEY_SET } from './lib/semaphore
 import { resetFeaturedCache } from './lib/featured-resolve.js';
 import { revokeAdminGrant as revokeAdminGrantRow } from './lib/admin-grant.js';
 import { reconcileEntityForUsers, findUnhealthyEntities } from './lib/completion-reconcile.js';
+import { createServiceKeyJobStore, ServiceKeyJobError } from './lib/service-key-jobs.js';
 
 // #756: max jobName payload length. Matches JobLocks.jobName : String(100)
 // column width verified in db/schema.cds:412.
@@ -256,6 +257,16 @@ export default class AdminService extends cds.ApplicationService {
             ChatSettings, ContentManifest, ContentFiles,
             GroupSlugRedirects, MissionSlugRedirects } = cds.entities('com.sap.developers.ims');
     const db = await cds.connect.to('db');
+    this.on('requestServiceKeyRotation', async req => {
+      try {
+        const serviceKeyJobs = createServiceKeyJobStore({ db: { tx: action => action(db.tx(req)) } });
+        const result = await serviceKeyJobs.enqueue(req.data.targetId, req.user.id);
+        if (typeof _moduleAuditEvent === 'function') await _moduleAuditEvent('ServiceKeyRotationRequested', { user: req.user.id, requestId: result.ID, targetId: req.data.targetId });
+        return result;
+      }
+      catch (error) { return req.reject(error instanceof ServiceKeyJobError ? error.status : 500,
+        error instanceof ServiceKeyJobError ? error.code : 'JOB_CONTROL_UNAVAILABLE'); }
+    });
 
     // Serve enum code lists (no DB table — @cds.persistence.skip)
     this.on('READ', 'ExperienceLevels', () => [

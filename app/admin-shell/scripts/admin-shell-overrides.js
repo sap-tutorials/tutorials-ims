@@ -194,7 +194,8 @@ module.exports = {
     operations: [
       { name: 'operations', pattern: 'operations' },
       { name: 'pipelinelog', pattern: 'pipelinelog' },
-      { name: 'joblog', pattern: 'joblog' }
+      { name: 'joblog', pattern: 'joblog' },
+      { name: 'serviceKeyRotation', pattern: 'serviceKeyRotation' }
     ],
     feedback: [
       // The dashboard variant renders a plain view (feedbackDashboardTarget)

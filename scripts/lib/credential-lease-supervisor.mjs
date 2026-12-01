@@ -5,7 +5,7 @@ import { CoordinationError } from './credential-coordinator.mjs';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 function check(ok, code = 'LEASE_SUPERVISION_LOST') { if (!ok) throw new CoordinationError(code); }
 function safe(error) { return new CoordinationError(error instanceof CoordinationError ? error.code : 'LEASE_SUPERVISION_LOST'); }
-export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, leaseSeconds = 120, heartbeatSeconds = 30, requestSeconds = 10, now = () => new Date() } = {}) {
+export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, leaseSeconds = 120, heartbeatSeconds = 30, requestSeconds = 10, now = () => new Date(), signal } = {}) {
   check(lease && typeof lease.renew === 'function' && typeof lease.assertOwned === 'function' && lease.identity
     && [lease.identity.actorId, lease.identity.leaseId].every(value => typeof value === 'string' && UUID.test(value)) && Number.isInteger(lease.identity.leaseEpoch) && lease.identity.leaseEpoch > 0
     && typeof getExecutionApproval === 'function' && typeof now === 'function' && Number.isInteger(leaseSeconds) && leaseSeconds >= 30 && leaseSeconds <= 300
@@ -39,7 +39,11 @@ export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, l
     current.expiry = setTimeout(() => fail(), Math.max(0, deadline - time()));
   }
   async function renew(current) {
-    const value = await bounded(async () => lease.renew({ seconds: leaseSeconds, executionApproval: await getExecutionApproval() }), Math.min(time() + requestSeconds * 1000, current.deadline));
+    const value = await bounded(async () => {
+      const executionApproval = await getExecutionApproval();
+      check(!fenced && current.active && session === current && !current.controller.signal.aborted);
+      return lease.renew({ seconds: leaseSeconds, executionApproval });
+    }, Math.min(time() + requestSeconds * 1000, current.deadline));
     confirm(value, current);
   }
   function pulse(current) {
@@ -55,18 +59,25 @@ export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, l
     async assertOwnership() {
       try {
         check(!fenced);
-        const value = await bounded(async () => lease.assertOwned({ executionApproval: await getExecutionApproval() }), Math.min(time() + requestSeconds * 1000, session?.deadline ?? Infinity));
+        const value = await bounded(async () => {
+          const executionApproval = await getExecutionApproval(); check(!fenced);
+          return lease.assertOwned({ executionApproval });
+        }, Math.min(time() + requestSeconds * 1000, session?.deadline ?? Infinity));
         check(value === true && !fenced); return true;
       } catch (error) { fail(error); throw safe(error); }
     },
     async run(action) {
       check(typeof action === 'function'); check(!busy, 'LEASE_ACTION_BUSY'); check(!fenced && !actionPending && calls === 0 && work === 0, 'LEASE_WORK_UNSETTLED');
+      check(!signal?.aborted, 'LEASE_WORK_UNSETTLED');
       busy = true;
       const current = { active: true, started: false, ending: false, controller: new AbortController(), deadline: Infinity, heartbeat: null, expiry: null, pulse: null, reject: null };
       const failure = new Promise((_, reject) => { current.reject = reject; });
       // Attach immediately: initial renew can fail before the action race starts.
       const protectedFailure = failure.then(() => null, error => ({ error }));
       session = current;
+      const parentAborted = () => fail(new CoordinationError('LEASE_WORK_UNSETTLED'));
+      signal?.addEventListener('abort', parentAborted, { once: true });
+      if (signal?.aborted) parentAborted();
       try {
         await renew(current); await api.assertOwnership();
         current.started = true;
@@ -98,7 +109,7 @@ export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, l
         check(!fenced); await api.assertOwnership();
         if (outcome.error) throw safe(outcome.error); return outcome.value;
       } catch (error) { if (!current.started || error instanceof CoordinationError && ['LEASE_SUPERVISION_LOST', 'LEASE_WORK_UNSETTLED'].includes(error.code)) fail(error); throw safe(error); }
-      finally { current.active = false; current.controller.abort(); clearTimeout(current.heartbeat); clearTimeout(current.expiry); busy = false; session = null; }
+      finally { signal?.removeEventListener('abort', parentAborted); current.active = false; current.controller.abort(); clearTimeout(current.heartbeat); clearTimeout(current.expiry); busy = false; session = null; }
     },
   };
   return api;
