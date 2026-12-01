@@ -53,6 +53,10 @@ export function hasCurrentExecutionApproval(manifest, runId, executionApproval, 
     const approved = validateManifest(manifest); check(now instanceof Date && Number.isFinite(now.getTime()));
     if (Date.parse(approved.approval.approvedAt) > now.getTime()) return false;
     if (now.getTime() < Date.parse(approved.approval.expiresAt)) return true;
+    // Controlled execution can supply a synchronous getter for its latest verified
+    // capability. The returned grant must retain its original WeakMap identity;
+    // JSON/clones/promises never become authorization through this indirection.
+    if (typeof executionApproval === 'function') executionApproval = executionApproval();
     shape(executionApproval, ['renewal', 'identity']); const current = identity(executionApproval.identity);
     const grant = grants.get(executionApproval.renewal);
     return Boolean(grant && grant.runId === runId && grant.manifestIdentity === manifestIdentity(approved) && grant.approvalReference === approved.approval.reference

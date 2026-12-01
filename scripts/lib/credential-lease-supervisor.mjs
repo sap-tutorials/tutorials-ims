@@ -73,15 +73,20 @@ export function createCredentialLeaseSupervisor({ lease, getExecutionApproval, l
         current.heartbeat = setTimeout(() => pulse(current), heartbeatSeconds * 1000);
         actionPending = true;
         const result = Promise.resolve().then(() => action({ signal: current.controller.signal, assertOwnership: api.assertOwnership,
-          runRequest: fn => {
-            check(typeof fn === 'function' && current.active && !current.ending && !current.controller.signal.aborted, 'LEASE_WORK_UNSETTLED');
+          runRequest: (fn, { seconds = requestSeconds } = {}) => {
+            check(typeof fn === 'function' && Number.isInteger(seconds) && seconds >= 1 && seconds <= 900
+              && current.active && !current.ending && !current.controller.signal.aborted, 'LEASE_WORK_UNSETTLED');
             work++;
             const request = Promise.resolve().then(async () => {
               await api.assertOwnership();
               check(current.active && !current.ending && !current.controller.signal.aborted && !fenced, 'LEASE_WORK_UNSETTLED');
               return fn(current.controller.signal);
             }).then(value => { work--; return { value }; }, error => { work--; return { error }; });
-            const result = bounded(() => request, Math.min(time() + requestSeconds * 1000, current.deadline)).then(outcome => {
+            // Long proof/drain operations still heartbeat and are fenced by the
+            // live session expiry timer. Do not freeze their deadline to the first
+            // lease expiry when successful renewals extend it during the operation.
+            const deadline = seconds > requestSeconds ? time() + seconds * 1000 : Math.min(time() + seconds * 1000, current.deadline);
+            const result = bounded(() => request, deadline).then(outcome => {
               if (outcome.error) throw safe(outcome.error); return outcome.value;
             });
             result.catch(() => {}); return result;

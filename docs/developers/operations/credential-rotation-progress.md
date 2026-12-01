@@ -1,9 +1,9 @@
 # Credential rotation — progress and remaining work
 
-**Updated: November 30, 2026.** Baseline: merged DEV through
-[PR #3214](https://github.com/sap-tutorials/tutorials-ims/pull/3214), commit
-`6659ee067e47f542f39f467d6199d28595e6980b`. The cache-only installation-token/SMTP
-holder access below is the current development increment until its feature PR is merged.
+**Updated: December 1, 2026.** Baseline: merged DEV through
+[PR #3215](https://github.com/sap-tutorials/tutorials-ims/pull/3215), commit
+`599abd1b5a9916b41dac5baa09e12eb1413fdbb2`. Current work is the integrated controlled-host
+execution path on `feat/credential-coordinated-execution`, pending DEV review; not deployed.
 
 **Operational rotation remains blocked.** This page separates code implementation,
 deployment and live acceptance. Merging a PR or passing unit tests is not approval
@@ -59,7 +59,8 @@ The count is a task checklist, **not an effort percentage or live-readiness scor
 | Actual App signing-key mint lifetime + observed token/source association | Done in wired code/local tests | [#3212](https://github.com/sap-tutorials/tutorials-ims/pull/3212); [contract](credential-runtime-verification.md#actual-signing-key-mint-lifetime) | Not attestation/key retirement or derived-token drain; other copies/callers/native authority/continuity/acceptance remain open. |
 | Actual SMTP transport/source/send/retry lifetime observations | Done in wired code/local tests | [#3213](https://github.com/sap-tutorials/tutorials-ims/pull/3213); [contract](credential-runtime-verification.md#actual-smtp-transport-observations) | No transport close/cancel, socket/pool/delivery/native binding proof or live acceptance. |
 | Actual resolver cache-only private proof access | Done in wired code/local tests | [#3214](https://github.com/sap-tutorials/tutorials-ims/pull/3214); [contract](credential-runtime-verification.md#actual-cache-only-access-for-private-probes) | No public endpoint, native response/identity/source/pool/other-holder authority or live acceptance. |
-| Actual installation-token/SMTP cache-only private holder access | **Current increment: wired callbacks/local tests** | [contract](credential-runtime-verification.md#separate-cache-only-installation-token-and-smtp-holder-access) | No automatic mint/rebuild/authentication/send; mutable transport internals, sockets, derived-token continuity, native source/identity and acceptance remain unverified. |
+| Actual installation-token/SMTP cache-only private holder access | Done in wired code/local tests | [#3215](https://github.com/sap-tutorials/tutorials-ims/pull/3215); [contract](credential-runtime-verification.md#separate-cache-only-installation-token-and-smtp-holder-access) | No automatic mint/rebuild/authentication/send; mutable transport internals, sockets, derived-token continuity, native source/identity and acceptance remain unverified. |
+| Integrated controlled-host apply/resume/rollback/retire execution | **Implemented/tested; DEV review pending** | `scripts/credential-coordinated-rotation.mjs`; `scripts/lib/credential-coordinated-execution.mjs` | Prepared-provider native adapter composition and whole-path fixtures; live host/admission/source/receiver/custody, issuance and full acceptance remain blocked. |
 | Full isolated DEV acceptance | Not started; approval-gated | No complete-scope fixture is approved | All adapters, complete mapping, identity/fixtures and operator approvals. |
 
 “Done” in this table means the named component's documented coding/test scope is
@@ -369,3 +370,12 @@ key/config read, token exchange/mail/DB operation, transport close/cancel, endpo
 authority/fixture/provisioning, reload, provider mutation or deployment occurred.
 Task 4.4 stays partial, formal progress **14/28**; complete live scope/authority and
 acceptance remain approval-gated.
+
+Integrated execution verification (DEV review pending): **992 passed, one skipped
+across 51 scoped files**, including 25 whole-path cases. Native SQLite run/tracking/
+provider/proof journals, actual adapters and local signed GitHub/runtime proofs are
+composed behind mocked external services/authority. Recovery covers partial rollback,
+lost store/GitHub/checkpoint replies, final-step resume, renewed branded approval and
+native callback lifetimes beyond local proof expiry. Eight syntax checks pass;
+focused safety review finds no remaining blocking issue. Live host/identity/source/
+custody, issuance, HANA/cluster acceptance and deployment are not supplied or enabled.
