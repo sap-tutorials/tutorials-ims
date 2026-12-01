@@ -40,15 +40,17 @@ describe('classifyRepos', () => {
     expect(contributionRepos).toEqual(['abap-core-Contribution'])
   })
 
-  it('excludes non-content org repos that pass the name heuristic (.github, tutorial-actions)', () => {
+  it('excludes shared tooling repos from content publication (.github, tutorial-actions, tutorial-ci)', () => {
     const { sourceRepos } = classifyRepos([
       { name: '.github', isArchived: false, isFork: false, isDisabled: false },
       { name: 'tutorial-actions', isArchived: false, isFork: false, isDisabled: false },
+      { name: 'tutorial-ci', isArchived: false, isFork: false, isDisabled: false },
       { name: 'abap-core-development', isArchived: false, isFork: false, isDisabled: false },
     ])
-    expect(sourceRepos).toEqual(['abap-core-development'])   // the two non-content repos dropped
+    expect(sourceRepos).toEqual(['abap-core-development'])   // shared tooling repos dropped
     expect(EXCLUDED_REPOS.has('.github')).toBe(true)
     expect(EXCLUDED_REPOS.has('tutorial-actions')).toBe(true)
+    expect(EXCLUDED_REPOS.has('tutorial-ci')).toBe(true)
   })
 
   it('excludes sandbox-Contribution (test fixture, not real)', () => {
