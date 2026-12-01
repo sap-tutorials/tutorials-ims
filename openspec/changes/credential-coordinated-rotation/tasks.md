@@ -2,8 +2,8 @@
 
 - [x] 1.1 Add scoped tests proving real CLI apply/retire calls cannot mutate without complete-scope readiness, while inventory and isolated canary behavior remain available.
 - [x] 1.2 Implement the fail-closed CLI gate and preserve historical checkpoint readability without upgrading its completion claims.
-- [x] 1.3 Check CAP model/API guidance and add Admin tests proving credential replacement/self-rotation cannot bypass coordination; preserve authorization and metadata/config edits. Credential provisioning/repair remains blocked until a separately approved operation is defined (no new bypass).
-- [x] 1.4 Implement the Admin blocked response and safe operation distinction; verify no store write or misleading rotation stamp occurs on rejection.
+- [x] 1.3 Check CAP model/API guidance and test the Admin distinction: authorized manual value updates are store-only, while automatic rotation/credential clearing remain coordinated; preserve authorization, externally managed alias restrictions and metadata/config edits.
+- [x] 1.4 Implement the Admin operation distinction; manual writes verify read-back, invalidate local caches and audit without stamping verified rotation; gated actions reject before mutation.
 
 ## 2. Manifest and readiness
 

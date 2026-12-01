@@ -312,9 +312,8 @@ sap.ui.define([
       var data = this.getView().getModel("dialog").getData();
       this._openSetValueDialog(function (value) {
         return self._invokeBoundAction(data.ID, "setSecretValue", { value: value })
-          .then(function (result) {
-            self.getView().getModel("dialog").setProperty("/lastRotatedAt", result.lastRotatedAt);
-            MessageToast.show("Value saved.");
+          .then(function () {
+            MessageToast.show("Value saved to Credential Store.");
           });
       });
     },
@@ -415,6 +414,7 @@ sap.ui.define([
           new VBox({
             items: [
               new Label({ text: "Type or paste the new value:" }),
+              new Text({ text: "This updates Credential Store only. Other copies and cached consumers may still need updating; this does not complete coordinated rotation." }),
               oInput
             ]
           }).addStyleClass("sapUiSmallMargin")
@@ -465,9 +465,8 @@ sap.ui.define([
           var data = self.getView().getModel("dialog").getData();
           self._openSetValueDialog(function (value) {
             return self._invokeBoundAction(data.ID, "setSecretValue", { value: value })
-              .then(function (result) {
-                self.getView().getModel("dialog").setProperty("/lastRotatedAt", result.lastRotatedAt);
-                MessageToast.show("Rotation complete.");
+              .then(function () {
+                MessageToast.show("Value saved to Credential Store.");
               });
           });
         }}),

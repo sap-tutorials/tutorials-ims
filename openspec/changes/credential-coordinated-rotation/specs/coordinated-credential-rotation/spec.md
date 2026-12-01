@@ -3,6 +3,8 @@
 ### Requirement: Complete approved dependency scope before operational mutation
 The system SHALL require a versioned owner-approved manifest identifying the provider credential, every known actual destination, every consuming runtime/CI scope, tracking targets, continuity rules and executable verification/recovery capabilities. Discovery hints SHALL NOT count as complete mapping. Unknown consumers, unapproved scope changes, unsupported targets or missing required capabilities MUST block new operational mutations before replacement creation or destination writes.
 
+These gates apply to coordinated operations, not authorized manual Admin store-only value updates. Manual updates SHALL preserve access controls, verify the store write and explicitly decline coordinated propagation/rotation claims; they SHALL NOT supply evidence that satisfies coordinated readiness or retirement.
+
 #### Scenario: Unmapped local or CI copy
 - **WHEN** discovery identifies an unreviewed copy or indirect secret consumer
 - **THEN** readiness fails with a metadata-only blocker and no credential is created, changed or retired
@@ -75,7 +77,12 @@ The system SHALL record secret-free intent before each side effect, enforce acti
 - **THEN** both stores and all affected consumers are restored and verified, tracking is reconciled, and only then is the unused replacement removed
 
 ### Requirement: No bypass through legacy CLI or Admin shortcuts
-The system SHALL apply the operational readiness/completion policy to new real CLI rotations and Admin credential replacement/rotation paths. Until coordinated execution is supported for a credential, those paths MUST return actionable blockers before mutation rather than claim full rotation. Read-only inventory, existing historical checkpoints, authorized metadata/configuration edits and isolated canary rehearsals SHALL remain available. Separately authorized provisioning or repair SHALL NOT be classified as everywhere-verified rotation.
+The system SHALL apply the operational readiness/completion policy to new real CLI rotations and Admin automatic rotation/credential clearing paths. Until coordinated execution is supported for a credential, those paths MUST return actionable blockers before mutation rather than claim full rotation. Authorized manual Admin value updates SHALL remain available as store-only operations with read-back, local cache invalidation and audit, without changing verified `lastRotatedAt` or claiming other destinations/consumers are updated. Existing authorization and externally managed alias restrictions SHALL remain enforced. Read-only inventory, historical checkpoints, metadata/configuration edits and isolated canary rehearsals SHALL remain available.
+
+#### Scenario: Authorized manual credential update
+- **WHEN** an Admin saves a credential value manually in Credential Store
+- **THEN** the selected store entry is updated and read back, local caches are invalidated, the write is audited, and the UI explains that other copies/cached consumers may still need updating
+- **AND** existing verified rotation history is preserved and no coordinated completion or provider retirement is implied
 
 #### Scenario: Admin self-generated key has shared CI copies
 - **WHEN** an Admin attempts a direct rotate action without a ready coordinated scope

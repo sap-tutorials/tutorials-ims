@@ -6,6 +6,7 @@ The current rotation CLI proves an AI CI cutover but does not reconcile HANA tra
 
 - Define a versioned, operator-approved credential dependency manifest covering the provider, actual secret destinations, runtime consumers, caches, and tracking records. Source-code references alone are not a complete consumer map.
 - **BREAKING**: Block new operational rotations and retirement through CLI or Admin shortcuts when scope, ownership, any required adapter, or verification coverage is incomplete. Preserve read-only inventory and isolated canary rehearsals.
+- Authorized manual Admin value updates remain available as store-only operations, with read-back/cache invalidation/audit and no verified rotation stamp or claim of propagation to other copies. Automatic rotation and credential clearing remain gated.
 - Coordinate replacement issuance, overlap, destination updates, consumer reload/drain, end-to-end verification, tracking reconciliation, and explicit retirement approval as one resumable operation.
 - Support Credential Store, GitHub repository secrets, scoped CAP tracking, and reviewed runtime reload/verification paths first. Environment/org secrets, local copies, service bindings, and other providers remain blockers until their adapters and ownership are implemented, not silently skipped.
 - Require recoverable partial-write handling and secret-free per-destination evidence. No completion on a store-write timestamp alone or on operator assertions substituted for consumer probes.
