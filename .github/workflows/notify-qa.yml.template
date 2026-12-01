@@ -69,9 +69,33 @@ jobs:
           owner: sap-tutorials
           repositories: tutorials-ims
       - name: Fire repository_dispatch
-        uses: peter-evans/repository-dispatch@ff45666b9427631e3450c54a1bcbee4d9ff4d7c0 # v3
-        with:
-          token: ${{ steps.app-token.outputs.token || secrets.TUTORIALS_POC_DISPATCH_TOKEN }}
-          repository: sap-tutorials/tutorials-ims
-          event-type: tutorial-qa-updated
-          client-payload: '{"repo": "${{ github.repository }}", "slug": "${{ steps.slug.outputs.slug }}", "slugs": "${{ steps.slug.outputs.slugs }}", "sha": "${{ github.sha }}"}'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIALS_POC_DISPATCH_TOKEN }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          TUTORIAL_SLUG: ${{ steps.slug.outputs.slug }}
+          TUTORIAL_SLUGS: ${{ steps.slug.outputs.slugs }}
+        run: |
+          node --input-type=module <<'NODE'
+          const { GH_TOKEN: token, SOURCE_REPOSITORY: repo, SOURCE_SHA: sha } = process.env;
+          const slug = process.env.TUTORIAL_SLUG || '';
+          const slugs = process.env.TUTORIAL_SLUGS || '';
+          const validSlug = value => /^[a-z0-9][a-z0-9-]*$/.test(value) && !/\s/.test(value);
+          if (!token) throw new Error('No QA dispatch credential is configured');
+          if (!/^[A-Za-z0-9_.-]+[/][A-Za-z0-9_.-]+$/.test(repo || '') || /\s/.test(repo) ||
+              !/^[0-9a-f]{40}$/.test(sha || '') || sha.length !== 40)
+            throw new Error('Invalid source repository or revision');
+          if ((slug && slugs) || (slug && !validSlug(slug)) ||
+              (slugs && (slugs.split(',').length > 20 || !slugs.split(',').every(validSlug))))
+            throw new Error('Invalid tutorial scope');
+          const response = await fetch('https://api.github.com/repos/sap-tutorials/tutorials-ims/dispatches', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
+              'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
+            body: JSON.stringify({ event_type: 'tutorial-qa-updated', client_payload: { repo, slug, slugs, sha } }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(20000),
+          });
+          if (response.status !== 204) throw new Error(`QA repository dispatch returned HTTP ${response.status}`);
+          console.log('QA content update dispatched');
+          NODE
