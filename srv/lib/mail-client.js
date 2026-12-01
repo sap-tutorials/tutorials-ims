@@ -97,11 +97,32 @@ async function getTransportRecord() {
 async function withTransport(action) {
   const record = await getTransportRecord();
   if (!record) return action(null, _state.fromAddress || DEFAULT_FROM);
+  return useTransportRecord(record, action);
+}
+async function useTransportRecord(record, action) {
   let use = _state.activeSends.get(record.epoch);
   if (!use) { use = { transportEpoch: record.epoch, sourceKind: record.sourceKind, sources: copySources(record.sources), count: 0 }; _state.activeSends.set(record.epoch, use); }
   use.count++;
   try { return await action(record.transport, record.fromAddress || DEFAULT_FROM); }
   finally { if (--use.count === 0) _state.activeSends.delete(record.epoch); }
+}
+function transportCacheMismatch() { return Object.assign(new Error('Cached mail transport is not current; probe rejected.'), { code: 'TRANSPORT_CACHE_NOT_CURRENT' }); }
+function cachedTransportRecord(epoch) {
+  if (typeof epoch !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(epoch)
+    || _state.transportEpoch !== epoch || !_state.transporter || !(Date.now() - _state.resolvedAt < SMTP_TTL_MS)) throw transportCacheMismatch();
+  return { transport: _state.transporter, epoch, resolvedAt: _state.resolvedAt, generation: _state.generation, fromAddress: _state.fromAddress, sourceKind: _state.sourceKind, sources: copySources(_state.transportSources) };
+}
+// Private holder-only callback: never resolve aliases, rebuild, send or close by default.
+export async function withCachedMailTransport(expectedTransportEpoch, action) {
+  if (typeof action !== 'function') throw new TypeError('transport callback required');
+  const record = cachedTransportRecord(expectedTransportEpoch), source = JSON.stringify([record.sourceKind, record.sources]);
+  return useTransportRecord(record, async transport => {
+    const result = await action(transport, { transportEpoch: record.epoch, sourceKind: record.sourceKind, sources: copySources(record.sources) });
+    const current = cachedTransportRecord(expectedTransportEpoch);
+    if (current.transport !== transport || current.fromAddress !== record.fromAddress || current.resolvedAt !== record.resolvedAt
+      || current.generation !== record.generation || JSON.stringify([current.sourceKind, current.sources]) !== source) throw transportCacheMismatch();
+    return result;
+  });
 }
 export function mailTransportSnapshot() {
   return { processNonce: _state.processNonce, cached: !!(_state.transporter && Date.now() - _state.resolvedAt < SMTP_TTL_MS), transportEpoch: _state.transportEpoch,
