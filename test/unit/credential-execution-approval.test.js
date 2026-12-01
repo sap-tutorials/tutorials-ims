@@ -69,6 +69,15 @@ describe('authenticated frozen-scope execution approval renewal', () => {
     expect(hasCurrentExecutionApproval(h.manifest, h.runId, JSON.parse(JSON.stringify(h.executionApproval)), NOW)).toBe(false);
     expect(hasCurrentExecutionApproval(h.manifest, h.runId, { renewal: { expiresAt: '2099-01-01' }, identity: h.executionIdentity }, NOW)).toBe(false);
   });
+  it('rechecks the latest synchronous capability without accepting cloned, async or throwing getters', async () => {
+    const h = harness(); await h.renew(); const current = () => h.executionApproval;
+    expect(hasCurrentExecutionApproval(h.manifest, h.runId, current, h.clock)).toBe(true);
+    h.clock = new Date(NOW.getTime() + 120000); expect(hasCurrentExecutionApproval(h.manifest, h.runId, current, h.clock)).toBe(false);
+    await h.renew(); expect(hasCurrentExecutionApproval(h.manifest, h.runId, current, h.clock)).toBe(true);
+    expect(hasCurrentExecutionApproval(h.manifest, h.runId, () => structuredClone(h.executionApproval), h.clock)).toBe(false);
+    expect(hasCurrentExecutionApproval(h.manifest, h.runId, async () => h.executionApproval, h.clock)).toBe(false);
+    expect(hasCurrentExecutionApproval(h.manifest, h.runId, () => { throw new Error('fixture-private'); }, h.clock)).toBe(false);
+  });
   it.each([{ iss: 'https://other.example.test' }, { aud: 'other-audience' }, { sub: randomUUID() }, { runId: randomUUID() },
     { manifestIdentity: 'a'.repeat(64) }, { approvalReference: 'other-approval' }, { approvalOwner: 'other@example.test' }, { leaseId: randomUUID() },
     { leaseEpoch: 2 }, { purpose: 'retire-old' }, { force: true }, { secret: 'fixture-private-material' }])('rejects wrong identity/scope/permission %j', async changes => {

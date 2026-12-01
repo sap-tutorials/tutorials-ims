@@ -27,6 +27,21 @@ describe('controlled lease supervision', () => {
     await vi.advanceTimersByTimeAsync(35000); expect(h.supervisor.status().fenced).toBe(false); expect(h.lease.renew).toHaveBeenCalledTimes(8);
     release('done'); expect(await pending).toBe('done'); expect(vi.getTimerCount()).toBe(0);
   });
+  it('supervises a bounded long proof beyond the initial lease expiry while renewing ownership', async () => {
+    const h = harness(); let finish;
+    const pending = h.supervisor.run(context => context.runRequest(() => new Promise(resolve => { finish = resolve; }), { seconds: 60 }));
+    await vi.advanceTimersByTimeAsync(35000);
+    expect(h.supervisor.status().fenced).toBe(false); expect(h.lease.renew.mock.calls.length).toBeGreaterThan(6);
+    finish(true); expect(await pending).toBe(true); expect(h.supervisor.isQuiescent()).toBe(true);
+  });
+  it('retains a timed-out long proof as unsettled rather than allowing a second execution', async () => {
+    const h = harness(); let finish;
+    const pending = h.supervisor.run(context => context.runRequest(() => new Promise(resolve => { finish = resolve; }), { seconds: 10 }));
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'LEASE_WORK_UNSETTLED' });
+    await vi.advanceTimersByTimeAsync(10000); await rejected;
+    expect(h.supervisor.status().pendingWork).toBe(1); finish(true); await vi.advanceTimersByTimeAsync(0);
+    expect(h.supervisor.status().fenced).toBe(true); await expect(h.supervisor.run(async () => {})).rejects.toMatchObject({ code: 'LEASE_WORK_UNSETTLED' });
+  });
   it('fences a failed heartbeat without claiming an aborted action has settled', async () => {
     const h = harness(); h.lease.renew.mockResolvedValueOnce({ identity: h.identity, expiresAt: new Date(NOW.getTime() + 30000).toISOString() }).mockRejectedValue(new Error('fixture-private-material'));
     let release, signal; const pending = h.supervisor.run(context => { signal = context.signal; return new Promise(resolve => { release = resolve; }); });
