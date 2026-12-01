@@ -6,11 +6,23 @@
 
 ## What
 
-The `Secrets` HANA entity tracks **credential metadata only** — `key`, `description`, `kind`, `rotationOwner`, `rotationDocsUrl`, `expiresAt`, `lastRotatedAt`. It does NOT store credential values. Runtime values live in **BTP Credential Store**; CI-only values live in GitHub, and managed service credentials come from bindings/keys. Credential Store value controls are already implemented, not future work.
+The `Secrets` HANA entity tracks **credential metadata only** — `key`, `description`, `kind`, `rotationOwner`, `rotationDocsUrl`, `expiresAt`, `lastRotatedAt`. It does NOT store credential values. Runtime values live in **BTP Credential Store**; CI-only values live in GitHub, and managed service credentials come from bindings/keys. Legacy Credential Store value controls exist, but direct credential mutation is now gated pending coordinated updates and verification.
+
+**Operational pause:** the legacy Set/Rotate/Clear credential instructions below are
+historical provider/repair guidance, not a bypass for the new safeguard. Known configuration
+identifiers and authorized metadata edits remain available; no uncoordinated credential
+provisioning or emergency repair path is enabled. See
+[Coordinated credential rotation](coordinated-credential-rotation.md) for implementation
+and deployment status. Live rotation remains on hold.
 
 Use [Credential inventory and policy](credential-inventory-and-policy.md) for read-only
 coverage and daily age/history checks, and [Credential rotation](credential-rotation.md)
 for the supported guarded rotation commands. Metadata registration is not rotation.
+
+The internal [credential tracking adapter](credential-tracking-adapter.md) adds a
+private before-history/receipt table and atomic environment-bound reconciliation.
+It is code/in-memory tests only, not a new Admin mutation action or deployed HANA
+capability. Its target stages do not certify everywhere-verified rotation.
 
 A daily cron at 04:11 UTC computes `daysRemaining` per row and surfaces warnings via the admin-shell notifications popover (bell icon, top-right of `/admin-ui/`).
 
@@ -74,7 +86,7 @@ Phase 3+ may add external notifiers (GitHub-issue-comment poster, email via mail
 ## After rotating a secret
 
 1. Complete the **actual** approved provider/consumer rotation and verification. Runtime values use Credential Store; CI values use their controlled GitHub update path. Do not treat a metadata date or store write alone as provider revocation evidence.
-2. In `/admin-ui/#secrets`, find the row, click Edit, update `Last Rotated At` and (if it's a vendor-defined cadence like 90-day GitHub PATs) update `Expires At` to `today + 90 days`.
+2. In `/admin-ui/#secrets`, find the row, click Edit, record the verified `Last Rotated At` and actual provider `Expires At` if known. Do not invent a provider expiry or use a longer provider lifetime to override the 30-day maximum rotation age.
 3. The popover entry will disappear within 24 hours (next cron tick) — or immediately on next popover open if `daysRemaining` is now > 14.
 
 ## Cross-links

@@ -201,6 +201,111 @@ source repo. If no issue appears, confirm the Issues permission was *accepted*
 
 ---
 
+## Part 6 — Runtime image and attachment authentication (#3217)
+
+Backend ingestion/publication warming, `/content/image-source` store-miss
+self-healing, and the approuter `/img-cdn` GitHub fallback now use the same
+installation-token engine. Attachments share that fetcher and policy. Stored
+originals remain the first source; public GitHub requests remain anonymous.
+App credentials are resolved only after an anonymous raw GitHub request returns
+404. A missing public file can also trigger that retry and remains a 404.
+
+### Repository coverage and reduced permissions
+
+Reuse `TUTORIALS_APP_ID`, `TUTORIALS_APP_INSTALLATION_ID`, and
+`TUTORIALS_APP_PRIVATE_KEY` in the target environment's Credential Store. The
+main backend, QA backend, and approuter already bind `tutorials-credstore`;
+GitHub Actions secrets alone do not configure these runtime processes.
+
+The installation must cover each tutorial repository and each private
+`*-Contribution` repository whose assets are served. With a selected-repository
+installation, add new Contribution repositories before their first QA publish.
+With an all-repositories installation, new repositories are covered automatically.
+Image tokens are still restricted to **one source repository per token** through
+the exchange's `repositories` field, with `permissions: { contents: "read" }`.
+Metadata read is implicit; the builder App's Actions/Issues/Contents write
+permissions are not inherited by image tokens. Builder/dispatcher tokens and
+tokens for other image repositories have separate cache entries.
+Image credential callbacks remain tracked through signing/exchange body
+completion. The builder's `githubTokenSnapshot()` covers its own token holders;
+the separate image-token cache and image-body consumers are outside that
+snapshot. Neither snapshot nor a successful image request proves full
+credential-rotation readiness or that all image-token holders have drained.
+
+Only HTTPS `raw.githubusercontent.com` URLs for `IMG_GITHUB_OWNER` (default
+`sap-tutorials`) receive authentication. Host/DNS/redirect allowlists and the
+existing 429/5xx retries remain enforced by the fetchers. The token-exchange
+request rejects redirects and has a 15-second timeout. Diagnostics report
+authentication/exchange status without printing tokens, keys, or API bodies.
+
+### Rollout and explicit PAT rollback
+
+`IMG_GITHUB_AUTH_MODE` is independent of the builder's `USE_GITHUB_APP` flag:
+
+| Mode | Behavior after anonymous 404 |
+| --- | --- |
+| `app` (default) | Use a read-only App token; App failure returns the upstream error without resolving an image PAT. |
+| `app-with-pat-fallback` | Try the App; if minting fails, explicitly permit `TUTORIALS_GITHUB_TOKEN` as a temporary fallback. |
+| `pat` | Explicit rollback: resolve the image PAT without reading App credentials. |
+
+The base MTA sets `app` and `IMG_GITHUB_OWNER` for `tutorials-srv`,
+`tutorials-srv-qa`, and `tutorials-approuter`. Override the properties for those
+modules in the target `deploy/<env>.mtaext` for a staged rollout or rollback.
+Keep credentials in Credential Store. A manual CF environment override does
+not survive a subsequent MTA deployment. An invalid mode fails without
+resolving credentials.
+
+### Renewal and key rotation
+
+Tokens refresh **five minutes before GitHub's `expires_at`**. Concurrent
+requests for the same repository coalesce into one credential lookup/exchange;
+expired tokens are never reused after refresh failure. Missing/invalid/already
+expiring token responses are rejected. Caches are process-local and bounded.
+
+Saving/rotating/clearing an App credential through the admin secrets UI
+invalidates all token scopes in that backend immediately. An exchange already
+in flight cannot repopulate the invalidated cache. Other backend instances and
+the approuter compare the resolved credentials on every authenticated request,
+so they stop reusing old-key tokens after their secret cache expires (up to
+five minutes), rather than waiting for the token's hour-long lifetime. Allow
+that convergence window before revoking the previous App key; for immediate
+convergence, restart the affected processes under the deployment runbook.
+
+### Packaging and acceptance proof
+
+Run `npm run prebuild:shared-bundle`, then
+`node scripts/check-image-github-app-packaging.cjs`. The build copies the
+canonical `packages/core/github-app-token.cjs` engine beside main/QA shared
+bundles and into `approuter/lib/`; the backend core/content ESM bundles also
+include it. The approuter build runs the parity/load guard before packaging.
+No runtime import reaches outside the deployed approuter or requires a
+workspace package there. No additional npm dependency is introduced.
+
+Before an authorized rollout, run the scoped token/fetch/ingest/source tests.
+Live acceptance requires explicit environment and write scope authorization
+because a previously unstored image read can populate the image store:
+
+1. Confirm installation coverage and `app` mode in all three target modules,
+   with no image PAT configured. Choose an existing private Contribution asset
+   whose exact source URL has no stored original or cached variant.
+2. Read it through the target backend's `/content/image-source?u=<encoded-url>`.
+   Confirm successful bytes and `X-Content-Source: image-store`; repeat and
+   verify the store path needs no new upstream authentication.
+3. Independently test approuter GitHub fallback with another unstored private
+   asset and a controlled store-unavailable response (or a temporary
+   `IMG_CDN_SOURCE=github` override on the authorized target). Confirm
+   `/img-cdn` succeeds, then restore store-first delivery and confirm stored
+   delivery after the existing healer completes. The fallback must be exercised
+   independently because successful backend self-healing bypasses it.
+4. Repeat with another uncached URL in the same repository after at least
+   55 minutes, verifying a fresh token exchange and success without a PAT.
+   Public production images must still succeed anonymously/on store hits;
+   a deliberately missing source must remain an error.
+5. After successful live renewal/coverage proof, retire the **runtime image**
+   PAT dependency. Audit other workflows, fetch jobs, and rollback users before
+   removing/revoking `TUTORIALS_GITHUB_TOKEN` globally; their migration policy is
+   independent of the image mode.
+
 ## Rollback
 
 If anything misbehaves after activation:

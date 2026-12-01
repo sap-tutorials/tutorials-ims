@@ -12,7 +12,7 @@ const EXPECTED_FAMILY_SENTINELS = [
   'details', 'troubleshoot', 'result', 'hint', 'solution', 'spoiler', // callout
   'cast', 'compare', 'diagram',                // rich-media leaves
   'figure', 'image',                           // figure
-  'include', 'tutorial', 'note', 'help', 'api', 'since', 'requires',  // content-reuse
+  'include', 'tutorial', 'mission', 'group', 'note', 'help', 'api', 'since', 'requires',  // content-reuse
 ];
 
 describe('register-all re-arms every directive family', () => {

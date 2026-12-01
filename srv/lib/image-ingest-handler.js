@@ -6,13 +6,9 @@
 // mime type) and writes them to image-store. This is the "push" counterpart to
 // the fetch-based self-heal in image-source-handler.js.
 //
-// Why bytes-in instead of the srv fetching GitHub itself: the tutorials-srv CF
-// egress IP is flagged by GitHub's anonymous raw CDN (anonymous requests →
-// 404), and no runtime GitHub token is provisioned on the srv. So the store is
-// populated by whoever DOES have GitHub access — the publish step on a
-// workstation/CI runner (scripts/backfill-images.ts) — which fetches each
-// image and POSTs the bytes here. The approuter keeps its fail-open GitHub
-// fetch as the serve-time safety net.
+// CI/backfill can preload fetched originals through this push endpoint.
+// Runtime store-miss self-healing and the approuter GitHub fallback use
+// anonymous-first fetching with scoped App tokens for private sources (#3217).
 //
 // Registered in srv/server.js as:
 //   app.post('/content/image', contentAuthMiddleware,

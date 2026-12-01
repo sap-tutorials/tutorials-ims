@@ -1,0 +1,19 @@
+{
+  "authenticationMethod": "none",
+  "routes": [
+    {
+      "source": "^/flp/?([?].*)?$",
+      "target": "flp.html",
+      "localDir": "public",
+      "authenticationType": "none",
+      "cacheControl": "no-store"
+    },
+    {
+      "source": "^/flp-redirect[.]js([?].*)?$",
+      "target": "flp-redirect.js",
+      "localDir": "public",
+      "authenticationType": "none",
+      "cacheControl": "no-store"
+    }
+  ]
+}

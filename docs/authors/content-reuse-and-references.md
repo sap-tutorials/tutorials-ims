@@ -37,10 +37,26 @@ Inline links to SAP resources use `:directive[label]` syntax (colon prefix, no `
 
 ```
 :tutorial[hana-cloud-tutorial-1]
-:tutorial[hana-cloud-tutorial-1]{label=Get Started with HANA}
+:tutorial[hana-cloud-tutorial-1]{label="Get Started with HANA"}
 ```
 
 Links to `/tutorials/<slug>`. In the rendered page, shows completion status if the user is authenticated.
+
+### :mission and :group — Cross-reference a mission or group
+
+```text
+:mission[mission-odata-deep-dive]
+:group[group-cap-and-mcp]
+:mission[mission-odata-deep-dive]{label="Explore OData"}
+:group[group-cap-and-mcp]{label="CAP and MCP tutorials"}
+```
+
+Links to `/tutorials/mission-<slug>` or `/tutorials/group-<slug>`. The
+`mission-`/`group-` page prefix is optional. Slugs are case-insensitive.
+The catalog title is used as link text unless a `label` is supplied. Unknown
+references fail the build when the corresponding catalog is available; without
+a catalog the link text falls back to the slug. These links do not show tutorial
+completion status.
 
 ### :note — SAP Note link
 

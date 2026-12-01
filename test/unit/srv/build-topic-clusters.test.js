@@ -1,6 +1,7 @@
 // test/unit/srv/build-topic-clusters.test.js
 import { describe, it, expect, beforeAll } from 'vitest';
 import cds from '@sap/cds';
+import { AsyncResource } from 'node:async_hooks';
 
 const project = cds.test('serve', '--project', '.', '--in-memory');
 const NS = 'com.sap.developers.ims';
@@ -12,7 +13,7 @@ const EXT = 'com.sap.developers.ims.external';
 beforeAll(async () => {
   await project; // ensure server up
   const db = await cds.connect.to('db');
-  const { KgCommunity, KgCommunityLabel, Tutorials, Concepts, Missions } = cds.entities(NS);
+  const { KgCommunity, KgCommunityLabel, Tutorials, Concepts, Missions, ConceptRank, TutorialRank } = cds.entities(NS);
   const { BlogPosts, BlogPostConceptLinks } = cds.entities(EXT);
 
   // Helper: create a community fingerprint with `n` tutorial members
@@ -80,9 +81,42 @@ beforeAll(async () => {
   await db.run(INSERT.into(BlogPosts).entries([{ ID: pId, slug: 'bp0', title: 'BP0', url: 'https://x/bp0', postedAt: new Date().toISOString() }]));
   await db.run(INSERT.into(BlogPostConceptLinks).entries([{ ID: cds.utils.uuid(), post_ID: pId, concept_ID: cId, confidence: 0.9 }]));
   await db.run(INSERT.into(Missions).entries([{ ID: cds.utils.uuid(), slug: 'mis-tc0', title: 'TC0 Mission', published: true }]));
+  await db.run(INSERT.into(ConceptRank).entries({ slug: 'c0', score: 0.6 }));
+  await db.run(INSERT.into(TutorialRank).entries({ slug: 'clu0-t0', score: 0.7 }));
 });
 
 describe('build-topic-clusters read model (#1170)', () => {
+  it('loads ranks inside a transaction while another caller waits for its connection', async () => {
+    const { loadRankMaps, _resetRankMapsCacheForTest } = await import('../../../srv/knowledge-graph-service.js');
+    _resetRankMapsCacheForTest();
+    const db = await cds.connect.to('db');
+    const externalCaller = new AsyncResource('rank-map-caller');
+    let pending;
+    await db.tx(async tx => {
+      await tx.run('SELECT 1');
+      // This caller cannot read until the current transaction releases
+      // SQLite's connection. The transaction must not join its promise.
+      pending = externalCaller.runInAsyncScope(loadRankMaps);
+      const ranks = await loadRankMaps();
+      expect(ranks.conceptRank.get('c0')).toBe(0.6);
+      expect(ranks.tutorialRank.get('clu0-t0')).toBe(0.7);
+    });
+    await pending;
+    externalCaller.emitDestroy();
+  }, 5_000);
+
+  it('shares concurrent rank reads within the same transaction', async () => {
+    const { loadRankMaps, _resetRankMapsCacheForTest } = await import('../../../srv/knowledge-graph-service.js');
+    _resetRankMapsCacheForTest();
+    const db = await cds.connect.to('db');
+    await db.tx(async tx => {
+      await tx.run('SELECT 1');
+      const [first, second] = await Promise.all([loadRankMaps(), loadRankMaps()]);
+      expect(first).toBe(second);
+      expect(first.tutorialRank.get('clu0-t0')).toBe(0.7);
+    });
+  });
+
   it('returns top-6 qualifying labeled clusters, ranked by tutorialCount desc', async () => {
     const { buildTopicClustersPayload } = await import('../../../srv/lib/build-topic-clusters.js');
     const db = await cds.connect.to('db');

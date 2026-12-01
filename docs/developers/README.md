@@ -41,6 +41,18 @@ Runbooks and operational references. Read these when you need to deploy, test, o
 - [IAS Setup](operations/ias-setup.md) — Option A/B authentication on a subaccount
 - [Credential Rotation](operations/credential-rotation.md) — supported commands, approvals, verification, rollback, and recovery
 - [Credential Inventory and Policy](operations/credential-inventory-and-policy.md) — read-only coverage and daily 21/30-day checks
+- [Coordinated Credential Rotation](operations/coordinated-credential-rotation.md) — operational gate, dependency readiness, and acceptance required before live use
+- [Credential Rotation Progress](operations/credential-rotation-progress.md) — all completed/open tasks, component deliveries, deployment/acceptance state and next steps
+- [Worked Rotation Examples](operations/credential-rotation-examples.md) — validated fictional multi-store/multi-instance and unsupported-copy planning, approval and recovery examples; no live authorization
+- [AI Core Prepared-Key Lifecycle](operations/credential-aicore-lifecycle.md) — internal provider adapter, exact rejection and uncertain-deletion recovery contracts; no live enablement
+- [Execution Approval Renewal](operations/credential-approval-renewal.md) — signed, memory-only renewal of a frozen scope; no force flag, lease transfer or live enablement
+- [Physical-Resource Leases](operations/credential-resource-leases.md) — central native-DB ownership, full-set contention, heartbeat/quiescence and no expired takeover; memory tests only
+- [Runtime Instance Verification](operations/credential-runtime-verification.md) — transient authenticated cached-material proofs and instance/epoch drift checks; no live reload/probe registration
+- [Content-Publishing Credential Map](operations/content-publishing-credential-map.md) — read-only DEV/CI baseline and unresolved sharing/consumer verification
+- [Coordinator Protocol](operations/credential-coordinator-protocol.md) — internal checkpoints, proof gates and fake-adapter recovery tests; not live execution
+- [Credential Store Adapter](operations/credential-credstore-adapter.md) — verified API contract, per-binding conditional writes and mocked recovery tests; not live execution
+- [Credential Tracking Adapter](operations/credential-tracking-adapter.md) — private durable before-history and atomic environment-bound metadata reconciliation; in-memory tests, not live execution
+- [GitHub Credential Proof](operations/credential-github-proof.md) — OIDC proof, repository-secret/consumer adapters, shared run journal, bounded dispatch/drain and recovery limits; mock-tested, not live execution
 - [Secrets Tracking](operations/secrets-tracking.md) — registering owners/history without storing values in HANA
 
 ## Reference

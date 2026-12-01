@@ -8,9 +8,11 @@
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 
-vi.mock('@tutorials/core/credstore.js', () => ({
-  readSecret: vi.fn().mockResolvedValue(null),
-}));
+const { secretReader } = vi.hoisted(() => ({ secretReader: vi.fn().mockResolvedValue(null) }));
+vi.mock('@tutorials/core/credstore.js', () => ({ readSecret: secretReader }));
+vi.mock('../../packages/core/credstore.js', () => ({ readSecret: secretReader }));
+// Worktree dependencies may be linked to the parent checkout; test this source.
+vi.mock('../../srv/lib/secret-resolver.js', () => import('../../packages/core/secret-resolver.js'));
 
 // Mock nodemailer so we can assert on the transport config without making real network calls.
 vi.mock('nodemailer', () => {

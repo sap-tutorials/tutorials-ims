@@ -15,7 +15,7 @@ const approuter = require('@sap/approuter')
 const { existsSync } = require('fs')
 const { join } = require('path')
 const serveStatic = require('serve-static')
-const { resolveSecret } = require('./lib/credstore-secret')
+const { resolveSecret, withResolvedSecret } = require('./lib/credstore-secret')
 const { getIndex, startAutoRefresh } = require('./lib/legacy-redirects-loader')
 const { normalizeLegacyCatalogUrl } = require('./lib/catalog-legacy-redirects')
 const { bump, startAutoFlush } = require('./lib/hit-counter')
@@ -32,6 +32,7 @@ const shouldProcessImage = require('./lib/img-cdn-should-process')
 const { buildImageOriginUrl } = require('./lib/img-cdn-origin')
 const { ImgCache, IMG_CDN_CACHE_CONTROL } = require('./lib/img-cdn-cache')
 const { fetchImageResponse } = require('./lib/img-cdn-fetch')
+const { resolveImageGithubToken } = require('./lib/github-image-token')
 const { createHealer } = require('./lib/img-cdn-heal')
 
 // srv-api URL: in CF it's provided via the `destinations` env var (JSON
@@ -191,7 +192,7 @@ function imgCacheKey(u, wantWidth, acceptsWebp) {
 // IMG_CDN_HEAL=0. The healer self-disables further if CONTENT_API_KEY can't be
 // resolved from the credstore. See approuter/lib/img-cdn-heal.js.
 const IMG_CDN_HEAL = (process.env.IMG_CDN_HEAL || '1') !== '0' && IMG_CDN_SOURCE !== 'github'
-const _imgHealer = createHealer({ srvUrl: SRV_URL, resolveSecret })
+const _imgHealer = createHealer({ srvUrl: SRV_URL, resolveSecret, withResolvedSecret })
 
 /**
  * Fetch an upstream image (anonymous-first, token-on-404, retry on 429/5xx —
@@ -227,7 +228,7 @@ async function loadOriginalBytes(u, target) {
   // GitHub fallback (anonymous-first, token-on-404, retry on 429/5xx — see img-cdn-fetch.js)
   const upstream = await fetchImageResponse(u, {
     safeFetch,
-    resolveSecret,
+    resolveImageGithubToken,
     host: target.hostname,
     allowedHosts: IMG_CDN_HOSTS,
     timeoutMs: IMG_CDN_TIMEOUT_MS,

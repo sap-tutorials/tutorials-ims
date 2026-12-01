@@ -1,0 +1,16 @@
+{
+  "name": "tutorials-activity-badges-redirect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SAP Application Router preserving legacy SAP Community badge URLs",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/redirects.test.cjs test/server.test.cjs"
+  },
+  "engines": {
+    "node": "^22.0.0 || ^24.0.0"
+  },
+  "dependencies": {
+    "@sap/approuter": "23.5.0"
+  }
+}

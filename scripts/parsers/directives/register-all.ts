@@ -14,7 +14,7 @@
 
 import { registerDirective, getRegistry } from '../directive-registry.js'
 import { INCLUDE_DEF } from './include.js'
-import { TUTORIAL_REF_DEF, NOTE_REF_DEF, HELP_REF_DEF, API_REF_DEF, SINCE_DEF } from './reference-links.js'
+import { TUTORIAL_REF_DEF, MISSION_REF_DEF, GROUP_REF_DEF, NOTE_REF_DEF, HELP_REF_DEF, API_REF_DEF, SINCE_DEF } from './reference-links.js'
 import { REQUIRES_DEF } from './prerequisites.js'
 import { registerUiDirectives } from './ui.js'
 import { registerCalloutDirectives } from './callout-directives.js'
@@ -23,7 +23,7 @@ import { registerCompareDirective } from './compare.js'
 import { registerDiagramDirective } from './diagram.js'
 import { registerFigureDirectives } from './figure.js'
 
-const ALL_DEFS = [INCLUDE_DEF, TUTORIAL_REF_DEF, NOTE_REF_DEF, HELP_REF_DEF, API_REF_DEF, SINCE_DEF, REQUIRES_DEF]
+const ALL_DEFS = [INCLUDE_DEF, TUTORIAL_REF_DEF, MISSION_REF_DEF, GROUP_REF_DEF, NOTE_REF_DEF, HELP_REF_DEF, API_REF_DEF, SINCE_DEF, REQUIRES_DEF]
 
 // Every directive family's register fn, now internally idempotent (each early-
 // returns if its sentinel directive is already registered). Calling them from

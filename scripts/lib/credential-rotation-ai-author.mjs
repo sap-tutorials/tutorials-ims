@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { TARGET, POLICY, RotationError, createCfClient, stateStore, validateCredentials, probeCredentials } from '../credential-rotation.mjs';
+import { TARGET, POLICY, RotationError, createCfClient, stateStore, validateCredentials, probeCredentials, assertOperationalRotationAllowed } from '../credential-rotation.mjs';
 import { CI_REPO, UUID_PATTERN, HEX_PATTERN, credentialFingerprint } from '../credential-rotation-ci-proof.mjs';
 import { CI_CONSUMERS, createGithubClient } from './credential-rotation-github.mjs';
 
@@ -470,6 +470,7 @@ async function runAiAuthorLocked({ client, github, context, trusted, state: s, s
 
 export async function mainAiAuthor(options) {
   if (options.action === 'abort') fail('USE_ROLLBACK', 'Use --rollback for real CI; never blindly delete its active replacement.');
+  assertOperationalRotationAllowed({ ...options, consumer: 'ai-author' });
   const client = createCfClient(), github = createGithubClient();
   const context = await client.context();
   let trusted;
@@ -480,8 +481,9 @@ export async function mainAiAuthor(options) {
   }
   if (options.action === 'plan') {
     console.log(JSON.stringify({ action: 'plan', target: TARGET, repository: CI_REPO, consumer: 'ai-author', policy: POLICY,
-      consumers: CI_CONSUMERS, quota: await client.quota(context, 3), status: 'ready-to-identify',
-      note: 'Apply identifies the effective CI key using a read-only proof, creates a replacement, and switches the repository secret. Old key remains valid; retirement requires CI-only confirmation and a 30-minute overlap plus stable drain.' }, null, 2)); return;
+      consumers: CI_CONSUMERS, quota: await client.quota(context, 3), status: 'blocked',
+      blockers: ['Complete-scope propagation, HANA reconciliation and everywhere-verification acceptance are not implemented.'],
+      note: 'Metadata plan only. Real cutover/resume/retirement is disabled; legacy completed runs retain only their original scoped evidence.' }, null, 2)); return;
   }
   const store = stateStore(undefined, validateAiAuthorState);
   const runId = options.runId ?? randomUUID();

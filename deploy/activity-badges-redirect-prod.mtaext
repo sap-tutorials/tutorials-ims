@@ -1,0 +1,17 @@
+_schema-version: 3.3.0
+ID: tutorials-activity-badges-redirect-prod
+extends: tutorials-activity-badges-redirect
+
+# Target: DevRel and Community Tools subaccount, old CF foundation, prod space.
+# Apply only after the approved route cutover. Retain the preview URL for diagnostics.
+modules:
+  - name: activity-badges-redirect
+    parameters:
+      no-route: false
+      routes:
+        - route: devrel-tools-prod-scn-badges-srv.cfapps.eu10.hana.ondemand.com
+        - route: devrel-tools-prod-scn-badges-redirect-preview.cfapps.eu10.hana.ondemand.com
+    properties:
+      REDIRECT_ORIGIN: https://developers.sap.com
+      # Keep temporary until legacy links and destination functionality are verified.
+      REDIRECT_STATUS: '302'

@@ -1,5 +1,12 @@
 # Repeatable credential rotation
 
+> **Operational pause:** new real AI CI apply/resume/retire commands are gated until
+> coordinated updates, HANA reconciliation and everywhere-verification pass acceptance.
+> Isolated canaries, read-only plans and explicit rollback of existing runs remain available.
+> The older cutover commands below document the historical adapter/recovery contract,
+> not current permission to perform another real rotation. See
+> [Coordinated credential rotation](coordinated-credential-rotation.md) for implementation status.
+
 ## Current scope
 
 For cross-environment metadata inventory, 21/30-day checks, and registration procedures,

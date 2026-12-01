@@ -12,7 +12,7 @@ describe('ingestAttachment', () => {
   const url = 'https://raw.githubusercontent.com/o/r/main/EX2.txt'
   it('stores on a fresh URL', async () => {
     const store = { head: vi.fn().mockResolvedValue({ exists: false }), put: vi.fn().mockResolvedValue() }
-    const deps = { fetchImageResponse: vi.fn().mockResolvedValue(res('hello')), safeFetch: {}, resolveSecret: {}, store }
+    const deps = { fetchImageResponse: vi.fn().mockResolvedValue(res('hello')), safeFetch: {}, resolveImageGithubToken: {}, store }
     const out = await ingestAttachment(url, { slug: 's', channel: 'prod', deps })
     expect(out.action).toBe('stored')
     expect(store.put).toHaveBeenCalledOnce()

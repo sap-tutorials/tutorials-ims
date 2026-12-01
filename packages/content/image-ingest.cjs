@@ -4,13 +4,13 @@ const IMG_CDN_HOSTS = new Set(['raw.githubusercontent.com'])
 const MAX_IMAGE_BYTES = Number(process.env.IMG_MAX_BYTES) || 25 * 1024 * 1024  // 25 MB default
 
 async function ingestImage(sourceUrl, { slug, channel, deps }) {
-  const { fetchImageResponse, safeFetch, resolveSecret, store,
+  const { fetchImageResponse, safeFetch, resolveImageGithubToken, store,
           hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex') } = deps
   let host
   try { host = new URL(sourceUrl).hostname } catch { return { action: 'failed', status: 400 } }
 
   const res = await fetchImageResponse(sourceUrl, {
-    safeFetch, resolveSecret, host, allowedHosts: IMG_CDN_HOSTS,
+    safeFetch, resolveImageGithubToken, host, allowedHosts: IMG_CDN_HOSTS,
     timeoutMs: 12000, maxRetries: 2,
   })
   if (!res.ok) return { action: 'failed', status: res.status }
