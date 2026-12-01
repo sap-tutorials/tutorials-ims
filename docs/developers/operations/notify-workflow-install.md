@@ -117,6 +117,48 @@ a source repo's `main` therefore rebuilds the configured environment — branch
 protection on that repo is the publish gate; no additional approval is layered
 on (deliberate — see the "Trust model" comment in `rebuild-content.yml`).
 
+## Action reference maintenance (#3211)
+
+Remote Action and reusable-workflow references must use full commit SHAs, with
+the release version retained in a comment. Docker actions must use a sha256
+digest. Local actions remain relative paths. The static guard
+
+```bash
+node scripts/check-workflow-pins.cjs
+```
+
+parses all workflow YAML, both notify templates, and local composite-action
+definitions. It runs in the existing static-guards CI job and rejects tags,
+branches, abbreviated SHAs, and unresolved expressions in references.
+
+After its configuration reaches the default branch, Dependabot checks GitHub
+Actions weekly and opens grouped PRs against `DEV`.
+Review the upstream release and commit before merging a pin update. Dependabot
+does not discover the notify templates in their current locations: when updating
+checkout or create-github-app-token, copy the reviewed SHA and version comment
+into both templates in the same PR. Also review the QA template's
+`peter-evans/repository-dispatch` release during that weekly maintenance; resolve
+its release tag in the owning repository and pin the resulting full commit SHA.
+For major-version changes, review inputs and runner requirements as well.
+
+After template changes merge, use the installer dry-run to inventory drift and
+the intended source/Contribution repository scope. Deliver the changed references
+through feature-branch PRs in those repositories and verify their default-branch
+files after merge. The installer's `--execute` mode attempts direct default-branch
+writes, so it is not the PR rollout mechanism. Keep `tutorials-ims` excluded;
+the executable notify workflows were mistakenly installed here and removed by
+`ce49f046f0b54b443dd056e149f465a2a42b2d0b` (PROD) and
+`b15bbe7ddea4e7a947fb61e4ed34b6951c231a9e` (QA).
+
+[Sentria issue #3211](https://github.com/sap-tutorials/tutorials-ims/issues/3211)
+contains 26 CI-02 findings across 14 historical locations. Seven are in the QA
+rebuild workflow, five in the removed notify workflows (maintained through the
+templates above), and two in the badge redirect workflow added to `DEV` by
+PR #3202. The same-major release tags were resolved in their owning repositories
+on 2026-12-01. Pinning does not establish SAP Action approval; this issue lists
+zero CI-08 findings. Track upstream rollout and main-branch promotion before
+closing the issue.
+
 ## Future: scheduling
 
 Currently the installer is run manually. If drift becomes a maintenance burden,
