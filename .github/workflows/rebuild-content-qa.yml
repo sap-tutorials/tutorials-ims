@@ -62,10 +62,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -86,7 +86,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Restore QA tutorial cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .tutorial-cache-qa
           key: tutorial-cache-qa-${{ hashFiles('.github/workflows/rebuild-content-qa.yml') }}-${{ github.run_id }}
@@ -123,7 +123,7 @@ jobs:
       # not hugo/content-qa/tutorials). Full still primes via the SAVE step below.
       - name: Restore generated-content cache (QA)
         if: ${{ steps.cc.outputs.fast_path == 'true' }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             hugo/content-qa/tutorials
@@ -140,7 +140,7 @@ jobs:
       - name: Generate GitHub App token
         id: app-token
         if: ${{ vars.USE_GITHUB_APP == 'true' }}
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
         with:
           app-id: ${{ secrets.TUTORIALS_APP_ID }}
           private-key: ${{ secrets.TUTORIALS_APP_PRIVATE_KEY }}
@@ -360,7 +360,7 @@ jobs:
       # bytes). Split from restore so full saves without restoring.
       - name: Save generated-content cache (QA)
         if: ${{ steps.cc.outputs.content_cache_enabled == 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             hugo/content-qa/tutorials
@@ -383,7 +383,7 @@ jobs:
 
       - name: Upload tutorial-markdown lint report (QA)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tutorial-markdown-lint-qa-${{ github.run_number }}
           path: .tutorial-cache-qa/lint-report.json

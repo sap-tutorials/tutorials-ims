@@ -10,6 +10,7 @@
 import { spawnSync } from 'child_process';
 
 const checks = [
+  'node scripts/check-workflow-pins.cjs',
   'tsx scripts/check-build-collisions.ts',
   'tsx scripts/check-icon-imports.ts',
   'tsx scripts/check-island-ui5-imports.ts',
