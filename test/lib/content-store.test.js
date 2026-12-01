@@ -419,6 +419,11 @@ describe('content-store', () => {
 
   describe('GET /content/nav', () => {
     it('returns tutorial catalog with version and count', async () => {
+      // Public navigation requires catalog metadata, not just published HTML.
+      await INSERT.into(Tutorials).entries(['nav-a', 'nav-b'].map(slug => ({
+        ID: cds.utils.uuid(), slug, title: slug, status: 'ACTIVE', visibility: 'LISTED'
+      })));
+
       await project.axios.post('/content/publish', {
         trigger: 'nav-test',
         files: makePayload({ 'nav-a': '<p>A</p>', 'nav-b': '<p>B</p>' })
@@ -774,6 +779,10 @@ describe('content-store', () => {
     });
 
     it('excludes __404__ from /content/nav (fallback path)', async () => {
+      await INSERT.into(Tutorials).entries({
+        ID: cds.utils.uuid(), slug: 'visible-tut', title: 'Visible', status: 'ACTIVE', visibility: 'LISTED'
+      });
+
       // No __nav__ entry, so navHandlerFallback runs
       await publishWith404({ 'visible-tut': '<p>V</p>' });
 
@@ -929,6 +938,10 @@ describe('content-store', () => {
     });
 
     it('excludes INACTIVE tutorials from /content/nav even when ContentFiles still has them', async () => {
+      await INSERT.into(Tutorials).entries({
+        ID: cds.utils.uuid(), slug: 'kept-tut', title: 'Kept', status: 'ACTIVE', visibility: 'LISTED'
+      });
+
       await publishWith404({
         'kept-tut': '<p>kept</p>',
         'gone-tut': '<p>gone</p>',
