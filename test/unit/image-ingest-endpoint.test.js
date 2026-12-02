@@ -26,16 +26,19 @@ describe('POST /content/image (bytes-in ingest)', () => {
   // raw bytes so the server's express.raw receives them verbatim.
   const rawCfg = { headers: authHeaders, transformRequest: [(d) => d] }
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // contentAuthMiddleware reads CONTENT_API_KEY via secret-resolver (cached
     // in a globalThis singleton). Reset so this worker's value takes effect —
     // matches orphan-purge-endpoint.test.js precedent.
     process.env.CONTENT_API_KEY = key
     resetSecretResolver()
+    const { Tutorials, RepoCatalog } = cds.entities('com.sap.developers.ims')
+    await INSERT.into(Tutorials).entries({ ID: cds.utils.uuid(), title: 'Media fixture', slug: 'demo', status: 'ACTIVE', visibility: 'LISTED', mdFileUrl: null })
+    await INSERT.into(RepoCatalog).entries({ slug: 'demo', owner: 'sap-tutorials', repo: 'r', branch: 'main' })
   })
 
   it('stores posted bytes and serves them back from the store', async () => {
-    const url = 'https://raw.githubusercontent.com/o/r/main/ingest-hit.png'
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/demo/ingest-hit.png'
     const bytes = Buffer.from([1, 2, 3, 4, 5])
     // Native fetch (not the cds.test axios client, which JSON-serializes a
     // Buffer body to {type:'Buffer',data:[...]}) so the server receives the
@@ -79,6 +82,19 @@ describe('POST /content/image (bytes-in ingest)', () => {
     await expect(
       project.post(`${base}?u=${encodeURIComponent(url)}`, Buffer.from([1]), { headers: { 'content-type': 'image/png' } })
     ).rejects.toMatchObject({ response: { status: 401 } })
+  })
+
+  it.each([
+    ['https://attacker.invalid/asset.png', '', 'image/png', 400],
+    ['https://raw.githubusercontent.com/o/r/main/private.md', '', 'image/png', 400],
+    ['https://raw.githubusercontent.com/o/r/main/asset.png', '&channel=qa', 'image/png', 400],
+    ['https://raw.githubusercontent.com/o/r-Contribution/main/asset.png', '&channel=prod', 'image/png', 400],
+    ['https://raw.githubusercontent.com/o/r/main/asset.png', '', 'text/html', 415],
+  ])('rejects an invalid upload before storage: %s %s %s', async (url, query, type, status) => {
+    const response = await fetch(`${project.url}${base}?u=${encodeURIComponent(url)}${query}`, {
+      method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': type }, body: Buffer.from('synthetic'),
+    })
+    expect(response.status).toBe(status)
   })
 
   it('400s when the u parameter is missing', async () => {

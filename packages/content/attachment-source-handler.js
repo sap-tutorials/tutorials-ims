@@ -16,15 +16,18 @@
 
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
+import { Readable } from 'node:stream'
 import { safeFetch } from '@tutorials/core/safe-fetch.js'
 import { resolveImageGithubToken } from '@tutorials/core/github-image-token.js'
 import { channelFor, warmAttachments, resolveAttachmentSourceUrl } from './attachment-warm-utils.js'
+import { mediaAccess } from './media-access.js'
 
 const require = createRequire(import.meta.url)
 const attachmentStore = require('./attachment-store.cjs')
 const { ingestAttachment } = require('./attachment-ingest.cjs')
 const { dispositionFor } = require('./attachment-mime.cjs')
 const { fetchImageResponse } = require('./img-cdn-fetch.cjs')
+const { MEDIA_CSP } = require('./media-policy.cjs')
 
 const LOG = cds.log('attachment-source')
 
@@ -65,7 +68,8 @@ export function warmAttachmentsLive(urls, { slug }) {
  *   u   — URL-encoded source URL (required)
  *   dl  — "1" or "true" forces attachment (download) disposition regardless of MIME type
  */
-export async function attachmentSourceHandler(req, res) {
+export async function attachmentSourceHandler(req, res, options = {}) {
+  res.setHeader('Cache-Control', 'private, no-store')
   const uParam = req.query.u
   if (!uParam) return res.status(400).json({ error: 'Missing u parameter' })
 
@@ -78,22 +82,27 @@ export async function attachmentSourceHandler(req, res) {
   }
 
   const download = req.query.dl === '1' || req.query.dl === 'true'
-
-  // Fast path: attachment already in store.
-  let got = await attachmentStore.getStream(u)
+  const access = await mediaAccess(u, 'attachment', attachmentStore, options)
+  const redirectPrivate = channel => res.redirect(307, `/content/media-${channel}/attachment-source?u=${encodeURIComponent(u)}${download ? '&dl=1' : ''}`)
+  if (!options.privateChannel && access.privateChannel) return redirectPrivate(access.privateChannel)
+  if (access.status !== 200) return res.status(access.status).json({ error: 'Attachment unavailable' })
+  let got = access.stored ? await attachmentStore.getStream(u) : null
 
   if (!got) {
     // Slow path: self-heal by fetching and storing the original.
     // Single-flight: coalesce concurrent misses for the same URL.
-    let p = _inflight.get(u)
+    const key = `${options.privateChannel || 'public'}:${access.mayPersist === true}:${u}`
+    let p = _inflight.get(key)
     if (!p) {
       const channel = channelFor(u)
       p = ingestAttachment(u, {
-        slug: '',
+        slug: access.slug || access.source.slug || '',
         channel,
+        allowPrivate: access.allowPrivate,
+        persist: access.mayPersist === true,
         deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: attachmentStore },
-      }).finally(() => _inflight.delete(u))
-      _inflight.set(u, p)
+      }).finally(() => _inflight.delete(key))
+      _inflight.set(key, p)
     }
 
     let result = { action: 'failed' }
@@ -106,10 +115,13 @@ export async function attachmentSourceHandler(req, res) {
     }
 
     if (result.action === 'failed') {
+      if (!options.privateChannel && access.fallbackChannel) return redirectPrivate(access.fallbackChannel)
       return res.status(404).json({ error: 'Attachment unavailable' })
     }
 
-    got = await attachmentStore.getStream(u)
+    got = result.action === 'fetched'
+      ? { stream: Readable.from(result.buffer), mimeType: result.mimeType, filename: result.filename }
+      : await attachmentStore.getStream(u)
     if (!got) return res.status(404).json({ error: 'Attachment unavailable' })
   }
 
@@ -122,7 +134,8 @@ export async function attachmentSourceHandler(req, res) {
   res.setHeader('Content-Type', contentType)
   res.setHeader('Content-Disposition', disposition)
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  res.setHeader('Cache-Control', 'public, max-age=3600')
+  res.setHeader('Cache-Control', options.privateChannel ? 'private, no-store' : 'public, max-age=3600')
+  res.setHeader('Content-Security-Policy', MEDIA_CSP)
   res.setHeader('X-Content-Source', 'attachment-store')
 
   got.stream.on('error', (err) => {

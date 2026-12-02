@@ -34,6 +34,8 @@ const { ImgCache, IMG_CDN_CACHE_CONTROL } = require('./lib/img-cdn-cache')
 const { fetchImageResponse } = require('./lib/img-cdn-fetch')
 const { resolveImageGithubToken } = require('./lib/github-image-token')
 const { createHealer } = require('./lib/img-cdn-heal')
+const { createImgCdnHandler } = require('./lib/img-cdn-handler')
+const { safeImageType, readMediaBody } = require('./lib/media-policy')
 
 // srv-api URL: in CF it's provided via the `destinations` env var (JSON
 // array) injected by the approuter framework when mta.yaml declares
@@ -207,21 +209,28 @@ const _imgHealer = createHealer({ srvUrl: SRV_URL, resolveSecret, withResolvedSe
 // CAP /content/image-source endpoint returns the persisted original (self-
 // healing from GitHub on a miss); on any non-ok/error we fall back to the
 // anonymous-first GitHub fetch. Returns { buffer, contentType, imgSrc }.
-async function loadOriginalBytes(u, target) {
-  if (IMG_CDN_SOURCE !== 'github') {
+async function loadOriginalBytes(u, target, { channel = null, authorization, mayPersist = true } = {}) {
+  if (channel || IMG_CDN_SOURCE !== 'github') {
     try {
-      const storeRes = await fetch(buildImageOriginUrl(u, SRV_URL), {
+      const storeRes = await fetch(buildImageOriginUrl(u, SRV_URL, channel), {
         signal: AbortSignal.timeout(IMG_CDN_TIMEOUT_MS),
+        headers: authorization ? { Authorization: authorization } : {},
       })
       if (storeRes.ok) {
         return {
-          buffer: Buffer.from(await storeRes.arrayBuffer()),
+          buffer: await readMediaBody(storeRes, 25 * 1024 * 1024),
           contentType: storeRes.headers.get('content-type') || 'application/octet-stream',
           imgSrc: 'store',
         }
       }
+      if (channel || [401, 403].includes(storeRes.status)) {
+        const error = new Error('Media origin denied the request')
+        error.upstreamStatus = storeRes.status
+        throw error
+      }
       console.warn(`[img-cdn] store ${storeRes.status} for ${u} — falling back to GitHub`)
     } catch (storeErr) {
+      if (channel || storeErr.upstreamStatus) throw storeErr
       console.warn('[img-cdn] store fetch error:', storeErr.message, '— falling back to GitHub')
     }
   }
@@ -239,12 +248,12 @@ async function loadOriginalBytes(u, target) {
     err.upstreamStatus = upstream.status
     throw err
   }
-  const buffer = Buffer.from(await upstream.arrayBuffer())
+  const buffer = await readMediaBody(upstream, 25 * 1024 * 1024)
   const contentType = upstream.headers.get('content-type') || 'application/octet-stream'
   // Heal-on-request: we're on the store-miss fail-open path and hold the
   // ORIGINAL bytes GitHub returned — the exact thing the store wants. Fire it
   // back (non-blocking, never awaited, never throws). #1882.
-  if (IMG_CDN_HEAL) _imgHealer.heal(u, buffer, contentType)
+  if (IMG_CDN_HEAL && mayPersist) _imgHealer.heal(u, buffer, contentType)
   return {
     buffer,
     contentType,
@@ -252,8 +261,13 @@ async function loadOriginalBytes(u, target) {
   }
 }
 
-async function loadProcessedImage(u, target, wantWidth, acceptsWebp) {
-  const { buffer: inputBuf, contentType, imgSrc } = await loadOriginalBytes(u, target)
+async function loadProcessedImage(u, target, wantWidth, acceptsWebp, options) {
+  const { buffer: inputBuf, contentType, imgSrc } = await loadOriginalBytes(u, target, options)
+  if (!safeImageType(contentType)) {
+    const error = new Error('Unsupported image type')
+    error.upstreamStatus = 415
+    throw error
+  }
   const sharp = getSharp()
   // #1640: animated GIFs are deliberately NOT processed — sharp would flatten
   // them to a single frame (static WebP for WebP-capable clients).
@@ -263,7 +277,7 @@ async function loadProcessedImage(u, target, wantWidth, acceptsWebp) {
     return { status: 200, contentType, buffer: inputBuf, xImgCdn: `passthrough;src=${imgSrc}` }
   }
 
-  let chain = sharp(inputBuf, { failOn: 'none' })
+  let chain = sharp(inputBuf, { failOn: 'error', limitInputPixels: 40_000_000 })
   if (wantWidth > 0) chain = chain.resize({ width: wantWidth, withoutEnlargement: true, kernel: 'lanczos3' })
   const outFormat = acceptsWebp ? 'webp' : null
   if (outFormat === 'webp') {
@@ -283,93 +297,17 @@ async function loadProcessedImage(u, target, wantWidth, acceptsWebp) {
   }
 }
 
-async function imgCdnHandler(req, res, next) {
-  if (!req.url.startsWith('/img-cdn/') && !req.url.startsWith('/img-cdn?')) return next()
-  if (req.method !== 'GET') return next()
-
-  let parsed
-  try { parsed = new URL(req.url, 'http://x') } catch { return next() }
-  const u = parsed.searchParams.get('u')
-  if (!u) {
-    res.writeHead(400, { 'Content-Type': 'text/plain' })
-    res.end('Missing u parameter')
-    return
-  }
-  let target
-  try { target = new URL(u) } catch {
-    res.writeHead(400, { 'Content-Type': 'text/plain' })
-    res.end('Invalid u parameter')
-    return
-  }
-  // #888: hostname allowlist + private-IP block are enforced by safeFetch
-  // per hop (initial + every 3xx redirect). Pre-check here for a fast 403
-  // path so we don't even open a socket for obviously-wrong hosts.
-  if (!IMG_CDN_HOSTS.has(target.hostname)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' })
-    res.end('Forbidden host')
-    return
-  }
-
-  const wantWidth = Math.min(parseInt(parsed.searchParams.get('w') || '0', 10) || 0, IMG_CDN_MAX_WIDTH)
-  const acceptsWebp = /image\/webp/.test(req.headers.accept || '')
-
-  // 200 responses stay cacheable; Vary: Accept is set on ALL of them (not just
-  // the re-encoded branch) so the CDN keys webp and non-webp variants apart.
-  const sendOk = (result, cacheHit) => {
-    res.writeHead(200, {
-      'Content-Type': result.contentType,
-      'Cache-Control': IMG_CDN_CACHE_CONTROL,
-      'Vary': 'Accept',
-      'X-Img-Cdn': result.xImgCdn + (cacheHit ? ';cache=hit' : ''),
+const imgCdnHandler = createImgCdnHandler({
+  loadProcessedImage, cache: _imgCache, inflight: _imgInFlight, maxWidth: IMG_CDN_MAX_WIDTH,
+  authorizePublic: async u => {
+    const response = await fetch(SRV_URL + '/content/media-access?u=' + encodeURIComponent(u), {
+      signal: AbortSignal.timeout(IMG_CDN_TIMEOUT_MS),
     })
-    res.end(result.buffer)
-  }
-
-  const key = imgCacheKey(u, wantWidth, acceptsWebp)
-  const cached = _imgCache.get(key)
-  if (cached) {
-    sendOk(cached, true)
-    return
-  }
-
-  try {
-    // Single-flight: coalesce concurrent requests for the same variant onto one
-    // upstream fetch, and cache the 200 result once. Errors are never cached
-    // (see the catch) and never stored in _imgCache.
-    let inflight = _imgInFlight.get(key)
-    if (!inflight) {
-      inflight = loadProcessedImage(u, target, wantWidth, acceptsWebp)
-        .then((result) => {
-          _imgCache.set(key, result, result.buffer.length)
-          return result
-        })
-        .finally(() => { _imgInFlight.delete(key) })
-      _imgInFlight.set(key, inflight)
-    }
-    const result = await inflight
-    sendOk(result, false)
-  } catch (err) {
-    console.error('[img-cdn]', err.code || (err.upstreamStatus && `UP${err.upstreamStatus}`) || 'ERR', err.message)
-    if (!res.headersSent) {
-      // A broken image is NEVER cached — no-store on every error path so a
-      // transient upstream 429/5xx can't be pinned at the CDN or browser.
-      const errHeaders = { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }
-      if (err.upstreamStatus) {
-        res.writeHead(err.upstreamStatus, errHeaders)
-        res.end(`Upstream ${err.upstreamStatus}`)
-      } else if (err.code === 'SSRF_BLOCKED') {
-        // #888: SSRF_BLOCKED means the URL (or a redirect target) resolved to
-        // a private/internal address. Return 403 not 502 so probes can be
-        // distinguished from upstream flakes in logs.
-        res.writeHead(403, errHeaders)
-        res.end('Forbidden')
-      } else {
-        res.writeHead(502, errHeaders)
-        res.end('Upstream error')
-      }
-    }
-  }
-}
+    const decision = await response.json()
+    return { status: response.ok ? decision.allowed === true ? 200 : 403 : response.status,
+      privateChannel: decision.privateChannel, fallbackChannel: decision.fallbackChannel, mayPersist: decision.mayPersist, cacheable: decision.cacheable }
+  },
+})
 
 const STATIC_DIR = join(__dirname, 'static')
 
@@ -606,12 +544,12 @@ ar.start({
           { path: '/', handler: searchRedirectHandler },
           { path: '/', handler: mcpAuthChallengeHandler },
           { path: '/', handler: devtoberfestCspHandler },
-          { path: '/', handler: imgCdnHandler },
           { path: '/', handler: legacyRedirectsHandler },
           { path: '/', handler: adminAppsHandler },
           { path: '/', handler: staticHandler },
           { path: '/', handler: proxyHandler }
-        ]
+        ],
+        beforeRequestHandler: [{ path: '/', handler: imgCdnHandler }]
       }
     }
   ]

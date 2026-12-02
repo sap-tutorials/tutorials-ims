@@ -23,6 +23,7 @@ import { channelFor } from './image-warm-utils.js'
 
 const require = createRequire(import.meta.url)
 const imageStore = require('./image-store.cjs')
+const { parseMediaUrl, safeImageType } = require('./media-policy.cjs')
 
 const LOG = cds.log('image-ingest')
 
@@ -40,6 +41,8 @@ const MAX_IMAGE_BYTES = Number(process.env.IMG_MAX_BYTES) || 25 * 1024 * 1024
 export async function imageIngestHandler(req, res) {
   const u = req.query.u
   if (!u) return res.status(400).json({ error: 'Missing u parameter' })
+  const source = parseMediaUrl(u, 'image')
+  if (!source) return res.status(400).json({ error: 'Invalid image source' })
 
   const buffer = req.body
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -49,11 +52,14 @@ export async function imageIngestHandler(req, res) {
     return res.status(400).json({ error: 'Image too large' })
   }
 
-  const slug = typeof req.query.slug === 'string' ? req.query.slug : ''
+  const slug = typeof req.query.slug === 'string' ? req.query.slug : source.slug || ''
   const channel = typeof req.query.channel === 'string' && req.query.channel
     ? req.query.channel
     : channelFor(u)
   const mimeType = req.get('content-type') || 'application/octet-stream'
+  if (!['prod', 'qa'].includes(channel) || channel !== channelFor(u) ||
+      source.slug && slug !== source.slug) return res.status(400).json({ error: 'Invalid media channel or slug' })
+  if (!safeImageType(mimeType)) return res.status(415).json({ error: 'Unsupported image type' })
   const contentHash = crypto.createHash('sha256').update(buffer).digest('hex')
   // force=1 bypasses the hash dedup and always re-stores. Needed to heal
   // "orphaned" rows — metadata + matching hash present but content missing/
@@ -66,7 +72,7 @@ export async function imageIngestHandler(req, res) {
   try {
     if (!force) {
       const existing = await imageStore.head(u)
-      if (existing.exists && existing.contentHash === contentHash) {
+      if (existing.exists && existing.contentHash === contentHash && existing.slug === slug && existing.channel === channel) {
         return res.status(200).json({ action: 'unchanged', contentHash })
       }
     }

@@ -49,6 +49,34 @@
   ],
   "routes": [
     {
+      "source": "^/media-qa/img-cdn/?(\\?.*)?$",
+      "target": "/content/media-qa/image-source$1",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.Author"
+    },
+    {
+      "source": "^/media-prerelease/img-cdn/?(\\?.*)?$",
+      "target": "/content/media-prerelease/image-source$1",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.PreRelease"
+    },
+    {
+      "source": "^/content/media-qa/(image|attachment)-source(\\?.*)?$",
+      "target": "/content/media-qa/$1-source$2",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.Author"
+    },
+    {
+      "source": "^/content/media-prerelease/(image|attachment)-source(\\?.*)?$",
+      "target": "/content/media-prerelease/$1-source$2",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.PreRelease"
+    },
+    {
       "source": "^/scanner-ui/(.*)$",
       "target": "/scanner-ui/$1",
       "localDir": "static",

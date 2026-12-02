@@ -28,9 +28,9 @@ async function head(sourceUrl) {
   return withCtx(async () => {
     const { TutorialAssets } = cds.entities('com.sap.developers.ims')
     const row = await SELECT.one.from(TutorialAssets)
-      .columns('ID', 'contentHash', 'mimeType', 'filename').where({ sourceUrl })
+      .columns('ID', 'contentHash', 'mimeType', 'filename', 'slug', 'channel').where({ sourceUrl })
     return row
-      ? { exists: true, ID: row.ID, contentHash: row.contentHash, mimeType: row.mimeType, filename: row.filename }
+      ? { exists: true, ID: row.ID, contentHash: row.contentHash, mimeType: row.mimeType, filename: row.filename, slug: row.slug, channel: row.channel }
       : { exists: false }
   })
 }

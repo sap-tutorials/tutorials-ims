@@ -12,7 +12,7 @@
 // registered in srv/server.js at Task 11. All cases here will 404 at the
 // router level (no matching route) until then. Do NOT register the route here.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 
@@ -27,10 +27,16 @@ const project = cds.test('serve', '--project', '.', '--in-memory')
 const store = require('../../srv/lib/attachment-store.cjs')
 
 const base = '/content/attachment-source'
+beforeAll(async () => {
+  const { Tutorials, RepoCatalog } = cds.entities('com.sap.developers.ims')
+  await INSERT.into(Tutorials).entries({ ID: cds.utils.uuid(), title: 'Media fixture', slug: 's',
+    status: 'ACTIVE', visibility: 'LISTED', mdFileUrl: null })
+  await INSERT.into(RepoCatalog).entries({ slug: 's', repo: 'r', owner: 'sap-tutorials', branch: 'main' })
+})
 
 describe('GET /content/attachment-source', () => {
   it('streams a stored .txt inline (plain URL-encoded u=)', async () => {
-    const url = 'https://raw.githubusercontent.com/o/r/main/EX2.txt'
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/EX2.txt'
     await store.put(url, {
       buffer: Buffer.from('code'),
       mimeType: 'text/plain; charset=utf-8',
@@ -49,7 +55,7 @@ describe('GET /content/attachment-source', () => {
   })
 
   it('streams a stored .txt inline (base64url-encoded u=)', async () => {
-    const url = 'https://raw.githubusercontent.com/o/r/main/EX2.txt'
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/EX2.txt'
     await store.put(url, {
       buffer: Buffer.from('code'),
       mimeType: 'text/plain; charset=utf-8',
@@ -69,7 +75,7 @@ describe('GET /content/attachment-source', () => {
   })
 
   it('dl=1 forces attachment disposition (base64url u=)', async () => {
-    const url = 'https://raw.githubusercontent.com/o/r/main/D2.txt'
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/D2.txt'
     await store.put(url, {
       buffer: Buffer.from('x'),
       mimeType: 'text/plain; charset=utf-8',
