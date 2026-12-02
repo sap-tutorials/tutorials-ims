@@ -22,7 +22,7 @@
 // Lives under test/unit/ (NOT test/hybrid/) — uses in-memory SQLite only,
 // no cds bind or cf login required.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 
@@ -37,12 +37,19 @@ const project = cds.test('serve', '--project', '.', '--in-memory')
 const store = require('../../srv/lib/image-store.cjs')
 
 const base = '/content/image-source'
+beforeAll(async () => {
+  const { Tutorials, RepoCatalog } = cds.entities('com.sap.developers.ims')
+  await INSERT.into(Tutorials).entries({ ID: cds.utils.uuid(), title: 'Media outage fixture', slug: 'test-tutorial',
+    status: 'ACTIVE', visibility: 'LISTED',
+    mdFileUrl: null })
+  await INSERT.into(RepoCatalog).entries({ slug: 'test-tutorial', repo: 'test', branch: 'main' })
+})
 
 describe('image-store outage resilience — GitHub blocked', () => {
   it(
     '(a) OUTAGE-SURVIVES: serves pre-warmed image bytes without any GitHub round-trip',
     async () => {
-      const url = 'https://raw.githubusercontent.com/sap-tutorials/test/main/img-blocked-test.png'
+      const url = 'https://raw.githubusercontent.com/sap-tutorials/test/main/tutorials/test-tutorial/img-blocked-test.png'
       const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]) // PNG magic bytes
 
       // Pre-warm the store (simulates what ingestImage does at publish time)

@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stripPrecompiledPluginRoots } from './lib/strip-precompiled-plugin-roots.js';
 import { resolveSecret } from './lib/secret-resolver.js';
+import { mediaAccess } from './lib/media-access.js';
+import imageStore from './lib/image-store.cjs';
 import { bustPublishedConceptsCache } from './lib/kg-published-concepts-cache.js';
 
 import { autoPurgeOnce } from './lib/purge-stale-changelog.js';
@@ -999,6 +1001,29 @@ cds.on('bootstrap', (app) => {
   // Task 5: persist-tutorial-images — stream stored originals for the approuter.
   // Anonymous (no auth) like /content/tutorials/:slug.
   app.get('/content/image-source', imageSourceHandler);
+  app.get('/content/media-access', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const access = await mediaAccess(req.query.u, 'image', imageStore);
+    return res.status(access.status).json({ allowed: access.status === 200,
+      privateChannel: access.privateChannel, fallbackChannel: access.fallbackChannel, mayPersist: access.mayPersist, cacheable: access.cacheable });
+  });
+  for (const [channel, role] of [['qa', 'Tutorial.Author'], ['prerelease', 'Tutorial.PreRelease']]) {
+    const requireMediaRole = (req, res, next) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (!cds.context?.user?.is('authenticated-user')) return res.status(401).json({ error: 'unauthorized' });
+      if (!cds.context?.user?.is(role)) return res.status(403).json({ error: 'forbidden' });
+      return next();
+    };
+    // These mounts authenticate independently of AppRouter. Options are
+    // server-controlled; query parameters cannot grant a private channel.
+    const unavailable = (req, res) => res.status(503).json({ error: 'Media authentication unavailable' });
+    const mediaContext = cds.middlewares?.context?.() || unavailable;
+    const mediaAuth = cds.middlewares?.auth?.() || unavailable;
+    app.get(`/content/media-${channel}/image-source`, mediaContext, mediaAuth,
+      requireMediaRole, (req, res) => imageSourceHandler(req, res, { privateChannel: channel }));
+    app.get(`/content/media-${channel}/attachment-source`, mediaContext, mediaAuth,
+      requireMediaRole, (req, res) => attachmentSourceHandler(req, res, { privateChannel: channel }));
+  }
   // Bytes-in image ingest: the publish step (workstation/CI with GitHub access)
   // POSTs raw image bytes here so the srv never has to fetch GitHub itself
   // (its egress IP is anon-404'd by GitHub's raw CDN). Auth = CONTENT_API_KEY.

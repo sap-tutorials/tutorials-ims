@@ -34,6 +34,7 @@ async function fetchImageResponse(u, opts) {
     maxRedirects = 3,
     maxRetries = 2,
     tokenAlias = 'TUTORIALS_GITHUB_TOKEN',
+    allowPrivate = false,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   } = opts
 
@@ -43,7 +44,7 @@ async function fetchImageResponse(u, opts) {
     return withRetry(
       () => safeFetch(u, {
         allowedHosts,
-        allowedProtocols: ['https:', 'http:'],
+        allowedProtocols: ['https:'],
         timeoutMs,
         maxRedirects,
         fetchInit: { headers },
@@ -57,7 +58,7 @@ async function fetchImageResponse(u, opts) {
   // Private QA repos 404 to an anonymous caller — retry that one case with the
   // token. A genuinely-missing public file also 404s and just 404s again; the
   // cost is one extra authed fetch on a rare path.
-  if (res.status === 404 && host === 'raw.githubusercontent.com') {
+  if (allowPrivate && res.status === 404 && host === 'raw.githubusercontent.com') {
     const token = await resolveImageGithubToken(u, { tokenAlias, logTag: '[img-cdn]' })
     if (token) {
       res = await fetchWithRetry(token)

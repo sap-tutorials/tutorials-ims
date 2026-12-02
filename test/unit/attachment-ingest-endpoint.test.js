@@ -102,6 +102,18 @@ describe('POST /content/attachment (bytes-in ingest)', () => {
     ).rejects.toMatchObject({ response: { status: 401 } })
   })
 
+  it.each([
+    ['https://attacker.invalid/asset.txt', ''],
+    ['https://raw.githubusercontent.com/o/r/main/asset.js', ''],
+    ['https://raw.githubusercontent.com/o/r/main/asset.txt', '&channel=qa'],
+  ])('rejects an invalid attachment upload: %s %s', async (url, query) => {
+    const response = await fetch(`${project.url}${base}?u=${encodeURIComponent(url)}${query}`, {
+      method: 'POST', headers: authHeaders, body: Buffer.from('synthetic'),
+    })
+    expect(response.status).toBe(400)
+    expect(await store.head(url)).toEqual({ exists: false })
+  })
+
   it('400s when the u parameter is missing', async () => {
     await expect(
       project.post(base, Buffer.from('x'), rawCfg)
