@@ -29,7 +29,7 @@ The original mutation reproduction loaded a partial model without `app/admin/pat
 
 Validation uses Node 22.23.4, single-worker scoped Vitest files, in-memory SQLite, and `scripts/quiet-run.ps1`. Loopback-dependent route tests require execution outside the network sandbox; they target temporary local CAP servers only. Shared bundles are regenerated with `npm run prebuild:shared-bundle`; generated artifacts are not hand-edited or committed.
 
-**Result: 209 tests passed across 20 scoped files** with `npx vitest run <the files below> --project unit --maxWorkers 1`, through quiet-run. Coverage includes public stored hits with `mdFileUrl = null`, wrong source/ref and historical metadata, direct anonymous/unauthorized protected routes, authorized author access, prerelease policy, no-persistence public delivery, rejected uploads, streamed size limits, SVG headers, protected AppRouter route configuration, AI forbidden tools and nested SQL, complete/service-only PAT models, and concurrent OIDC replay.
+**DEV refresh result: 325 tests passed across 24 scoped files**, with five pre-existing deletion/rollback cases skipped, using `npx vitest run <the files below> --project unit --maxWorkers 1` through quiet-run. The stack was refreshed onto DEV revision `3c7415eb6`; it retains the upstream nav/scanner fixes and scoped GitHub App image authentication. Coverage includes public stored hits with `mdFileUrl = null`, wrong source/ref and historical metadata, direct anonymous/unauthorized protected routes, authorized author access and repo-scoped App token retrieval without a PAT, prerelease policy, no-persistence public delivery, rejected uploads, streamed size limits, SVG headers, protected AppRouter route configuration, AI forbidden tools and nested SQL, complete/service-only PAT models, and concurrent OIDC replay.
 
 ```text
 test/unit/media-policy.test.js
@@ -52,11 +52,15 @@ test/unit/attachment-source-endpoint.test.js
 test/unit/img-store-github-blocked.test.js
 test/unit/image-ingest-endpoint.test.js
 test/unit/attachment-ingest-endpoint.test.js
+test/unit/github-app-token.test.js
+test/unit/secret-scan-workflow.test.js
+test/lib/content-store.test.js
+test/integration/content-pipeline-lifecycle.test.js
 ```
 
 Shared-bundle build, `check-bundle-externals-declared.cjs`, `check-srv-qa-route-drift.ts`, `check-srv-qa-cp-list.ts`, docs sidebar validation, and `git diff --check` passed. A local artifact probe also compiled the complete db/srv/app model, checked MTA/route/lockfile configuration, compared copied CJS bytes with source, and imported the main/QA content bundles without workspace imports.
 
-The role-assignment follow-up adds the missing PROD prerelease definition and a descriptor-to-role-collection regression. The affected `test/unit/img-cdn-handler-security.test.js` suite was rerun afterward: **9 tests passed**, including DEV/PROD preview-role assignability. The 209-test result above predates that additional regression.
+The DEV/PROD role-assignability regression is included in this run. GitHub image App packaging checks passed for main CAP, QA and AppRouter. A local gitleaks 8.30.1 scan of the checked-out reachable history inspected 5,673 commits and found no leaks. The upstream workflow now scopes history to HEAD and retains exact suppressions for the verified non-credential GUIDs; no additional scanner exclusions were introduced by this batch. Fresh remote CI and independent review remain merge gates.
 
 SQLite and mocks do not establish HANA LOB/object-store behavior, real IAS callback/PKCE compatibility, Redis binding/TLS interoperability, CDN invalidation, or deployed bundle parity. Those are explicit release gates. The shared-bundle build also emits the existing optional `metrics.emit` warning in KG code; it is unrelated to these changes.
 
@@ -74,7 +78,7 @@ The role concepts already exist in DEV. This rollout also adds the missing prere
 
 Assign only the required collections to intended users/groups in the correct subaccount. Admin membership does not automatically grant author or prerelease access. After assignment changes, sign out/in to refresh token claims and test allowed/denied access. No blanket assignment or new secret-administration role is part of this batch.
 
-The MTA includes AppRouter's Redis binding and `GITHUB_OIDC_IAS_REDIRECT_URI`. Verify those settings took effect; a partial deployment must not omit the AppRouter/binding change. Confirm existing IAS client ID/secret aliases and S256 settings match the actual provider; no new secret aliases or routine credential rotation are introduced. Finish/restart pending GitHub login flows because old codes lack issued markers.
+The MTA includes AppRouter's Redis binding and `GITHUB_OIDC_IAS_REDIRECT_URI`. Verify those settings took effect; a partial deployment must not omit the AppRouter/binding change. Confirm existing IAS client ID/secret aliases and S256 settings match the actual provider. Authorized QA fetches use the existing GitHub App resolver: verify `IMG_GITHUB_AUTH_MODE=app`, the existing App ID/installation/private-key configuration, and contents-read access to the approved contribution repositories (see [GitHub App setup](github-app-setup.md)). Public requests cannot opt into credential use. No new secret aliases or routine credential rotation are introduced by this batch. Finish/restart pending GitHub login flows because old codes lack issued markers.
 
 Inventory previously cached private media and missing source associations, repair associations only from trusted publication evidence, and purge only reviewed affected cache paths under a separately authorized scope. Then complete the browser/direct-origin and IAS/Redis canaries below. This batch adds no database schema migration or mandatory PAT cleanup; any needed trusted media backfill is a separate scoped operation.
 
