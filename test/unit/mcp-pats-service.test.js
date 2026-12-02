@@ -97,4 +97,43 @@ describe('PatService.mintPAT + revokePAT', () => {
     const [row] = await SELECT.from(PATs).where({ ID: minted.ID });
     expect(row.revokedAt).toBeTruthy();
   });
+
+  it('rejects generic writes that reactivate a revoked token or extend its authority', async () => {
+    const minted = await callAction(srv, 'mintPAT', {
+      name: 'immutable-lifecycle', scopes: ['read'], ttlDays: 1
+    });
+    await callBoundAction(srv, 'revokePAT', 'MyPATs', [{ ID: minted.ID }]);
+    const { PATs } = cds.entities('com.sap.developers.ims');
+    const before = await SELECT.one.from(PATs).where({ ID: minted.ID });
+
+    await expect(srv.tx(
+      { user: new cds.User({ id: ALICE_ID, roles: ['authenticated-user'] }) },
+      tx => tx.run(UPDATE('PatService.MyPATs')
+        .set({ scopes: ['read', 'write'], expiresAt: null, revokedAt: null })
+        .where({ ID: minted.ID }))
+    )).rejects.toMatchObject({ code: 405 });
+
+    const after = await SELECT.one.from(PATs).where({ ID: minted.ID });
+    expect(after.scopes).toEqual(before.scopes);
+    expect(after.expiresAt).toEqual(before.expiresAt);
+    expect(after.revokedAt).toEqual(before.revokedAt);
+  });
+
+  it('rejects generic token creation and deletion', async () => {
+    const context = { user: new cds.User({ id: ALICE_ID, roles: ['authenticated-user'] }) };
+    await expect(srv.tx(context, tx => tx.run(
+      INSERT.into('PatService.MyPATs').entries({
+        ID: cds.utils.uuid(), name: 'generic-create', scopes: ['read', 'write']
+      })
+    ))).rejects.toMatchObject({ code: 405 });
+
+    const minted = await callAction(srv, 'mintPAT', {
+      name: 'generic-delete', scopes: ['read'], ttlDays: 1
+    });
+    await expect(srv.tx(context, tx => tx.run(
+      DELETE.from('PatService.MyPATs').where({ ID: minted.ID })
+    ))).rejects.toMatchObject({ code: 405 });
+    const { PATs } = cds.entities('com.sap.developers.ims');
+    expect(await SELECT.one.from(PATs).where({ ID: minted.ID })).toBeTruthy();
+  });
 });
