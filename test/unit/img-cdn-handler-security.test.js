@@ -14,6 +14,21 @@ const raw = 'https://raw.githubusercontent.com/sap-tutorials/Tutorials/main/tuto
 function request(path = '/img-cdn', u = raw) { return { method: 'GET', url: `${path}?u=${encodeURIComponent(u)}`, headers: {} }; }
 
 describe('Image proxy security boundary', () => {
+  it('has assignable preview roles in both DEV and PROD security descriptors', () => {
+    for (const [file, suffix] of [['xs-security.json', ''], ['xs-security-prod.json', ' (Prod)']]) {
+      const security = JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
+      for (const [scope, template, collection] of [
+        ['Tutorial.Author', 'TutorialAuthor', 'Tutorials Author'],
+        ['Tutorial.PreRelease', 'TutorialPreRelease', 'Tutorials PreRelease'],
+      ]) {
+        expect(security.scopes.some(entry => entry.name === `$XSAPPNAME.${scope}`)).toBe(true);
+        expect(security['role-templates'].find(entry => entry.name === template)?.['scope-references'])
+          .toContain(`$XSAPPNAME.${scope}`);
+        expect(security['role-collections'].find(entry => entry.name === collection + suffix)?.['role-template-references'])
+          .toContain(`$XSAPPNAME.${template}`);
+      }
+    }
+  });
   it('has protected AppRouter routes for every legacy private-media redirect', () => {
     const { routes } = JSON.parse(readFileSync(new URL('../../approuter/xs-app.json', import.meta.url), 'utf8'));
     for (const [channel, role] of [['qa', 'Tutorial.Author'], ['prerelease', 'Tutorial.PreRelease']]) {

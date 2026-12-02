@@ -250,6 +250,8 @@ The shim mounts at `/github-oidc/*` on the approuter and exposes the full OIDC s
    - **Client Secret**: the value you put in `GITHUB_OIDC_IAS_CLIENT_SECRET`
    - **Scopes**: `openid profile email`
    - **PKCE**: S256 (the shim requires it)
+   - **AppRouter callback configuration**: set `GITHUB_OIDC_IAS_REDIRECT_URI` to the exact redirect URI IAS sends for this provider (normally `https://<ias-tenant>/oauth2/callback`). The configured DEV/PROD descriptors use the existing IAS tenant; verify it during the DEV login rehearsal.
+   - **Shared code store**: bind `tutorials-redis-websocket` to AppRouter. Authorization-code issuance and redemption fail closed if the store is unavailable. Codes minted by an older deployment have no issued marker and cannot be redeemed after rollout; finish or restart outstanding logins.
 3. **Identity Federation** → "Use Identity Authentication user store" (email-based matching). **Caveat:** GitHub emails are advisory — the shim keys identity on the **GitHub numeric user id** (OIDC `sub`), never on email, because `/user.email` is frequently null and noreply synthetics are not unique. A GitHub user whose verified primary email is private, or whose SAP-ID row has no email yet, will land on a **separate** `Users` row until an explicit account merge (the known #2552 boundary — see [authentication.md](../architecture/authentication.md#known-boundary-social-login-without-sap-id-account)).
 4. Save, then **Enable** `GitHub` for the tutorials application (same place as Step 8a #5).
 
