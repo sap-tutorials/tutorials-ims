@@ -306,6 +306,7 @@ modules:
       # namespace `tutorials`). The retired /admin/rebuild handler (#1659 C.4)
       # no longer reads from it.
       - name: tutorials-credstore
+      - name: tutorials-redis-websocket   # atomic, fleet-wide OIDC code consumption
       - name: srv-api
         group: destinations
         properties:
@@ -486,3 +487,10 @@ resources:
       service: autoscaler
       service-plan: standard
       service-name: tutorials-autoscaler
+
+  - name: tutorials-redis-websocket
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: redis-cache
+      service-plan: standard
+      service-name: tutorials-redis-websocket

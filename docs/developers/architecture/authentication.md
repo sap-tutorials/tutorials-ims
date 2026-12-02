@@ -463,7 +463,8 @@ GitHub is **OAuth 2.0 only** — no OIDC discovery document, no `id_token`, no J
 - **Mount:** `/github-oidc/*` on the approuter — `/.well-known/openid-configuration`, `/authorize`, `/callback`, `/token`, `/jwks`, `/userinfo`.
 - **IAS registration:** a Corporate IdP of type **OpenID Connect Compliant** pointed at `https://<approuter-host>/github-oidc/.well-known/openid-configuration`.
 - **Flag:** gated by `GITHUB_OIDC_ENABLED` (approuter env, read at call time). Currently `"true"` on DEV and PROD. Off ⇒ the GitHub button falls through to the default IdP.
-- **Tokens:** stateless (the authorize→token correlation is an encrypted A256GCM JWT used as the `code`), RS256 `id_token`s, PKCE S256 required.
+- **Tokens:** the authorize→token correlation is an encrypted A256GCM JWT; an issued-code hash in Redis is consumed atomically before minting the RS256 `id_token`. Codes are single-use across AppRouter replicas; missing/failed Redis rejects issuance/redemption. PKCE S256 is required.
+- **Client binding:** both client ID and secret are required. `GITHUB_OIDC_IAS_REDIRECT_URI` pins the exact IAS callback for authorize, error redirects, callback context, and token redemption. AppRouter binds `tutorials-redis-websocket` (override name with `GITHUB_OIDC_REDIS_INSTANCE`). See the [Granite rollout checks](../operations/granite-security-remediation.md).
 - **Secrets:** all in BTP Credential Store, never in `.mtaext` or source — see [ias-setup.md § Step 8c](../operations/ias-setup.md#step-8c--github-needs-the-github-oidc-shim) for the five aliases and the full GitHub + IAS admin steps.
 - **Identity key:** GitHub's **numeric user id** is the OIDC `sub`; the GitHub handle is carried separately as `githubLogin`. Email is advisory only and never keys identity (see [known boundary](#known-boundary-social-login-without-sap-id-account)).
 

@@ -405,6 +405,7 @@ modules:
       # approuter resolves runtime secrets from the credstore via
       # approuter/lib/credstore-secret.js (same binding the srv uses).
       - name: tutorials-credstore
+      - name: tutorials-redis-websocket   # atomic, fleet-wide OIDC code consumption
       - name: srv-api
         group: destinations
         properties:
