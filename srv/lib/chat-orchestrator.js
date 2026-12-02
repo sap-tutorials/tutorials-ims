@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { OrchestrationClient } from '@sap-ai-sdk/orchestration';
 import { validateQuerySpec } from './query-spec-validator.mjs';
 import { specToSql } from './spec-to-sql.mjs';
+import { createRequire } from 'node:module';
 import { getAnalyticsContext } from './analytics-llm-context.js';
 import { GET_BRANCH_RECOMMENDATION_TOOL, getBranchRecommendationHandler } from './branch/joule-tool.js';
 import { FIND_LEARNING_PATH_TOOL, findLearningPathHandler } from './kg/joule-tool-find-path.js';
@@ -14,6 +15,10 @@ import { resolveEmbeddingSettings } from './chat-settings-resolver.js';
 
 const LOG = cds.log('chat');
 const MAX_TURNS = 5;
+const { validateSelect } = createRequire(import.meta.url)('./analytics-sql-validator.cjs');
+const ADMIN_TOOLS = new Set([
+  'searchAdminDocs', 'analyticsQuery', 'generateAnalyticsQuery', 'explainAnalyticsResult'
+]);
 
 // Process-level guard: emit the rich getRelevantSteps failure log only once per
 // (deploymentId, model) combination. Repeats are silenced so a misconfigured
@@ -433,6 +438,11 @@ function safeJsonParse(s) {
 }
 
 export async function dispatchTool(name, args, user) {
+  // Registry membership limits each model turn; direct callers must also
+  // satisfy the tool's role policy before any imports, model reads, or IO.
+  if (ADMIN_TOOLS.has(name) && !(typeof user?.is === 'function' && user.is('Admin'))) {
+    return { error: 'forbidden' };
+  }
   if (name === 'searchTutorials') {
     try {
       if (typeof args.query !== 'string' || !args.query.trim()) {
@@ -588,19 +598,14 @@ export async function dispatchTool(name, args, user) {
     catch (e) { return { errors: [{ chipId: null, message: `spec validation crashed: ${e.message}` }], spec }; }
     if (errors.length > 0) return { errors, spec };
     let sql;
-    try { sql = specToSql(spec, sqlNames); }
+    try {
+      sql = specToSql(spec, sqlNames);
+      validateSelect(sql, new Set(Object.values(sqlNames)));
+    }
     catch (e) { return { errors: [{ chipId: null, message: `spec-to-sql failed: ${e.message}` }], spec }; }
-    const wrapped = `SELECT * FROM (${sql}) t LIMIT 11`;
-    let rows = [];
-    try { rows = await cds.db.run(wrapped); }
-    catch (e) { return { errors: [{ chipId: null, message: `query execution failed: ${e.message}` }], spec, sql }; }
-    const truncated = rows.length > 10;
-    const preview = {
-      columns: rows.length ? Object.keys(rows[0]) : [],
-      rows: (truncated ? rows.slice(0, 10) : rows).map(r => Object.values(r).map(v => v === null ? null : String(v))),
-      truncated,
-    };
-    return { errors: [], spec, sql, explanation: args?.explanation || '', preview };
+    // Generation is not execution: the administrator reviews/runs the query
+    // through AnalyticsService. Never send an implicit raw-row preview to AI.
+    return { errors: [], spec, sql, explanation: args?.explanation || '' };
   }
 
   if (name === 'explainAnalyticsResult') {
@@ -804,7 +809,8 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
   const effectiveModel = modelName || process.env.CHAT_MODEL_NAME || 'anthropic--claude-4.6-sonnet';
   const effectiveTemperature = temperature != null ? Number(temperature) : 0.51;
   const effectiveMaxTokens = maxTokens != null ? Number(maxTokens) : 10025;
-  const effectiveTools = Array.isArray(tools) && tools.length ? tools : [SEARCH_TUTORIALS_TOOL];
+  const effectiveTools = Array.isArray(tools) ? tools : [SEARCH_TUTORIALS_TOOL];
+  const allowedToolNames = new Set(effectiveTools.map(tool => tool.function?.name));
   let client;
   try {
     client = new OrchestrationClient(
@@ -902,7 +908,9 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
       });
 
       for (const tc of collectedToolCalls) {
-        const result = await dispatchTool(tc.name, tc.args || {}, user);
+        const result = allowedToolNames.has(tc.name)
+          ? await dispatchTool(tc.name, tc.args || {}, user)
+          : { error: 'tool_not_allowed' };
         history.push({
           role: 'tool',
           tool_call_id: tc.id,

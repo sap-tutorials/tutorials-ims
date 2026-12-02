@@ -20,6 +20,20 @@ const validator = require(path.resolve(import.meta.dirname, '../../../srv/lib/an
 const ALLOWED = new Set(['Users', 'TaskRecords', 'Missions', 'Tutorials']);
 
 describe('analytics-sql-validator: injection fuzz (#797)', () => {
+  it.each([
+    'SELECT * FROM Users u JOIN Missions m ON u.ID = (SELECT ID FROM Secrets)',
+    'SELECT * FROM Users ORDER BY (SELECT ID FROM Secrets)',
+    'SELECT COUNT(*) FROM Users GROUP BY (SELECT ID FROM Secrets)',
+  ])('checks subqueries in every expression clause: %s', sql => {
+    expect(() => validator.validateSelect(sql, ALLOWED)).toThrow();
+  });
+  it.each([
+    'SELECT * FROM other_schema.Users',
+    'SELECT * FROM (SELECT * FROM other_schema.Users) nested',
+    'WITH Users AS (SELECT 1 AS ID) SELECT * FROM other_schema.Users',
+  ])('rejects a schema-qualified allowlisted name: %s', sql => {
+    expect(() => validator.validateSelect(sql, ALLOWED)).toThrow(/analytics allowlist/i);
+  });
   describe('rejects DDL/DML', () => {
     const cases = [
       'DROP TABLE Users',
