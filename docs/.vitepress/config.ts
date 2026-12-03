@@ -115,6 +115,7 @@ export default defineConfig({
         { text: 'Authors', items: [
           { text: 'Overview',          link: '/authors/' },
           { text: 'Writing tutorials', link: '/authors/writing-tutorials' },
+          { text: 'Product and service names', link: '/authors/product-and-service-name-changes' },
           { text: 'Branch protection & PRs', link: '/authors/branch-protection-and-pull-requests' },
           { text: 'Meta tutorials (QA)', link: '/authors/meta-tutorials' },
           { text: 'Repo / group owners', link: '/authors/repo-group-owners' },
@@ -232,6 +233,7 @@ export default defineConfig({
             { text: '2026-06-05 HDI Data Loss',  link: '/postmortems/2026-06-05-hdi-data-loss' }
           ]},
           { text: 'Production readiness',      link: '/developers/operations/production-ready' },
+          { text: 'Product naming update plan', link: '/developers/operations/product-naming-update-plan' },
           { text: 'QA channel bootstrap',      link: '/developers/operations/qa-channel-bootstrap' },
           { text: 'Re-migration runbook',      link: '/developers/operations/re-migration-runbook' },
           { text: 'Rebuild content workflow',  link: '/developers/operations/rebuild-content-workflow' },
