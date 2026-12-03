@@ -1,0 +1,69 @@
+name: Retire BTP onboarding tutorials
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Tutorial system to retire the onboarding tutorials from
+        required: true
+        type: choice
+        default: all
+        options: [all, dev, prod, qa]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  retire:
+    # Retirement must use reviewed, merged platform code.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        environment: ${{ fromJSON(inputs.environment == 'all' && '["prod","dev","qa"]' || format('["{0}"]', inputs.environment)) }}
+    # Shares the publish lock with both existing rebuild workflows.
+    concurrency:
+      group: rebuild-content-${{ matrix.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Verify upstream removal
+        env:
+          GH_TOKEN: ${{ secrets.TUTORIAL_FETCH_TOKEN || secrets.TUTORIALS_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for repo in btp-onboarding btp-onboarding-Contribution; do
+            gh api "repos/sap-tutorials/$repo/git/trees/main?recursive=1" > tree.json
+            jq -e '.truncated == false and ([.tree[].path | select(startswith("tutorials/") or startswith(".github/workflows/"))] | length == 0)' tree.json
+          done
+      - name: Retire exactly the ten onboarding and Kyma slugs
+        env:
+          CHANNEL: ${{ matrix.environment == 'qa' && 'qa' || 'prod' }}
+          CAP_BASE_URL: ${{ matrix.environment == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          CAP_QA_BASE_URL: ${{ secrets.CAP_SRV_URL_QA }}
+          CONTENT_API_KEY_QA: ${{ secrets.CONTENT_API_KEY_QA }}
+          PURGE_CAP_ABS: '10'
+          INITIATOR: ci/retire-btp-onboarding/${{ github.run_id }}/${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = qa ]; then
+            test -n "$CAP_QA_BASE_URL" && test -n "$CONTENT_API_KEY_QA"
+          else
+            test -n "$CAP_BASE_URL" && test -n "$CONTENT_API_KEY"
+          fi
+          SLUGS=btp-ea-onboard-01-intro,btp-ea-onboard-02-ga,btp-ea-onboard-03-subb,btp-ea-onboard-04-subm,btp-ea-onboard-05-abapb,btp-ea-onboard-06-abapm,btp-ea-onboard-07-cli,btp-kyma-onb-01-env,btp-kyma-onb-02-func,btp-kyma-onb-03-cli
+          npx tsx scripts/publish-content.ts --channel "$CHANNEL" --unpublish-slugs "$SLUGS"
+          echo "Completed the scoped retirement request in ${{ matrix.environment }}. Check the CLI bucket report for redirected slugs; history and learner progress are retained." >> "$GITHUB_STEP_SUMMARY"

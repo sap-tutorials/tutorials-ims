@@ -28,7 +28,11 @@ const MAX_DELAY_MS = 60_000
 // public tutorials. Excluded ahead of the private-repo filter so the
 // -Contribution branch of the check doesn't re-admit sandbox-Contribution
 // on QA-channel builds.
-export const EXCLUDED_REPOS = new Set(['tutorials-ims', 'sandbox', 'sandbox-Contribution'])
+// Keep retired repositories out of cached discovery snapshots as well.
+export const EXCLUDED_REPOS = new Set([
+  'tutorials-ims', 'sandbox', 'sandbox-Contribution',
+  'btp-onboarding', 'btp-onboarding-Contribution',
+])
 
 // Private repos that SHOULD be discovered + fetched despite being non-public.
 // `meta-tutorials` contains showcase tutorials demonstrating platform features
