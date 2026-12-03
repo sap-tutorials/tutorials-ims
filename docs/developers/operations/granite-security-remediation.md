@@ -145,6 +145,73 @@ Apply any reviewed repair through an authorized maintenance or publication path,
 
 Remaining gates: actual registered IAS/DEV-bridge login, cross-replica replay, approved Redis recovery, a browser user with missing roles, controlled prerelease/SVG positive fixtures, and any separately authorized association repair. Live DEV single-use code, JWT and concurrent-redemption checks passed; the 72 skipped smoke checks remain unverified by the watcher run.
 
+## DEV identity isolation preparation: 2026-12-03
+
+Read-only CF, BTP and IAS inspection confirmed that DEV and PROD share BTP subaccount and XSUAA zone `3c6fa3f1-db8c-4e47-9048-fa8c84b867cb` (Tutorial System, region `eu10`). The active business-user trust is `sap.custom` → `atxgsg7zi.accounts.ondemand.com`; `sap.default` is also active. Both actual `/login?sap_idp=sap.custom,GitHub` redirect traces reach IAS client `955c53d6-229a-4ce1-8635-732708a10223`, belonging to the shared **SAP Developers** application (`a9a6bdba-0546-4518-abf9-8fcbf71d9c4f`). The traces stopped before requesting IAS and minted no application login codes.
+
+The separate service bindings below are real, but their client IDs do not select the IAS application used by the current XSUAA browser login. IAS shows the DEV AppRouter application as a child inheriting configuration from SAP Developers. Changing that child alone does not isolate the current browser flow.
+
+| Binding | DEV IAS application ID | PROD IAS application ID |
+| --- | --- | --- |
+| `tutorials-approuter-identity` | `5f70b107-774f-4dcc-95a0-73c7b3abaa3e` | `494c1343-31e6-47e7-ae72-dad97e7de92a` |
+| `tutorials-identity` | `17b636dd-fa87-4cd8-b0f2-0abd5f9a3042` | `8164289a-97a5-4649-b1e0-89daee6d5e62` |
+| `tutorials-sage-identity` | `14869a7d-677e-408a-8505-864be05c5613` | `146bac5c-d531-4091-99fc-ced34a9d68ec` |
+
+The global account is **Developer Destination**, ID/subdomain `a0ec0d63-f690-42ab-8113-9f6567cd897e`. Before this step, it contained Tutorial System (`eu10`), IMS (`us30`) and DevRel and Community Tools (`eu10`), with no dedicated Tutorials DEV target. Those other projects are outside this isolation scope. The BTP connection was restored using SSO without changing trust. Entitlement inspection found identity application and CF plans available in `eu10` and application-runtime memory quota remaining; this does not allocate quota or establish IAS test-tenant ownership/licensing.
+
+### Selected boundary and created DEV foundation
+
+Use a separate DEV BTP subaccount and a dedicated IAS test tenant to preserve the existing shared IAS configuration. IAS can serve multiple environments with reviewed application-specific trust policies, but the existing trust-all policies and shared browser-login application require broader changes for that alternative. This preparation follows the user's instruction to keep shared IAS unchanged.
+
+Created BTP target: **Tutorial System DEV**, ID **`d3112154-a234-460b-bc41-b4b0aa07d037`**, subdomain **`tutorial-system-dev`**, region **`eu10`**, under the existing Developer Destination global account. Verification returned state `OK`, non-production, beta disabled, and only `sap.default` trust. Automatic plan assignment was requested to be skipped. BTP nevertheless supplies baseline LPS, metering and SaaS-registry entitlements; no CF runtime, identity application or HANA entitlement was allocated. No applications or data were moved. Existing DEV still runs in the original shared subaccount.
+
+The recorded creation command was:
+
+```bash
+btp create accounts/subaccount \
+  --global-account a0ec0d63-f690-42ab-8113-9f6567cd897e \
+  --display-name "Tutorial System DEV" --subdomain tutorial-system-dev \
+  --region eu10 --used-for-production false --beta-enabled false \
+  --skip-auto-assign-plans true \
+  --description "Project Granite isolated DEV identity and security validation"
+```
+
+Use the created subaccount ID for subsequent work. The existing Tutorial System subaccount and shared IAS settings were not changed. The new subaccount is a foundation for isolation; its XSUAA zone, IAS issuer and actual application-login client remain to be provisioned and verified.
+
+### IAS tenant provisioning and reuse
+
+SAP's [Get Your Tenant](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/get-your-tenant) documentation identifies [iamtenants](https://iamtenants.accounts.cloud.sap/) and SAP for Me as the tenant inventory sources. Its cockpit self-service procedure uses **Cloud Identity Services → default (Application)** and an explicit **Cloud Service Type: TEST**. This subscription is different from the CF `identity/application` client service. The procedure can reuse an existing tenant of the same type for the customer, regardless of region; an additional subaccount alone therefore does not guarantee a separate IAS tenant.
+
+Check the existing tenant's actual type and customer-assigned TEST tenants before requesting a subscription. Verify that the returned test-tenant issuer differs from `atxgsg7zi`, that it is approved for Tutorials DEV, and that administrator access is available. If the customer TEST tenant is already shared with production or unrelated systems, follow the documented additional-tenant process with reviewed licensing/scope. Do not treat the bridge's DEV/PROD client alias as proof of the IAS tenant's service type.
+
+Tenant-directory SSO completed for the employee account, but its Own Tenants and Shared Tenants lists were empty. BTP subscription inspection found an existing **additional-tenant** subscription in the original Tutorial System subaccount: `sap-identity-services-onboarding`, subscription GUID `bf744dc3-ad37-4b19-968a-87e169bd6205`, admin URL `https://al7quhru7.accounts.ondemand.com/admin`. None of the mapped main/SAGE service bindings uses that issuer. This is a candidate for inspection, not proof that it is unused or suitable for DEV.
+
+The `al7quhru7` admin console requires its own sign-in. Verify tenant type, applications, administrators and consumers before any reuse or trust change. No IAS tenant request, subscription update, trust establishment or GitHub-provider registration was submitted at this stage. The existing `atxgsg7zi` configuration remains unchanged.
+
+### Remaining implementation sequence
+
+1. Complete tenant inventory and allocate or select the approved separate IAS TEST tenant for the created DEV subaccount. Verify administrator access and its issuer before trust changes. Do not reuse the removed `alzmza7li` tenant or register a DEV provider in the existing trust-all tenant.
+2. Prepare a small authentication canary before migrating the platform. Separately scope any CF quota/runtime allocation and managed IAS/XSUAA services. Inspect the actual IAS service binding issuer: a new service/client ID in `atxgsg7zi` does not satisfy the selected tenant boundary. Do not copy production credentials.
+3. Establish business-user trust only in the new DEV subaccount. Configure the test tenant's GitHub provider against the hardened DEV bridge, with its exact callback/client and S256; verify nonce and issuer enforcement against that bridge. Keep a tested SAP sign-in route available. Review the exact DEV bridge and GitHub callback changes before applying them; the existing shared provider remains untouched.
+4. Record the new subaccount ID, XSUAA zone, native IAS issuer, exact IAS callback and the client ID from the **actual browser-login redirect**. Run the static preflight below. A passing manifest still requires registered GitHub → IAS → application login and negative cross-environment token/access checks. A canary does not by itself migrate the existing DEV platform.
+5. Prepare the main-MTA migration with a parallel DEV route, environment-specific managed services/credentials, intended Author/PreRelease assignments and the IAS-dependent MCP/SAGE descriptors. Code deployment, HANA/data preparation and content publication remain separately scoped operations. Use CDS MCP before dependent CAP/schema work and the canonical content workflow for publication. Preserve the existing DEV target until the new target passes its smoke, access, media/cache and registered-login gates.
+6. Switch DEV CI/content/deployment targets only after verification. Decommission old DEV resources under a separate reviewed cleanup scope. Production routes, trust, providers, role assignments and data remain outside this plan.
+
+Rollback before cutover uses the existing DEV target. Leave the shared IAS settings intact; stop an unsuccessful canary and restore only the reviewed DEV-specific settings. No production credential or data fallback is part of the rollback.
+
+### Static preflight
+
+`scripts/check-dev-identity-isolation.cjs` checks the selected separate-subaccount/separate-tenant policy using public identifiers. It rejects a shared subaccount, XSUAA zone, IAS issuer or actual login client; invalid/missing identifiers; credential-bearing or non-native IAS issuer URLs; and a DEV callback outside the exact selected IAS tenant. Production is a read-only reference and does not need a new callback setting. The checker reports field names without arbitrary input values. It is a rollout preparation command, not a newly imposed guard on the existing shared DEV deployment.
+
+```bash
+node scripts/check-dev-identity-isolation.cjs <public-identity-manifest.json>
+node --test scripts/__tests__/check-dev-identity-isolation.test.cjs
+```
+
+The manifest requires `dev` and `prod` objects with `subaccountId`, `xsuaaZoneId`, `iasIssuer`, and `loginClientId`; DEV also requires `iasRedirectUri`. Populate those fields from the actual target metadata and login trace, without secrets. Exit 0 means the static boundary check passed, exit 1 means the supplied boundaries do not satisfy this policy, and exit 2 means the manifest/CLI input could not be read. A passing result explicitly retains `liveVerificationRequired: true`.
+
+Dependency-free `node:test` regressions run in the static-guards CI job and can run locally without CAP startup or package installation. The current live manifest fails the intended isolation check because all four boundaries are shared. Existing service-client IDs alone cannot turn that failure into a pass.
+
 ## Remaining remediation waves
 
 This batch establishes urgent application boundaries. It does not close the full architectural review. Continue with accountable owners and independent review for:

@@ -31,3 +31,5 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Static build guards
         run: npm run static-guards
+      - name: DEV identity isolation preflight regressions
+        run: node --test scripts/__tests__/check-dev-identity-isolation.test.cjs

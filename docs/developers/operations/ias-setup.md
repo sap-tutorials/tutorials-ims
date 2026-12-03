@@ -245,6 +245,8 @@ Before creating or changing a provider, identify every trusting application by a
 
 Verify the provider discovery URL, issuer and client ID against the intended AppRouter environment. A successful DEV application login through a provider backed by the PROD shim does not verify the DEV shim. The S256 setting below is a required configuration step, not evidence that it is already enabled. See the [dated Granite DEV verification](granite-security-remediation.md#dev-verification-2026-12-02-to-2026-12-03).
 
+Trace the actual browser-login client as well as service bindings. Separate CF spaces or IAS service clients can still use one subaccount-wide XSUAA trust and one parent IAS application. The [DEV isolation preparation](granite-security-remediation.md#dev-identity-isolation-preparation-2026-12-03) records that observed topology and the separate-subaccount/test-tenant proposal.
+
 1. **IAS Admin Console** → **Identity Providers** → **Corporate Identity Providers** → **Create**
    - **Display Name**: `GitHub` *(must match `sap_idp=sap.custom,GitHub`)*
    - **Type**: **OpenID Connect Compliant**
