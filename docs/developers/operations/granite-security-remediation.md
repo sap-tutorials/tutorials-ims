@@ -254,7 +254,56 @@ After deployment, perform these checks in fresh browser sessions:
 4. Complete registered GitHub → dedicated IAS → canary login with S256/nonce/issuer validation. Test logout/fresh provider selection and negative cross-environment token/access checks. Run `scripts/check-dev-identity-isolation.cjs` against the **actual** new metadata/redirect manifest; retain the old shared manifest as the baseline.
 5. Run the fixed-target HTTP check (`node scripts/smoke-identity-canary.cjs`) and, optionally, the read-only browser spec (`IDENTITY_CANARY_E2E=true npx vitest run --project e2e test/e2e/identity-canary.test.js`). This opt-in browser spec checks public links and private-file denial; authenticated federation/role proof remains manual.
 
-As of this preparation, **no canary app/XSUAA instance or GitHub provider has been deployed**, and no callback setting/restart has been applied. Production and shared IAS `atxgsg7zi` remain unchanged. A passing canary will precede separate scopes for platform migration, HANA/data, content publication, CI cutover and old-DEV cleanup.
+At the preparation stage, no canary app/XSUAA instance or GitHub provider had been deployed, and no callback setting/restart had been applied. The completed deployment and registered-login checks are recorded below. A passing canary precedes separate scopes for platform migration, HANA/data, content publication, CI cutover and old-DEV cleanup.
+
+## DEV canary verification: 2026-12-03
+
+[PR #3240](https://github.com/sap-tutorials/tutorials-ims/pull/3240) merged into DEV as `8693962b1bb7cf74771ceeb71e83e328a613dd00`. Its static guards, 11 canary regressions, secret scans and broader unit CI passed. The canary deployed from that clean merged revision using its separate guarded deploy-watcher chain; subsequent DEV changes are not implied to be deployed by this record.
+
+| Deployment evidence | Value |
+| --- | --- |
+| Target | `tutorial-system-dev/identity-canary`, API `https://api.cf.eu10-005.hana.ondemand.com` |
+| MTA/version | `tutorials-identity-canary` / `1.0.0` |
+| deploy-watcher | `tutorials-identity-canary-dev-20261203-111952`, success, exit 0, 136 seconds |
+| CF operation | `6f21ff60-ef35-11f1-8be7-eeee0a998e6e` |
+| Archive SHA-256 | `7d260cffec832d7a2ded4957249d24ebba6ac0c2c34b540dbb449b617ab93f01` |
+| App GUID | `307ba868-536f-4020-b599-24c791653029` |
+| Route | `https://tutorials-dev-identity-canary.cfapps.eu10-005.hana.ondemand.com` |
+| Runtime | One running 256 MB AppRouter, exactly one XSUAA binding, no backend/data/credential/destination bindings |
+
+The live binding matches subaccount/XSUAA zone `d3112154-a234-460b-bc41-b4b0aa07d037` and endpoint `https://tutorial-system-dev.authentication.eu10.hana.ondemand.com`. The actual browser redirect reaches `al7quhru7` with login client `c32d8073-bf88-4802-bdff-d18ce0e617f3`, belonging to IAS application **SAP BTP subaccount Tutorial System DEV**, application ID `30b8c79e-1603-488d-b4c2-f282281dc967`. Its registered callback is the new XSUAA `/login/callback/sap.custom`, not the original shared zone. The actual canary manifest passes `check-dev-identity-isolation.cjs`; the checker's `liveVerificationRequired: true` remains its static contract. The registered login evidence below is separate from that static result. The original shared-environment manifest was preserved.
+
+### Provider and DEV bridge changes
+
+Created **GitHub**, provider ID `f19d15c3-82ce-4876-9b0b-53b70f30462e`, only in `al7quhru7`. Its configured issuer/endpoints are the hardened existing DEV bridge, using the existing DEV client from Credential Store. No secret was copied into the canary or evidence. **PKCE S256** and **Enforce Nonce** are enabled. Identity Authentication user-store federation is disabled; the provider forwards the corporate assertion rather than looking up a local IAS profile.
+
+Only the new DEV business application trusts GitHub, through an explicit provider selection. Trust-all stays disabled. Administration Console and User Profile already had trust-all disabled and no selected providers; their policies were preserved. Provider trust read-back lists only **SAP BTP subaccount Tutorial System DEV**. Default local IAS administration and SAP default login remain available.
+
+Applied only `GITHUB_OIDC_IAS_REDIRECT_URI=https://al7quhru7.accounts.ondemand.com/oauth2/callback` to the original DEV AppRouter, GUID `5fde0705-e08a-47a5-aac5-27d07fbe6238` in `tutorial-system/dev`, then restarted that app. Its code, main IAS bindings and MCP settings were not migrated. The DEV GitHub OAuth app callback still uses the existing DEV bridge host. Read-back and a bridge readiness probe confirmed the dedicated IAS callback and DEV client; the registered GitHub flow exercised them successfully.
+
+**RFC 9207 compatibility:** the provider's optional **Enforce Issuer Validation** checkbox validates the authorization response's `iss` parameter. It is distinct from configuring the OIDC issuer. [SAP requires the corporate provider to advertise and emit this parameter](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enforce-issuer-validation-for-corporate-identity-providers). The current bridge does neither. Enabling this extra checkbox produced `invalid_request: Parameter [iss] in idp response must match trusted issuer`, followed by XSUAA's **One more step to access null!** page and a retry loop. It was corrected to OFF only on the new provider; the configured issuer, S256 and nonce remain in place. Adding RFC 9207 response/discovery support and enabling this extra check is an open hardening task requiring a reviewed bridge change. No shared-provider setting was changed to resolve this issue.
+
+### Registered access and negative controls
+
+| Path/identity | Missing canary role | Role present, fresh authentication |
+| --- | --- | --- |
+| Dedicated IAS local account, `sap.custom,local` | 403; private page absent | 200; DEV access verified |
+| SAP default account, `sap.default` | 403; private page absent | 200; DEV access verified |
+| Registered GitHub through dedicated IAS, `sap.custom,GitHub` | 403 after temporarily removing only the test canary role | 200 after restoring that role |
+
+The GitHub flow ran in an isolated browser context: an existing IAS SSO session had otherwise bypassed the GitHub bridge. Its observed authorization request used the DEV client, exact `al7quhru7` callback, S256 challenge and nonce. The browser completed GitHub → DEV bridge → dedicated IAS → new XSUAA → canary authentication. No callback codes or tokens were retained in evidence.
+
+Granted only **Tutorials DEV Identity Canary** to the tester's `sap.default` and `sap.custom` accounts in the new DEV subaccount. The SAP-default account's pre-existing Subaccount Administrator role was preserved, not introduced by these tests. App-only logout retained the XSUAA session and initially produced stale 403 responses after a grant. Clearing sessions only for the new XSUAA/canary hosts, or using a fresh context, obtained the updated role scope. Do not clear shared/production sessions to refresh a canary grant.
+
+Public HTTP checks and the committed read-only browser spec passed: introductory/provider links render, protected alternate file paths return 404, and anonymous protected requests do not serve private content. The scoped e2e invocation passed **one file / one test** on Node 22. With actual service bindings and the shipped `@sap/xssec` **4.12.2**, narrow `uaa.resource` tokens passed their own-binding controls and were rejected in both cross-environment directions with `WrongAudienceError`. These are SDK/binding token checks, not deployed HTTP bearer-route checks; the canary is an interactive AppRouter.
+
+### Remaining identity and migration gates
+
+GitHub mapped to the **same BTP `sap.custom` origin/email shadow principal** as the local IAS tester, and reused its canary role. The provider's disabled IAS user-store federation did not establish separate BTP principals. The negative GitHub test therefore temporarily removed and restored that same canary-only grant; it does not prove separate provider identities. The GitHub bridge's numeric `sub` alone is insufficient evidence for downstream subject/UUID mapping. Do not infer explicit cross-provider identity linking or progress-data isolation from this canary.
+
+Before migrating main/MCP/SAGE or assigning privileged roles, verify the actual downstream provider subject/UUID and role-principal mapping, then enforce the intended provider/identity boundary. Resolve this origin/email principal reuse under that separate reviewed scope. The canary has no CAP/HANA/progress backend, so it did not merge or migrate platform user data. RFC 9207 support remains an additional reviewed bridge task.
+
+CF and BTP CLI defaults were restored/preserved on the original Tutorial System target. **Production and shared IAS `atxgsg7zi` were not changed.** The existing DEV platform still uses the shared subaccount/login boundary; only the canary exercises the new isolated realm. No full platform migration, HANA/data preparation, content publication, pipeline cutover, cache purge or old-DEV cleanup was performed.
 
 ## Remaining remediation waves
 
