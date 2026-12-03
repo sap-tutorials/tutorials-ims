@@ -468,6 +468,8 @@ GitHub is **OAuth 2.0 only** — no OIDC discovery document, no `id_token`, no J
 - **Secrets:** all in BTP Credential Store, never in `.mtaext` or source — see [ias-setup.md § Step 8c](../operations/ias-setup.md#step-8c--github-needs-the-github-oidc-shim) for the five aliases and the full GitHub + IAS admin steps.
 - **Identity key:** GitHub's **numeric user id** is the OIDC `sub`; the GitHub handle is carried separately as `githubLogin`. Email is advisory only and never keys identity (see [known boundary](#known-boundary-social-login-without-sap-id-account)).
 
+These are the hardened source contracts. Verify deployed artifacts and the actual IAS provider before treating them as live guarantees. The 2026-12-02–03 DEV inspection found that the shared `GitHub` provider still targets the PROD bridge with PKCE disabled. Normal DEV GitHub login therefore does not exercise the hardened DEV bridge. Provider creation also requires reviewing application trust: all nine inspected trusting applications had **Trust All Identity Providers** enabled. See the [Granite DEV verification](../operations/granite-security-remediation.md#dev-verification-2026-12-02-to-2026-12-03) for scope and remaining gates.
+
 #### Identity Resolution Across IdPs
 
 All IdPs federate through a single XSUAA instance. When a user authenticates via any flow:

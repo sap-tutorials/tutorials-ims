@@ -241,6 +241,10 @@ The shim mounts at `/github-oidc/*` on the approuter and exposes the full OIDC s
 
 **IAS admin steps** — register the shim as a Corporate IdP:
 
+Before creating or changing a provider, identify every trusting application by application ID and environment. An application with **Trust All Identity Providers** enabled also trusts newly created providers; adding a DEV provider to a shared tenant can therefore change production authentication. Obtain authorization for that full scope, or establish application-specific trust or a separate DEV tenant first. Duplicate display names are not enough to distinguish DEV and PROD applications.
+
+Verify the provider discovery URL, issuer and client ID against the intended AppRouter environment. A successful DEV application login through a provider backed by the PROD shim does not verify the DEV shim. The S256 setting below is a required configuration step, not evidence that it is already enabled. See the [dated Granite DEV verification](granite-security-remediation.md#dev-verification-2026-12-02-to-2026-12-03).
+
 1. **IAS Admin Console** → **Identity Providers** → **Corporate Identity Providers** → **Create**
    - **Display Name**: `GitHub` *(must match `sap_idp=sap.custom,GitHub`)*
    - **Type**: **OpenID Connect Compliant**
