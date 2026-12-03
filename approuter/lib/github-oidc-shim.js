@@ -73,6 +73,25 @@ function isEnabled() {
   return String(process.env.GITHUB_OIDC_ENABLED || '').toLowerCase() === 'true'
 }
 
+function isUserUuidEnabled() {
+  return String(process.env.GITHUB_OIDC_USER_UUID_ENABLED || '').toLowerCase() === 'true'
+}
+
+// UUIDv5 (RFC 9562), using the URL namespace and GitHub's immutable numeric ID.
+// SHA-1 is used only for UUID naming; JWT signing remains RS256.
+function githubUserUuid(subject) {
+  if (typeof subject !== 'string' || !/^[1-9][0-9]{0,19}$/.test(subject)) {
+    throw new Error('invalid GitHub numeric subject')
+  }
+  const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex')
+  const bytes = crypto.createHash('sha1').update(namespace)
+    .update('https://github.com/users/' + subject).digest().subarray(0, 16)
+  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
 // Externally-visible base URL of this approuter, from the inbound request —
 // honors CF's x-forwarded-proto/host. Same derivation as well-known-oauth.js.
 function resolveBaseUrl(req) {
@@ -102,9 +121,9 @@ function withQuery(url, params) {
 }
 
 // Build an error redirect back to IAS per OAuth 2.0 §4.1.2.1.
-function errorRedirect(res, redirectUri, state, error, description) {
+function errorRedirect(res, issuer, redirectUri, state, error, description) {
   if (!redirectUri) return sendJson(res, 400, { error, error_description: description })
-  return redirect(res, withQuery(redirectUri, { error, error_description: description, state }))
+  return redirect(res, withQuery(redirectUri, { error, error_description: description, state, iss: issuer }))
 }
 
 // ── stateless code/state sealing ─────────────────────────────────────────────
@@ -163,6 +182,9 @@ async function fetchGithubProfile(accessToken) {
   // the subject is the numeric id; email is advisory.
   let email = null
   let emailVerified = false
+  if (isUserUuidEnabled() && typeof user.id === 'number' && !Number.isSafeInteger(user.id)) {
+    throw new Error('invalid GitHub numeric subject')
+  }
   try {
     const emailsRes = await fetch(`${GITHUB_API}/user/emails`, { headers, signal: AbortSignal.timeout(15_000) })
     if (emailsRes.ok) {
@@ -197,7 +219,9 @@ function discoveryDocument(baseUrl) {
     scopes_supported: ['openid', 'profile', 'email'],
     token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
     code_challenge_methods_supported: ['S256'],
-    claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'nonce', 'preferred_username', 'email', 'email_verified', 'name', 'picture'],
+    authorization_response_iss_parameter_supported: true,
+    claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'nonce', 'preferred_username', 'email', 'email_verified', 'name', 'picture',
+      ...(isUserUuidEnabled() ? ['user_uuid'] : [])],
   }
 }
 
@@ -212,6 +236,7 @@ function verifyPkce(verifier, challenge) {
 async function mintIdToken(baseUrl, aud, profile, nonce) {
   const { privateKey, kid } = await getSigningMaterial()
   return await new SignJWT({
+    user_uuid: isUserUuidEnabled() ? githubUserUuid(profile.id) : undefined,
     preferred_username: profile.login,
     email: profile.email ?? undefined,
     email_verified: profile.email ? profile.emailVerified : undefined,
@@ -246,16 +271,16 @@ async function handleAuthorize(req, res, baseUrl) {
   }
   // Validate the IAS request. We only support code + S256 PKCE.
   if (q.get('response_type') !== 'code') {
-    return errorRedirect(res, redirectUri, state, 'unsupported_response_type', 'only code is supported')
+    return errorRedirect(res, baseUrl, redirectUri, state, 'unsupported_response_type', 'only code is supported')
   }
   if (q.get('client_id') !== iasClientId) {
-    return errorRedirect(res, redirectUri, state, 'unauthorized_client', 'unknown client_id')
+    return errorRedirect(res, baseUrl, redirectUri, state, 'unauthorized_client', 'unknown client_id')
   }
   if (!redirectUri) return sendJson(res, 400, { error: 'invalid_request', error_description: 'redirect_uri required' })
   const challenge = q.get('code_challenge')
   const method = q.get('code_challenge_method')
   if (!challenge || method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
-    return errorRedirect(res, redirectUri, state, 'invalid_request', 'S256 PKCE required')
+    return errorRedirect(res, baseUrl, redirectUri, state, 'invalid_request', 'S256 PKCE required')
   }
 
   const githubClientId = await resolveSecret(CLIENT_ID_ALIAS, { logTag: '[github-oidc]' })
@@ -298,15 +323,15 @@ async function handleCallback(req, res, baseUrl) {
     return sendJson(res, 400, { error: 'invalid_request', error_description: 'invalid authorization context' })
   }
   if (ghError) {
-    return errorRedirect(res, ctx.ias_redirect_uri, ctx.ias_state, 'access_denied', q.get('error_description') || ghError)
+    return errorRedirect(res, baseUrl, ctx.ias_redirect_uri, ctx.ias_state, 'access_denied', q.get('error_description') || ghError)
   }
   const ghCode = q.get('code')
-  if (!ghCode) return errorRedirect(res, ctx.ias_redirect_uri, ctx.ias_state, 'invalid_request', 'missing code')
+  if (!ghCode) return errorRedirect(res, baseUrl, ctx.ias_redirect_uri, ctx.ias_state, 'invalid_request', 'missing code')
 
   const githubClientId = await resolveSecret(CLIENT_ID_ALIAS, { logTag: '[github-oidc]' })
   const githubClientSecret = await resolveSecret(CLIENT_SECRET_ALIAS, { logTag: '[github-oidc]' })
   if (!githubClientId || !githubClientSecret) {
-    return errorRedirect(res, ctx.ias_redirect_uri, ctx.ias_state, 'server_error', 'github client not configured')
+    return errorRedirect(res, baseUrl, ctx.ias_redirect_uri, ctx.ias_state, 'server_error', 'github client not configured')
   }
 
   let profile
@@ -314,7 +339,7 @@ async function handleCallback(req, res, baseUrl) {
     const accessToken = await exchangeGithubCode(ghCode, githubClientId, githubClientSecret, `${baseUrl}${CALLBACK_PATH}`)
     profile = await fetchGithubProfile(accessToken)
   } catch (err) {
-    return errorRedirect(res, ctx.ias_redirect_uri, ctx.ias_state, 'server_error', String(err.message || err))
+    return errorRedirect(res, baseUrl, ctx.ias_redirect_uri, ctx.ias_state, 'server_error', String(err.message || err))
   }
 
   // Re-seal with the fetched profile; this becomes the authorization `code` IAS
@@ -331,10 +356,10 @@ async function handleCallback(req, res, baseUrl) {
   try {
     if (!await codeStore.issue(code, baseUrl, CODE_TTL_S)) throw new Error('code registration failed')
   } catch {
-    return errorRedirect(res, ctx.ias_redirect_uri, ctx.ias_state, 'temporarily_unavailable', 'authorization code store unavailable')
+    return errorRedirect(res, baseUrl, ctx.ias_redirect_uri, ctx.ias_state, 'temporarily_unavailable', 'authorization code store unavailable')
   }
 
-  return redirect(res, withQuery(ctx.ias_redirect_uri, { code, state: ctx.ias_state }))
+  return redirect(res, withQuery(ctx.ias_redirect_uri, { code, state: ctx.ias_state, iss: baseUrl }))
 }
 
 async function readBody(req) {
@@ -461,6 +486,7 @@ module.exports = {
   sealState,
   openState,
   mintIdToken,
+  githubUserUuid,
   isEnabled,
   BASE,
   DISCOVERY_PATH,

@@ -278,6 +278,10 @@ If either returns a 503 `server_error`, a credstore secret is missing (`GITHUB_O
 
 ---
 
+## Upcoming DEV principal and issuer rollout
+
+The [next rollout preparation](granite-security-remediation.md#provider-principal-and-rfc-9207-preparation-2026-12-03) implements response-issuer support and a DEV-only opt-in global UUID claim. After reviewed deployment and actual claim checks, change only the dedicated DEV business application's subject from Email to Global User ID with no fallback, replace its test canary grant with verified UUID-principal grants, and prove identities/grants remain separate. [SAP's attribute-mapping guidance](https://help.sap.com/docs/btp/sap-business-technology-platform/default-configuration-of-identity-authentication-application) defines the default email subject and propagated global user UUID. Do not apply this mapping to shared IAS/production or infer identity isolation from a successful login alone.
+
 ## Troubleshooting
 
 ### Users See IDP Picker

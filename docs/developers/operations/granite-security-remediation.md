@@ -305,6 +305,52 @@ Before migrating main/MCP/SAGE or assigning privileged roles, verify the actual 
 
 CF and BTP CLI defaults were restored/preserved on the original Tutorial System target. **Production and shared IAS `atxgsg7zi` were not changed.** The existing DEV platform still uses the shared subaccount/login boundary; only the canary exercises the new isolated realm. No full platform migration, HANA/data preparation, content publication, pipeline cutover, cache purge or old-DEV cleanup was performed.
 
+## Provider-principal and RFC 9207 preparation: 2026-12-03
+
+The next source change adds RFC 9207 authorization-response issuer support and an opt-in GitHub global user ID. It prepares the live subject-mapping change; it does not claim that the current canary's provider principals are isolated yet.
+
+### Signed-token baseline
+
+Compared actual local-IAS and GitHub authorization-code grants using the canary's real XSUAA binding and SDK validation. Credentials, authorization codes, tokens and private identity values stayed in memory. The retained evidence contains only equality/presence/canonicality flags:
+
+| Property | Local IAS | GitHub |
+| --- | --- | --- |
+| Origin | sap.custom | sap.custom |
+| XSUAA user name equals email | Yes | Yes |
+| Canonical user_uuid present | Yes | No |
+| User name equals global user UUID | No | No |
+| Subject, user ID and user name distinct between providers | No | No |
+
+Both tokens validated for the new DEV zone. This confirms that principal reuse is not merely an old AppRouter session, and identifies the missing GitHub global user ID. [SAP documents](https://help.sap.com/docs/btp/sap-business-technology-platform/default-configuration-of-identity-authentication-application) that the business application's subject name identifier is the identifier used by SAP Authorization and Trust Management service, with email as its default. The same documentation defines **user_uuid** as the propagated global user ID and explains corporate attribute propagation when IAS user-store federation is disabled.
+
+### Source behavior and safeguards
+
+The bridge adds **iss** to successful and error authorization redirects and advertises **authorization_response_iss_parameter_supported: true**. Its value comes from the same base URL used for discovery and signed ID-token issuer, not an incoming issuer query parameter. Unregistered redirects and invalid sealed contexts still fail locally without reflection. This enables the dedicated DEV provider's optional RFC 9207 check after new code is deployed and verified.
+
+**GITHUB_OIDC_USER_UUID_ENABLED is OFF by default**, with a dormant declaration in both base MTA descriptors; only **deploy/dev.mtaext** opts in. With it enabled, the bridge adds **user_uuid** to the signed ID token and advertises that claim. The value is UUIDv5 in the standard URL namespace, using the GitHub URL followed by /users/ and its immutable decimal ID (for example, https://github.com/users/42). It does not depend on email, handle, nonce, or bridge host. The original numeric **sub** remains in place. Invalid/noncanonical subjects and unsafe JSON numeric IDs fail closed on this path. SHA-1 is used for standard UUIDv5 naming only; JWT signing remains RS256. No new package or credential is introduced.
+
+Production's extension is unchanged, and the UUID claim is absent when the flag is unset. Enabling it elsewhere requires a separate identity/data-impact review: a new global identifier must not silently rekey existing progress data or grants. The existing DEV platform still uses the shared login boundary; deploying bridge code does not migrate that platform to the canary realm.
+
+**scripts/check-dev-provider-principals.cjs** checks a minimal comparison record from actual SDK-validated tokens. It requires the canary zone, validated/completed controls, canonical global UUIDs, UUID-based user names rather than email, and different provider subjects/user IDs/user names/global UUIDs. It emits fixed field names rather than private values. The current signed-token baseline fails this policy as expected. A passing JSON record retains **liveVerificationRequired: true**; the evidence validator does not itself validate JWTs or replace live access tests.
+
+    node scripts/check-dev-provider-principals.cjs path-to-comparison.json
+    node --test scripts/__tests__/check-dev-provider-principals.test.cjs
+
+The comparison contains **complete**, **validatedByXssec**, **canaryZoneId**, **sameSubject**, **sameUserId**, **sameUserName**, and **sameUserUuid**. Its **local** and **github** objects contain **origin**, **subjectIsEmail**, **userNameIsEmail**, **userUuidPresent**, **userUuidCanonical**, and **userNameMatchesUserUuid**. Populate these from validated private claims in memory; retain only booleans and public origin/zone. Do not manufacture a passing record from planned settings.
+
+### Reviewed DEV rollout sequence
+
+1. Review/merge the source to DEV. Build/deploy fresh merged DEV to the **existing DEV bridge** in tutorial-system/dev through the main MTA's canonical deploy-watcher/guards. The canary runner does not deploy that app. The main helper operates on the full main MTA; review artifact/module/schema scope before execution. This source change adds no CAP/CDS schema or data migration and performs no content publication. Keep production and shared IAS unchanged.
+2. Confirm deployed discovery advertises RFC 9207 issuer-response support and user_uuid, and a fresh registered GitHub grant supplies its canonical numeric-subject-derived UUID. Confirm success/error authorization responses carry the configured issuer. Keep the dedicated IAS callback/client and S256/nonce settings. Only then enable **Enforce Issuer Validation** on the dedicated al7quhru7 GitHub provider, without changing the shared provider.
+3. In **SAP BTP subaccount Tutorial System DEV**, IAS application **30b8c79e-1603-488d-b4c2-f282281dc967**, change Subject Name Identifier from **Identity Directory / Email** to **Identity Directory / Global User ID**, with fallback **None**. These exact controls were inspected and the selection prepared then cancelled; no mapping was saved. Apply only after the claim is deployed. Do not use email fallback or enable user-store lookup to repair a missing corporate UUID. If the supported mapping does not produce the expected validated identities, stop and restore this application's Email/None setting instead of relaxing the UUID policy.
+4. Remove only the old email-based sap.custom canary grant introduced for the tester, preserving the shadow record and all SAP-default/platform grants. Restart only the new canary AppRouter to discard old server sessions, and use fresh new-XSUAA/IAS/app sessions. No shared/production session or role cleanup is included.
+5. Authenticate local IAS and GitHub separately. Both must be denied the private page without their new UUID-principal grants. Compare actual validated tokens: both global UUIDs must be canonical, user names must match UUIDs, and all provider principal keys must differ. Run the new evidence checker and existing DEV/PROD isolation checker. Adding a UUID claim alone is insufficient while BTP still keys both logins on email.
+6. Read back each exact UUID user name under sap.custom before granting **Tutorials DEV Identity Canary**, with automatic user creation disabled. Assign to that verified UUID user name, not an email lookup. The CLI accepts a UUID lookup argument; actual new users/grants still require verification after mapping. Verify denial/200 behavior and that one provider's grant is not inherited by the other. Preserve SAP-default login. Repeat fixed-target public/browser and binding/SDK token-boundary checks.
+
+Do not grant main-platform privileged roles, migrate main/MCP/SAGE, copy HANA/progress data, or switch pipelines based on source tests alone. Principal isolation closes only after live UUID mapping and independent grant tests pass. Rollback is confined to this DEV business-application mapping, its canary grants/sessions, and the reviewed DEV bridge release/flag.
+
+Preparation validation: **48 shim tests** passed, covering success/error issuer responses, ignored incoming issuer values, default-off UUID behavior, independent UUIDv5 vectors, identity stability despite email/handle changes, malformed subjects and unsafe-number rejection. **Five principal-evidence regressions** passed and run explicitly in static-guards CI. Both base descriptors with the DEV extension passed MBT schema validation. No full local unit suite, CAP startup, live code deployment, or saved IAS mapping change was performed for this preparation.
+
 ## Remaining remediation waves
 
 This batch establishes urgent application boundaries. It does not close the full architectural review. Continue with accountable owners and independent review for:

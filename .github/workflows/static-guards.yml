@@ -33,6 +33,8 @@ jobs:
         run: npm run static-guards
       - name: DEV identity isolation preflight regressions
         run: node --test scripts/__tests__/check-dev-identity-isolation.test.cjs
+      - name: DEV provider principal evidence regressions
+        run: node --test scripts/__tests__/check-dev-provider-principals.test.cjs
       - name: DEV identity canary boundary regressions
         run: |
           npm ci --prefix app/identity-canary --ignore-scripts --no-audit --no-fund

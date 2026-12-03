@@ -84,6 +84,9 @@ modules:
       # GITHUB_OIDC_IAS_CLIENT_ID/SECRET) live in the BTP Credential Store, read
       # via approuter/lib/credstore-secret.js — never here.
       GITHUB_OIDC_ENABLED: "true"
+      # Opt in only the isolated DEV bridge to a numeric-subject-based global
+      # user ID. Change the new DEV IAS subject mapping after deployed proof.
+      GITHUB_OIDC_USER_UUID_ENABLED: "true"
       # DEV bridge callback for the dedicated DEV IAS realm. Apply only this
       # AppRouter setting/restart after review; do not migrate main IAS bindings.
       GITHUB_OIDC_IAS_REDIRECT_URI: https://al7quhru7.accounts.ondemand.com/oauth2/callback

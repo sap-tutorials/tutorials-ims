@@ -474,6 +474,8 @@ The 2026-12-03 redirect traces also confirm that DEV and PROD use the same subac
 
 The [separate DEV canary](../operations/granite-security-remediation.md#dev-canary-verification-2026-12-03) is deployed in Tutorial System DEV, trusted to the existing DEV-dedicated `al7quhru7` realm (supplier type **Productive**). Startup/deployment guards and live metadata confirm its separate subaccount/XSUAA zone and actual IAS login client. Registered SAP and GitHub flows passed missing-role/authorized-access checks; binding/SDK checks rejected cross-environment tokens. GitHub trusts only the new business application, with S256 and nonce enabled. Native BTP origin/email principal reuse and optional RFC 9207 issuer-response support remain explicit gates for further hardening/migration. The existing shared DEV platform is not migrated by this canary.
 
+The [next source preparation](../operations/granite-security-remediation.md#provider-principal-and-rfc-9207-preparation-2026-12-03) adds RFC 9207 issuer responses and an opt-in global GitHub UUID derived from its numeric identity. UUID emission defaults off and is enabled only in the DEV extension. The dedicated business application's Global User ID/None subject mapping and independent UUID-principal grants still need reviewed live rollout and verification. The current deployed email-principal baseline remains unisolated.
+
 #### Identity Resolution Across IdPs
 
 All IdPs federate through a single XSUAA instance. When a user authenticates via any flow:
