@@ -55,6 +55,7 @@ const REST_API_BASE = 'https://api.github.com'
 // explicit exclusion until the installer gains the same tree check.)
 export const EXCLUDED_REPOS = new Set([
   'tutorials-ims', 'sandbox', 'sandbox-Contribution',
+  'btp-onboarding', 'btp-onboarding-Contribution',
   '.github', 'tutorial-actions', 'tutorial-ci',
 ])
 
