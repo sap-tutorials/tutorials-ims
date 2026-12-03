@@ -1,0 +1,36 @@
+_schema-version: '3.3.0'
+ID: tutorials-identity-canary
+version: 1.0.0
+
+# Separate DEV canary: never extend or deploy the main platform MTA here.
+modules:
+  - name: tutorials-dev-identity-canary
+    type: nodejs
+    path: app/identity-canary
+    parameters:
+      memory: 256M
+      disk-quota: 512M
+      instances: 1
+      buildpack: nodejs_buildpack
+      stack: cflinuxfs5
+      routes:
+        - route: tutorials-dev-identity-canary.cfapps.eu10-005.hana.ondemand.com
+    build-parameters:
+      builder: custom
+      commands:
+        - npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      ignore: [node_modules/, default-env.json, default-services.json, .env]
+    properties:
+      NODE_ENV: production
+      DYNAMIC_IDENTITY_PROVIDER: 'true'
+    requires:
+      - name: tutorials-identity-canary-xsuaa
+
+resources:
+  - name: tutorials-identity-canary-xsuaa
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      service-name: tutorials-identity-canary-xsuaa
+      path: app/identity-canary/xs-security.json

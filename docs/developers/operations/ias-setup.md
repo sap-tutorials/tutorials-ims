@@ -247,6 +247,8 @@ Verify the provider discovery URL, issuer and client ID against the intended App
 
 Trace the actual browser-login client as well as service bindings. Separate CF spaces or IAS service clients can still use one subaccount-wide XSUAA trust and one parent IAS application. The [DEV isolation preparation](granite-security-remediation.md#dev-identity-isolation-preparation-2026-12-03) records that observed topology and the separate-subaccount/test-tenant proposal.
 
+The [separate DEV canary runbook](granite-security-remediation.md#separate-dev-authentication-canary-preparation-on-2026-12-03) records the new DEV subaccount and its trust to the selected existing `al7quhru7` realm, which SAP labels Productive. Before creating that realm's GitHub provider, restrict corporate-provider trust on Administration Console/User Profile while preserving local administrator access. Inspect the actual DEV business application after XSUAA provisioning, then grant only the canary tester role after authenticated missing-role denial. The shared `atxgsg7zi` provider is outside this scope.
+
 1. **IAS Admin Console** → **Identity Providers** → **Corporate Identity Providers** → **Create**
    - **Display Name**: `GitHub` *(must match `sap_idp=sap.custom,GitHub`)*
    - **Type**: **OpenID Connect Compliant**
