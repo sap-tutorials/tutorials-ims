@@ -281,7 +281,7 @@ Only the new DEV business application trusts GitHub, through an explicit provide
 
 Applied only `GITHUB_OIDC_IAS_REDIRECT_URI=https://al7quhru7.accounts.ondemand.com/oauth2/callback` to the original DEV AppRouter, GUID `5fde0705-e08a-47a5-aac5-27d07fbe6238` in `tutorial-system/dev`, then restarted that app. Its code, main IAS bindings and MCP settings were not migrated. The DEV GitHub OAuth app callback still uses the existing DEV bridge host. Read-back and a bridge readiness probe confirmed the dedicated IAS callback and DEV client; the registered GitHub flow exercised them successfully.
 
-**RFC 9207 compatibility:** the provider's optional **Enforce Issuer Validation** checkbox validates the authorization response's `iss` parameter. It is distinct from configuring the OIDC issuer. [SAP requires the corporate provider to advertise and emit this parameter](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enforce-issuer-validation-for-corporate-identity-providers). The current bridge does neither. Enabling this extra checkbox produced `invalid_request: Parameter [iss] in idp response must match trusted issuer`, followed by XSUAA's **One more step to access null!** page and a retry loop. It was corrected to OFF only on the new provider; the configured issuer, S256 and nonce remain in place. Adding RFC 9207 response/discovery support and enabling this extra check is an open hardening task requiring a reviewed bridge change. No shared-provider setting was changed to resolve this issue.
+**RFC 9207 compatibility at initial canary deployment:** the provider's optional **Enforce Issuer Validation** checkbox validates the authorization response's `iss` parameter. It is distinct from configuring the OIDC issuer. [SAP requires the corporate provider to advertise and emit this parameter](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enforce-issuer-validation-for-corporate-identity-providers). The initial bridge did neither. Enabling this extra checkbox produced `invalid_request: Parameter [iss] in idp response must match trusted issuer`, followed by XSUAA's **One more step to access null!** page and a retry loop. It was corrected to OFF only on the new provider. PR #3250 subsequently added the required support; the [rollout below](#dev-issuer-rollout-and-principal-mapping-results-2026-12-03) records successful enforcement on that dedicated provider. No shared-provider setting was changed.
 
 ### Registered access and negative controls
 
@@ -301,13 +301,13 @@ Public HTTP checks and the committed read-only browser spec passed: introductory
 
 GitHub mapped to the **same BTP `sap.custom` origin/email shadow principal** as the local IAS tester, and reused its canary role. The provider's disabled IAS user-store federation did not establish separate BTP principals. The negative GitHub test therefore temporarily removed and restored that same canary-only grant; it does not prove separate provider identities. The GitHub bridge's numeric `sub` alone is insufficient evidence for downstream subject/UUID mapping. Do not infer explicit cross-provider identity linking or progress-data isolation from this canary.
 
-Before migrating main/MCP/SAGE or assigning privileged roles, verify the actual downstream provider subject/UUID and role-principal mapping, then enforce the intended provider/identity boundary. Resolve this origin/email principal reuse under that separate reviewed scope. The canary has no CAP/HANA/progress backend, so it did not merge or migrate platform user data. RFC 9207 support remains an additional reviewed bridge task.
+Before migrating main/MCP/SAGE or assigning privileged roles, verify the actual downstream provider subject/UUID and role-principal mapping, then enforce the intended provider/identity boundary. Resolve this origin/email principal reuse under that separate reviewed scope. The canary has no CAP/HANA/progress backend, so it did not merge or migrate platform user data. RFC 9207 support is now deployed and independently verified below; principal isolation remains open.
 
 CF and BTP CLI defaults were restored/preserved on the original Tutorial System target. **Production and shared IAS `atxgsg7zi` were not changed.** The existing DEV platform still uses the shared subaccount/login boundary; only the canary exercises the new isolated realm. No full platform migration, HANA/data preparation, content publication, pipeline cutover, cache purge or old-DEV cleanup was performed.
 
 ## Provider-principal and RFC 9207 preparation: 2026-12-03
 
-The next source change adds RFC 9207 authorization-response issuer support and an opt-in GitHub global user ID. It prepares the live subject-mapping change; it does not claim that the current canary's provider principals are isolated yet.
+PR #3250 added RFC 9207 authorization-response issuer support and an opt-in GitHub global user ID. This section records its source preparation and pre-deployment baseline. The [completed rollout and failed mapping results](#dev-issuer-rollout-and-principal-mapping-results-2026-12-03) supersede the proposed application-mapping remedy; the canary's provider principals are still not isolated.
 
 ### Signed-token baseline
 
@@ -338,18 +338,57 @@ Production's extension is unchanged, and the UUID claim is absent when the flag 
 
 The comparison contains **complete**, **validatedByXssec**, **canaryZoneId**, **sameSubject**, **sameUserId**, **sameUserName**, and **sameUserUuid**. Its **local** and **github** objects contain **origin**, **subjectIsEmail**, **userNameIsEmail**, **userUuidPresent**, **userUuidCanonical**, and **userNameMatchesUserUuid**. Populate these from validated private claims in memory; retain only booleans and public origin/zone. Do not manufacture a passing record from planned settings.
 
-### Reviewed DEV rollout sequence
+### Current DEV rollout gates
 
-1. Review/merge the source to DEV. Build/deploy fresh merged DEV to the **existing DEV bridge** in tutorial-system/dev through the main MTA's canonical deploy-watcher/guards. The canary runner does not deploy that app. The main helper operates on the full main MTA; review artifact/module/schema scope before execution. This source change adds no CAP/CDS schema or data migration and performs no content publication. Keep production and shared IAS unchanged.
-2. Confirm deployed discovery advertises RFC 9207 issuer-response support and user_uuid, and a fresh registered GitHub grant supplies its canonical numeric-subject-derived UUID. Confirm success/error authorization responses carry the configured issuer. Keep the dedicated IAS callback/client and S256/nonce settings. Only then enable **Enforce Issuer Validation** on the dedicated al7quhru7 GitHub provider, without changing the shared provider.
-3. In **SAP BTP subaccount Tutorial System DEV**, IAS application **30b8c79e-1603-488d-b4c2-f282281dc967**, change Subject Name Identifier from **Identity Directory / Email** to **Identity Directory / Global User ID**, with fallback **None**. These exact controls were inspected and the selection prepared then cancelled; no mapping was saved. Apply only after the claim is deployed. Do not use email fallback or enable user-store lookup to repair a missing corporate UUID. If the supported mapping does not produce the expected validated identities, stop and restore this application's Email/None setting instead of relaxing the UUID policy.
-4. Remove only the old email-based sap.custom canary grant introduced for the tester, preserving the shadow record and all SAP-default/platform grants. Restart only the new canary AppRouter to discard old server sessions, and use fresh new-XSUAA/IAS/app sessions. No shared/production session or role cleanup is included.
-5. Authenticate local IAS and GitHub separately. Both must be denied the private page without their new UUID-principal grants. Compare actual validated tokens: both global UUIDs must be canonical, user names must match UUIDs, and all provider principal keys must differ. Run the new evidence checker and existing DEV/PROD isolation checker. Adding a UUID claim alone is insufficient while BTP still keys both logins on email.
-6. Read back each exact UUID user name under sap.custom before granting **Tutorials DEV Identity Canary**, with automatic user creation disabled. Assign to that verified UUID user name, not an email lookup. The CLI accepts a UUID lookup argument; actual new users/grants still require verification after mapping. Verify denial/200 behavior and that one provider's grant is not inherited by the other. Preserve SAP-default login. Repeat fixed-target public/browser and binding/SDK token-boundary checks.
+1. **Complete:** PR #3250 merged into DEV and deployed as a fresh full main MTA to tutorial-system/dev through deploy-watcher. The canary runner does not deploy the existing bridge. No content publication or platform/data migration was performed.
+2. **Complete:** verify discovery, canonical GitHub UUID propagation and success/error response issuers, then enable **Enforce Issuer Validation** only on the dedicated al7quhru7 GitHub provider. S256, nonce and the dedicated callback/client were preserved.
+3. **Open:** investigate supported IAS/XSUAA identifier propagation and shadow-user behavior with corporate user-store federation disabled. The attempted application Global User ID/None mapping and provider `NameID` enrichment both failed the live principal policy and were rolled back. Do not repeat the application-only proposal, enable user-store lookup, add email fallback or relax the UUID checker. A remedy requiring source changes needs a reviewed DEV PR before deployment.
+4. Once a supported remedy is ready, remove only the owned old sap.custom canary grant, preserving its shadow record and all SAP-default/platform grants. Use fresh canary/XSUAA/provider sessions; restart only the canary if necessary. Compare SDK-validated tokens: both UUIDs must be canonical, user names must equal UUIDs, and provider subjects/user IDs/user names/UUIDs must differ. Run the principal and zone-isolation checkers. Restore the prior mapping and canary grant if the policy fails.
+5. Only after that gate passes, read each exact UUID user name/origin in BTP before assigning **Tutorials DEV Identity Canary**, with automatic user creation disabled. Prove missing-role denial and independent grants: one provider's grant must not authorize the other. Preserve SAP-default login and repeat fixed-target public/browser and binding/SDK token-boundary checks.
 
 Do not grant main-platform privileged roles, migrate main/MCP/SAGE, copy HANA/progress data, or switch pipelines based on source tests alone. Principal isolation closes only after live UUID mapping and independent grant tests pass. Rollback is confined to this DEV business-application mapping, its canary grants/sessions, and the reviewed DEV bridge release/flag.
 
-Preparation validation: **48 shim tests** passed, covering success/error issuer responses, ignored incoming issuer values, default-off UUID behavior, independent UUIDv5 vectors, identity stability despite email/handle changes, malformed subjects and unsafe-number rejection. **Five principal-evidence regressions** passed and run explicitly in static-guards CI. Both base descriptors with the DEV extension passed MBT schema validation. No full local unit suite, CAP startup, live code deployment, or saved IAS mapping change was performed for this preparation.
+Preparation validation: **48 shim tests** passed, covering success/error issuer responses, ignored incoming issuer values, default-off UUID behavior, independent UUIDv5 vectors, identity stability despite email/handle changes, malformed subjects and unsafe-number rejection. **Five principal-evidence regressions** passed and run explicitly in static-guards CI. Both base descriptors with the DEV extension passed MBT schema validation; full PR CI passed. No full local unit suite or CAP startup was run for source preparation. Subsequent live deployment and configuration experiments are recorded below.
+
+## DEV issuer rollout and principal mapping results: 2026-12-03
+
+**Issuer hardening is DEV-verified; provider-principal isolation remains open.** PR #3250 merged into DEV as `311136442bc11e6c79b8cc234c93b0b2856ef939`. The fresh full main MTA deployed to the existing tutorial-system/dev platform. The dedicated canary remains a separate subaccount and XSUAA boundary; this deployment did not migrate the main platform.
+
+| Deployment evidence | Value |
+| --- | --- |
+| MTA/version | tutorials-ims / 1.46.0 |
+| Archive | tutorials-ims_1.46.0.mtar, 558744766 bytes |
+| Archive SHA-256 | c75f2623afb57d558b3f1e79b3e9d5d5dd196ffe2a0e594b686b1bb6b1b47715 |
+| CF operation | 496c10df-ef5a-11f1-8034-eeee0a928a94 |
+| Smoke checks | 343 passed, 72 skipped, 1 todo |
+| Verification-only deploy-watcher | tutorials-ims-verification-dev-20261203-161541, success, exit 0, 189 seconds |
+
+The full watcher run `tutorials-ims-dev-20261203-144443` completed the CF deployment and smoke checks but reported failed/exit 3. Editing its running Windows batch launcher shifted the launcher's resume position after Node exited. That orchestration failure is retained in the record; the stable verification-only run above succeeded. No running launcher should be edited.
+
+Runtime checks confirmed the deployed revision, enabled DEV UUID flag, dedicated IAS callback, discovery UUID/RFC 9207 capabilities and exact shipped bridge bytes. Successful registered-login and registered-error redirects carried the configured issuer; an incoming attacker-supplied `iss` did not control the response. **Enforce Issuer Validation** was enabled only on GitHub provider `f19d15c3-82ce-4876-9b0b-53b70f30462e` in `al7quhru7`. Read-back confirmed issuer enforcement, PKCE S256 and nonce enabled, and a fresh direct GitHub login succeeded. DEV chat remained enabled before and after deployment.
+
+### Principal mapping experiments and rollback
+
+Actual local-IAS and GitHub grants were freshly validated using the canary binding and `@sap/xssec` 4.12.2. Private claims, credentials, codes and tokens stayed in memory; retained evidence contains only flags and public target identifiers. After deploying UUID emission, both providers supplied canonical, distinct `user_uuid` values, while XSUAA still reused the subject, user ID and email-based user name.
+
+| Tested mapping | Fresh validated result | Disposition |
+| --- | --- | --- |
+| Business application Global User ID / None | Distinct UUIDs; same XSUAA subject/user ID/user name; user names still email-based | Application restored to Email / None |
+| Dedicated-provider enriched NameID = `${user_uuid}` | Expression saved and validated; same XSUAA principal behavior persisted | Enrichment removed; persisted empty configuration read back |
+
+[SAP's application subject documentation](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/configure-subject-name-identifier-sent-to-application) states: **"When the application uses corporate IdP for authentication, and Use Identity Authentication user store is disabled, the Subject Name Identifier attribute configurations ... are not relevant."** The [federation documentation](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/corp-idp-configure-identity-federation) also says IAS forwards corporate attributes and name ID in that mode. This invalidates the earlier application-only mapping proposal as a corporate-principal remedy.
+
+[Enriched Token Claims](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enrich-token-claims-coming-from-corporate-idp) explicitly supports modifying claims and `NameID` with user-store federation disabled. The canary experiment used this supported configuration surface, but its unsuccessful token result does not establish where downstream principal reuse occurs. Investigate IAS outgoing identifiers, XSUAA mapping and existing shadow-user behavior before selecting another remedy. Do not infer success from the IAS editor's validation message.
+
+Only the owned sap.custom **Tutorials DEV Identity Canary** grant was temporarily removed for these experiments. It was restored with automatic user creation disabled. The shadow record, SAP-default canary grant and pre-existing **Subaccount Administrator** grant were preserved. No UUID-principal grants were created. User-store federation stayed disabled; no email fallback or weakened principal check was introduced. Issuer validation stayed enabled independently.
+
+After rollback, fresh SAP-default and GitHub AppRouter logins returned 200 with the private canary marker and `Cache-Control: no-store`. Public/private-path HTTP controls passed. Repeated SDK checks accepted each environment's own narrow `uaa.resource` token and rejected both cross-environment directions with `WrongAudienceError`; these are binding/SDK controls, not deployed HTTP bearer-route tests. Independent provider grants are still unverified.
+
+### Provider chooser correction
+
+The chooser seen during the browser test came from an incorrect `?idp=` selector on an AppRouter route. **AppRouter uses `sap_idp`; direct XSUAA `/oauth/authorize` uses `idp`.** The canary buttons already use `/verified?sap_idp=sap.default` and `/verified?sap_idp=sap.custom,GitHub`. The test function was corrected, and a fresh GitHub flow went directly through without the chooser. No product source or production/shared trust change was needed.
+
+**Production/shared IAS `atxgsg7zi` remain unchanged.** Main/MCP/SAGE migration, HANA/progress data, content publication, pipeline cutover and old-DEV cleanup remain separate scopes. Use isolated CLI profiles with explicit canary subaccount/app identifiers; do not rely on shared CF/BTP defaults.
 
 ## Remaining remediation waves
 
