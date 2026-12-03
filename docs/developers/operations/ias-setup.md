@@ -284,6 +284,8 @@ The [rollout results](granite-security-remediation.md#dev-issuer-rollout-and-pri
 
 [Enriched Token Claims](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enrich-token-claims-coming-from-corporate-idp) supports changing `NameID` with federation disabled. A dedicated-provider `NameID` expression using `user_uuid` was saved and validated, but fresh SDK-validated tokens still reused the XSUAA principal. That experiment was also removed. No UUID-principal grants were created; the original canary grant and SAP-default administrator grants are preserved. Investigate supported IAS/XSUAA identifier propagation and shadow-user behavior before another mapping or privileged-role change. Do not repeat the ineffective application mapping, enable user-store lookup, add email fallback or weaken the UUID checker. Shared IAS/production remain outside this rollout.
 
+Subsequent [token-log diagnosis and support reproduction](granite-security-remediation.md#ias-to-xsuaa-principal-diagnosis-2026-12-03) confirms that IAS sent the UUID-valued `sub` during the earlier experiment. A separate `user_name` enrichment was also correctly forwarded by IAS, but XSUAA still resolved the same email-based principal. That test was rolled back too. Use the prepared SAP support reproduction to establish the supported XSUAA identity-mapping control and existing shadow-user behavior. Do not add another speculative IAS mapping or delete shadow users to force a result.
+
 ## Troubleshooting
 
 ### Users See IDP Picker

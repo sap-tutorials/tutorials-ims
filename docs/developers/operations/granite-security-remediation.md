@@ -342,7 +342,7 @@ The comparison contains **complete**, **validatedByXssec**, **canaryZoneId**, **
 
 1. **Complete:** PR #3250 merged into DEV and deployed as a fresh full main MTA to tutorial-system/dev through deploy-watcher. The canary runner does not deploy the existing bridge. No content publication or platform/data migration was performed.
 2. **Complete:** verify discovery, canonical GitHub UUID propagation and success/error response issuers, then enable **Enforce Issuer Validation** only on the dedicated al7quhru7 GitHub provider. S256, nonce and the dedicated callback/client were preserved.
-3. **Open:** investigate supported IAS/XSUAA identifier propagation and shadow-user behavior with corporate user-store federation disabled. The attempted application Global User ID/None mapping and provider `NameID` enrichment both failed the live principal policy and were rolled back. Do not repeat the application-only proposal, enable user-store lookup, add email fallback or relax the UUID checker. A remedy requiring source changes needs a reviewed DEV PR before deployment.
+3. **Open:** obtain the supported XSUAA username/shadow-user mapping from SAP, using the [verified boundary diagnosis and reproduction](#ias-to-xsuaa-principal-diagnosis-2026-12-03). IAS correctly forwarded both the UUID-valued `sub` and a later UUID-valued `user_name`, but fresh XSUAA principals still reused email. All attempted mappings were rolled back. Do not repeat speculative IAS mappings, delete shadow users, enable user-store lookup, add email fallback or relax the UUID checker. A remedy requiring source changes needs a reviewed DEV PR before deployment.
 4. Once a supported remedy is ready, remove only the owned old sap.custom canary grant, preserving its shadow record and all SAP-default/platform grants. Use fresh canary/XSUAA/provider sessions; restart only the canary if necessary. Compare SDK-validated tokens: both UUIDs must be canonical, user names must equal UUIDs, and provider subjects/user IDs/user names/UUIDs must differ. Run the principal and zone-isolation checkers. Restore the prior mapping and canary grant if the policy fails.
 5. Only after that gate passes, read each exact UUID user name/origin in BTP before assigning **Tutorials DEV Identity Canary**, with automatic user creation disabled. Prove missing-role denial and independent grants: one provider's grant must not authorize the other. Preserve SAP-default login and repeat fixed-target public/browser and binding/SDK token-boundary checks.
 
@@ -389,6 +389,47 @@ After rollback, fresh SAP-default and GitHub AppRouter logins returned 200 with 
 The chooser seen during the browser test came from an incorrect `?idp=` selector on an AppRouter route. **AppRouter uses `sap_idp`; direct XSUAA `/oauth/authorize` uses `idp`.** The canary buttons already use `/verified?sap_idp=sap.default` and `/verified?sap_idp=sap.custom,GitHub`. The test function was corrected, and a fresh GitHub flow went directly through without the chooser. No product source or production/shared trust change was needed.
 
 **Production/shared IAS `atxgsg7zi` remain unchanged.** Main/MCP/SAGE migration, HANA/progress data, content publication, pipeline cutover and old-DEV cleanup remain separate scopes. Use isolated CLI profiles with explicit canary subaccount/app identifiers; do not rely on shared CF/BTP defaults.
+
+## IAS-to-XSUAA principal diagnosis: 2026-12-03
+
+Read the DEV tenant's existing INFO troubleshooting logs using SAP's documented [OIDC token logging](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/logging-openid-connect-tokens). The log query was restricted to the relevant test window and the analysis selected only client `c32d8073-bf88-4802-bdff-d18ce0e617f3`, the dedicated DEV business application. No logging setting was enabled or changed, and no raw logs or private claim values were downloaded or added to the repository. Retained evidence contains presence/equality flags and public target identifiers.
+
+| Verified boundary | Observation |
+| --- | --- |
+| Bridge to IAS | Immutable numeric GitHub `sub` and a canonical provider-derived `user_uuid` |
+| IAS to XSUAA, earlier NameID test | At 21:49:45.419 UTC, IAS issued `sub` equal to the GitHub UUID; `user_name` was absent |
+| IAS to XSUAA, new user_name test | At 22:35:33.882 UTC, IAS issued `user_name` equal to the GitHub UUID |
+| Fresh XSUAA grants | SDK 4.12.2 comparison at 22:36:50 UTC still showed equal `sub`, `user_id` and `user_name` across local IAS/GitHub, email-based user names and distinct canonical `user_uuid` values |
+
+This distinguishes failed **principal isolation** from failed IAS forwarding: both enriched claims reached the IAS-issued token correctly. It localizes the remaining behavior to XSUAA's principal mapping or shadow-user lookup; it does not establish whether that behavior is by design or a defect. The new `user_name = ${user_uuid}` enrichment was saved only on the dedicated GitHub provider with user-store federation disabled, tested with fresh grants, then removed. Persisted read-back confirmed no enriched claims. The original canary grant was restored with automatic user creation disabled; SAP-default canary and pre-existing administrator grants were preserved. No UUID grants or shadow-user deletions were performed.
+
+The canary trust was inspected through the isolated BTP CLI and the exact subaccount in the cockpit. CLI trust controls expose no username mapping. The cockpit's Attribute Mappings section assigns role collections; it does not configure principal extraction. Its Establish Trust control permits only a single OIDC trust to an IAS tenant and requires removing the existing trust before replacement. No trust refresh, switch, removal or replacement was attempted. Do not infer that a second OIDC origin can simply be added to repair this canary.
+
+After rollback, fresh provider-selected canary logins and public/private-path HTTP controls passed. Repeated SDK own-token controls passed, and both shared-DEV/canary cross-environment checks rejected with `WrongAudienceError`. The principal-policy checker still rejects the fresh identity comparison as expected. Issuer validation, PKCE S256 and nonce remain enabled on the dedicated provider.
+
+### SAP support reproduction
+
+**Suggested subject:** XSUAA OIDC trust reuses email principal despite distinct IAS subject and global user ID.
+
+**Target:** DEV-only subaccount `d3112154-a234-460b-bc41-b4b0aa07d037`, IAS realm `al7quhru7`, business application `30b8c79e-1603-488d-b4c2-f282281dc967`, login client `c32d8073-bf88-4802-bdff-d18ce0e617f3`, GitHub provider `f19d15c3-82ce-4876-9b0b-53b70f30462e`. Existing BTP OIDC trust origin is `sap.custom`; the canary has only one XSUAA binding and no CAP/HANA/progress backend.
+
+**Reproduction already performed:**
+
+1. Authenticate the dedicated local IAS tester and GitHub separately with fresh canary/XSUAA sessions. They have the same email and different canonical global UUIDs. Corporate IAS user-store federation is disabled. Validate the resulting XSUAA authorization-code grants with the canary's actual binding and SDK 4.12.2.
+2. Temporarily remove only the owned canary role. Set dedicated-provider enriched `NameID = ${user_uuid}`. IAS logs confirm its outgoing `sub` changes to the GitHub UUID, while fresh XSUAA subject/user ID/user name still reuse the email principal. Remove the enrichment and restore the original grant.
+3. In a separate test, set enriched `user_name = ${user_uuid}` with the same grant/session precautions. IAS logs confirm that claim is forwarded correctly, while fresh XSUAA principals still reuse email. Remove the enrichment and restore the original grant.
+
+**Expected security boundary:** local IAS and GitHub must have separate principals and independent role grants until explicitly linked. Adding a global UUID claim alone has not established that boundary.
+
+**Questions for SAP:**
+
+- Which claim and supported configuration determine XSUAA `user_name` and principal lookup for an automatically established BTP OIDC trust? How do IAS `sub`, `user_name`, `email` and `user_uuid` interact?
+- Is the observed email-principal reuse expected mapping behavior or reconciliation with an existing shadow user? How can implicit email correlation be prevented while preserving existing shadow records and grants?
+- What supported configuration or migration establishes UUID-based, provider-separated principals with IAS user-store federation disabled? If another trust architecture is required, identify its supported constraints and grant-migration steps.
+
+Provide the public target IDs and test timestamps above first. Do not attach tokens, codes, client secrets, raw troubleshooting exports or private identities. Any further personal-data diagnostics should use the approved SAP support channel and the minimum requested scope. This text is prepared for the project owner to submit; no support case or external message was sent by the agent.
+
+Keep main/MCP/SAGE migration and privileged-role rollout gated until SAP identifies a supported remedy and the canary proves distinct validated principals, missing-role denial and independent grants.
 
 ## Remaining remediation waves
 

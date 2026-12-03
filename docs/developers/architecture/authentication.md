@@ -478,6 +478,8 @@ The [DEV rollout results](../operations/granite-security-remediation.md#dev-issu
 
 The canary chooser seen during browser testing came from using `idp` on an AppRouter URL. AppRouter requires `sap_idp`; direct XSUAA authorization requests use `idp`. The canary's existing provider buttons already use the correct selectors, and fresh corrected GitHub login bypassed the chooser. No product source or shared/production trust change was needed.
 
+The [IAS-to-XSUAA diagnosis](../operations/granite-security-remediation.md#ias-to-xsuaa-principal-diagnosis-2026-12-03) narrows the remaining issue: IAS token logs confirm that the `NameID` experiment actually sent GitHub's UUID as `sub`. A later supported enrichment also sent a UUID-valued `user_name`. Fresh XSUAA tokens still reused the email-based principal in both cases. Both enrichments are removed and the original canary grant is restored. SAP must clarify the supported XSUAA username/shadow-user mapping before another remedy or migration; no new UUID grants were created.
+
 #### Identity Resolution Across IdPs
 
 All IdPs federate through a single XSUAA instance. When a user authenticates via any flow:
