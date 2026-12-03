@@ -47,7 +47,8 @@ function restoreEnv() { for (const [n, v] of Object.entries(SAVED)) { if (v === 
 beforeEach(async () => {
   saveEnv('GITHUB_OIDC_ENABLED', 'GITHUB_OIDC_SIGNING_KEY', 'GITHUB_OIDC_STATE_SECRET',
     'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GITHUB_OIDC_IAS_CLIENT_ID', 'GITHUB_OIDC_IAS_CLIENT_SECRET',
-    'GITHUB_OIDC_IAS_REDIRECT_URI')
+    'GITHUB_OIDC_IAS_REDIRECT_URI', 'GITHUB_OIDC_USER_UUID_ENABLED')
+  delete process.env.GITHUB_OIDC_USER_UUID_ENABLED
   credstore._resetForTests()
   keys._resetForTests()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -110,6 +111,7 @@ describe('discovery document', () => {
     expect(doc.response_types_supported).toEqual(['code'])
     expect(doc.id_token_signing_alg_values_supported).toContain('RS256')
     expect(doc.code_challenge_methods_supported).toEqual(['S256'])
+    expect(doc.authorization_response_iss_parameter_supported).toBe(true)
     expect(doc.scopes_supported).toEqual(['openid', 'profile', 'email'])
   })
 })
@@ -164,6 +166,63 @@ describe('id_token minting', () => {
     const jwks = await keys.getJwks()
     const { payload } = await jwtVerify(idToken, createLocalJWKSet(jwks), { issuer: BASE_URL, audience: 'aud' })
     expect(payload.picture).toBeUndefined()
+  })
+})
+
+describe('opt-in GitHub global user ID', () => {
+  it('keeps the legacy ID-token claims and discovery unchanged by default', async () => {
+    const token = await shim.mintIdToken(BASE_URL, 'ias-client', { id: '42', login: 'fixture' }, 'fixture-nonce')
+    const { payload } = await jwtVerify(token, createLocalJWKSet(await keys.getJwks()), { issuer: BASE_URL, audience: 'ias-client' })
+    expect(payload).not.toHaveProperty('user_uuid')
+    expect(shim.discoveryDocument(BASE_URL).claims_supported).not.toContain('user_uuid')
+  })
+
+  it('matches independent UUIDv5 reference vectors for numeric GitHub identities', () => {
+    expect(shim.githubUserUuid('42')).toBe('24a9012c-18cd-50bc-84fd-b34fb867533b')
+    expect(shim.githubUserUuid('43')).toBe('a24f0614-0ab6-59c1-852a-a75c74fef4e5')
+  })
+
+  it('preserves numeric sub and adds a stable UUID independent of email, handle, nonce or bridge host', async () => {
+    process.env.GITHUB_OIDC_USER_UUID_ENABLED = 'true'
+    const first = await shim.mintIdToken(BASE_URL, 'ias-client', { id: '42', login: 'old-handle', email: 'old@example.invalid' }, 'nonce-one')
+    const otherBase = 'https://dev-bridge.example.invalid'
+    const second = await shim.mintIdToken(otherBase, 'ias-client', { id: '42', login: 'new-handle', email: 'new@example.invalid' }, 'nonce-two')
+    const jwks = createLocalJWKSet(await keys.getJwks())
+    const a = (await jwtVerify(first, jwks, { issuer: BASE_URL, audience: 'ias-client' })).payload
+    const b = (await jwtVerify(second, jwks, { issuer: otherBase, audience: 'ias-client' })).payload
+    expect(a.sub).toBe('42')
+    expect(b.sub).toBe('42')
+    expect(a.user_uuid).toBe('24a9012c-18cd-50bc-84fd-b34fb867533b')
+    expect(b.user_uuid).toBe(a.user_uuid)
+    expect(shim.discoveryDocument(BASE_URL).claims_supported).toContain('user_uuid')
+  })
+
+  it.each([undefined, null, 42, '', '0', '0042', '42.0', 'fixture@example.invalid', '1'.repeat(21)])('rejects a noncanonical numeric subject %s', subject => {
+    expect(() => shim.githubUserUuid(subject)).toThrow('invalid GitHub numeric subject')
+  })
+
+  it('fails closed when UUID emission is enabled and the authenticated profile lacks a numeric subject', async () => {
+    process.env.GITHUB_OIDC_USER_UUID_ENABLED = 'true'
+    await expect(shim.mintIdToken(BASE_URL, 'ias-client', { id: 'not-numeric', login: 'fixture' }, 'nonce'))
+      .rejects.toThrow('invalid GitHub numeric subject')
+  })
+
+  it('rejects unsafe JSON numeric IDs before they can collapse to the same UUID', async () => {
+    process.env.GITHUB_OIDC_USER_UUID_ENABLED = 'true'
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const value = String(url).endsWith('/access_token') ? { access_token: 'synthetic' }
+        : { id: Number.MAX_SAFE_INTEGER + 1, login: 'fixture' }
+      return new Response(JSON.stringify(value), { status: 200 })
+    }))
+    const state = await shim.sealState({ purpose: 'authorize', aud: 'ias-client',
+      ias_redirect_uri: 'https://ias.example/cb', ias_state: 'fixture-state' })
+    const params = new URLSearchParams({ state, code: 'synthetic-github-code' })
+    const res = await invoke(getReq(shim.CALLBACK_PATH + '?' + params))
+    const location = new URL(res.headers.Location)
+    expect(location.searchParams.get('error')).toBe('server_error')
+    expect(location.searchParams.get('iss')).toBe(BASE_URL)
+    expect(location.searchParams.has('code')).toBe(false)
+    expect(codeStore.issue).not.toHaveBeenCalled()
   })
 })
 
@@ -234,6 +293,7 @@ describe('authorize endpoint', () => {
     const loc = new URL(res.headers.Location)
     expect(loc.origin + loc.pathname).toBe('https://ias.example/cb')
     expect(loc.searchParams.get('error')).toBe('unsupported_response_type')
+    expect(loc.searchParams.get('iss')).toBe(BASE_URL)
     expect(loc.searchParams.get('state')).toBe('st')
   })
 })
@@ -248,6 +308,7 @@ describe('callback endpoint', () => {
     const loc = new URL(res.headers.Location)
     expect(loc.origin + loc.pathname).toBe('https://ias.example/cb')
     expect(loc.searchParams.get('error')).toBe('access_denied')
+    expect(loc.searchParams.get('iss')).toBe(BASE_URL)
     expect(loc.searchParams.get('state')).toBe('st')
   })
 
@@ -296,6 +357,7 @@ describe('OIDC authorization-code security', () => {
     const res = await invoke(getReq(`${shim.AUTHORIZE_PATH}?${q}`))
     expect(res.statusCode).toBe(302)
     expect(new URL(res.headers.Location).searchParams.get('error')).toBe('invalid_request')
+    expect(new URL(res.headers.Location).searchParams.get('iss')).toBe(BASE_URL)
     expect(new URL(res.headers.Location).hostname).toBe('ias.example')
   })
   it('rejects an unregistered redirect before reflecting any error response', async () => {
@@ -359,10 +421,33 @@ describe('OIDC authorization-code security', () => {
       ias_redirect_uri: 'https://ias.example/cb', ias_state: 'fixture',
       ias_code_challenge: crypto.createHash('sha256').update('a'.repeat(64)).digest('base64url'),
       ias_code_challenge_method: 'S256' })
-    const res = await invoke(getReq(`${shim.CALLBACK_PATH}?${new URLSearchParams({ state, code: 'synthetic-github-code' })}`))
+    const res = await invoke(getReq(`${shim.CALLBACK_PATH}?${new URLSearchParams({ state, code: 'synthetic-github-code', iss: 'https://attacker.invalid' })}`))
     expect(res.statusCode).toBe(302)
+    expect(new URL(res.headers.Location).searchParams.get('iss')).toBe(BASE_URL)
     const code = new URL(res.headers.Location).searchParams.get('code')
     expect(codeStore.issue).toHaveBeenCalledWith(code, BASE_URL, 300)
     expect(await shim.openState(code)).toMatchObject({ aud: 'ias-client', ias_redirect_uri: 'https://ias.example/cb', purpose: 'code' })
+  })
+  it.each([['missing-code', 'invalid_request'], ['missing-client', 'server_error'], ['upstream-failure', 'server_error'], ['store-failure', 'temporarily_unavailable']])('includes the issuer on callback error %s', async (kind, error) => {
+    const state = await shim.sealState({ purpose: 'authorize', aud: 'ias-client',
+      ias_redirect_uri: 'https://ias.example/cb', ias_state: 'fixture-state' })
+    const params = { state, iss: 'https://attacker.invalid' }
+    if (kind !== 'missing-code') params.code = 'synthetic-github-code'
+    if (kind === 'missing-client') delete process.env.GITHUB_CLIENT_SECRET
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      if (kind === 'upstream-failure') throw new Error('fixture upstream failure')
+      const value = String(url).endsWith('/access_token') ? { access_token: 'synthetic' }
+        : String(url).endsWith('/emails') ? [] : { id: 'fixture-id', login: 'fixture' }
+      return new Response(JSON.stringify(value), { status: 200 })
+    }))
+    if (kind === 'store-failure') codeStore.issue.mockResolvedValue(false)
+    const res = await invoke(getReq(`${shim.CALLBACK_PATH}?${new URLSearchParams(params)}`))
+    const location = new URL(res.headers.Location)
+    expect(res.statusCode).toBe(302)
+    expect(location.origin + location.pathname).toBe('https://ias.example/cb')
+    expect(location.searchParams.get('error')).toBe(error)
+    expect(location.searchParams.get('state')).toBe('fixture-state')
+    expect(location.searchParams.get('iss')).toBe(shim.discoveryDocument(BASE_URL).issuer)
+    expect(location.searchParams.has('code')).toBe(false)
   })
 })

@@ -272,6 +272,8 @@ modules:
       # against (no standalone public -mcp instance — XSUAA `application` plan can't
       # declare one). Mirrors .deploy/mta.yaml.
       XSUAA_MCP_XSAPPNAME: tutorials
+      # Mirrors the default-off UUID flag in .deploy/mta.yaml; DEV opts in.
+      GITHUB_OIDC_USER_UUID_ENABLED: "false"
       # (#1659 C.4) The approuter's REBUILD_API_KEY env was removed along with the
       # retired POST /admin/rebuild handler — nothing on the approuter resolves it
       # anymore. The srv keeps its own REBUILD_API_KEY (credstore) to validate the
