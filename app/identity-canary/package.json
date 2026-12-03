@@ -1,8 +1,8 @@
 {
   "name": "tutorials-dev-identity-canary",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": { "start": "node server.cjs" },
   "engines": { "node": "22.x" },
-  "dependencies": { "@sap/approuter": "23.3.0" }
+  "dependencies": { "@sap/approuter": "23.3.0", "@sap/xssec": "4.12.2" }
 }

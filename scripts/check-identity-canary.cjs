@@ -10,7 +10,8 @@ const sourceInputs = [appDir, 'mta-identity-canary.yaml', 'scripts/check-identit
   'scripts/deploy-identity-canary.cjs', 'scripts/smoke-identity-canary.cjs',
   'deploy/identity-canary/deploy-watcher.yaml'];
 const appFiles = ['boundary.cjs', 'server.cjs', 'package.json', 'package-lock.json',
-  'xs-app.json', 'xs-security.json', 'public/index.html', 'private/verified.html'];
+  'authorization-policy.cjs', 'authorization-middleware.cjs', 'backend.cjs',
+  'xs-app.json', 'xs-security.json', 'public/index.html'];
 
 function checkCfConfig(config) {
   requireBoundary(config && config.Target === target.cfApi
@@ -21,35 +22,46 @@ function checkCfConfig(config) {
 }
 
 function checkDescriptor(mta, security, deployed = false) {
-  requireBoundary(mta && mta.ID === target.xsappname && mta.version === '1.0.0'
-    && mta.modules?.length === 1 && mta.resources?.length === 1);
+  requireBoundary(mta && mta.ID === target.xsappname && mta.version === '1.1.0'
+    && mta.modules?.length === 2 && mta.resources?.length === 1);
   requireBoundary(Object.keys(mta).sort().join(',') === 'ID,_schema-version,modules,resources,version');
-  const app = mta.modules[0], service = mta.resources[0];
-  requireBoundary(Object.keys(app).sort().join(',') === (deployed
-    ? 'name,parameters,path,properties,requires,type'
-    : 'build-parameters,name,parameters,path,properties,requires,type'));
+  const service = mta.resources[0];
+  const names = [target.appName, target.backendName];
+  requireBoundary(isDeepStrictEqual(mta.modules.map(app => app.name), names));
   requireBoundary(Object.keys(service).sort().join(',') === 'name,parameters,type');
-  requireBoundary(app.name === target.appName && ['nodejs', 'javascript.nodejs'].includes(app.type)
-    && app.requires?.length === 1 && app.requires[0].name === target.serviceName
-    && Object.keys(app.requires[0]).length === 1 && !app.provides
-    && isDeepStrictEqual(app.properties, { NODE_ENV: 'production', DYNAMIC_IDENTITY_PROVIDER: 'true' })
-    && isDeepStrictEqual(app.parameters, { memory: '256M', 'disk-quota': '512M', instances: 1,
-      buildpack: 'nodejs_buildpack', stack: 'cflinuxfs5', routes: [{ route: target.host }] }));
+  for (const [index, app] of mta.modules.entries()) {
+    const router = index === 0;
+    requireBoundary(Object.keys(app).sort().join(',') === (deployed
+      ? 'name,parameters,path,properties,requires,type'
+      : 'build-parameters,name,parameters,path,properties,requires,type'));
+    const properties = { NODE_ENV: 'production', CANARY_COMPONENT: router ? 'router' : 'backend',
+      CANARY_GRANTS_JSON: '{"version":1,"grants":[]}' };
+    if (router) Object.assign(properties, { DYNAMIC_IDENTITY_PROVIDER: 'true', destinations: JSON.stringify([{
+      name: 'identity-canary-backend', url: 'https://' + target.backendHost, forwardAuthToken: true }]) });
+    const parameters = { memory: '256M', 'disk-quota': '512M', instances: 1,
+      buildpack: 'nodejs_buildpack', stack: 'cflinuxfs5', routes: [{ route: router ? target.host : target.backendHost }] };
+    if (!router) parameters.command = 'node backend.cjs';
+    requireBoundary(['nodejs', 'javascript.nodejs'].includes(app.type)
+      && app.requires?.length === 1 && app.requires[0].name === target.serviceName
+      && Object.keys(app.requires[0]).length === 1 && !app.provides
+      && isDeepStrictEqual(app.properties, properties) && isDeepStrictEqual(app.parameters, parameters));
+    if (!deployed) {
+      requireBoundary(app.path === appDir && isDeepStrictEqual(app['build-parameters'], {
+        builder: 'custom', commands: [router ? 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' : 'node --check backend.cjs'],
+        ignore: ['node_modules/', '.quiet-logs/', 'default-env.json', 'default-services.json', '.env']
+      }));
+    } else requireBoundary(app.path === names[index]);
+  }
   requireBoundary(service.name === target.serviceName
     && service.type === 'org.cloudfoundry.managed-service' && !service.requires
     && !service.properties && !service.active
     && service.parameters.service === 'xsuaa' && service.parameters['service-plan'] === 'application'
     && service.parameters['service-name'] === target.serviceName);
   if (!deployed) {
-    requireBoundary(app.path === appDir && service.parameters.path === appDir + '/xs-security.json');
-    requireBoundary(isDeepStrictEqual(app['build-parameters'], {
-      builder: 'custom', commands: ['npm ci --omit=dev --ignore-scripts --no-audit --no-fund'],
-      ignore: ['node_modules/', 'default-env.json', 'default-services.json', '.env']
-    }));
+    requireBoundary(service.parameters.path === appDir + '/xs-security.json');
     requireBoundary(Object.keys(service.parameters).sort().join(',') === 'path,service,service-name,service-plan');
   } else {
-    requireBoundary(app.path === target.appName
-      && service.parameters.path === appDir + '/xs-security.json');
+    requireBoundary(service.parameters.path === appDir + '/xs-security.json');
     requireBoundary(Object.keys(service.parameters).sort().join(',') === 'path,service,service-name,service-plan');
   }
   requireBoundary(Object.keys(security).sort().join(',') === 'oauth2-configuration,role-collections,role-templates,scopes,tenant-mode,xsappname');
@@ -73,10 +85,11 @@ function readSource() {
   const security = JSON.parse(read(appDir + '/xs-security.json'));
   checkDescriptor(yaml.parse(read('mta-identity-canary.yaml')), security);
   const pkg = JSON.parse(read(appDir + '/package.json'));
-  requireBoundary(isDeepStrictEqual(pkg.dependencies, { '@sap/approuter': '23.3.0' })
+  requireBoundary(isDeepStrictEqual(pkg.dependencies, { '@sap/approuter': '23.3.0', '@sap/xssec': '4.12.2' })
     && pkg.engines.node === '22.x' && pkg.scripts.start === 'node server.cjs');
   const lock = JSON.parse(read(appDir + '/package-lock.json'));
   requireBoundary(lock.packages['node_modules/@sap/approuter'].version === '23.3.0');
+  requireBoundary(lock.packages['node_modules/@sap/xssec'].version === '4.12.2');
   return { security };
 }
 
@@ -116,6 +129,7 @@ async function checkArchive(archive) {
   const sections = manifest.replace(/\r/g, '').trim().split(/\n\n+/).slice(1);
   const expected = new Map([
     [target.appName + '/data.zip', { 'MTA-Module': target.appName, 'Content-Type': 'application/zip' }],
+    [target.backendName + '/data.zip', { 'MTA-Module': target.backendName, 'Content-Type': 'application/zip' }],
     [appDir + '/xs-security.json', { 'MTA-Resource': target.serviceName, 'Content-Type': 'application/json' }],
     ['META-INF/mtad.yaml', { 'Content-Type': 'text/plain' }]
   ]);
@@ -137,14 +151,18 @@ async function checkArchive(archive) {
   requireBoundary(files.has(target.appName + '/data.zip'));
   requireBoundary(files.get(appDir + '/xs-security.json')?.equals(
     fs.readFileSync(path.join(root, appDir, 'xs-security.json'))));
-  const packaged = await readZip(files.get(target.appName + '/data.zip'));
-  requireBoundary(packaged.size === appFiles.length);
-  for (const file of appFiles) {
-    requireBoundary(packaged.get(file)?.equals(fs.readFileSync(path.join(root, appDir, file))));
+  for (const name of [target.appName, target.backendName]) {
+    requireBoundary(files.has(name + '/data.zip'));
+    const packaged = await readZip(files.get(name + '/data.zip'));
+    requireBoundary(packaged.size === appFiles.length);
+    for (const file of appFiles) {
+      requireBoundary(packaged.get(file)?.equals(fs.readFileSync(path.join(root, appDir, file))));
+    }
   }
   // No additional payloads (services, other apps or credential files).
   requireBoundary([...files.keys()].every(file =>
-    ['META-INF/mtad.yaml', 'META-INF/MANIFEST.MF', appDir + '/xs-security.json', target.appName + '/data.zip'].includes(file)));
+    ['META-INF/mtad.yaml', 'META-INF/MANIFEST.MF', appDir + '/xs-security.json',
+      target.appName + '/data.zip', target.backendName + '/data.zip'].includes(file)));
   return true;
 }
 
