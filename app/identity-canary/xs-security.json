@@ -1,0 +1,18 @@
+{
+  "xsappname": "tutorials-identity-canary",
+  "tenant-mode": "dedicated",
+  "scopes": [{ "name": "$XSAPPNAME.CanaryAccess", "description": "Access the DEV identity verification page" }],
+  "role-templates": [{
+    "name": "CanaryAccess",
+    "description": "DEV identity canary tester",
+    "scope-references": ["$XSAPPNAME.CanaryAccess"]
+  }],
+  "role-collections": [{
+    "name": "Tutorials DEV Identity Canary",
+    "description": "Access to the isolated DEV identity canary only",
+    "role-template-references": ["$XSAPPNAME.CanaryAccess"]
+  }],
+  "oauth2-configuration": {
+    "redirect-uris": ["https://tutorials-dev-identity-canary.cfapps.eu10-005.hana.ondemand.com/login/callback"]
+  }
+}

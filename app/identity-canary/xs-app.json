@@ -1,0 +1,25 @@
+{
+  "authenticationMethod": "route",
+  "logout": { "logoutEndpoint": "/logout", "logoutPage": "/" },
+  "responseHeaders": [
+    { "name": "Content-Security-Policy", "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+    { "name": "X-Content-Type-Options", "value": "nosniff" },
+    { "name": "Referrer-Policy", "value": "no-referrer" },
+    { "name": "Cache-Control", "value": "no-store" }
+  ],
+  "routes": [
+    {
+      "source": "^/verified(?:\\?.*)?$",
+      "target": "verified.html",
+      "localDir": "private",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.CanaryAccess"
+    },
+    {
+      "source": "^/(?:index\\.html)?(?:\\?.*)?$",
+      "target": "index.html",
+      "localDir": "public",
+      "authenticationType": "none"
+    }
+  ]
+}

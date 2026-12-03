@@ -472,6 +472,8 @@ These are the hardened source contracts. Verify deployed artifacts and the actua
 
 The 2026-12-03 redirect traces also confirm that DEV and PROD use the same subaccount/XSUAA zone and the same **SAP Developers** IAS login client. Their separate IAS service bindings do not isolate this browser flow. The [isolation preparation](../operations/granite-security-remediation.md#dev-identity-isolation-preparation-2026-12-03) records the application mapping, a proposed dedicated DEV subaccount/test tenant, and the static/live verification gates.
 
+The [separate DEV canary](../operations/granite-security-remediation.md#separate-dev-authentication-canary-preparation-on-2026-12-03) prepares one AppRouter/XSUAA deployment in the new Tutorial System DEV subaccount, trusted to the existing DEV-dedicated `al7quhru7` realm (supplier type **Productive**). Startup and deployment guards pin the new target and prohibit additional service bindings. Its protected page requires only a canary scope, with authenticated missing-role denial tested before any grant. Registered login and actual IAS-client isolation remain verification gates; the existing shared DEV platform is not migrated by this preparation.
+
 #### Identity Resolution Across IdPs
 
 All IdPs federate through a single XSUAA instance. When a user authenticates via any flow:

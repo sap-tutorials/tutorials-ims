@@ -190,9 +190,9 @@ The `al7quhru7` admin console requires its own sign-in. Verify tenant type, appl
 
 ### Remaining implementation sequence
 
-1. Complete tenant inventory and allocate or select the approved separate IAS TEST tenant for the created DEV subaccount. Verify administrator access and its issuer before trust changes. Do not reuse the removed `alzmza7li` tenant or register a DEV provider in the existing trust-all tenant.
-2. Prepare a small authentication canary before migrating the platform. Separately scope any CF quota/runtime allocation and managed IAS/XSUAA services. Inspect the actual IAS service binding issuer: a new service/client ID in `atxgsg7zi` does not satisfy the selected tenant boundary. Do not copy production credentials.
-3. Establish business-user trust only in the new DEV subaccount. Configure the test tenant's GitHub provider against the hardened DEV bridge, with its exact callback/client and S256; verify nonce and issuer enforcement against that bridge. Keep a tested SAP sign-in route available. Review the exact DEV bridge and GitHub callback changes before applying them; the existing shared provider remains untouched.
+1. Tenant inventory and DEV business-user trust are complete for the selected existing `al7quhru7` realm; its supplier type is **Productive**, not TEST. See the canary foundation below. Do not reuse the removed `alzmza7li` tenant or register a DEV provider in the shared trust-all tenant.
+2. Review and merge the separate authentication canary source into DEV, then use its guarded deploy-watcher chain. Runtime/memory and XSUAA entitlement are allocated; the canary app and managed XSUAA instance are not deployed yet. Verify the actual provisioned XSUAA zone and browser-login IAS client. Do not copy production credentials.
+3. Restrict the dedicated realm's system-application trust before creating its GitHub provider. Configure that provider against the hardened DEV bridge, with its exact callback/client and S256; verify nonce and issuer enforcement. Keep a tested SAP sign-in route available. Review/apply only the persisted old-DEV bridge callback setting and restart; preserve main IAS bindings and the existing shared provider.
 4. Record the new subaccount ID, XSUAA zone, native IAS issuer, exact IAS callback and the client ID from the **actual browser-login redirect**. Run the static preflight below. A passing manifest still requires registered GitHub → IAS → application login and negative cross-environment token/access checks. A canary does not by itself migrate the existing DEV platform.
 5. Prepare the main-MTA migration with a parallel DEV route, environment-specific managed services/credentials, intended Author/PreRelease assignments and the IAS-dependent MCP/SAGE descriptors. Code deployment, HANA/data preparation and content publication remain separately scoped operations. Use CDS MCP before dependent CAP/schema work and the canonical content workflow for publication. Preserve the existing DEV target until the new target passes its smoke, access, media/cache and registered-login gates.
 6. Switch DEV CI/content/deployment targets only after verification. Decommission old DEV resources under a separate reviewed cleanup scope. Production routes, trust, providers, role assignments and data remain outside this plan.
@@ -211,6 +211,50 @@ node --test scripts/__tests__/check-dev-identity-isolation.test.cjs
 The manifest requires `dev` and `prod` objects with `subaccountId`, `xsuaaZoneId`, `iasIssuer`, and `loginClientId`; DEV also requires `iasRedirectUri`. Populate those fields from the actual target metadata and login trace, without secrets. Exit 0 means the static boundary check passed, exit 1 means the supplied boundaries do not satisfy this policy, and exit 2 means the manifest/CLI input could not be read. A passing result explicitly retains `liveVerificationRequired: true`.
 
 Dependency-free `node:test` regressions run in the static-guards CI job and can run locally without CAP startup or package installation. The current live manifest fails the intended isolation check because all four boundaries are shared. Existing service-client IDs alone cannot turn that failure into a pass.
+
+## Separate DEV authentication canary: preparation on 2026-12-03
+
+The selected existing IAS realm is `https://al7quhru7.accounts.ondemand.com`, provisioned by the additional-tenant subscription recorded above. Its administration console labels it **Productive**. SAP's [tenant documentation](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/get-your-tenant) states that productive and test tenants have identical technical functionality; this realm is dedicated to DEV by its verified consumers and trust, not by relabeling its supplier type. Inspection found only Administration Console and User Profile, one administrator/user, and no corporate/social providers or provisioning systems. The inspected Tutorial System, IMS and DevRel subaccounts did not trust it; mapped platform service bindings use `atxgsg7zi`. This is the inspected consumer inventory, not a claim about every possible external consumer.
+
+Completed foundation, with explicit targets:
+
+| Boundary | New canary target |
+| --- | --- |
+| Subaccount | Tutorial System DEV, `d3112154-a234-460b-bc41-b4b0aa07d037`, non-production, `eu10` |
+| CF environment | `27CC27DC-055C-4B28-AF87-E6E098436210`, `cf-eu10-005`, state OK |
+| CF API | `https://api.cf.eu10-005.hana.ondemand.com` |
+| Org | `tutorial-system-dev`, `f1fc9ed0-c0fa-4524-a9a1-9b3343062cec` |
+| Space | `identity-canary`, `39cd3116-ae26-4d73-945c-e9ddba580934` |
+| Business-user trust | Active `sap.custom`, display name Tutorials DEV IAS, realm `al7quhru7`; SAP default login retained |
+| Entitlements | `cloudfoundry/standard`, 1 GB `APPLICATION_RUNTIME/MEMORY`, `xsuaa/application` |
+
+Creating the space automatically assigned the initiating user SpaceManager and SpaceDeveloper only in this new space. No HANA or IAS application-service entitlement was allocated. The IAS application list still contained only the two system apps after trust establishment; inspect the actual business application after XSUAA provisioning. CF/BTP CLI defaults were preserved on the original Tutorial System target.
+
+### Reviewed source and deployment boundary
+
+`mta-identity-canary.yaml` packages one 256 MB AppRouter (`tutorials-dev-identity-canary`) and one managed XSUAA service (`tutorials-identity-canary-xsuaa`). It has no backend, HANA, Redis, Credential Store or destination binding. `app/identity-canary/` pins AppRouter 23.3.0 and Node 22. Public files and the scope-protected `/verified` page use separate directories and exact routes, including query strings; alternate private-file paths are not served. The UI contains no tokens or user attributes.
+
+Startup checks reject the wrong API/org/space, extra bindings, a shared subaccount/XSUAA zone or unexpected XSUAA endpoint, destination/trust overrides and local environment fallback. The canary runner fetches DEV, requires its exact clean relevant source revision, validates the single-app/single-service descriptor, checks the packaged app byte-for-byte against source, and rechecks the target immediately before `cf deploy`. Source, archive and runtime gates complement each other. They do not prove the actual IAS browser-login client or a registered login.
+
+Use the separate `deploy/identity-canary/deploy-watcher.yaml`, not the main platform descriptor/helper. From a fresh reviewed DEV checkout, select only `tutorial-system-dev/identity-canary` at the API above, record the previous CLI target, then run deploy-watcher `plan --env dev` and its authorized `run --plan-id <id> --env dev --confirm` from that descriptor directory. The guarded chain invokes `scripts/deploy-identity-canary.cjs --env dev`, builds a fresh archive under `.quiet-logs/`, deploys only this separate MTA and performs public HTTP boundary checks. The runner does not retarget CF. Restore the previous CLI target afterwards.
+
+On this Windows/WSL host, use the Linux deploy-watcher executable and a local Windows-toolchain bridge as described by the deploy-watcher skill. Copy the canary descriptor into an ignored `.quiet-logs/` scratch directory, adapt the copy's command to invoke the canary runner by its absolute checkout path through the bridge, and run deploy-watcher from that scratch directory. Keep the tracked descriptor and runner clean: editing the tracked descriptor would correctly fail the source guard. Do not substitute `scripts/deploy-mta.cjs`, skip archive validation, deploy from an unmerged branch or add an environment extension. Neither deploy-watcher's advisory preflight nor a public HTTP check substitutes for the checks below.
+
+### GitHub federation and manual verification
+
+The persisted `deploy/dev.mtaext` callback change is **only** `GITHUB_OIDC_IAS_REDIRECT_URI=https://al7quhru7.accounts.ondemand.com/oauth2/callback` on the existing old-DEV AppRouter. It is prepared in source and has not been applied live. The old-DEV bridge host and GitHub OAuth app callback remain usable for the canary; main IAS bindings, `XSUAA_MCP_URL` and the shared PROD GitHub provider are preserved. Apply the reviewed callback as a scoped setting/restart on the old DEV AppRouter, not a full platform deploy into the new account. Drain/restart outstanding DEV GitHub login attempts. Rollback restores the previous DEV callback and restarts only that app.
+
+Before registering GitHub in `al7quhru7`, review corporate-provider trust for Administration Console and User Profile. Keep local administrator access and restrict provider trust to the intended DEV business/canary application, rather than enabling corporate login for system applications by default. Configure GitHub with the DEV bridge endpoints/client secret, exact callback and S256. Keep credentials in the authorized secret path; never copy them to this canary or evidence files.
+
+After deployment, perform these checks in fresh browser sessions:
+
+1. Inspect the provisioned XSUAA binding and actual IAS business application. Record public issuer/zone/application identifiers from metadata and the real browser redirect. Keep callback codes and tokens out of logs and screenshots.
+2. **Before assigning the canary role**, authenticate the intended tester and verify `/verified` is denied (403). A sign-in redirect alone is not authenticated missing-role proof.
+3. In the new DEV subaccount only, assign **Tutorials DEV Identity Canary** to the intended tester's exact identity and origin. This role grants only `$XSAPPNAME.CanaryAccess`; no main-platform Author, PreRelease, Admin or production role is needed. Log out and authenticate again to obtain the new scope. Verify `/verified` succeeds. SAP and GitHub identities may need separate origin-specific assignments; do not auto-link by email.
+4. Complete registered GitHub → dedicated IAS → canary login with S256/nonce/issuer validation. Test logout/fresh provider selection and negative cross-environment token/access checks. Run `scripts/check-dev-identity-isolation.cjs` against the **actual** new metadata/redirect manifest; retain the old shared manifest as the baseline.
+5. Run the fixed-target HTTP check (`node scripts/smoke-identity-canary.cjs`) and, optionally, the read-only browser spec (`IDENTITY_CANARY_E2E=true npx vitest run --project e2e test/e2e/identity-canary.test.js`). This opt-in browser spec checks public links and private-file denial; authenticated federation/role proof remains manual.
+
+As of this preparation, **no canary app/XSUAA instance or GitHub provider has been deployed**, and no callback setting/restart has been applied. Production and shared IAS `atxgsg7zi` remain unchanged. A passing canary will precede separate scopes for platform migration, HANA/data, content publication, CI cutover and old-DEV cleanup.
 
 ## Remaining remediation waves
 
