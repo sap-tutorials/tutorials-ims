@@ -99,6 +99,52 @@ Live deployment, binding/configuration changes, cache purge, publication, and cl
 
 If Redis/IAS checks fail, keep GitHub login disabled until repaired and use another configured provider. If preview mapping is incomplete, keep affected private assets unavailable and repair trusted associations; do not restore anonymous token fallback. A source rollback must retain the hardened media, AI and token boundaries. CDN/browser copies already downloaded cannot be revoked by a code rollback.
 
+## DEV verification: 2026-12-02 to 2026-12-03
+
+Target: `tutorial-system/dev`, Cloud Foundry `eu10-005`. The main MTA deployed as `tutorials-ims` **1.46.0**, revision `494bba898`, operation `3766ed63-eea6-11f1-8174-eeee0a824b86`. The archive SHA-256 is `5fa8d9d13ba1810794936198dafaf2614f4a1bbf4ea11524448d5b0f704afd11`. This record does not imply a PROD deployment or a content publication.
+
+The deploy-watcher smoke rerun passed **343 checks**, with **72 skipped** and **1 todo**. [PR #3237](https://github.com/sap-tutorials/tutorials-ims/pull/3237) drains response bodies in the concepts smoke test so HTTPS connections can be reused; it preserves the 200 ms assertion. It merged into DEV as `36db317a2` and needs no application redeployment.
+
+| Check | Evidence and limit |
+| --- | --- |
+| SAP browser sign-in | An isolated browser session authenticated and had Admin, Author and PreRelease access. No role assignments were changed. |
+| Authorized QA media | Three real QA images returned HTTP 200 PNG, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, and sandbox CSP with `script-src 'none'`. |
+| Missing-role denial | A real DEV client-credentials token restricted to `uaa.resource` received HTTP 403 at direct CAP QA/prerelease media routes. This establishes service-token denial; a browser user lacking the roles was not tested. |
+| AppRouter anonymous/service-token behavior | Protected media requests received the normal HTTP 200 HTML OAuth login bootstrap, not image bytes. HTTP status alone does not establish media access. |
+| Historical QA exposure | All 40 anonymous checks across the ten historical QA images passed: legacy AppRouter at widths 320/960 and legacy CAP routes redirected to protected routes with no-store; protected direct CAP requests returned HTTP 401 with no-store. |
+| Image and asset inventory | DEV contains 22,439 images and 47 assets. Twenty-eight images lack slug associations: ten QA and eighteen prod-channel rows. All assets have associations; none are QA. A separate case-insensitive Contribution URL inventory also found ten images. |
+| DEV cache scope | The deployment/restart cleared AppRouter's in-process processed-image LRU; private requests bypass it. DEV uses the direct CF host and `flag.edgepurge=false`. No Akamai or PROD purge was sent. Stored media rows were preserved. |
+| DEV OIDC readiness | Existing DEV Credential Store aliases resolve the DEV IAS client and a distinct GitHub OAuth client. A valid S256 authorize request redirected to GitHub with the exact DEV `/github-oidc/callback`. This alone does not prove GitHub callback registration, code redemption or Redis interoperability. |
+| Prerelease/SVG positive checks | No active ROLE_GATED tutorials or associated prod SVG images were available. Browser prerelease reads and actual SVG sandbox navigation remain unverified. PNG headers do not prove SVG browser behavior. |
+
+### Shared IAS provider: change scope
+
+Authenticated inspection of tenant `atxgsg7zi.accounts.ondemand.com` found one GitHub corporate IdP, display name `GitHub`, ID `c10b23d8-cef4-4e2d-80e1-98ad5cfbd60f`. Its discovery document is `https://developers.sap.com/github-oidc/.well-known/openid-configuration`, issuer `https://developers.sap.com`, and client ID `ias-github-oidc-prod`; its authorization, token, JWKS and userinfo URLs all target PROD. It uses client-secret-in-body authentication and `openid profile email`. **Enable PKCE (S256)**, **Enforce Nonce**, and **Enforce Issuer Validation** were all disabled.
+
+All nine trusting applications had **Trust All Identity Providers** enabled: SAP Developers, SAP Build Work Zone, User Profile, and two entries each for `tutorials-identity`, `tutorials-approuter-identity` and `tutorials-sage-identity`. The duplicated names must be resolved by application ID before any trust change. Creating an active DEV provider would implicitly expand production trust. No provider, application-trust setting, role assignment or shared configuration was changed during this inspection.
+
+A prepared minimal compatibility change is to enable **only PKCE (S256)** on this existing shared provider, retaining its endpoints, client credentials, display name and other advanced settings. The PROD shim source at inspected deployed revision `91a5d571` advertises S256, preserves the challenge and nonce, and verifies a supplied verifier. This is source compatibility evidence, not a completed live IAS flow. The setting affects DEV and PROD users of the shared provider and requires explicit authorization for that scope. **The user requested keeping shared IAS unchanged; this proposal was deferred and was not applied.** If separately authorized later, save the one setting, read it back and perform a fresh GitHub → IAS → application canary; if that canary fails, restore the prior PKCE setting and keep the hardened rollout gate open.
+
+The user reported “OpenID provider cannot process the request because the configuration is incorrect” in an existing IAS/tutorial sign-in window. The recent IAS troubleshooting entry at `2026-12-03 01:13:11.102 UTC` reports “Could not find appropriate authentication request cookie,” correlation `DCA44712-A1C0-4254-9060-942FD26457C0`. That entry identifies missing authentication-request state; the generic browser message alone does not establish a bad provider configuration. A fresh complete login must start at the application in one browser context. The separate simulated-client DEV bridge attempt timed out before receiving a callback and does not establish successful code redemption.
+
+This compatibility change does not route IAS to DEV. A DEV-specific provider needs a reviewed application-trust boundary or separate tenant, plus matching DEV sign-in routing. A direct GitHub → DEV bridge test with a simulated IAS client must be recorded separately from the registered IAS end-to-end flow. DEV currently has one configured AppRouter instance; cross-replica replay and a transient Redis outage/recovery rehearsal remain separate scoped gates. No replicas were scaled and no outage was induced.
+
+### Historical media association proposal
+
+All 28 missing-association images have a candidate supported by the deployed media URL policy and the DEV `/build/repo-catalog`: the slug, owner, repository, branch and channel agree. QA repository comparison strips the `-Contribution` suffix; an unqualified catalog repository uses owner `sap-tutorials`. The exact row IDs and source URLs are retained in the local DEV inventory and repair proposal. This is a prepared proposal; no associations were written.
+
+| Channel | Candidate slug | Image rows |
+| --- | --- | --- |
+| prod | `hana-clients-odbc` | 16 |
+| prod | `hana-clients-python` | 1 |
+| prod | `abap-create-project` | 1 |
+| qa | `hana-clients-install` | 9 |
+| qa | `abap-connectivity-daemon-mqtt-bridge` | 1 |
+
+Apply any reviewed repair through an authorized maintenance or publication path, rechecking row ID, empty current slug, channel, source URL and catalog evidence immediately before writing. Preserve bytes, hashes, MIME types and unresolved rows; do not bypass read-only Admin projections or service annotations. Re-run the affected public/private access checks afterward. The current exposure checks pass, so missing metadata does not justify deleting stored originals or purging an unrelated edge environment.
+
+Remaining gates: actual registered IAS/DEV-bridge login, live single-use code and JWT verification, cross-replica replay, approved Redis recovery, a browser user with missing roles, controlled prerelease/SVG positive fixtures, and any separately authorized association repair. The 72 skipped smoke checks remain unverified by the watcher run.
+
 ## Remaining remediation waves
 
 This batch establishes urgent application boundaries. It does not close the full architectural review. Continue with accountable owners and independent review for:
