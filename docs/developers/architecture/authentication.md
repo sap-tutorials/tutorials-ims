@@ -470,6 +470,8 @@ GitHub is **OAuth 2.0 only** — no OIDC discovery document, no `id_token`, no J
 
 These are the hardened source contracts. Verify deployed artifacts and the actual IAS provider before treating them as live guarantees. The 2026-12-02–03 DEV inspection found that the shared `GitHub` provider still targets the PROD bridge with PKCE disabled. Normal DEV GitHub login therefore does not exercise the hardened DEV bridge. Provider creation also requires reviewing application trust: all nine inspected trusting applications had **Trust All Identity Providers** enabled. See the [Granite DEV verification](../operations/granite-security-remediation.md#dev-verification-2026-12-02-to-2026-12-03) for scope and remaining gates.
 
+The 2026-12-03 redirect traces also confirm that DEV and PROD use the same subaccount/XSUAA zone and the same **SAP Developers** IAS login client. Their separate IAS service bindings do not isolate this browser flow. The [isolation preparation](../operations/granite-security-remediation.md#dev-identity-isolation-preparation-2026-12-03) records the application mapping, a proposed dedicated DEV subaccount/test tenant, and the static/live verification gates.
+
 #### Identity Resolution Across IdPs
 
 All IdPs federate through a single XSUAA instance. When a user authenticates via any flow:
