@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { getDestination } from '@sap-cloud-sdk/connectivity';
+import { getAllDestinationsFromDestinationService } from '@sap-cloud-sdk/connectivity';
 
 // NGDS (SAP internal analytics/badging) outbound client.
 //
@@ -24,6 +24,39 @@ import { getDestination } from '@sap-cloud-sdk/connectivity';
 // wire shape the receiver has always seen.
 
 const NGDS_PATH = '/ngds/developers/ims';
+const NGDS_DESTINATION_NAME = 'ngds-destination';
+
+// Fetch configuration only: getDestination() also obtains OAuth authTokens,
+// causing a second token request before our explicit client_credentials flow.
+// The public list API preserves the SDK's five-minute configuration cache and
+// returns instance destinations before subaccount destinations.
+async function getNgdsDestinationConfiguration() {
+  if (process.env.destinations) {
+    let destinations;
+    try {
+      destinations = JSON.parse(process.env.destinations);
+      if (!Array.isArray(destinations)) throw new Error();
+    } catch {
+      // Do not include the raw environment value or parse error: they may
+      // contain destination passwords/client secrets.
+      throw new Error("Invalid 'destinations' environment configuration for NGDS");
+    }
+    const destination = destinations.find(
+      dest => (dest?.name ?? dest?.Name) === NGDS_DESTINATION_NAME
+    );
+    if (destination) {
+      // Environment overrides can use normalized SDK fields or raw cockpit
+      // fields; retain both for the credential/URL fallbacks in postPayload.
+      return {
+        ...destination,
+        originalProperties: { ...destination, ...destination.originalProperties },
+      };
+    }
+  }
+
+  const destinations = await getAllDestinationsFromDestinationService({ useCache: true });
+  return destinations.find(dest => dest.name === NGDS_DESTINATION_NAME);
+}
 
 // TaskType.getName() from the legacy enum (title-case display names). Used for
 // imsData.InquiryType. Distinct from the IA_REASON suffix, which uses the
@@ -224,14 +257,14 @@ export async function resolveTaskRecordNgdsFields(record, db) {
 }
 
 // ---------------------------------------------------------------------------
-// Manual token handling for NGDS
+// OAuth client_credentials token handling for NGDS
 //
-// `ngds-destination` is a BasicAuthentication destination (user `ims-user` @
-// https://api2.services.sap.com). NGDS itself requires a two-step call that the
-// BTP destination adapter does not perform: first Basic-auth the destination's
-// username/password against the SAP auth-service to obtain a JWT, then send that
-// JWT as a Bearer token to the NGDS payload endpoint. So we read the resolved
-// credentials off the SDK Destination object and do both steps ourselves.
+// Keep the destination's OAuth2ClientCredentials configuration. NGDS accepts
+// Basic client authentication at the token endpoint; the destination service's
+// automatic token acquisition fails against this endpoint. Read configuration
+// without acquiring authTokens, then obtain the OAuth token once ourselves and
+// use it as a Bearer token for the NGDS payload. Legacy BasicAuthentication
+// destination username/password fields remain supported.
 //
 // Verified against the working manual curl (Tom, 2026-08-13):
 //   POST {tokenUrl}?grant_type=client_credentials
@@ -296,19 +329,18 @@ function _invalidateToken() {
 }
 
 // Send a pre-built payload to NGDS.
-// Resolves the 'ngds-destination' BTP destination, Basic-auths its
-// username/password against the auth-service to fetch a JWT, then POSTs the
+// Reads the 'ngds-destination' BTP configuration without automatic OAuth token
+// acquisition, Basic-auths its client credentials to fetch a JWT, then POSTs the
 // payload with that JWT as a Bearer token.  Retries once on 401 after
 // invalidating the token cache.  Exported so ngds-retry.js can call it directly.
 export async function postPayload(payload) {
-  const dest = await getDestination({ destinationName: 'ngds-destination' });
+  const dest = await getNgdsDestinationConfiguration();
   if (!dest) throw new Error("Destination 'ngds-destination' not found");
 
-  // getDestination() returns a normalized SDK Destination — there is NO
+  // The configuration API returns a normalized SDK Destination — there is NO
   // `dest.destinationConfiguration` (that shape only exists on the raw
-  // destination-service REST response). For the BasicAuthentication
-  // ngds-destination the creds are dest.username/dest.password. Fall back to
-  // OAuth2* client creds and originalProperties in case it is reconfigured.
+  // destination-service REST response). Read OAuth client credentials or legacy
+  // BasicAuthentication fields, with raw environment-property fallbacks.
   const op = dest.originalProperties ?? {};
   const user = dest.username ?? dest.clientId ?? op.User ?? op.clientId;
   const pass = dest.password ?? dest.clientSecret ?? op.Password ?? op.clientSecret;
