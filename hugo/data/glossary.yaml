@@ -18,7 +18,7 @@
 
 terms:
   BTP:
-    term: SAP Business Technology Platform
+    term: SAP Business AI Platform
     definition: SAP's unified cloud platform for building, extending, and integrating applications.
     link: https://www.sap.com/products/technology-platform.html
   CAP:
@@ -87,11 +87,11 @@ terms:
     link: https://help.sap.com/docs/abap-cloud/abap-development-tools-user-guide
   CF:
     term: Cloud Foundry
-    definition: One of the BTP runtime environments; the platform-as-a-service layer where most CAP apps deploy.
+    definition: Cloud Foundry environment on SAP platform provides the platform-as-a-service layer where most CAP apps deploy.
     link: https://help.sap.com/docs/btp/sap-business-technology-platform/cloud-foundry-environment
   Kyma:
-    term: SAP BTP Kyma Runtime
-    definition: BTP's managed Kubernetes runtime — Kyma adds serverless, eventing, and service mesh on top of K8s.
+    term: Kyma runtime on SAP platform
+    definition: Managed Kubernetes runtime on SAP platform — Kyma adds serverless, eventing, and service mesh on top of K8s.
     link: https://help.sap.com/docs/btp/sap-business-technology-platform/kyma-environment
   S/4HANA:
     term: SAP S/4HANA
@@ -366,7 +366,7 @@ terms:
     link: https://en.wikipedia.org/wiki/Webhook
   Kubernetes:
     term: Kubernetes
-    definition: Open-source container orchestration platform — SAP BTP Kyma Runtime is built on Kubernetes; AI Core also uses K8s under the hood.
+    definition: Open-source container orchestration platform — Kyma runtime on SAP platform is built on Kubernetes; AI Core also uses K8s under the hood.
     link: https://kubernetes.io/
 
   # --- Third-party dev & integration tooling (expansion 2026-08-07) ---
