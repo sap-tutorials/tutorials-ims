@@ -94,6 +94,22 @@ export function requireXsuaaScope(requiredScope) {
       if (!secContext.checkLocalScope(requiredScope)) {
         return res.status(403).json({ error: 'forbidden' });
       }
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        let core;
+        try { core = await import('@tutorials/core/principal-policy.js'); }
+        catch { core = await import('./lib/_shared/core.bundle.mjs'); }
+        const payload = secContext.token.getPayload();
+        const user = new cds.User({ id: payload.user_name || secContext.token.userId,
+          roles: [requiredScope], authInfo: secContext, attr: {} });
+        const context = cds.EventContext.for({ user, http: { req, res } });
+        return cds._with(context, async () => {
+          try { await core.applyPrincipalPolicy(user); }
+          catch { return res.status(403).json({ error: 'forbidden' }); }
+          if (!user.is(requiredScope)) return res.status(403).json({ error: 'forbidden' });
+          req.user = user;
+          next();
+        });
+      }
       return next();
     } catch (err) {
       // Validation errors (expired, wrong audience, malformed) → 401.

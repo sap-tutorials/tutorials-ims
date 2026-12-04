@@ -23,6 +23,7 @@
 // into boot and never affects any route other than /preview/render.
 
 import cds from '@sap/cds';
+import { applyPrincipalPolicy } from './lib/principal-policy.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -153,11 +154,16 @@ function buildIasAuthMiddleware() {
       cds.utils.uuid();
     const ctx = EventContext.for({ id, http: { req, res } });
     cds._with(ctx, () => {
-      iasMw(req, res, (err) => {
+      iasMw(req, res, async (err) => {
         if (err) return res.status(401).json({ error: 'unauthenticated' });
         const user = cds.context?.user || req.user;
         if (!user || !user.id || user.id === 'anonymous' || user._is_anonymous) {
           return res.status(401).json({ error: 'unauthenticated' });
+        }
+        if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+          try { await applyPrincipalPolicy(user); }
+          catch { return res.status(403).json({ error: 'author_access_required' }); }
+          if (!user.is('Tutorial.Author')) return res.status(403).json({ error: 'author_access_required' });
         }
         next();
       });

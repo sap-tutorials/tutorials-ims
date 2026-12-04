@@ -21,9 +21,11 @@ async function callAction(srv, event, data, user = aliceUser) {
 
 /** Call a bound PatService action (e.g. revokePAT on MyPATs) as the given user. */
 async function callBoundAction(srv, event, entity, params, user = aliceUser) {
+  const { Users } = cds.entities('com.sap.developers.ims');
+  const owner = await SELECT.one.from(Users).where({ sapId: user.id });
   return srv.tx(
-    { user: { id: user.id, roles: ALICE_ROLES } },
-    (tx) => tx.send({ event, entity, params, data: {} })
+    { user: { id: user.id, roles: ALICE_ROLES, attr: { dbUserId: owner.ID } } },
+    (tx) => tx.send({ event, entity, params, query: SELECT.from(entity).where({ ID: params[0].ID }), data: {} })
   );
 }
 

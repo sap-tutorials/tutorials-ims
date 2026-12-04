@@ -66,7 +66,8 @@ async function assertOwnership(tutorialId, user) {
   const { MyTutorialsView } = cds.entities('com.sap.developers.ims');
   const row = await SELECT.one.from(MyTutorialsView)
     .columns('tutorial_ID')
-    .where({ tutorial_ID: tutorialId, userId: dbUser.uuid });
+    .where({ tutorial_ID: tutorialId, userId: dbUser.uuid,
+      ...(['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE) ? { bestPriority: { in: [1, 2] } } : {}) });
   return !!row;
 }
 
@@ -80,6 +81,9 @@ export default cds.service.impl(async function () {
   // Fail-open: an unresolvable identity leaves the context unpinned; each
   // handler's own null/anonymous guard then rejects with 401.
   this.before('*', async (req) => {
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE) && !req.user.is('Tutorial.Author')) {
+      return req.reject(403, 'SAP-default author approval required.');
+    }
     try {
       await pinResolvedUser(req.user);
     } catch (err) {
@@ -92,6 +96,7 @@ export default cds.service.impl(async function () {
   // caller's ownership set. Mirrors srv/author-service.js's before-READ for
   // MyOwnedTutorials (issue #862 reopen / ADR 0006 §2026-08-19).
   this.before('READ', MyOwnedTutorials, async (req) => {
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) req.query.where({ bestPriority: 1 });
     if (!req.user?.id || req.user.id === 'anonymous') {
       return req.reject(401, 'Authentication required');
     }

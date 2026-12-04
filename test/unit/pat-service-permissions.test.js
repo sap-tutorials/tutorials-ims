@@ -15,7 +15,7 @@ describe('PAT service authorization without UI capability annotations', () => {
     const userID = cds.utils.uuid();
     tokenID = cds.utils.uuid();
     const email = 'pat-permissions@example.invalid';
-    context = { user: new cds.User({ id: email, roles: ['authenticated-user'] }) };
+    context = { user: new cds.User({ id: email, roles: ['authenticated-user'], attr: { dbUserId: userID } }) };
     await db.run(cds.ql.INSERT.into('com.sap.developers.ims.Users').entries({
       ID: userID, uuid: cds.utils.uuid(), email, sapId: email
     }));

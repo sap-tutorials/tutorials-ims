@@ -22,6 +22,7 @@
 //   tutorials-srv-sage CF app.
 
 import cds from '@sap/cds';
+import { principalPolicyMiddleware } from './lib/principal-policy.js';
 import express from 'express';
 
 import { createSemaphore } from './preview-semaphore.js';
@@ -46,6 +47,7 @@ const previewSemaphore = createSemaphore(Number(process.env.PREVIEW_MAX_CONCURRE
 const PREVIEW_QUEUE_TIMEOUT_MS = Number(process.env.PREVIEW_QUEUE_TIMEOUT_MS ?? 10_000);
 
 cds.on('bootstrap', (app) => {
+  cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
   app.disable('x-powered-by');
 
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', channel: 'sage' }));

@@ -160,10 +160,7 @@ describe('mcp-pat-middleware', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('caches a successful auth (a DB revoke after warming is not seen until invalidation)', async () => {
-    // cds-caching owns TTL/eviction now (#1180); we assert OUR contract — a hit
-    // is served from cache, so a revoke written straight to the DB underneath
-    // is invisible until the entry is invalidated or expires.
+  it('denies a revoked PAT immediately without cache invalidation', async () => {
     const auth = 'Bearer pat_cache0001_' + 'd'.repeat(48);
     // Warm the cache with a valid auth.
     const req1 = mockReq(auth); const res1 = mockRes(); const next1 = vi.fn();
@@ -175,11 +172,11 @@ describe('mcp-pat-middleware', () => {
     const { PATs } = cds.entities('com.sap.developers.ims');
     await UPDATE(PATs).set({ revokedAt: new Date() }).where({ ID: 'pat-cache-uuid' });
 
-    // Second call still hits the cached (pre-revoke) entry → still authorized.
+    // Every authentication rereads security state, even after a successful use.
     const req2 = mockReq(auth); const res2 = mockRes(); const next2 = vi.fn();
     await patMiddleware(req2, res2, next2);
-    expect(next2).toHaveBeenCalled();
-    expect(res2.statusCode).toBe(200);
+    expect(next2).not.toHaveBeenCalled();
+    expect(res2.statusCode).toBe(401);
   });
 
   it('grants pat-write to a write-scoped PAT', async () => {

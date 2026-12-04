@@ -7,10 +7,9 @@ service PatService {
 
   // User-owned PATs. Everyone sees their own via the row-scoping restrict clause.
   // `user` is exposed (not shown in any UI annotation) so the restrict
-  // where-clause `user.email = $user.id` can resolve against the projection —
   // for metadata READ and the dedicated revoke action. Generic writes must
   // never bypass the scope, expiry, and revocation policy of lifecycle actions.
-  @(restrict: [{ grant: ['READ', 'revokePAT'], to: 'authenticated-user', where: 'user.email = $user.id' }])
+  @(restrict: [{ grant: ['READ', 'revokePAT'], to: 'authenticated-user', where: 'user.ID = $user.dbUserId' }])
   entity MyPATs as projection on ims.PATs {
     ID, name, prefix, scopes, createdAt, expiresAt, lastUsedAt, revokedAt, createdFromIP, user,
     // #1132: virtual fields for the FE list — populated by after('READ') in

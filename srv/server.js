@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { principalPolicyMiddleware, principalAuthMiddleware } from './lib/principal-policy.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -252,6 +253,7 @@ cds.on('bootstrap', (app) => {
   // (which reads cds.context.user) sees an authenticated user. No-op for
   // non-PAT requests. Registered here (bootstrap) before services are served.
   if (cds.middlewares?.add) {
+    cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
     cds.middlewares.add(pinPatUserToContext, { after: 'auth' });
   }
 
@@ -350,7 +352,7 @@ cds.on('bootstrap', (app) => {
   // raw Express route). The `|| no-op` fallback only applies in unit harnesses
   // where cds.middlewares is unavailable.
   const _barcodeContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _barcodeAuthMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _barcodeAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
   app.get('/api/my-prize-barcode', _barcodeContextMw, _barcodeAuthMw, prizeBarcodeHandler);
   app.get('/api/recommendations', recommendationsHandler);
   app.get('/api/branches/decide', decideHandler);
@@ -813,7 +815,7 @@ cds.on('bootstrap', (app) => {
   // /admin/analytics/export and /admin/advocates/:slug/photo above) so the
   // /api/alerts/me handler sees cds.context.user populated by CAP's auth chain.
   const _alertsContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _alertsAuthMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _alertsAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
   alertsPublic.register(app, { contextMw: _alertsContextMw, authMw: _alertsAuthMw });
 
   // Content persistence endpoints
@@ -860,8 +862,19 @@ cds.on('bootstrap', (app) => {
   // _nav route: live gated nav feed — lists ONLY ROLE_GATED tutorials (#3168).
   // Registered BEFORE the *slug wildcard so `_nav` is not swallowed as a slug.
   // Cache-Control: private, no-store (never cached by shared/CDN caches).
-  app.get('/content/tutorials-prerelease/_nav', (req, res) => preReleaseNavHandler(req, res, { gated: true }));
-  app.get('/content/tutorials-prerelease/*slug', (req, res) => serveHandler(req, res, { gated: true }));
+  const prereleaseContext = cds.middlewares.context();
+  const prereleaseAuth = principalAuthMiddleware();
+  const requirePrerelease = (req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const user = cds.context?.user;
+    if (!user || user._is_anonymous) return res.status(401).json({ error: 'unauthenticated' });
+    if (!user.is('Tutorial.PreRelease')) return res.status(403).json({ error: 'forbidden' });
+    next();
+  };
+  app.get('/content/tutorials-prerelease/_nav', prereleaseContext, prereleaseAuth, requirePrerelease,
+    (req, res) => preReleaseNavHandler(req, res, { gated: true }));
+  app.get('/content/tutorials-prerelease/*slug', prereleaseContext, prereleaseAuth, requirePrerelease,
+    (req, res) => serveHandler(req, res, { gated: true }));
   // Legacy AEM `.model.json` compatibility for SAP Discovery Center (#DC cards).
   // Approuter maps ^/tutorials/<slug>.model.json$ → here. See srv/lib/model-json.js.
   app.get('/content/tutorial-model/*slug', modelJsonHandler);
@@ -1018,7 +1031,7 @@ cds.on('bootstrap', (app) => {
     // server-controlled; query parameters cannot grant a private channel.
     const unavailable = (req, res) => res.status(503).json({ error: 'Media authentication unavailable' });
     const mediaContext = cds.middlewares?.context?.() || unavailable;
-    const mediaAuth = cds.middlewares?.auth?.() || unavailable;
+    const mediaAuth = principalAuthMiddleware() || unavailable;
     app.get(`/content/media-${channel}/image-source`, mediaContext, mediaAuth,
       requireMediaRole, (req, res) => imageSourceHandler(req, res, { privateChannel: channel }));
     app.get(`/content/media-${channel}/attachment-source`, mediaContext, mediaAuth,
@@ -1417,7 +1430,7 @@ cds.on('bootstrap', (app) => {
   // runSelectQuery (handler enforces Admin via req.user.is). Bypasses
   // runSelectQuery's 5k row cap (capped at 100k / 60s wall-clock).
   const _exportContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _exportAuthMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _exportAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
   app.post('/admin/analytics/export',
     _exportContextMw, _exportAuthMw,
     express.json({ limit: '100kb' }),
@@ -1447,7 +1460,7 @@ cds.on('bootstrap', (app) => {
   // limit; decodeBase64Upload re-enforces the 5 MB decoded-byte cap. The photo now
   // arrives as the JSON field `photoBase64`.
   const _photoContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _photoAuthMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _photoAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
   app.post('/admin/advocates/:slug/photo',
     _photoContextMw, _photoAuthMw,
     // Capture the authenticated user onto req._capturedUser before the body parser
@@ -1526,7 +1539,7 @@ cds.on('bootstrap', (app) => {
   // /api/* islands use successfully through the CDN. base64 of a 10 MB image ≈ 13.3 MB, so
   // the parser limit is 16 MB; decodePhotoUpload re-enforces the 10 MB decoded-byte cap.
   const _petCtxMw  = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _petAuthMw = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _petAuthMw = principalAuthMiddleware()    || ((req, res, next) => next());
 
   app.post('/petoberfest-api/:slug/upload',
     _petCtxMw, _petAuthMw, captureUserMiddleware(cds), express.json({ limit: '16mb' }),
@@ -1607,7 +1620,7 @@ cds.on('bootstrap', (app) => {
   // Auth + context middlewares are looked up the same way the export bridge
   // above does — fall back to a no-op when CAP middlewares aren't yet wired.
   const _apiContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _apiAuthMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const _apiAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
 
   // AI code-check endpoint (issue #171). Body limit is conservative (64 KB) —
   // the handler itself enforces the 20 KB code cap. Rate limits (30/hour per
@@ -1694,7 +1707,7 @@ cds.on('bootstrap', (app) => {
 cds.on('served', async () => {
   const app = cds.app;
   const contextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const authMw = cds.middlewares?.auth?.() || ((req, res, next) => next());
+  const authMw = principalAuthMiddleware() || ((req, res, next) => next());
 
   // Inject client IP derived by POST /feedback/submit into req.data._clientIp
   // AFTER CAP's strict argument validation has run. The express bridge stashes
@@ -2297,7 +2310,7 @@ cds.on('served', async () => {
 
 cds.on('served', () => {
   const contextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const authMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const authMw    = principalAuthMiddleware()    || ((req, res, next) => next());
 
   const rateLimiter = createRateLimiter();
   const SETTINGS_ID = '00000000-0000-0000-0000-00000000c8a7';

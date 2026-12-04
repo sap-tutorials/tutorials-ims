@@ -19,6 +19,7 @@ describe('anonymization', () => {
       expect(ops.userUpdate).toEqual({
         ID: 'u1',
         sapId: null,
+        uuid: expect.any(String),
         firstName: 'ANONYMIZED',
         lastName: 'ANONYMIZED',
         email: null,

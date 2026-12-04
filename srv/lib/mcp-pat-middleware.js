@@ -9,65 +9,19 @@ import cds from '@sap/cds';
 import crypto from 'node:crypto';
 import * as metrics from './metrics.js';
 import { resolveAdminGrant } from './admin-grant.js';
+import { activePrincipalRoles, pinServerPrincipal } from './principal-registry.js';
 
 const LOG = cds.log('mcp-pat');
 const NS = 'com.sap.developers.ims';
 
-// PAT-auth cache, backed by the shared `caching` service (cds-caching plugin,
-// issue #1180 — replaces the former hand-rolled lru-cache). TTL 60s bounds the
-// revocation window << any credible attack duration. In prod (Redis/HANA store)
-// entries are shared across CF instances, so revocation now propagates fleet-wide
-// instead of per-instance.
-//
-// Cache key: `pat:<sha256(token)>`. Each entry is tagged `pat-id:<patId>` so a
-// single `deleteByTag` in `invalidateCacheByPatId` purges every cached hash for
-// one PAT — the tag-based successor to the old O(cache-size) entry walk, and it
-// now closes the 60s revocation gap on MULTI-instance deploys too.
-const TTL_MS = 60 * 1000;
-
-function makeKey(hashHex) {
-  return `pat:${hashHex}`;
-}
-function patTag(patId) {
-  return `pat-id:${patId}`;
-}
-
-// Memoized connection to the caching service. See kg-neighborhood-cache.js
-// (#1177) for the same pattern — a burst of concurrent lookups on a cold
-// module shares one connect round-trip.
+// Authentication rereads security state. Retain fleet-cache invalidation for
+// entries produced by previous versions during a rolling deployment.
 let _cachePromise;
 function cache() {
   if (!_cachePromise) _cachePromise = cds.connect.to('caching');
   return _cachePromise;
 }
-
-/** Read a cached PAT entry by token hash. Fail-open: any caching-service
- *  fault resolves to null (treated as a miss), so the middleware falls through
- *  to the DB lookup rather than erroring on a request hot path. */
-async function cacheGet(hashHex) {
-  try {
-    const c = await cache();
-    const v = await c.get(makeKey(hashHex));
-    return v == null ? null : v;
-  } catch (err) {
-    LOG.warn(`cache get failed, treating as miss: ${err.message}`);
-    return null;
-  }
-}
-
-/** Store a PAT entry, tagged for per-PAT invalidation. Fail-open: a store
- *  fault is logged and swallowed — the next request just re-reads from the DB. */
-async function cacheSet(hashHex, entry) {
-  try {
-    const c = await cache();
-    await c.set(makeKey(hashHex), entry, {
-      ttl: TTL_MS,
-      tags: [{ value: patTag(entry.patId) }],
-    });
-  } catch (err) {
-    LOG.warn(`cache set failed, entry not cached: ${err.message}`);
-  }
-}
+function patTag(patId) { return 'pat-id:' + patId; }
 
 /** Purge every cached entry for the PAT with the given ID.
  *  Called from `handleRevokePAT` to close the 60s TTL revocation gap.
@@ -106,11 +60,9 @@ function installSyntheticUser(req, cached) {
   if (scopes.includes('read')) scopeRoles.add('pat-read');
   if (scopes.includes('write')) scopeRoles.add('pat-write');
 
-  req.user = {
-    id: cached.email,
-    is: (role) => role === 'authenticated-user'
-      || scopeRoles.has(role)
-      || (Array.isArray(cached.roles) && cached.roles.includes(role)),
+  req.user = new cds.User({
+    id: cached.userId,
+    roles: [...scopeRoles, ...(cached.roles || [])],
     // Pin the resolved Users.ID where the shared resolvers look for it.
     // resolveDbUser (resolve-db-user.js) and resolveDbUserId (user-progress.js)
     // both fast-path on `user.attr.dbUserId`; a PAT carries no iss/sub/email
@@ -124,7 +76,8 @@ function installSyntheticUser(req, cached) {
     _dbUserId: cached.userId,
     _patId: cached.patId,
     _patScopes: scopes
-  };
+  });
+  if (cached.binding) req._verifiedPatBinding = { binding: cached.binding, owner: cached.owner, roles: cached.roles };
 }
 
 async function computeRoles(scopes, dbUserId) {
@@ -135,12 +88,21 @@ async function computeRoles(scopes, dbUserId) {
 }
 
 async function lookupPAT(hashHex) {
-  const { PATs, Users } = cds.entities(NS);
+  const { PATs, Users, VerifiedPrincipals } = cds.entities(NS);
   const [row] = await SELECT.from(PATs).where({ hashHex });
   if (!row) return null;
   const [user] = await SELECT.from(Users).where({ ID: row.user_ID });
   if (!user) return null;
-  const roles = await computeRoles(row.scopes ?? [], row.user_ID);
+  if (user.anonymizedAt) return null;
+  const managed = ['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE);
+  let binding, roles;
+  if (managed) {
+    if (!row.principal_ID || !VerifiedPrincipals) return null;
+    binding = await SELECT.one.from(VerifiedPrincipals).where({ ID: row.principal_ID });
+    if (!binding || binding.user_ID !== row.user_ID || binding.revokedAt != null) return null;
+    const approvals = await activePrincipalRoles(binding);
+    roles = (row.scopes || []).includes('admin') && approvals.has('Admin') ? ['Admin', 'Tutorial.API'] : [];
+  } else roles = await computeRoles(row.scopes ?? [], row.user_ID);
   return {
     patId: row.ID,
     userId: row.user_ID,
@@ -150,6 +112,7 @@ async function lookupPAT(hashHex) {
     expiresAt: row.expiresAt ? new Date(row.expiresAt).getTime() : null,
     revokedAt: row.revokedAt ? new Date(row.revokedAt).getTime() : null,
     roles,
+    binding, owner: user,
     attr: { email: user.email, displayName: user.displayName }
   };
 }
@@ -157,7 +120,7 @@ async function lookupPAT(hashHex) {
 function isValid(entry) {
   if (!entry) return false;
   if (entry.revokedAt) return false;
-  if (entry.expiresAt && entry.expiresAt < Date.now()) return false;
+  if (entry.expiresAt && entry.expiresAt <= Date.now()) return false;
   return true;
 }
 
@@ -175,11 +138,11 @@ export async function patMiddleware(req, res, next) {
   const token = authz.slice('Bearer '.length);
   const hashHex = crypto.createHash('sha256').update(token).digest('hex');
 
-  let entry = await cacheGet(hashHex);
-  if (!entry) {
-    entry = await lookupPAT(hashHex);
-    if (entry) await cacheSet(hashHex, entry);
-  }
+  // Security state is never served from the 60s metadata cache. This also
+  // closes revocation after erasure when fleet cache invalidation fails.
+  let entry;
+  try { entry = await lookupPAT(hashHex); }
+  catch { return respond401(res); }
 
   if (!isValid(entry)) {
     const outcome = !entry ? 'miss' : entry.revokedAt ? 'revoked' : 'expired';
@@ -219,6 +182,10 @@ export async function patMiddleware(req, res, next) {
 export function pinPatUserToContext(req, _res, next) {
   if (req.user?.tokenSource === 'pat' && cds.context) {
     cds.context.user = req.user;
+    if (req._verifiedPatBinding) {
+      const { binding, owner, roles } = req._verifiedPatBinding;
+      pinServerPrincipal(req.user, binding, owner, roles);
+    }
   }
   next();
 }
