@@ -38,7 +38,8 @@ import { fetch as undiciFetch } from 'undici';
 import cds from '@sap/cds';
 
 const LOG = cds.log('credstore');
-const NAMESPACE = 'tutorials';   // single namespace per env (Phase 2-C spec)
+const NAMESPACE = process.env.CREDSTORE_NAMESPACE || 'tutorials';
+if (!/^[A-Za-z0-9_.-]{1,128}$/.test(NAMESPACE)) throw new Error('credstore: invalid configured namespace');
 
 // Cache stored on globalThis so module-singleton multiplicity (Vitest+CDS on
 // Windows) doesn't produce divergent caches across instances. Same pattern as

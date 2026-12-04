@@ -66,22 +66,30 @@ async function redisClient() {
 }
 
 const CONSUME = "if redis.call('GET', KEYS[1]) then redis.call('DEL', KEYS[1]); return 1 else return 0 end"
-function codeKey(code, issuer) {
+const RATE = "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n"
+function codeKey(code, issuer, namespace) {
   const hash = value => crypto.createHash('sha256').update(value).digest('hex')
-  return `github-oidc:issued:${hash(issuer)}:${hash(code)}`
+  return `${namespace}:issued:${hash(issuer)}:${hash(code)}`
 }
 
 // Issued markers fail closed on eviction/restart. Store only code hashes,
 // partitioned by issuer, and consume atomically across AppRouter instances.
-function createCodeStore(getClient = redisClient) {
+function createCodeStore(getClient = redisClient, namespace = 'github-oidc') {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(namespace)) throw new Error('Invalid code-store namespace')
   return {
     async issue(code, issuer, ttlSeconds) {
       const client = await getClient()
-      return await client.set(codeKey(code, issuer), '1', 'EX', ttlSeconds, 'NX') === 'OK'
+      return await client.set(codeKey(code, issuer, namespace), '1', 'EX', ttlSeconds, 'NX') === 'OK'
     },
     async consume(code, issuer) {
       const client = await getClient()
-      return Number(await client.eval(CONSUME, 1, codeKey(code, issuer))) === 1
+      return Number(await client.eval(CONSUME, 1, codeKey(code, issuer, namespace))) === 1
+    },
+    async allow(bucket, issuer, windowSeconds, limit) {
+      if (!Number.isInteger(windowSeconds) || windowSeconds < 1 || !Number.isInteger(limit) || limit < 1) throw new Error('Invalid rate policy')
+      const client = await getClient()
+      const key = codeKey(bucket, issuer, namespace).replace(':issued:', ':rate:')
+      return Number(await client.eval(RATE, 1, key, windowSeconds)) <= limit
     },
   }
 }

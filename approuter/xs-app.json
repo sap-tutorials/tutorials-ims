@@ -49,10 +49,38 @@
   ],
   "routes": [
     {
+      "source": "^/account/identity-registration(?:\\.html)?$",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "target": "/identity-registration.html",
+      "localDir": "static",
+      "cacheControl": "no-store, private"
+    },
+    {
+      "source": "^/account/identity-registration\\.js$",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "target": "/identity-registration.js",
+      "localDir": "static",
+      "cacheControl": "no-store, private"
+    },
+    {
+      "source": "^/sap-oauth/complete(\\?.*)?$",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "target": "/login-redirect.html",
+      "localDir": "static"
+    },
+    {
       "source": "^/media-qa/img-cdn/?(\\?.*)?$",
       "target": "/content/media-qa/image-source$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -67,6 +95,8 @@
       "target": "/content/media-qa/$1-source$2",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -109,6 +139,8 @@
       "target": "/drawings-ui/$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -131,6 +163,8 @@
     },
     {
       "source": "^/admin-ui/(.*)$",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "target": "/admin-ui/$1",
       "localDir": "static",
       "authenticationType": "xsuaa"
@@ -140,6 +174,8 @@
       "target": "/data-inspector-ui/$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -147,6 +183,8 @@
       "target": "/odata/v4/data-inspector/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -255,6 +293,8 @@
       "target": "/community/khoros/eventRegs/$1",
       "destination": "gameboard-auth-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -280,6 +320,8 @@
       "target": "/hcql/admin$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -287,6 +329,8 @@
       "target": "/hcql/author$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -294,6 +338,8 @@
       "target": "/hcql/analytics$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -301,6 +347,8 @@
       "target": "/hcql/exports$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -315,6 +363,8 @@
       "target": "/admin/exports/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -322,6 +372,8 @@
       "target": "/admin/analytics/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -335,6 +387,8 @@
       "target": "/admin/data-privacy/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -342,6 +396,8 @@
       "target": "/admin/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -349,6 +405,8 @@
       "target": "/author/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -386,6 +444,8 @@
       "target": "/graph/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -400,6 +460,8 @@
       "target": "/drawings/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -663,6 +725,8 @@
       "target": "/content/pages/tutorial-navigator/$1",
       "destination": "srv-qa-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -670,6 +734,8 @@
       "target": "/content/nav",
       "destination": "srv-qa-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -677,6 +743,8 @@
       "target": "/search/$1",
       "destination": "srv-qa-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -684,6 +752,8 @@
       "target": "/qa/search/$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -691,6 +761,8 @@
       "target": "/qa/index.html",
       "localDir": "static",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -698,6 +770,8 @@
       "target": "/$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -705,6 +779,8 @@
       "target": "/content/tutorials/$1",
       "destination": "srv-qa-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author"
     },
     {
@@ -770,6 +846,8 @@
       "target": "/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {
@@ -777,6 +855,8 @@
       "target": "/$1",
       "destination": "srv-api",
       "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
     },
     {

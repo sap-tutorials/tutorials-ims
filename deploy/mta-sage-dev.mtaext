@@ -12,3 +12,6 @@ _schema-version: 3.3.0
 #   cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f
 ID: tutorials-sage-dev
 extends: tutorials-sage
+
+parameters:
+  principal-credstore: tutorials-credstore

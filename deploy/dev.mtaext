@@ -58,6 +58,13 @@ modules:
     properties:
       XS_APP_LOG_LEVEL: debug
       DEBUG: "xs-approuter:*"
+      # Staged SAP-default headless broker. Keep disabled until fresh DEV
+      # deployment, SDK token/scope checks and client integration are verified.
+      SAP_DEFAULT_OAUTH_ENABLED: "false"
+      SAP_DEFAULT_OAUTH_BASE_URL: https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com
+      SAP_DEFAULT_OAUTH_CLIENTS: >-
+        [{"id":"tutorials-mcp-dev","redirectUris":["http://127.0.0.1:0/oauth/callback","http://localhost:0/oauth/callback"],"scopes":["openid"],"resource":"https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/mcp-auth"},
+        {"id":"tutorials-sage-dev","redirectUris":["vscode://sap-tutorials.sage-tutorial-extension/oauth/callback"],"scopes":["openid","tutorials!t676072.Tutorial.Author"],"resource":"https://tutorial-system-dev-tutorials-srv-sage.cfapps.eu10-005.hana.ondemand.com/author"}]
       # OAuth discovery issuer for the MCP tier (approuter/lib/well-known-oauth.js
       # reads process.env.XSUAA_MCP_URL). Points at the IAS tenant that owns the
       # PUBLIC mcp-remote client (tutorials-identity instance, client 0b1e8b56-…).
