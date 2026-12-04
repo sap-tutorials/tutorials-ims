@@ -1,0 +1,113 @@
+import { describe, it, expect } from 'vitest';
+import { xsuaaUser, iasUser } from '../helpers/provider-principal-fixtures.js';
+import {
+  verifiedPrincipalFromUser, principalKey, isSapDefaultPrincipal,
+  principalMayHoldRole, principalMode, observedPrincipalRoles,
+} from '../../packages/core/provider-principal.js';
+
+describe('verified provider principal', () => {
+  it('accepts signed SAP-default SAP IDs including migrated D numbers', () => {
+    for (const user_uuid of ['I123456', 'D123456', 'P0009999001', 'S0123456789']) {
+      const principal = verifiedPrincipalFromUser(xsuaaUser({ user_uuid }));
+      expect(principal.principalId).toBe(user_uuid);
+      expect(isSapDefaultPrincipal(principal)).toBe(true);
+    }
+  });
+
+  it('keeps provider IDs independent despite shared subject, email and native IDs', () => {
+    const a = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom', sub: 'same-native',
+      user_uuid: '22222222-2222-4222-8222-222222222222' }));
+    const b = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom', sub: 'same-native',
+      user_uuid: '33333333-3333-4333-8333-333333333333' }));
+    expect(principalKey(a)).not.toBe(principalKey(b));
+    const renamed = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom', sub: 'renamed',
+      user_name: 'new@example.invalid', email: 'new@example.invalid',
+      user_uuid: '22222222-2222-4222-8222-222222222222' }));
+    expect(principalKey(renamed)).toBe(principalKey(a));
+  });
+
+  it('does not grant SAP-default provenance to alternate SAP-looking IDs', () => {
+    expect(verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom' }))).toBeNull();
+    const principal = verifiedPrincipalFromUser(xsuaaUser({
+      user_uuid: '22222222-2222-4222-8222-222222222222' }));
+    expect(isSapDefaultPrincipal(principal)).toBe(false);
+  });
+
+  it('normalizes UUID case without normalizing malformed SAP IDs', () => {
+    const p = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom',
+      user_uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' }));
+    expect(p.principalId).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    for (const user_uuid of ['p0009999001', ' P0009999001', 'P0009999001 ', 'shared@example.invalid']) {
+      expect(verifiedPrincipalFromUser(xsuaaUser({ user_uuid }))).toBeNull();
+    }
+  });
+
+  it('requires a real SDK token object rather than payload-shaped input', () => {
+    const user = xsuaaUser();
+    user.authInfo.token = { payload: user.authInfo.token.getPayload() };
+    expect(verifiedPrincipalFromUser(user)).toBeNull();
+    expect(verifiedPrincipalFromUser({ id: 'P0009999001', attr: { origin: 'sap.default' } })).toBeNull();
+  });
+
+  it('rejects technical and unsupported grants even with human-looking claims', () => {
+    for (const grant_type of ['client_credentials', 'client_x509', 'password', undefined]) {
+      expect(verifiedPrincipalFromUser(xsuaaUser({ grant_type }))).toBeNull();
+    }
+    expect(verifiedPrincipalFromUser(iasUser({ sap_id_type: 'app' }))).toBeNull();
+  });
+
+  it('accepts supported delegated human grants', () => {
+    for (const grant_type of ['refresh_token', 'user_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer']) {
+      expect(verifiedPrincipalFromUser(xsuaaUser({ grant_type, user_id: undefined }))).not.toBeNull();
+    }
+  });
+
+  it('rejects missing issuer, zone and native user identity', () => {
+    for (const override of [{ iss: undefined }, { zid: '' }, { user_id: '', user_name: '' },
+      { iss: 'http://fixture.invalid' }, { origin: ' sap.default' }]) {
+      expect(verifiedPrincipalFromUser(xsuaaUser(override))).toBeNull();
+    }
+  });
+
+  it('treats IAS as end-user provenance even if it carries an origin claim', () => {
+    const principal = verifiedPrincipalFromUser(iasUser({ origin: 'sap.default' }));
+    expect(principal.kind).toBe('ias');
+    expect(principal.origin).toBe('ias');
+    expect(isSapDefaultPrincipal(principal)).toBe(false);
+    expect(principalMayHoldRole(principal, 'Admin')).toBe(false);
+  });
+
+  it('accepts IAS SCIM identity but never email or names as identity keys', () => {
+    expect(verifiedPrincipalFromUser(iasUser({ user_uuid: undefined,
+      scim_id: '22222222-2222-4222-8222-222222222222' }))).not.toBeNull();
+    expect(verifiedPrincipalFromUser(iasUser({ user_uuid: undefined }))).toBeNull();
+  });
+
+  it('keeps issuer, zone and origin in the binding key', () => {
+    const p = verifiedPrincipalFromUser(xsuaaUser());
+    for (const override of [{ issuer: p.issuer + '/foreign' }, { zoneId: 'other-zone' }, { origin: 'sap.custom' }]) {
+      expect(principalKey({ ...p, ...override })).not.toBe(principalKey(p));
+    }
+  });
+
+  it('observes SDK scopes rather than caller-supplied user roles', () => {
+    const user = xsuaaUser({}, ['Tutorial.Author']);
+    user.is = () => true;
+    expect(observedPrincipalRoles(user)).toEqual(['Tutorial.Author']);
+    expect(observedPrincipalRoles(iasUser())).toEqual([]);
+  });
+
+  it('allows preview grants for verified end users and rejects unknown roles', () => {
+    const p = verifiedPrincipalFromUser(iasUser());
+    expect(principalMayHoldRole(p, 'Tutorial.PreRelease')).toBe(true);
+    expect(principalMayHoldRole(p, 'Unknown')).toBe(false);
+    expect(principalMayHoldRole(null, 'Tutorial.PreRelease')).toBe(false);
+  });
+
+  it('fails configuration errors closed', () => {
+    expect(principalMode({})).toBe('legacy');
+    expect(principalMode({ PROVIDER_PRINCIPAL_MODE: 'capture' })).toBe('capture');
+    expect(principalMode({ PROVIDER_PRINCIPAL_MODE: 'strict' })).toBe('strict');
+    expect(() => principalMode({ PROVIDER_PRINCIPAL_MODE: 'tru' })).toThrow('Identity verification unavailable');
+  });
+});

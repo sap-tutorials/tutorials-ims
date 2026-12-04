@@ -15,6 +15,14 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
   if (!secondaryUser) throw new Error(`Secondary user not found: ${secondaryUuid}`);
 
   // Idempotency guard: reject if secondary is already marked as MERGED
+  const { VerifiedPrincipals } = cds.entities('com.sap.developers.ims');
+  const protectedBinding = VerifiedPrincipals && await SELECT.one.from(VerifiedPrincipals)
+    .columns('ID').where({ user_ID: { in: [primaryUser.ID, secondaryUser.ID] } });
+  if (primaryUser.anonymizedAt || secondaryUser.anonymizedAt || protectedBinding) {
+    const error = new Error('Verified or erased accounts require a separate identity-linking process.');
+    error.code = 'IDENTITY_MERGE_BLOCKED';
+    throw error;
+  }
   const already = await SELECT.one.from(SecondaryAccounts).where({ uuid: secondaryUuid, status: 'MERGED' });
   if (already) { const e = new Error('ALREADY_MERGED'); e.code = 'ALREADY_MERGED'; throw e; }
 

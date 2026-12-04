@@ -21,6 +21,7 @@
 // throws into boot and never affects any route other than /a2a.
 
 import cds from '@sap/cds';
+import { principalPolicyMiddleware } from '../principal-policy.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -148,7 +149,7 @@ function buildIasAuthMiddleware() {
  */
 export function a2aIasAuthMiddleware(req, res, next) {
   if (_cached === undefined) _cached = buildIasAuthMiddleware();
-  return _cached(req, res, next);
+  return _cached(req, res, error => error ? next(error) : principalPolicyMiddleware(req, res, next));
 }
 
 // Test seam: reset the memoized middleware so unit tests can rebuild against

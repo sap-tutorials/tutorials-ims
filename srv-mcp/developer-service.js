@@ -97,6 +97,12 @@ export default class McpDeveloperService extends cds.ApplicationService {
     // limitation, tracked for a follow-up main-srv actingId contract.
 
     this.on('complete_step', async (req) => {
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actorToken = req.user.authInfo?.token?.jwt;
+        const actingOwnerId = req.user.attr?.dbUserId;
+        if (!actorToken || !actingOwnerId) return req.reject(403, 'Verified actor required.');
+        return forwardWriteToMainSrv('completeStepFor', { actingOwnerId, actorToken, slug: req.data.slug, stepNumber: req.data.stepNumber }, req);
+      }
       const actingSapId = resolveUserSapId(req.user);
       if (!actingSapId || actingSapId === 'anonymous') {
         return req.reject(401, 'Unauthenticated — cannot resolve developer SAP ID from MCP token');
@@ -109,6 +115,12 @@ export default class McpDeveloperService extends cds.ApplicationService {
     });
 
     this.on('reset_tutorial_progress', async (req) => {
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actorToken = req.user.authInfo?.token?.jwt;
+        const actingOwnerId = req.user.attr?.dbUserId;
+        if (!actorToken || !actingOwnerId) return req.reject(403, 'Verified actor required.');
+        return forwardWriteToMainSrv('resetTutorialProgressFor', { actingOwnerId, actorToken, slug: req.data.slug }, req);
+      }
       const actingSapId = resolveUserSapId(req.user);
       if (!actingSapId || actingSapId === 'anonymous') {
         return req.reject(401, 'Unauthenticated — cannot resolve developer SAP ID from MCP token');
@@ -153,6 +165,10 @@ async function forwardWriteToMainSrv(event, payload, req) {
     const result = await mainSrv.send(event, payload);
     return result;
   } catch (err) {
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+      LOG.warn('[srv-mcp] verified actor forwarding unavailable');
+      return req.reject(503, 'progress service temporarily unavailable');
+    }
     LOG.warn(`[srv-mcp] forward to main-srv failed (${event}):`, err.message ?? err);
     return req.reject(503, 'progress service temporarily unavailable');
   }

@@ -508,6 +508,29 @@ All leased application grants were removed from both apps after verification. Fr
 
 The next rollout integrates durable provider-ID grants, provisioning, administrative audit and revocation into main/MCP/SAGE. Inventory and migrate privileged BTP/application assignments to SAP-default and SAP IDs with explicit approved grants. Native XSUAA principal mapping and explicit account linking remain recorded architecture work.
 
+## Main-platform principal registry preparation 2026-12-04
+
+This implementation adds durable provider bindings, explicit scoped role approvals, trusted owner resolution, principal-bound PATs, independently verified MCP actor forwarding, and transactional erasure/fresh-registration boundaries. It is a feature-branch source preparation; no main-platform deployment, grant migration, shared IAS change or production activation has occurred.
+
+The new journaled tables are `VerifiedPrincipals`, `PrincipalRoleGrants` and `PrincipalErasureDecisions`. Users gains a readonly erasure timestamp. Generic Users DELETE is rejected in favor of anonymization. Registered and erased owners are excluded from legacy account merging. Exports include an explicit allowlist of provider binding/grant fields; scope observations, operator identities/reasons and fingerprints are excluded.
+
+### Prerequisites and manual activation
+
+1. Establish the exact live target and scope before writes. Main DEV is `tutorial-system/dev`, distinct from the completed `tutorial-system-dev/identity-canary`. Deploy fresh merged DEV through deploy-watcher; main, MCP and SAGE are separate MTAs. This change does not authorize a production or shared-IAS write.
+2. Before deploying this code, install `PRINCIPAL_FINGERPRINT_KEYRING` in the target Credential Store's `tutorials` namespace. Its JSON shape is `{ "active": "v1", "keys": { "v1": "<canonical base64 of at least 32 random bytes>" } }`. Use a separate random key per environment; never reuse signing keys, put values in source or print them in logs. Erasure needs this key even before enforcement activation. On rotation add the new key and change active, preserve every retired version referenced by a decision, and invalidate the shared secret cache. Losing a referenced version fails closed.
+3. Keep `PROVIDER_PRINCIPAL_MODE=legacy` during the reviewed migration. A SAP-default user can call authenticated `POST /api/registerIdentity` to capture their own binding. It returns opaque ownerId/principalId values, grants no roles and refuses erased automatic registration. Native BTP role collections must be assigned only to approved SAP-default SAP IDs; do not grant alternative providers author/admin collections.
+4. An existing SAP-default administrator with the native Admin scope can inspect `/admin/VerifiedPrincipals` and use `POST /admin/grantPrincipalRole` with the binding UUID, exact role, review reason and future expiry within 365 days. Capture and explicitly approve all required Admin/SuperAdmin/ContentAuthor/Tutorial.Author/KnowledgeGraph.Admin/PreRelease assignments. Observed scopes and same-email records are not approval evidence. Bootstrap at least two approved SAP-default administrators before enabling enforcement. Revocation uses `POST /admin/revokePrincipalRole` and applies on the next authorization check.
+5. Validate the separate MCP/SAGE artifacts and the supported SAP-default headless login/client flow before setting `capture` or `strict` across the fleet. Both modes enforce native-scope/current-grant intersection; capture does not preserve unapproved privileges. The current IAS public-client broker and external SAGE extension configuration are remaining dependencies; changing discovery alone does not produce SAP-default XSUAA tokens. Keep this activation gated until those integrations have dedicated tests and DEV token/audience checks.
+6. Reissue credentials using verified logins. Unbound legacy PATs are rejected under enforcement, and must never be bound automatically using email or an owner ID. Exercise own-token success, foreign-environment rejection, same-email provider isolation, alternative privileged denial, revocation/expiry and erasure while the original token/cache remains valid.
+
+### Erasure and fresh registration
+
+Use Admin-protected `POST /admin/anonymizeOwner` with ownerId and optional dsrRequestNumber for every provider. Existing SAP-ID actions remain available. Erasure scrubs profile/legacy UUID, deletes credentials and authority, cancels pending merges and retains the minimal HMAC decision outside owner compositions. Any failure rolls back the decision, authority removal and profile changes together.
+
+The project owner's selected disposition is explicit fresh registration. Existing tokens are denied. After a fresh login, `POST /api/registerFreshIdentity` with `{ "acknowledgeNewAccount": true }` creates a new owner and binding. It restores no grants or historical records. Subsequent access still rejects tokens issued before erasure; the marker is retained after registration. A new privileged account needs a new explicit approval.
+
+Do not roll an activated environment back to legacy identity/credential authorization after erasure or grant revocation. Use a reviewed forward repair or suspend affected login surfaces; reverting enforcement can reinstate native-only authority. Existing historical anonymizations need a separately reviewed reconciliation because identifiers erased before this registry cannot be reconstructed safely.
+
 ## Remaining remediation waves
 
 This batch establishes urgent application boundaries. It does not close the full architectural review. Continue with accountable owners and independent review for:

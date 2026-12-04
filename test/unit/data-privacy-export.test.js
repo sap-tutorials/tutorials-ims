@@ -169,6 +169,28 @@ describe('DataPrivacyService.exportDataSubject', () => {
 
   // -------------------------------------------------------------------------
 
+  it('exports only the owner binding/grant allowlist without fingerprints or operator details', async () => {
+    await seedFixtures();
+    const { VerifiedPrincipals, PrincipalRoleGrants, PrincipalErasureDecisions } = cds.entities('com.sap.developers.ims');
+    const id = cds.utils.uuid();
+    await INSERT.into(VerifiedPrincipals).entries({ ID: id, user_ID: USER_ID, kind: 'xsuaa',
+      issuer: 'https://fixture.example.invalid', zoneId: 'fixture', origin: 'sap.default', principalId: 'I654321', observedRoles: ['Admin'] });
+    await INSERT.into(PrincipalRoleGrants).entries({ ID: cds.utils.uuid(), principal_ID: id, role: 'Admin',
+      approvedAt: new Date().toISOString(), approvedBy: cds.utils.uuid(), reason: 'private operator reason' });
+    const raw = await callExport(srv, USER_ID);
+    const doc = JSON.parse(raw);
+    const bindings = doc.sections.find(section => section.entity === VerifiedPrincipals.name);
+    expect(bindings.rows).toHaveLength(1);
+    expect(bindings.rows[0].principalId).toBe('I654321');
+    expect(bindings.rows[0]).not.toHaveProperty('observedRoles');
+    const grants = doc.sections.find(section => section.entity === PrincipalRoleGrants.name);
+    expect(grants.rows).toHaveLength(1);
+    expect(grants.rows[0]).not.toHaveProperty('approvedBy');
+    expect(grants.rows[0]).not.toHaveProperty('reason');
+    expect(doc.sections.some(section => section.entity === PrincipalErasureDecisions.name)).toBe(false);
+    expect(raw).not.toContain('private operator reason');
+  });
+
   it('returns a valid JSON envelope with subject block containing 9 personal fields', async () => {
     await seedFixtures();
     const raw = await callExport(srv, USER_ID);

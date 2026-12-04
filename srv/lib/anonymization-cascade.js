@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { resolveSubjectKeys } from './data-subject-resolver.js';
+import { erasePrincipalAuthority } from './principal-registry.js';
 
 const LOG = cds.log('anonymization-cascade');
 
@@ -116,11 +117,33 @@ export async function executeAnonymizationCascade(user, db) {
   const definitions = (cds.model ?? cds.db?.model)?.definitions;
   if (!definitions) throw new Error('cds.model is not available — ensure the CDS model is loaded before calling executeAnonymizationCascade');
   const plan = getCascadePlan(definitions);
-  const sorted = [...plan].sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action));
-  for (const step of sorted) {
-    if (step.action === 'skip') continue;
-    await ACTIONS[step.action](user, step, db);
-  }
+  const execute = async tx => {
+    await erasePrincipalAuthority(user.ID, tx);
+    const model = cds.entities('com.sap.developers.ims');
+    for (const name of ['PATs', 'AdminGrants', 'UserIdentities']) {
+      if (model[name]) await tx.run(cds.ql.DELETE.from(model[name]).where({ user_ID: user.ID }));
+    }
+    if (model.AccountMergeRequests) await tx.run(cds.ql.DELETE.from(model.AccountMergeRequests)
+      .where({ requesterUser_ID: user.ID }).or({ targetUser_ID: user.ID }));
+    const sorted = [...plan].sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action));
+    for (const step of sorted) {
+      if (step.action === 'skip') continue;
+      await ACTIONS[step.action](user, step, tx);
+    }
+    // Privacy annotations may be absent in a standalone model projection.
+    // The owner boundary must still scrub the identity, not only its grants.
+    if (!sorted.some(step => step.action === 'identity-replace' && step.entityName === model.Users.name)) {
+      await cascadeIdentityReplace(user, { entityName: model.Users.name }, tx);
+    }
+    await tx.run(cds.ql.UPDATE(model.Users).set({ anonymizedAt: new Date().toISOString(),
+      githubLogin: null, pictureUrl: null, khorosId: null, khorosLogin: null, khorosAvatarUrl: null, khorosLinkedAt: null,
+    }).where({ ID: user.ID }));
+  };
+  // Join a service request's existing transaction. Opening an independent
+  // root here would deadlock SQLite and split the DSR/erasure commit on HANA.
+  if (db.context) return execute(db);
+  if (cds.context?.tx) return execute(db.tx(cds.context));
+  return db.tx(execute);
 }
 
 async function cascadeNullPersonal(user, step, _db) {

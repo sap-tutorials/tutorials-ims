@@ -1,4 +1,6 @@
 import cds from '@sap/cds';
+import { ensurePrincipalUser } from './lib/principal-registry.js';
+import { resolveActingPrincipal } from './lib/acting-principal.js';
 import { calculateTutorialProgress, parseOptionalSteps } from './lib/status-calculator.js';
 import { getNextLegacyId } from './lib/legacy-id.js';
 import { hashIp } from './lib/feedback-salt.js';
@@ -81,6 +83,16 @@ function sanitizeComment(s) {
 export default class DeveloperService extends cds.ApplicationService {
 
   async init() {
+    this.on('registerIdentity', async req => {
+      const result = await ensurePrincipalUser(req.user);
+      return { ownerId: result.owner.ID, principalId: result.binding.ID };
+    });
+    this.on('registerFreshIdentity', async req => {
+      if (process.env.PROVIDER_PRINCIPAL_MODE !== 'capture' && process.env.PROVIDER_PRINCIPAL_MODE !== 'strict') return req.reject(409, 'Identity registration is not enabled.');
+      if (req.data.acknowledgeNewAccount !== true) return req.reject(400, 'Acknowledge registration of a new account.');
+      const result = await ensurePrincipalUser(req.user, { explicitRegistration: true });
+      return { ownerId: result.owner.ID };
+    });
     const db = await cds.connect.to('db');
     const { Tutorials: dbTutorials, Steps: dbSteps, TaskRecords: dbTaskRecords,
             Users: dbUsers, Events: dbEvents, Missions: dbMissions,
@@ -354,7 +366,7 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('completeStep', async (req) => {
-      const sapId = resolveUserSapId(req.user);
+      const sapId = resolveUserSapId(req.user) || req.user.attr?.dbUserId;
       return doCompleteStep(sapId, req.data.slug, req.data.stepNumber, req, req.user?.tokenSource ?? null);
     });
 
@@ -363,6 +375,10 @@ export default class DeveloperService extends cds.ApplicationService {
     // parameter. The InternalWrite scope gate (in the .cds) prevents browser users
     // from reaching this action (no IDOR).
     this.on('completeStepFor', async (req) => {
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actor = await resolveActingPrincipal(req);
+        return doCompleteStep(actor.owner.ID, req.data.slug, req.data.stepNumber, actor.request, 'mcp');
+      }
       const { actingSapId, slug, stepNumber } = req.data;
       if (!actingSapId || actingSapId === 'anonymous') {
         return req.reject(400, 'actingSapId is required — must be a real developer SAP ID');
@@ -371,12 +387,16 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('resetTutorialProgress', async (req) => {
-      const sapId = resolveUserSapId(req.user || cds.context?.user);
+      const sapId = resolveUserSapId(req.user || cds.context?.user) || req.user.attr?.dbUserId;
       return doResetTutorialProgress(sapId, req.data.slug, req, req.user?.tokenSource ?? null);
     });
 
     // #1105 C1 — internal write path for srv-mcp. See completeStepFor comment.
     this.on('resetTutorialProgressFor', async (req) => {
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actor = await resolveActingPrincipal(req);
+        return doResetTutorialProgress(actor.owner.ID, req.data.slug, actor.request, 'mcp');
+      }
       const { actingSapId, slug } = req.data;
       if (!actingSapId || actingSapId === 'anonymous') {
         return req.reject(400, 'actingSapId is required — must be a real developer SAP ID');

@@ -1,3 +1,4 @@
+using from './provider-principals';
 namespace com.sap.developers.ims;
 
 using { managed, cuid } from '@sap/cds/common';

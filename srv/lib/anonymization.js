@@ -1,4 +1,5 @@
 const ANON_VALUE = 'ANONYMIZED';
+import { randomUUID } from 'node:crypto';
 
 /**
  * Build the set of operations needed to anonymize a user.
@@ -9,6 +10,7 @@ export function buildAnonymizationOps(user) {
     userUpdate: {
       ID: user.ID,
       sapId: null,
+      uuid: randomUUID(),
       firstName: ANON_VALUE,
       lastName: ANON_VALUE,
       email: null,

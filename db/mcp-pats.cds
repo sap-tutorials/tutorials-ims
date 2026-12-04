@@ -6,6 +6,8 @@ namespace com.sap.developers.ims;
 @assert.unique.hashHex: [hashHex]
 entity PATs : cuid, managed {
   user          : Association to ims.Users;
+  @readonly
+  principal     : Association to ims.VerifiedPrincipals;
   name          : String(80)  @mandatory;
   prefix        : String(12);           // "pat_" + 8 random alnum; set by mint handler.
   hashHex       : String(64);           // SHA-256 hex of full plaintext.

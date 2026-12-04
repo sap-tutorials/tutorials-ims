@@ -9,6 +9,16 @@ description: How user identity flows from browser to database — XSUAA, JWT, us
 
 ## Primer
 
+### Granite provider ownership and approved roles
+
+The staged main-platform policy is described in the [Granite activation runbook](../operations/granite-security-remediation.md#main-platform-principal-registry-preparation-2026-12-04). With `PROVIDER_PRINCIPAL_MODE=capture` or `strict`, SDK-authenticated provider tuples select durable `VerifiedPrincipals` bindings and independent `Users.ID` owners. Email, native subjects and display names do not select or merge these owners. Only signed SAP-default SAP IDs can attach migrated owners; their existing ID and UUID remain stable.
+
+CAP authorization runs after the provider policy. Admin, SuperAdmin, ContentAuthor, Tutorial.Author and KnowledgeGraph.Admin require SAP-default provenance, their distinct native scopes and current approved principal grants. Scope observations are advisory. Pre-release has a distinct grant. PAT issuance records the binding; each use rereads token, binding, owner and grant state. MCP forwarding preserves InternalWrite and independently validates a signed actor JWT against the target's bound services before matching the owner ID.
+
+Anonymization deletes bindings, grants, PATs and legacy identity links in the same transaction as profile replacement, cancels merge requests and retains only a keyed erasure fingerprint. It rejects old tokens and automatic re-provisioning. Explicit fresh registration requires a token issued after erasure and creates new owner and binding IDs with no copied grants or history. Registered and erased owners cannot enter legacy email/history merges. The owner-ID anonymization API also supports alternative users without SAP IDs.
+
+The default mode remains `legacy` for staged migration. This source preparation has not activated the policy or changed shared IAS/production. SAGE enforcement rejects IAS-only author sessions; supported SAP-default headless token brokering and the external extension's client configuration must be verified before fleet activation.
+
 How user identity flows from browser to database in the tutorials platform, covering XSUAA configuration, JWT token structure, user resolution, and the differences between the Java IMS and CAP implementations.
 
 ### Token Flow
