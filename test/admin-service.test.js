@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomBytes } from 'node:crypto';
 import cds from '@sap/cds';
 
 const project = cds.test('serve', '--project', '.', '--in-memory');
@@ -108,7 +109,9 @@ describe('AdminService', () => {
   });
 
   describe('GDPR Anonymization', () => {
+    const previousFingerprintKeyring = process.env.PRINCIPAL_FINGERPRINT_KEYRING;
     beforeAll(async () => {
+      process.env.PRINCIPAL_FINGERPRINT_KEYRING = JSON.stringify({ active: 'fixture', keys: { fixture: randomBytes(32).toString('base64') } });
       const { Users, UserMetaData } = cds.entities('com.sap.developers.ims');
       await INSERT.into(Users).entries({
         ID: 'ffffffff-0000-0000-0000-000000000001',
@@ -124,6 +127,11 @@ describe('AdminService', () => {
         { user_ID: 'ffffffff-0000-0000-0000-000000000001', key: 'pref1', value: 'val1', legacyId: 8101 },
         { user_ID: 'ffffffff-0000-0000-0000-000000000001', key: 'pref2', value: 'val2', legacyId: 8102 },
       ]);
+    });
+
+    afterAll(() => {
+      if (previousFingerprintKeyring === undefined) delete process.env.PRINCIPAL_FINGERPRINT_KEYRING;
+      else process.env.PRINCIPAL_FINGERPRINT_KEYRING = previousFingerprintKeyring;
     });
 
     it('anonymizeUser blanks PII and deletes metadata', async () => {

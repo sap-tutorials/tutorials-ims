@@ -46,6 +46,10 @@ export async function applyPrincipalPolicy(user, { mode = principalMode(), datab
 
 export function principalPolicyMiddleware(req, res, next) {
   const user = cds.context?.user;
+  // Anonymous/unavailable auth contexts carry no provider identity to pin.
+  // Continue synchronously; the route's existing authentication gate denies
+  // protected access. This also preserves degraded A2A middleware behavior.
+  if (!user || user._is_anonymous) return next();
   const mode = principalMode();
   if (mode === 'legacy' && user && !user._is_anonymous && user.tokenSource !== 'pat') {
     user.attr = { ...user.attr };
@@ -54,7 +58,7 @@ export function principalPolicyMiddleware(req, res, next) {
   }
   const policy = mode === 'legacy' ? pinResolvedUser(user)
     : applyPrincipalPolicy(user, { mode, registration: req.method === 'POST' && (req.path || '').endsWith('/api/registerFreshIdentity') });
-  policy
+  return policy
     .then(() => { if (cds.context?.user) req.user = cds.context.user; next(); })
     .catch(error => {
       const status = error instanceof PrincipalPolicyError ? error.status : 503;
