@@ -19,13 +19,16 @@ describe('approved product naming policy', () => {
       expect(entry.firstMention).toBe(original.firstMention);
     }
   });
-  it.each(registry.entries)('renames $id exactly and remains idempotent', entry => {
+  it.each(registry.entries)('renames $id labels exactly and proposes prose for review', entry => {
     const result = propose(entry.oldName);
     expect(result.action).toBe('REPLACE');
     expect(result.matches.map(m => m.id)).toEqual([entry.id]);
     expect(result.newValue).toBe(entry.newName);
     expect(propose(result.newValue)).toBeNull();
-    expect(propose(entry.oldName, { context: 'body' }).newValue).toBe(entry.firstMention);
+    const prose = propose(entry.oldName, { context: 'body' });
+    expect(prose.action).toBe('NEEDS_REVIEW');
+    expect(prose.newValue).toBeNull();
+    expect(prose.proposedValue).toBe(entry.firstMention);
   });
   it('recognizes casing and typographic apostrophes without dropping the apostrophe', () => {
     expect(propose('SAP BTP Developer’s Guide').newValue).toBe("SAP Business AI Platform Developer's Guide");
