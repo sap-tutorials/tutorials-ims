@@ -508,9 +508,9 @@ All leased application grants were removed from both apps after verification. Fr
 
 The next rollout integrates durable provider-ID grants, provisioning, administrative audit and revocation into main/MCP/SAGE. Inventory and migrate privileged BTP/application assignments to SAP-default and SAP IDs with explicit approved grants. Native XSUAA principal mapping and explicit account linking remain recorded architecture work.
 
-## Main-platform principal registry preparation 2026-12-04
+## Main-platform principal registry foundation 2026-12-04
 
-This implementation adds durable provider bindings, explicit scoped role approvals, trusted owner resolution, principal-bound PATs, independently verified MCP actor forwarding, and transactional erasure/fresh-registration boundaries. It is a feature-branch source preparation; no main-platform deployment, grant migration, shared IAS change or production activation has occurred.
+This implementation adds durable provider bindings, explicit scoped role approvals, trusted owner resolution, principal-bound PATs, independently verified MCP actor forwarding, and transactional erasure/fresh-registration boundaries. The foundation is deployed to main DEV in legacy mode; the dated assurance record below describes the verified scope. Grant migration and enforcement activation remain pending. Shared IAS and production remain unchanged.
 
 The new journaled tables are `VerifiedPrincipals`, `PrincipalRoleGrants` and `PrincipalErasureDecisions`. Users gains a readonly erasure timestamp. Generic Users DELETE is rejected in favor of anonymization. Registered and erased owners are excluded from legacy account merging. Exports include an explicit allowlist of provider binding/grant fields; scope observations, operator identities/reasons and fingerprints are excluded.
 
@@ -530,6 +530,28 @@ Use Admin-protected `POST /admin/anonymizeOwner` with ownerId and optional dsrRe
 The project owner's selected disposition is explicit fresh registration. Existing tokens are denied. After a fresh login, `POST /api/registerFreshIdentity` with `{ "acknowledgeNewAccount": true }` creates a new owner and binding. It restores no grants or historical records. Subsequent access still rejects tokens issued before erasure; the marker is retained after registration. A new privileged account needs a new explicit approval.
 
 Do not roll an activated environment back to legacy identity/credential authorization after erasure or grant revocation. Use a reviewed forward repair or suspend affected login surfaces; reverting enforcement can reinstate native-only authority. Existing historical anonymizations need a separately reviewed reconciliation because identifiers erased before this registry cannot be reconstructed safely.
+
+## Main DEV deployment assurance 2026-12-04
+
+PRs #3260, #3262 and #3263 merged to DEV. Deploy-watcher run **tutorials-ims-dev-20261204-143428** successfully deployed main MTA **1.46.0** from fresh merged DEV revision **c19dc6b775ebf3ad566cc31d8720df4edac52712**. The target was **tutorial-system/dev**, API **api.cf.eu10-005.hana.ondemand.com**; CF operation **20aa6994-f01e-11f1-9b70-eeee0a971862** completed. Both database deployer tasks, main/QA backends and the DEV approuter completed deployment.
+
+| Verification | Result |
+| --- | --- |
+| Unit CI | 14,289 tests passed; 23 skipped and 2 todo. |
+| Post-deploy smoke | 343 passed; 72 skipped and 1 todo. |
+| Served assets | All 39 referenced CSS and island JavaScript assets served. |
+| Principal registry | Anonymous GET /admin/VerifiedPrincipals returned 401. |
+| Private navigation | Anonymous GET /content/tutorials-prerelease/_nav returned 401 with Cache-Control: no-store, private. |
+| Backend revision and database | Version 1.46.0, gitSha c19dc6b7; HANA connected. |
+| Final configuration | Chat and branching enabled; principal mode unset, defaulting to legacy; CF target remained DEV. |
+
+The DEV fingerprint keyring was installed and read-back verified in Credential Store namespace tutorials, with one valid key version. Future deployments must preserve it and every version referenced by an erasure decision; do not recreate or overwrite the ring as a deployment step. No key values or tokens are included in this record.
+
+This is a staged foundation deployment. No application-grant migration, PAT reissue or enforcement activation was performed. Bootstrap at least two explicitly approved SAP-default administrators, validate the SAP-default headless broker/client flow and separate MCP/SAGE deployments, then perform the authenticated grant/revocation/expiry/provider-isolation/erasure checks described above. Both capture and strict enforce current approvals; capture is not a way to preserve unapproved privileges. Skipped smoke cases were not verified by this run.
+
+QA generation reported 26 missing-source HTTP 404s and one duplicate frontmatter key. Those upstream content issues still need owner fixes. This code deployment did not publish tutorial HTML to HANA. Shared IAS and production configuration were not changed.
+
+DEV deployments may proceed while full unit CI is still running, as authorized by the project owner. Keep scoped verification, fresh-source/target/archive guards and post-deploy smoke; review the eventual CI result and resolve failures before promotion.
 
 ## Remaining remediation waves
 

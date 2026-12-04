@@ -55,6 +55,8 @@ each resource as `org.cloudfoundry.existing-service` and adopt the main MTA's in
 
 ## Step 1: Build & Deploy MTA
 
+For DEV, the full unit CI suite may continue running while deployment proceeds. Complete scoped verification, deploy fresh merged DEV through deploy-watcher, retain source/target/archive guards, and run the post-deploy smoke suite. Review the eventual unit result and resolve failures before promotion; production verification and approval requirements remain in force.
+
 > **Prefer the orchestrated path:** `npm run deploy -- --env <dev|qa|prod>` walks
 > every step (target guard → build → mbt → deploy → smoke gate) so none can be
 > skipped by a human or an AI. See the definitive
