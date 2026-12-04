@@ -13,6 +13,8 @@ describe.skipIf(process.env.IDENTITY_CANARY_E2E !== 'true')('DEV identity canary
       expect(await page.getByRole('heading', { name: 'Tutorials DEV sign-in check' }).count()).toBe(1);
       expect(await page.getByRole('link', { name: 'Sign in with SAP' }).getAttribute('href')).toBe('/verified?sap_idp=sap.default');
       expect(await page.getByRole('link', { name: 'Sign in with GitHub' }).getAttribute('href')).toBe('/verified?sap_idp=sap.custom,GitHub');
+      expect(await page.getByRole('link', { name: 'Check author access with SAP ID' }).getAttribute('href')).toBe('/author-check?sap_idp=sap.default');
+      expect(await page.getByRole('link', { name: 'Check administrator access with SAP ID' }).getAttribute('href')).toBe('/admin-check?sap_idp=sap.default');
       for (const route of ['/verified.html', '/private/verified.html']) {
         const response = await page.goto(base + route);
         expect(response.status()).toBe(404);

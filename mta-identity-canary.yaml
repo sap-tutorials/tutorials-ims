@@ -1,6 +1,6 @@
 _schema-version: '3.3.0'
 ID: tutorials-identity-canary
-version: 1.0.0
+version: 1.1.0
 
 # Separate DEV canary: never extend or deploy the main platform MTA here.
 modules:
@@ -19,10 +19,37 @@ modules:
       builder: custom
       commands:
         - npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-      ignore: [node_modules/, default-env.json, default-services.json, .env]
+      ignore: [node_modules/, .quiet-logs/, default-env.json, default-services.json, .env]
     properties:
       NODE_ENV: production
+      CANARY_COMPONENT: router
       DYNAMIC_IDENTITY_PROVIDER: 'true'
+      CANARY_GRANTS_JSON: '{"version":1,"grants":[]}'
+      destinations: '[{"name":"identity-canary-backend","url":"https://tutorials-dev-identity-canary-backend.cfapps.eu10-005.hana.ondemand.com","forwardAuthToken":true}]'
+    requires:
+      - name: tutorials-identity-canary-xsuaa
+
+  - name: tutorials-dev-identity-canary-backend
+    type: nodejs
+    path: app/identity-canary
+    parameters:
+      memory: 256M
+      disk-quota: 512M
+      instances: 1
+      buildpack: nodejs_buildpack
+      stack: cflinuxfs5
+      command: node backend.cjs
+      routes:
+        - route: tutorials-dev-identity-canary-backend.cfapps.eu10-005.hana.ondemand.com
+    build-parameters:
+      builder: custom
+      commands:
+        - node --check backend.cjs
+      ignore: [node_modules/, .quiet-logs/, default-env.json, default-services.json, .env]
+    properties:
+      NODE_ENV: production
+      CANARY_COMPONENT: backend
+      CANARY_GRANTS_JSON: '{"version":1,"grants":[]}'
     requires:
       - name: tutorials-identity-canary-xsuaa
 

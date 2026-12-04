@@ -38,4 +38,4 @@ jobs:
       - name: DEV identity canary boundary regressions
         run: |
           npm ci --prefix app/identity-canary --ignore-scripts --no-audit --no-fund
-          node --test scripts/__tests__/check-identity-canary.test.cjs
+          node --test scripts/__tests__/check-identity-canary.test.cjs scripts/__tests__/identity-canary-authorization.test.cjs

@@ -9,9 +9,9 @@
   ],
   "routes": [
     {
-      "source": "^/verified(?:\\?.*)?$",
-      "target": "verified.html",
-      "localDir": "private",
+      "source": "^/(verified|author-check|admin-check)(?:\\?.*)?$",
+      "target": "/$1",
+      "destination": "identity-canary-backend",
       "authenticationType": "xsuaa",
       "scope": "$XSAPPNAME.CanaryAccess"
     },

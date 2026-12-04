@@ -15,7 +15,8 @@ async function main() {
     requireBoundary(response.status === 404);
     requireBoundary(!(await response.text()).includes('DEV access verified'));
   }
-  for (const route of ['/verified', '/verified?sap_idp=sap.default', '/verified?sap_idp=sap.custom,GitHub']) {
+  for (const route of ['/verified', '/verified?sap_idp=sap.default', '/verified?sap_idp=sap.custom,GitHub',
+    '/author-check?sap_idp=sap.default', '/admin-check?sap_idp=sap.default']) {
     const response = await get(route);
     const body = await response.text();
     // AppRouter may return its browser-login bootstrap (200), or a redirect.
@@ -29,6 +30,14 @@ async function main() {
       const location = new URL(response.headers.get('location'), base);
       requireBoundary(location.origin === target.uaaUrl);
     }
+  }
+  const backend = 'https://' + target.backendHost;
+  const health = await fetch(backend + '/health', { signal: AbortSignal.timeout(20000) });
+  requireBoundary(health.status === 200 && health.headers.get('cache-control')?.includes('no-store'));
+  requireBoundary((await health.json()).ready === true);
+  for (const route of ['/verified', '/author-check', '/admin-check']) {
+    const response = await fetch(backend + route, { redirect: 'manual', signal: AbortSignal.timeout(20000) });
+    requireBoundary(response.status === 401 && !(await response.text()).includes('access verified'));
   }
   console.log('CANARY HTTP CHECKS PASSED; authenticated role denial and login success remain required.');
 }

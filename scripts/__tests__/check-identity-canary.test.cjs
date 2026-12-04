@@ -11,7 +11,8 @@ const { target, checkRuntime } = require('../../app/identity-canary/boundary.cjs
 const { checkCfConfig, checkDescriptor, readSource, root } = require('../check-identity-canary.cjs');
 
 function runtime() {
-  return { NODE_ENV: 'production', DYNAMIC_IDENTITY_PROVIDER: 'true',
+  return { NODE_ENV: 'production', CANARY_COMPONENT: 'router', DYNAMIC_IDENTITY_PROVIDER: 'true',
+    destinations: JSON.stringify([{ name: 'identity-canary-backend', url: 'https://' + target.backendHost, forwardAuthToken: true }]),
     VCAP_APPLICATION: JSON.stringify({ cf_api: target.cfApi, space_id: target.spaceId,
       organization_id: target.orgId, application_name: target.appName }),
     VCAP_SERVICES: JSON.stringify({ xsuaa: [{ name: target.serviceName, label: 'xsuaa',
@@ -59,8 +60,8 @@ test('absent or malformed bindings cannot use a local fallback', () => {
   }
 });
 
-test('environment overrides cannot add destinations or identity trust', () => {
-  for (const key of ['destinations', 'DESTINATIONS', 'UAA_SERVICE_NAME', 'UAA_SERVICE',
+test('environment overrides cannot broaden the pinned destination or identity trust', () => {
+  for (const key of ['DESTINATIONS', 'UAA_SERVICE_NAME', 'UAA_SERVICE',
     'SAP_JWT_TRUST_ACL', 'TENANT_HOST_PATTERN', 'SAAS_APPROUTER', 'XS_ENV_FILE', 'SERVICE_BINDING_ROOT',
     'VCAP_SERVICES_FILE_PATH', 'VCAP_SERVICES_FILE', 'NODE_OPTIONS', 'XSUAA_PRIVATE_KEY',
     'IAS_SERVICE_NAME', 'EXT_SESSION_MGT_INSTANCE']) {
@@ -68,6 +69,22 @@ test('environment overrides cannot add destinations or identity trust', () => {
   }
   rejectsRuntime(env => { env.NODE_ENV = 'development'; });
   rejectsRuntime(env => { env.DYNAMIC_IDENTITY_PROVIDER = 'false'; });
+  for (const value of ['', '[]', '{"name":"other"}', JSON.stringify([{ name: 'identity-canary-backend', url: 'https://production.example', forwardAuthToken: true }])]) {
+    rejectsRuntime(env => { env.destinations = value; });
+  }
+  rejectsRuntime(env => { env.CANARY_COMPONENT = 'backend'; });
+});
+
+test('backend accepts only its exact canary app and cannot configure destinations', () => {
+  const env = runtime();
+  env.CANARY_COMPONENT = 'backend';
+  const app = JSON.parse(env.VCAP_APPLICATION); app.application_name = target.backendName;
+  env.VCAP_APPLICATION = JSON.stringify(app);
+  delete env.destinations; delete env.DYNAMIC_IDENTITY_PROVIDER;
+  assert.equal(checkRuntime(env, 'backend'), true);
+  assert.throws(() => checkRuntime({ ...env, destinations: '[]' }, 'backend'));
+  assert.throws(() => checkRuntime({ ...env, DYNAMIC_IDENTITY_PROVIDER: 'true' }, 'backend'));
+  assert.throws(() => checkRuntime(env, 'router'));
 });
 
 test('pre-deploy check rejects original shared DEV even though API is identical', () => {
@@ -119,10 +136,24 @@ test('public routes never match a private page, including query strings and alte
   for (const url of ['/verified', '/verified?sap_idp=sap.default', '/verified?sap_idp=sap.custom,GitHub']) {
     assert.equal(match(url)?.authenticationType, 'xsuaa');
     assert.equal(match(url)?.scope, '$XSAPPNAME.CanaryAccess');
-    assert.equal(match(url)?.localDir, 'private');
+    assert.equal(match(url)?.destination, 'identity-canary-backend');
   }
   for (const url of ['/verified.html', '/private/verified.html', '/public/../private/verified.html',
     '/index.html/../private/verified.html', '/%2e%2e/private/verified.html', '/verified/']) assert.equal(match(url), undefined);
+});
+
+test('author and administrator routes retain XSUAA scope checks and SAP-default links', () => {
+  const routes = require('../../app/identity-canary/xs-app.json').routes;
+  for (const url of ['/author-check', '/admin-check?sap_idp=sap.custom,GitHub']) {
+    const route = routes.find(r => new RegExp(r.source).test(url));
+    assert.equal(route?.authenticationType, 'xsuaa');
+    assert.equal(route?.scope, '$XSAPPNAME.CanaryAccess');
+    assert.equal(route?.destination, 'identity-canary-backend');
+  }
+  const home = fs.readFileSync(path.join(root, 'app/identity-canary/public/index.html'), 'utf8');
+  assert.match(home, /author-check\?sap_idp=sap.default/);
+  assert.match(home, /admin-check\?sap_idp=sap.default/);
+  assert.equal(/(?:author-check|admin-check)\?sap_idp=sap.custom/.test(home), false);
 });
 
 test('startup rejects malformed credentials before importing AppRouter without echoing values', () => {
