@@ -22,7 +22,7 @@ function checkCfConfig(config) {
 }
 
 function checkDescriptor(mta, security, deployed = false) {
-  requireBoundary(mta && mta.ID === target.xsappname && mta.version === '1.1.0'
+  requireBoundary(mta && mta.ID === target.xsappname && mta.version === '1.1.1'
     && mta.modules?.length === 2 && mta.resources?.length === 1);
   requireBoundary(Object.keys(mta).sort().join(',') === 'ID,_schema-version,modules,resources,version');
   const service = mta.resources[0];
@@ -86,8 +86,9 @@ function readSource() {
   checkDescriptor(yaml.parse(read('mta-identity-canary.yaml')), security);
   const pkg = JSON.parse(read(appDir + '/package.json'));
   requireBoundary(isDeepStrictEqual(pkg.dependencies, { '@sap/approuter': '23.3.0', '@sap/xssec': '4.12.2' })
-    && pkg.engines.node === '22.x' && pkg.scripts.start === 'node server.cjs');
+    && pkg.version === '1.1.1' && pkg.engines.node === '22.x' && pkg.scripts.start === 'node server.cjs');
   const lock = JSON.parse(read(appDir + '/package-lock.json'));
+  requireBoundary(lock.version === '1.1.1' && lock.packages[''].version === '1.1.1');
   requireBoundary(lock.packages['node_modules/@sap/approuter'].version === '23.3.0');
   requireBoundary(lock.packages['node_modules/@sap/xssec'].version === '4.12.2');
   return { security };

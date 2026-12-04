@@ -1,6 +1,6 @@
 _schema-version: '3.3.0'
 ID: tutorials-identity-canary
-version: 1.1.0
+version: 1.1.1
 
 # Separate DEV canary: never extend or deploy the main platform MTA here.
 modules:

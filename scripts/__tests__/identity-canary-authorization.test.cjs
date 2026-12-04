@@ -37,7 +37,7 @@ test('same email, subject and XSUAA shadow user cannot share UUID grants', () =>
 test('mutable email and shadow names cannot rekey a verified UUID identity', () => {
   const renamed = principalFromContext(context({ email: 'renamed@example.invalid', user_name: 'renamed', sub: 'changed' }));
   assert.equal(key(renamed), key(customA));
-  assert.equal(principalFromContext(context({ user_uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' })).userUuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  assert.equal(principalFromContext(context({ user_uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' })).principalId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
 });
 
 test('SAP-default authentication needs each explicit role grant', () => {
@@ -50,6 +50,31 @@ test('SAP-default authentication needs each explicit role grant', () => {
   assert.equal(permits(sapA, 'admin', author, now), false);
   const admin = readGrants(raw([grant(sapA, ['admin'])]), now);
   assert.equal(permits(sapA, 'admin', admin, now), true);
+});
+
+test('signed SAP-default SAP IDs are accepted only with their own role grants', () => {
+  for (const id of ['I123456', 'P123456', 'S0123456789']) {
+    const sap = principalFromContext(context({ origin: 'sap.default', user_uuid: id }));
+    assert.equal(sap.principalId, id);
+    assert.equal(permits(sap, 'admin', readGrants(undefined, now), now), false);
+    const grants = readGrants(raw([grant(sap, ['author', 'admin'])]), now);
+    assert.equal(permits(sap, 'author', grants, now), true);
+    assert.equal(permits(sap, 'admin', grants, now), true);
+    assert.equal(permits(sapA, 'admin', grants, now), false);
+    assert.equal(permits(principalFromContext(context({ origin: 'sap.default', user_uuid: 'I654321' })), 'admin', grants, now), false);
+    assert.equal(principalFromContext(context({ user_uuid: id })), null);
+  }
+});
+
+test('SAP-looking names, email and noncanonical IDs cannot establish identity', () => {
+  for (const id of ['i123456', ' I123456', 'I123456 ', 'same@example.invalid']) {
+    assert.equal(principalFromContext(context({ origin: 'sap.default', user_uuid: id })), null);
+  }
+  assert.equal(principalFromContext(context({ origin: 'sap.default', user_uuid: undefined,
+    user_name: 'I123456', user_id: 'I123456' })), null);
+  assert.throws(() => readGrants(raw([grant({ ...sapA, principalId: 'i123456' })]), now));
+  const legacy = grant(customA); legacy.userUuid = legacy.principalId; delete legacy.principalId;
+  assert.throws(() => readGrants(raw([legacy]), now));
 });
 
 test('alternate origins cannot inherit a SAP-default role even with the same UUID', () => {
@@ -77,7 +102,7 @@ test('grant config rejects broad roles, extra fields, duplicate identities and i
   for (const mutate of [g => { g.zoneId = 'shared'; }, g => { g.issuer += '/foreign'; },
     g => { g.roles = ['end-user', 'end-user']; }, g => { g.roles = ['*']; }, g => { g.roles = []; },
     g => { g.email = 'same@example.invalid'; }, g => { g.expiresAt = 'never'; },
-    g => { g.expiresAt = '2026-12-06T12:00:00.000Z'; }, g => { g.userUuid = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA'; }]) {
+    g => { g.expiresAt = '2026-12-06T12:00:00.000Z'; }, g => { g.principalId = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA'; }]) {
     const g = grant(customA); mutate(g);
     assert.throws(() => readGrants(raw([g]), now));
   }
@@ -100,10 +125,12 @@ async function runGuard(guard, req) {
   return result;
 }
 
-test('router validates its session token and uses a fresh SDK context configuration', async () => {
+test('router validates its SAP-ID session token and uses a fresh SDK context configuration', async () => {
   const configs = [];
+  const sapIdContext = context({ origin: 'sap.default', user_uuid: 'I123456' });
+  const sapId = principalFromContext(sapIdContext);
   const guard = authorizationGuard({ service: {}, router: true, clock: () => now,
-    grantSource: () => raw([grant(sapA, ['author'])]), validate: async (_service, config) => { configs.push(config); return context({ origin: 'sap.default' }); } });
+    grantSource: () => raw([grant(sapId, ['author'])]), validate: async (_service, config) => { configs.push(config); return sapIdContext; } });
   const req = { url: '/author-check?sap_idp=sap.custom,GitHub', session: { user: { token: { accessToken: 'fixture-session-jwt' } } } };
   assert.equal((await runGuard(guard, req)).next, true);
   assert.equal((await runGuard(guard, req)).next, true);
@@ -144,9 +171,9 @@ async function withBackend(options, action) {
   finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 }
 
-test('direct backend independently checks identity and UUID role grants', async () => {
-  const a = context(), b = context({ user_uuid: uuidB }), sap = context({ origin: 'sap.default' });
-  await withBackend({ service: {}, clock: () => now, grantSource: () => raw([grant(customA), grant(sapA, ['author', 'admin'])]),
+test('direct backend independently checks UUID and SAP-ID role grants', async () => {
+  const a = context(), b = context({ user_uuid: uuidB }), sap = context({ origin: 'sap.default', user_uuid: 'I123456' });
+  await withBackend({ service: {}, clock: () => now, grantSource: () => raw([grant(customA), grant(principalFromContext(sap), ['author', 'admin'])]),
     validate: async (_service, { req }) => ({ 'Bearer a': a, 'Bearer b': b, 'Bearer sap': sap }[req.headers.authorization]) }, async base => {
     for (const [route, token, status] of [['/verified', 'a', 200], ['/verified', 'b', 403],
       ['/admin-check?sap_idp=sap.default', 'a', 403], ['/author-check', 'a', 403],
