@@ -51,7 +51,7 @@ async function main() {
   const output = path.join(root, '.quiet-logs', 'identity-canary-' + revision);
   fs.mkdirSync(output, { recursive: true });
   command('mbt', ['build', '-f', 'mta-identity-canary.yaml', '-t', output]);
-  const archive = path.join(output, 'tutorials-identity-canary_1.1.0.mtar');
+  const archive = path.join(output, 'tutorials-identity-canary_1.1.1.mtar');
   await checkArchive(archive);
   console.log('CANARY ARCHIVE VERIFIED');
   requireBoundary(verifyRevision() === revision);
