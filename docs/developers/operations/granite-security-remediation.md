@@ -435,7 +435,7 @@ The support reproduction remains available for native XSUAA diagnosis. The appro
 
 The project owner approved **SAP-default-only BTP administration, authoring and application administration**, using the users' SAP IDs. Alternative providers are for end users only. SAP-default authentication does not automatically grant author or administrator rights.
 
-This source preparation extends only the dedicated DEV canary. The AppRouter and new backend independently validate tokens with `@sap/xssec` 4.12.2 against the existing canary XSUAA binding, retain the `CanaryAccess` scope check, then require an application grant keyed by validated **issuer, zone, origin and normalized provider ID from user_uuid**. Email, native `sub`, shadow `user_id` and display names are not grant keys. Both components reject author/admin access unless the signed origin is `sap.default`; grant configuration also rejects privileged entries for alternative origins. Existing CAP `@requires`/`@restrict` protections are not removed or bypassed; no CAP service is changed in this preparation.
+The dedicated DEV canary implements this policy. The AppRouter and new backend independently validate tokens with `@sap/xssec` 4.12.2 against the existing canary XSUAA binding, retain the `CanaryAccess` scope check, then require an application grant keyed by validated **issuer, zone, origin and normalized provider ID from user_uuid**. Email, native `sub`, shadow `user_id` and display names are not grant keys. Both components reject author/admin access unless the signed origin is `sap.default`; grant configuration also rejects privileged entries for alternative origins. Existing CAP `@requires`/`@restrict` protections are not removed or bypassed; no CAP service is changed in this preparation.
 
 | Canary route | Application role | Required provider |
 | --- | --- | --- |
@@ -445,7 +445,7 @@ This source preparation extends only the dedicated DEV canary. The AppRouter and
 
 Public author/admin links pin `sap_idp=sap.default`. SDK validation and signed-origin checks enforce the policy when a caller edits links or headers. The backend independently verifies direct bearer requests. Missing/malformed provider IDs, foreign issuer/zone, missing scope and client-credentials tokens are denied on these human-only checks.
 
-The corrective canary MTA preparation is **1.1.1**, with two exact 256 MB apps in `tutorial-system-dev/identity-canary`: the existing router and **tutorials-dev-identity-canary-backend**, at **tutorials-dev-identity-canary-backend.cfapps.eu10-005.hana.ondemand.com**. Each has only the existing canary XSUAA binding. The router has one pinned HTTPS destination forwarding the user token to that backend. No HANA/data, Credential Store, Redis, destination-service or main-platform binding is introduced. The same locked package is shipped to both apps; the backend starts only its narrow HTTP server. Archive guards verify exact module/resource boundaries and shipped bytes for both apps.
+The deployed canary MTA is **1.1.1**, with two exact 256 MB apps in `tutorial-system-dev/identity-canary`: the existing router and **tutorials-dev-identity-canary-backend**, at **tutorials-dev-identity-canary-backend.cfapps.eu10-005.hana.ondemand.com**. Each has only the existing canary XSUAA binding. The router has one pinned HTTPS destination forwarding the user token to that backend. No HANA/data, Credential Store, Redis, destination-service or main-platform binding is introduced. The same locked package is shipped to both apps; the backend starts only its narrow HTTP server. Archive guards verify exact module/resource boundaries and shipped bytes for both apps.
 
 ### Canary grants and live verification
 
@@ -456,7 +456,7 @@ The corrective canary MTA preparation is **1.1.1**, with two exact 256 MB apps i
 3. Apply only leased test grants for those verified identities. Prove missing-grant denial, one identity's end-user grant not authorizing the other, and separate positive author/admin checks under SAP-default. Alternatives must remain denied author/admin access. These markers are canary-only checks and confer no actual authoring or BTP administration privileges.
 4. Test both router and direct backend bearer requests. Prove revocation with an otherwise unchanged token, then expiry. Authorization reads the grant source on every request, but Cloud Foundry environment changes require a process restart. For revocation, update/restart the backend first, then the router; the stricter component denies access during configuration differences. Repeat SDK own/cross-environment controls and the public smoke/browser checks.
 
-This leased environment store is a proof mechanism, not production entitlement administration. Main-platform integration needs durable grants, approved end-user provisioning, administrative audit and revocation behavior, plus reviewed author/admin identity and grant migration. Technical service identities need separate narrow policies. Native XSUAA principal reuse is still reported by the unchanged checker and is not falsely marked fixed. Scoped local tests and archive checks establish source preparation; registered-login, independent-grant and revocation assurance remain required after merged DEV deployment.
+This leased environment store is a proof mechanism, not production entitlement administration. Main-platform integration needs durable grants, approved end-user provisioning, administrative audit and revocation behavior, plus reviewed author/admin identity and grant migration. Technical service identities need separate narrow policies. Fresh token comparisons still report native XSUAA principal reuse. The 2026-12-04 assurance record below covers completed registered-login, independent-grant, revocation and expiry checks for the deployed canary.
 
 ## SAP-default token compatibility: 2026-12-04
 
@@ -470,7 +470,43 @@ SAP-default still needs a separate explicit grant for each protected role. Alter
 
 Local validation passed: **30/30** scoped tests in scripts/__tests__/check-identity-canary.test.cjs and scripts/__tests__/identity-canary-authorization.test.cjs; canary-only MBT 1.1.1 build; archive boundary/shipped-byte guard; and the documentation sidebar guard (**170 pages, 181 links**). These checks do not replace live-token and grant assurance after deployment.
 
-This section records deployment of **1.1.0** and source preparation of **1.1.1**, not a completed compatibility deployment or live role assurance. After the reviewed fix merges to DEV, deploy a fresh guarded 1.1.1 archive through deploy-watcher, reacquire SDK-validated default/GitHub/local-IAS tokens and perform the independent-grant, direct-backend, revocation and expiry checks above. Main/MCP/SAGE integration and existing privileged BTP-grant migration remain separate rollout work.
+The compatibility fix merged in PR #3257 and deployed as 1.1.1. The dated assurance record below covers live provider, grant, revocation and expiry checks.
+
+## DEV canary deployment and grant assurance 2026-12-04
+
+PR #3257 merged to DEV as **828c50ad7a3ec56d74f7974e977a8f51c3a8867d**. Deploy-watcher run **tutorials-identity-canary-dev-20261204-092027** deployed canary MTA **1.1.1** successfully in **252 seconds**, exit 0. The fresh archive passed exact module/resource and shipped-byte guards. Public/anonymous smoke checks passed after deployment and again after test-grant cleanup.
+
+The target was **tutorial-system-dev/identity-canary**, API **api.cf.eu10-005.hana.ondemand.com**, subaccount **d3112154-a234-460b-bc41-b4b0aa07d037**. Router GUID is **307ba868-536f-4020-b599-24c791653029** and backend GUID is **c1e6c093-3fa1-42f8-9ceb-8c913db3f46a**. Final read-back verified both exact apps, their single canary XSUAA bindings and empty application-grant arrays.
+
+Fresh SAP-default, GitHub and local-IAS tokens passed SDK 4.12.2 validation against the canary binding. SAP-default supplied a SAP ID in its signed user_uuid and alternatives supplied distinct canonical UUIDs. All carried the exact issuer/zone/origin and CanaryAccess scope. GitHub/local-IAS still shared the native XSUAA subject and user name, while their provider IDs and application-grant keys were distinct.
+
+Live verification captured **114 authenticated HTTP checks**, including the repeated local-IAS session check described below. Checks covered the three protected routes through normal AppRouter browser sessions and direct backend requests using the originally validated bearer tokens. The final outcomes were:
+
+| Application grants | Identity | /verified | /author-check | /admin-check |
+| --- | --- | --- | --- | --- |
+| Empty | SAP-default, GitHub, local IAS | 403 | 403 | 403 |
+| SAP-default end-user only | SAP-default | 200 | 403 | 403 |
+| SAP-default end-user only | GitHub, local IAS | 403 | 403 | 403 |
+| Local-IAS end-user only | Local IAS with fresh session | 200 | 403 | 403 |
+| Local-IAS end-user only | SAP-default, GitHub | 403 | 403 | 403 |
+| SAP-default all three roles, GitHub end-user | SAP-default | 200 | 200 | 200 |
+| SAP-default all three roles, GitHub end-user | GitHub | 200 | 403 | 403 |
+| SAP-default all three roles, GitHub end-user | Local IAS | 403 | 403 | 403 |
+| GitHub grant revoked | GitHub | 403 | 403 | 403 |
+| GitHub four-minute lease expired | GitHub | 403 | 403 | 403 |
+| All test grants removed | All three identities | 403 | 403 | 403 |
+
+Success responses contained the appropriate canary access marker. Denied responses contained no access marker. Protected responses used no-store. Fresh provider-selected browser logins bypassed the identity-provider chooser for SAP-default, GitHub and local IAS.
+
+The initial existing local-IAS router session returned 403 after its grant was applied, while the original local token succeeded directly at the backend. A fresh local-IAS browser context returned 200 at both layers. Subsequent router checks used fresh provider sessions. Use clean provider-selected sign-in when verifying a grant or switching providers. The existing-session claim difference was not inspected.
+
+GitHub grant revocation returned 403 while its original JWT remained valid. Environment updates and restarts applied the stricter backend first, then the router. A four-minute GitHub lease first returned 200 for end-user access and then 403 after expiry at both layers. The original JWT remained valid and the router JSESSIONID remained identical during the expiry check, which used the existing browser session without reauthentication.
+
+SDK own-token controls succeeded for the current canary and shared-DEV bindings. Both cross-environment controls rejected with WrongAudienceError using memory-only client-credentials tokens. The canary backend returned 403 for its own technical token on the human-only route and 401 for the foreign token.
+
+All leased application grants were removed from both apps after verification. Fresh final logins returned 403 on every protected route. Public readiness and anonymous/private-file controls passed. The verification controller cleared its token memory and closed, and the temporary test contexts closed. The task-created CF credential copy was removed after the final target and grant audit.
+
+The next rollout integrates durable provider-ID grants, provisioning, administrative audit and revocation into main/MCP/SAGE. Inventory and migrate privileged BTP/application assignments to SAP-default and SAP IDs with explicit approved grants. Native XSUAA principal mapping and explicit account linking remain recorded architecture work.
 
 ## Remaining remediation waves
 
