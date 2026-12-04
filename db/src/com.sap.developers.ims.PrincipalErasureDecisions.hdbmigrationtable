@@ -1,0 +1,8 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_PrincipalErasureDecisions (
+  ID NVARCHAR(36) NOT NULL,
+  keyId NVARCHAR(32),
+  fingerprint NVARCHAR(64),
+  erasedAt TIMESTAMP,
+  PRIMARY KEY(ID)
+)
