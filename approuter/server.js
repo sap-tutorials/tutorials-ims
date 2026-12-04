@@ -25,6 +25,7 @@ const { gitHubOidcShimHandler } = require('./lib/github-oidc-shim')
 const { mcpManifestHandler } = require('./lib/well-known-mcp-manifest')
 const { mcpAuthChallengeHandler } = require('./lib/mcp-auth-challenge')
 const { mcpConsentHandler } = require('./lib/mcp-consent')
+const sapDefaultOAuth = require('./lib/sap-default-oauth')
 const { securityTxtHandler } = require('./lib/security-txt')
 const { sitemapIndexRedirectHandler } = require('./lib/sitemap-index-redirect')
 const { searchRedirectHandler } = require('./lib/search-redirect')
@@ -535,6 +536,7 @@ ar.start({
     {
       insertMiddleware: {
         first: [
+          { path: '/', handler: sapDefaultOAuth.publicHandler },
           { path: '/', handler: wellKnownOAuthHandler },
           { path: '/', handler: gitHubOidcShimHandler },
           { path: '/', handler: mcpConsentHandler },
@@ -549,7 +551,10 @@ ar.start({
           { path: '/', handler: staticHandler },
           { path: '/', handler: proxyHandler }
         ],
-        beforeRequestHandler: [{ path: '/', handler: imgCdnHandler }]
+        beforeRequestHandler: [
+          { path: '/', handler: sapDefaultOAuth.protectedHandler },
+          { path: '/', handler: imgCdnHandler }
+        ]
       }
     }
   ]

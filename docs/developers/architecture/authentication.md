@@ -21,6 +21,8 @@ The default mode remains `legacy` for staged migration. This source preparation 
 
 How user identity flows from browser to database in the tutorials platform, covering XSUAA configuration, JWT token structure, user resolution, and the differences between the Java IMS and CAP implementations.
 
+The staged SAP-default headless broker uses the existing AppRouter session and SDK-verified provenance to exchange a narrower XSUAA token. Approved native clients use exact callback/resource/scope policies and S256; browser-bound consent and encrypted codes are atomically single-use through separately namespaced Redis markers. It stays disabled until reviewed DEV assurance and client integration. Privileged AppRouter entries pin SAP-default; end-user login remains provider-selectable. See the [enrollment and headless activation sequence](../operations/granite-security-remediation.md#sap-default-enrollment-and-headless-broker-preparation-2026-12-04).
+
 ### Token Flow
 
 ```

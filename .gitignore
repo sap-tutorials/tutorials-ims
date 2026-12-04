@@ -17,6 +17,8 @@ hugo/public-qa/
 hugo/content-qa/
 approuter/static/*
 !approuter/static/login-redirect.html
+!approuter/static/identity-registration.html
+!approuter/static/identity-registration.js
 # OAuth 2.1 discovery templates (#1105) — committed; generated files (without
 # .template suffix) are excluded further below.
 !approuter/static/.well-known/

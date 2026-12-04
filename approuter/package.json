@@ -2,6 +2,7 @@
   "name": "tutorials-approuter",
   "dependencies": {
     "@sap/approuter": "^23.3.0",
+    "@sap/xssec": "^4.12.2",
     "jose": "^5.10.0",
     "ioredis": "^6.0.0",
     "sharp": "0.35.0",

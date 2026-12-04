@@ -33,7 +33,7 @@ _state.pendingLookups ??= new Map();
 _state.untrackedResolutions ??= new Map();
 _state.processNonce ??= randomUUID();
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-function observation(kind, recordId = null) { return { kind, namespace: kind === 'credstore' ? 'tutorials' : null, recordId, bindingIdentityVerified: false }; }
+function observation(kind, recordId = null) { return { kind, namespace: kind === 'credstore' ? (process.env.CREDSTORE_NAMESPACE || 'tutorials') : null, recordId, bindingIdentityVerified: false }; }
 function count(map, alias, delta) { const next = (map.get(alias) || 0) + delta; if (next > 0) map.set(alias, next); else map.delete(alias); }
 
 function entryFor(alias) {

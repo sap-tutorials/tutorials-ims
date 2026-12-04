@@ -157,6 +157,21 @@ function sendJson(res, status, body) {
 //   RFC 8414 doc here) keeps XSUAA's broken well-known out of the discovery
 //   path entirely; the actual authorize/token calls still hit XSUAA.
 function authorizationServerMetadata(issuer, endpointBase, scope) {
+  if (process.env.SAP_DEFAULT_OAUTH_ENABLED === 'true') {
+    const { configuration } = require('./sap-default-oauth')
+    const config = configuration(process.env)
+    return {
+      issuer: config.baseUrl + '/sap-oauth',
+      authorization_endpoint: config.baseUrl + '/sap-oauth/authorize',
+      token_endpoint: config.baseUrl + '/sap-oauth/token',
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+      authorization_response_iss_parameter_supported: true,
+      scopes_supported: [...new Set(config.clients.flatMap(client => client.scopes))],
+    }
+  }
   // Consent-proxy flip (highest precedence): when MCP_CONSENT_ENABLED, we ARE the
   // authorization server the client talks to — advertise OUR /mcp-oauth endpoints
   // and OUR self-URL (`issuer`, == baseUrl) as the issuer. mcp-consent.js brokers
@@ -233,6 +248,14 @@ function authorizationServerMetadata(issuer, endpointBase, scope) {
 // doc — the consent screen would be bypassed entirely. Must match the flip in
 // authorizationServerMetadata().
 function protectedResourceMetadata(baseUrl, scope) {
+  if (process.env.SAP_DEFAULT_OAUTH_ENABLED === 'true') {
+    const { configuration } = require('./sap-default-oauth')
+    const config = configuration(process.env)
+    const client = config.clients.find(client => client.id === 'tutorials-mcp-dev')
+    if (!client) throw new Error('Approved MCP OAuth client unavailable')
+    return { resource: client.resource, authorization_servers: [config.baseUrl + '/sap-oauth'],
+      scopes_supported: client.scopes, bearer_methods_supported: ['header'] }
+  }
   const authServer = isConsentProxyEnabled() ? baseUrl : (isIasIssuer() ? resolveIssuer() : baseUrl)
   return {
     resource: `${baseUrl}${MCP_RESOURCE_SUFFIX}`,
@@ -272,10 +295,12 @@ function wellKnownOAuthHandler(req, res, next) {
   if (!baseUrl) return sendJson(res, 503, { error: 'oauth_metadata_unavailable' })
 
   if (pathOnly === AUTH_SERVER_PATH || pathOnly === OPENID_CONFIG_PATH) {
-    return sendJson(res, 200, authorizationServerMetadata(baseUrl, endpointBase, scope))
+    try { return sendJson(res, 200, authorizationServerMetadata(baseUrl, endpointBase, scope)) }
+    catch { return sendJson(res, 503, { error: 'oauth_metadata_unavailable' }) }
   }
 
-  return sendJson(res, 200, protectedResourceMetadata(baseUrl, scope))
+  try { return sendJson(res, 200, protectedResourceMetadata(baseUrl, scope)) }
+  catch { return sendJson(res, 503, { error: 'oauth_metadata_unavailable' }) }
 }
 
 module.exports = {
