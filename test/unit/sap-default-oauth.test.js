@@ -67,6 +67,32 @@ function redemption(code, changes={}) {
   return { method:'POST', headers:{ 'content-type':'application/x-www-form-urlencoded' }, body:new URLSearchParams({ grant_type:'authorization_code', client_id:'tutorials-mcp-dev', redirect_uri:'http://127.0.0.1:43210/oauth/callback', code, code_verifier:verifier, ...changes }).toString() };
 }
 describe('SAP-default public-client broker', () => {
+  it.each([['xsuaa-imsprod', 302], ['tutorials-xsuaa', 503]])('selects only the explicitly configured production binding: %s', async (bindingName, status) => {
+    const payload = { origin: 'sap.default', user_uuid: 'I000001', user_id: 'synthetic-user',
+      grant_type: 'authorization_code', scope: ['openid'], exp: Math.floor(Date.now() / 1000) + 3600 };
+    const createSecurityContext = vi.fn(async () => ({ token: {
+      getPayload: () => payload, issuer: 'https://xsuaa.example.invalid/oauth/token', getZoneId: () => 'synthetic-zone',
+    } }));
+    const f = fixture({ validateToken: undefined, createSecurityContext });
+    f.env.SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME = 'xsuaa-imsprod';
+    f.env.VCAP_SERVICES = JSON.stringify({ xsuaa: [{ name: bindingName, credentials: {
+      url: 'https://xsuaa.example.invalid', identityzoneid: 'synthetic-zone', clientid: 'synthetic-client',
+      clientsecret: 'synthetic-test-secret', xsappname: 'tutorials-prod',
+    } }] });
+    const flow = await start(f);
+    const result = await invoke(f.broker.protectedHandler, flow.completion, {
+      headers: { cookie: flow.cookie }, session: { user: { token: { accessToken: 'browser-token' } } },
+    });
+    expect(result.statusCode).toBe(status);
+    expect(createSecurityContext).toHaveBeenCalledTimes(status === 302 ? 2 : 0);
+    if (status === 503) expect(JSON.parse(result.body).error).toBe('broker_configuration_invalid');
+  });
+
+  it.each(['', 'xsuaa prod', ['xsuaa-imsprod'], 123])('rejects a malformed configured binding name: %j', serviceName => {
+    const f = fixture();
+    expect(() => configuration({ ...f.env, SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME: serviceName })).toThrow('broker_configuration_invalid');
+  });
+
   it.each([
     ['valid SAP-default',{},200],
     ['alternative origin',{origin:'sap.custom'},403],

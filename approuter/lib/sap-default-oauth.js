@@ -29,6 +29,9 @@ function absoluteUrl(value) {
   return url
 }
 function configuration(env) {
+  const xsuaaServiceName = env.SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME === undefined
+    ? 'tutorials-xsuaa' : env.SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME
+  if (typeof xsuaaServiceName !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(xsuaaServiceName)) fail(503, 'broker_configuration_invalid')
   const issuer = absoluteUrl(env.SAP_DEFAULT_OAUTH_BASE_URL)
   if (issuer.protocol !== 'https:' || issuer.pathname !== '/' || issuer.search) fail(503, 'broker_configuration_invalid')
   let clients
@@ -50,7 +53,7 @@ function configuration(env) {
     const resource = absoluteUrl(client.resource)
     if (resource.protocol !== 'https:' || resource.search) fail(503, 'broker_configuration_invalid')
   }
-  return { baseUrl: issuer.origin, clients }
+  return { baseUrl: issuer.origin, clients, xsuaaServiceName }
 }
 function allowedRedirect(uri, client) {
   let requested
@@ -108,7 +111,7 @@ function createBroker(dependencies = {}) {
   function xsuaa() {
     if (service) return service
     const services = JSON.parse(env.VCAP_SERVICES || '{}')
-    const bindings = (services.xsuaa || []).filter(b => b.name === 'tutorials-xsuaa')
+    const bindings = (services.xsuaa || []).filter(b => b.name === configuration(env).xsuaaServiceName)
     if (bindings.length !== 1) fail(503, 'broker_configuration_invalid')
     bindingCredentials = bindings[0].credentials
     const { XsuaaService } = require('@sap/xssec')
