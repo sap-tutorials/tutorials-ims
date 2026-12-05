@@ -750,3 +750,30 @@ unaffected by this policy. Alternative identities retain end-user access only;
 SAP-default/native-author checks still protect author and administration APIs.
 Verify a fresh production GitHub login after deployment, including replay
 denial and SAP-default privileged access, before closing the release gate.
+
+### Critical dependency floors
+
+The generated backend audit identified two critical transitive dependencies:
+`piscina` from `@cap-js/ord`, and `cross-spawn` from the MCP SDK and build tools.
+The root overrides now require `piscina` 5.3.2 or later within major 5 and
+`cross-spawn` 7.1.1 or later within major 7. The lockfile resolves 5.4.0 and
+7.1.2 respectively; both support the project's Node 22 runtime. Existing CAP
+and plugin versions are preserved.
+
+The Piscina advisories concern inherited worker options and prototype
+pollution. The cross-spawn advisories concern Windows command/argument
+injection, which also matters to workstation and build tooling. Keep these
+exposure paths distinct when reviewing the remaining dependency advisories.
+
+Validate both the root and generated backend lockfiles, worker execution with
+inherited options, Windows argument handling, MCP stdio negotiation and shared
+bundle loading. Zero critical advisories for this change does not close the
+remaining high/moderate advisories or establish a complete dependency audit
+for every frontend and separately deployed MTA.
+
+The 2026-12-05 validation passed 30 scoped bundle/authentication tests, 15
+worker/argument/MCP-stdio checks, and production Node/HANA compilation. Root
+and generated-backend audits each reported zero critical advisories and 45
+remaining advisories (31 high, 12 moderate, two low). Optional ORD generation
+still fails on `A2aService` OpenAPI metadata with both baseline Piscina 5.1.4
+and patched 5.4.0; this pre-existing generator gap remains open.
