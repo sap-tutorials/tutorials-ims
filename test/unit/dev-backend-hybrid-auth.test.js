@@ -37,6 +37,12 @@ describe('DEV isolated backend bearer authentication', () => {
 });
 
 describe('production isolated backend preparation', () => {
+  it('limits the no-PKCE compatibility policy to the existing production confidential IAS client', () => {
+    const prod = YAML.parse(readFileSync(root + 'deploy/prod.mtaext', 'utf8'));
+    const dev = YAML.parse(readFileSync(root + 'deploy/dev.mtaext', 'utf8'));
+    expect(prod.modules.find(m => m.name === 'tutorials-approuter').properties.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT).toBe('ias-github-oidc-prod');
+    expect(dev.modules.find(m => m.name === 'tutorials-approuter').properties.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT).toBeUndefined();
+  });
   it.each([['srv-sage', 'mta-sage-prod.mtaext'], ['srv-mcp', 'mcp-prod.mtaext']])('loads production XSUAA fallback without activating grant enforcement for %s', (module, filename) => {
     const descriptor = YAML.parse(readFileSync(root + 'deploy/' + filename, 'utf8'));
     const properties = descriptor.modules.find(m => m.name === 'tutorials-' + module).properties;

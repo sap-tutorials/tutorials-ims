@@ -78,6 +78,10 @@ modules:
       # /SECRET, GITHUB_OIDC_SIGNING_KEY, GITHUB_OIDC_STATE_SECRET, GITHUB_OIDC_IAS_
       # CLIENT_ID/SECRET) live in the PROD BTP Credential Store, never here.
       GITHUB_OIDC_ENABLED: "true"
+      # The existing shared IAS provider uses confidential client authentication
+      # without PKCE. Retain only that exact client's flow; no IAS changes.
+      # Supplied challenges, DEV and public/native brokers still require S256.
+      GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT: ias-github-oidc-prod
       # Staged production broker; activation follows independent DEV recovery
       # and full client verification. Shared IAS settings are unchanged.
       SAP_DEFAULT_OAUTH_ENABLED: "false"

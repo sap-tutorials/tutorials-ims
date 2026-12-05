@@ -47,8 +47,9 @@ function restoreEnv() { for (const [n, v] of Object.entries(SAVED)) { if (v === 
 beforeEach(async () => {
   saveEnv('GITHUB_OIDC_ENABLED', 'GITHUB_OIDC_SIGNING_KEY', 'GITHUB_OIDC_STATE_SECRET',
     'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GITHUB_OIDC_IAS_CLIENT_ID', 'GITHUB_OIDC_IAS_CLIENT_SECRET',
-    'GITHUB_OIDC_IAS_REDIRECT_URI', 'GITHUB_OIDC_USER_UUID_ENABLED')
+    'GITHUB_OIDC_IAS_REDIRECT_URI', 'GITHUB_OIDC_USER_UUID_ENABLED', 'GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT')
   delete process.env.GITHUB_OIDC_USER_UUID_ENABLED
+  delete process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT
   credstore._resetForTests()
   keys._resetForTests()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -344,6 +345,105 @@ async function issuedCode(overrides = {}) {
   return { grant_type: 'authorization_code', client_id: 'ias-client', client_secret: 'ias-secret',
     redirect_uri: 'https://ias.example/cb', code, code_verifier: verifier }
 }
+
+describe('explicit confidential IAS client without PKCE', () => {
+  function authorize(overrides = {}) {
+    return getReq(`${shim.AUTHORIZE_PATH}?${new URLSearchParams({
+      response_type: 'code', client_id: 'ias-client', redirect_uri: 'https://ias.example/cb',
+      state: 'fixture-state', nonce: 'fixture-nonce', ...overrides })}`)
+  }
+  async function legacyCode(overrides = {}) {
+    const values = await issuedCode({ ias_code_challenge: null, ias_code_challenge_method: null,
+      ias_confidential_no_pkce: true, ...overrides })
+    delete values.code_verifier
+    return values
+  }
+  it('pins the policy through authorization, callback, authenticated redemption and replay denial', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const authorized = await invoke(authorize())
+    expect(authorized.statusCode).toBe(302)
+    const github = new URL(authorized.headers.Location)
+    expect(github.hostname).toBe('github.com')
+    const state = github.searchParams.get('state')
+    expect(await shim.openState(state)).toMatchObject({ aud: 'ias-client',
+      ias_code_challenge: null, ias_code_challenge_method: null, ias_confidential_no_pkce: true })
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const value = String(url).endsWith('/access_token') ? { access_token: 'synthetic' }
+        : String(url).endsWith('/emails') ? [] : { id: '42', login: 'fixture' }
+      return new Response(JSON.stringify(value), { status: 200 })
+    }))
+    const callback = await invoke(getReq(`${shim.CALLBACK_PATH}?${new URLSearchParams({ state, code: 'synthetic-github-code' })}`))
+    const code = new URL(callback.headers.Location).searchParams.get('code')
+    expect(await shim.openState(code)).toMatchObject({ purpose: 'code', ias_confidential_no_pkce: true })
+    const values = { grant_type: 'authorization_code', client_id: 'ias-client', client_secret: 'ias-secret',
+      redirect_uri: 'https://ias.example/cb', code }
+    const first = await invoke(tokenRequest(values))
+    expect(first.statusCode).toBe(200)
+    expect((await jwtVerify(first.json().id_token, createLocalJWKSet(await keys.getJwks()),
+      { issuer: BASE_URL, audience: 'ias-client' })).payload.nonce).toBe('fixture-nonce')
+    expect((await invoke(tokenRequest(values))).statusCode).toBe(400)
+  })
+  it.each(['other-client', 'true', ''])('does not enable omission for configuration %s', async value => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = value
+    const res = await invoke(authorize())
+    expect(new URL(res.headers.Location).searchParams.get('error')).toBe('invalid_request')
+  })
+  it.each([{ code_challenge_method: 'S256' }, { code_challenge: 'a'.repeat(43) },
+    { code_challenge: 'a'.repeat(43), code_challenge_method: 'plain' },
+    { code_challenge: '', code_challenge_method: '' }])('rejects partial or downgraded PKCE: %j', async overrides => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const res = await invoke(authorize(overrides))
+    expect(new URL(res.headers.Location).searchParams.get('error')).toBe('invalid_request')
+  })
+  it('still requires the verifier when the confidential client supplied S256', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const values = await issuedCode()
+    delete values.code_verifier
+    expect((await invoke(tokenRequest(values))).statusCode).toBe(400)
+    expect(codeStore.consume).not.toHaveBeenCalled()
+  })
+  it('revokes pending omission codes when the explicit policy is removed', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const values = await legacyCode()
+    delete process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT
+    expect((await invoke(tokenRequest(values))).statusCode).toBe(400)
+    expect(codeStore.consume).not.toHaveBeenCalled()
+  })
+  it.each([{ client_secret: 'wrong-secret' }, { client_id: 'other-client' }])('retains exact confidential authentication: %j', async overrides => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    expect((await invoke(tokenRequest({ ...await legacyCode(), ...overrides }))).statusCode).toBe(401)
+    expect(codeStore.consume).not.toHaveBeenCalled()
+  })
+  it.each([{ redirect_uri: 'https://other.invalid/cb' }, { code_verifier: 'a'.repeat(64) }])('rejects an inconsistent omission token request: %j', async overrides => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    expect((await invoke(tokenRequest({ ...await legacyCode(), ...overrides }))).statusCode).toBe(400)
+    expect(codeStore.consume).not.toHaveBeenCalled()
+  })
+  it('permits only one simultaneous confidential redemption', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const values = await legacyCode()
+    const results = await Promise.all([invoke(tokenRequest(values)), invoke(tokenRequest(values))])
+    expect(results.map(result => result.statusCode).sort()).toEqual([200, 400])
+  })
+  it('rejects an unknown front-channel client before sealing a legacy authorization', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const res = await invoke(authorize({ client_id: 'other-client' }))
+    expect(new URL(res.headers.Location).searchParams.get('error')).toBe('unauthorized_client')
+  })
+  it('requires configured confidential credentials even on the omission authorization path', async () => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    delete process.env.GITHUB_OIDC_IAS_CLIENT_SECRET
+    credstore._resetForTests()
+    expect((await invoke(authorize())).statusCode).toBe(503)
+  })
+  it.each(['evicted', 'unavailable'])('fails closed for an %s issued-code store', async kind => {
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'ias-client'
+    const values = await legacyCode()
+    if (kind === 'evicted') codeStore.consume.mockResolvedValue(false)
+    else codeStore.consume.mockRejectedValue(new Error('unavailable'))
+    expect((await invoke(tokenRequest(values))).statusCode).toBe(kind === 'evicted' ? 400 : 503)
+  })
+})
 
 describe('OIDC authorization-code security', () => {
   it('rejects an oversized token request before client authentication or code consumption', async () => {
