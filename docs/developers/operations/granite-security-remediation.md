@@ -5,6 +5,24 @@ description: First implementation batch, release boundaries, and deployed closur
 
 # Granite security remediation
 
+## Native browser consent correction (2026-12-05)
+
+Actual editor testing exposed a browser-only consent failure: Chromium sends
+`Origin: null` for an HTML form POST when its page uses `no-referrer`, causing
+the broker's exact-Origin check to return 403. The consent page now uses
+`strict-origin`: the browser sends its real Origin and an origin-only Referer,
+without the authorization path or query. Other broker responses retain
+`no-referrer`; null/foreign Origin and missing browser bindings remain denied.
+
+The deployed browser regression is `test/e2e/sap-default-consent.test.js`.
+Run it only during an authorized, enabled DEV broker window with
+`SAP_DEFAULT_CONSENT_BROWSER_CHECK=true` and the DEV `SMOKE_BASE_URL`. It
+submits a real synthetic consent form and verifies the original browser
+headers and backend response, then stops before SAP sign-in. Local protocol
+checks alone cannot establish browser-generated Origin behavior. Native-client
+acceptance must be repeated after the fix is deployed; production and shared
+IAS remain unchanged during this diagnosis.
+
 Date: 2026-12-02. First implementation batch: media access, AI execution/SQL generation, PAT service authorization, and GitHub OIDC. Local verification is recorded below; DEV/PROD closure requires the release checks in this runbook. No deployed changes, credential rotation, cache purge, or historical data cleanup are implied by a passing unit test.
 
 ## Changes and artifact ownership
