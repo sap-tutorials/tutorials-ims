@@ -9,20 +9,19 @@
 // cds.test('serve', '--project', '.', '--in-memory') — SQLite only, no cds bind/cf login.
 // Lives under test/unit/ (NOT test/hybrid/) for the same reason as image-store.test.js.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
 import { generateKeyPairSync } from 'node:crypto'
 import { promises as dns } from 'node:dns'
 import { _primeForTests as primeSecret, _resetForTests as resetSecrets } from '../../packages/core/secret-resolver.js'
-const { _resetForTests } = require('../../packages/core/github-app-token.cjs')
-beforeEach(() => {
-  _resetForTests()
-  resetSecrets()
-})
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); resetSecrets() })
+
+const require = createRequire(import.meta.url)
+// CAP loads handlers through native dynamic imports. Stub their CJS fetch
+// dependency before boot so these route tests never contact GitHub.
+const fetcher = require('../../packages/content/img-cdn-fetch.cjs')
+const realFetchImage = fetcher.fetchImageResponse
+const fetchImage = vi.spyOn(fetcher, 'fetchImageResponse').mockImplementation(async () => new Response('missing', { status: 404 }))
 
 // Boot full CAP server in-memory (SQLite). cds.test registers its own
 // beforeAll/afterAll hooks at this scope so all `it()` blocks run after boot.
@@ -32,55 +31,64 @@ const project = cds.test('serve', '--project', '.', '--in-memory')
 // inside function bodies (invoked in it() blocks, post-boot).
 const store = require('../../srv/lib/image-store.cjs')
 
+const { _resetForTests } = require('../../packages/core/github-app-token.cjs')
+beforeEach(() => { _resetForTests(); resetSecrets() })
+afterEach(() => { vi.unstubAllEnvs(); resetSecrets() })
 const base = '/content/image-source'
+beforeAll(async () => {
+  const { Tutorials, RepoCatalog } = cds.entities('com.sap.developers.ims')
+  await INSERT.into(Tutorials).entries({ ID: cds.utils.uuid(), title: 'Media fixture', slug: 's',
+    status: 'ACTIVE', visibility: 'LISTED', mdFileUrl: null })
+  await INSERT.into(RepoCatalog).entries({ slug: 's', repo: 'r', owner: 'sap-tutorials', branch: 'main' })
+})
 
 describe('GET /content/image-source', () => {
-  it('self-heals private Contribution images with an App and no PAT, then serves from store', async () => {
+  it('self-heals an authorized QA image with a repo-scoped App token and no PAT', async () => {
     vi.stubEnv('IMG_GITHUB_AUTH_MODE', 'app')
     vi.stubEnv('TUTORIALS_GITHUB_TOKEN', '')
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-    })
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' } })
     primeSecret('TUTORIALS_APP_ID', '123')
     primeSecret('TUTORIALS_APP_INSTALLATION_ID', '456')
     primeSecret('TUTORIALS_APP_PRIVATE_KEY', privateKey)
     const realLookup = dns.lookup
-    vi.spyOn(dns, 'lookup').mockImplementation((hostname, ...args) =>
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation((hostname, ...args) =>
       hostname === 'raw.githubusercontent.com'
         ? Promise.resolve([{ address: '185.199.108.133', family: 4 }]) : realLookup(hostname, ...args))
     const exchange = vi.fn(async () => ({ ok: true, json: async () => ({
-      token: 'ghs_image', expires_at: new Date(Date.now() + 3600000).toISOString(),
-    }) }))
+      token: 'ghs_image', expires_at: new Date(Date.now() + 3600000).toISOString() }) }))
     const rawFetch = vi.fn(async (_url, opts) => ({
-      status: opts.headers.Authorization ? 200 : 404,
-      ok: Boolean(opts.headers.Authorization),
+      status: opts.headers.Authorization ? 200 : 404, ok: Boolean(opts.headers.Authorization),
       headers: { get: key => key === 'content-type' ? 'image/png' : null },
-      arrayBuffer: async () => Buffer.from([1, 2, 3]),
-    }))
+      arrayBuffer: async () => Buffer.from([1, 2, 3]) }))
     const realFetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
       if (String(url).startsWith('https://api.github.com/app/installations/')) return exchange(url, init)
       if (String(url).startsWith('https://raw.githubusercontent.com/')) return rawFetch(url, init)
       return realFetch(url, init)
     })
-    const url = 'https://raw.githubusercontent.com/sap-tutorials/abap-core-development-Contribution/main/tutorials/slug/unstored.png'
-    const response = await project.get(`${base}?u=${encodeURIComponent(url)}`, { responseType: 'arraybuffer' })
-    expect(response.status).toBe(200)
-    expect(Buffer.from(response.data)).toEqual(Buffer.from([1, 2, 3]))
-    expect(response.headers['x-content-source']).toBe('image-store')
-    expect(rawFetch.mock.calls.map(([, opts]) => opts.headers.Authorization)).toEqual([undefined, 'Bearer ghs_image'])
-    expect(JSON.parse(exchange.mock.calls[0][1].body)).toEqual({
-      repositories: ['abap-core-development-Contribution'], permissions: { contents: 'read' },
-    })
-    expect(exchange).toHaveBeenCalledTimes(1)
-    rawFetch.mockClear()
-    await project.get(`${base}?u=${encodeURIComponent(url)}`)
-    expect(rawFetch).not.toHaveBeenCalled()
-    expect(exchange).toHaveBeenCalledTimes(1)
+    fetchImage.mockImplementation(realFetchImage)
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r-Contribution/main/tutorials/s/app-token.png'
+    const target = `/content/media-qa/image-source?u=${encodeURIComponent(url)}`
+    const options = { responseType: 'arraybuffer', auth: { username: 'developer', password: 'developer' } }
+    try {
+      const response = await project.get(target, options)
+      expect(response.status).toBe(200)
+      expect(response.headers['cache-control']).toBe('private, no-store')
+      expect(Buffer.from(response.data)).toEqual(Buffer.from([1, 2, 3]))
+      expect(rawFetch.mock.calls.map(([, opts]) => opts.headers.Authorization)).toEqual([undefined, 'Bearer ghs_image'])
+      expect(JSON.parse(exchange.mock.calls[0][1].body)).toEqual({ repositories: ['r-Contribution'], permissions: { contents: 'read' } })
+      rawFetch.mockClear()
+      await project.get(target, options)
+      expect(rawFetch).not.toHaveBeenCalled()
+      expect(exchange).toHaveBeenCalledTimes(1)
+    } finally {
+      lookup.mockRestore(); fetchSpy.mockRestore()
+      fetchImage.mockImplementation(async () => new Response('missing', { status: 404 }))
+    }
   })
-
   it('streams a stored image (store hit)', async () => {
-    const url = 'https://raw.githubusercontent.com/o/r/main/hit.png'
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/hit.png'
     await store.put(url, {
       buffer: Buffer.from([9, 9, 9]),
       mimeType: 'image/png',
@@ -105,5 +113,62 @@ describe('GET /content/image-source', () => {
     await expect(
       project.get(`${base}?u=${encodeURIComponent(url)}`)
     ).rejects.toMatchObject({ response: { status: 404 } })
+  })
+
+  it('does not expose stored QA bytes through an anonymous public route', async () => {
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r-Contribution/main/tutorials/s/private.png'
+    await store.put(url, { buffer: Buffer.from('private'), mimeType: 'image/png', contentHash: 'qa', slug: 's', channel: 'qa' })
+    await expect(project.get(`${base}?u=${encodeURIComponent(url)}`, { maxRedirects: 0 })).rejects.toMatchObject({ response: { status: 307 } })
+  })
+
+  it('permits an author on the independently authenticated QA route without public caching', async () => {
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r-Contribution/main/tutorials/s/author.png'
+    await store.put(url, { buffer: Buffer.from('private'), mimeType: 'image/png', contentHash: 'author', slug: 's', channel: 'qa' })
+    const target = `/content/media-qa/image-source?u=${encodeURIComponent(url)}`
+    const result = await project.get(target, { auth: { username: 'developer', password: 'developer' } })
+    expect(result.status).toBe(200)
+    expect(result.headers['cache-control']).toBe('private, no-store')
+    await expect(project.get(target, { auth: { username: 'apiuser', password: 'apikey' } })).rejects.toMatchObject({ response: { status: 403 } })
+  })
+
+  it('does not open an unknown historical stored object for an anonymous request', async () => {
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/unknown.png'
+    await store.put(url, { buffer: Buffer.from('private'), mimeType: 'image/png', contentHash: 'unknown', slug: '', channel: 'prod' })
+    const read = vi.spyOn(store, 'getStream')
+    try {
+      await expect(project.get(`${base}?u=${encodeURIComponent(url)}`)).rejects.toMatchObject({ response: { status: 404 } })
+      expect(read).not.toHaveBeenCalled()
+    } finally { read.mockRestore() }
+  })
+
+  it('blocks role-gated parent assets and non-image stored MIME types', async () => {
+    const { Tutorials } = cds.entities('com.sap.developers.ims')
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/gated.png'
+    await store.put(url, { buffer: Buffer.from('private'), mimeType: 'image/png', contentHash: 'gated', slug: 's', channel: 'prod' })
+    await UPDATE(Tutorials).set({ visibility: 'ROLE_GATED' }).where({ slug: 's' })
+    try { await expect(project.get(`${base}?u=${encodeURIComponent(url)}`, { maxRedirects: 0 })).rejects.toMatchObject({ response: { status: 307 } }) }
+    finally { await UPDATE(Tutorials).set({ visibility: 'LISTED' }).where({ slug: 's' }) }
+    await store.put(url, { buffer: Buffer.from('<script>bad</script>'), mimeType: 'text/html', contentHash: 'html', slug: 's', channel: 'prod' })
+    await expect(project.get(`${base}?u=${encodeURIComponent(url)}`)).rejects.toMatchObject({ response: { status: 415 } })
+  })
+
+  it('delivers fresh anonymous bytes without reading or overwriting an unknown stored snapshot', async () => {
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/fresh.png'
+    await store.put(url, { buffer: Buffer.from('private-snapshot'), mimeType: 'image/png', contentHash: 'private', slug: '', channel: 'qa' })
+    const read = vi.spyOn(store, 'getStream')
+    const write = vi.spyOn(store, 'put')
+    fetchImage.mockResolvedValueOnce(new Response('public-upstream', { headers: { 'Content-Type': 'image/png' } }))
+    try {
+      const result = await project.get(`${base}?u=${encodeURIComponent(url)}`, { responseType: 'arraybuffer' })
+      expect(Buffer.from(result.data).toString()).toBe('public-upstream')
+      expect(read).not.toHaveBeenCalled()
+      expect(write).not.toHaveBeenCalled()
+      expect(await store.head(url)).toMatchObject({ contentHash: 'private', slug: '', channel: 'qa' })
+    } finally { read.mockRestore(); write.mockRestore() }
+  })
+
+  it('denies a direct anonymous call to the protected media origin', async () => {
+    const url = 'https://raw.githubusercontent.com/sap-tutorials/r-Contribution/main/tutorials/s/private.png'
+    await expect(project.get(`/content/media-qa/image-source?u=${encodeURIComponent(url)}`)).rejects.toMatchObject({ response: { status: 401 } })
   })
 })

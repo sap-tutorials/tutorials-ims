@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import { assembleCsvZip } from './assemble-csv-zip.js';
 import { assembleXlsx } from './assemble-xlsx.js';
 
@@ -21,7 +22,7 @@ export function registerExportsBridge(app) {
 
 export function wireExportsBridge() {
   const contextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const authMw    = cds.middlewares?.auth?.()    || ((req, res, next) => next());
+  const authMw = principalAuthMiddleware();
 
   bridgeHandler = (req, res, next) => {
     contextMw(req, res, (err) => {

@@ -84,6 +84,10 @@ describe.skipIf(!ENABLED)('/concepts/ list page [smoke] (#1327)', () => {
       const start = Date.now();
       const res = await fetchWithRetry(`${BASE_URL}/concepts/`);
       times.push(Date.now() - start);
+      // Drain after measuring headers so the next sample can reuse HTTPS.
+      // An unread ~1 MB body keeps its connection occupied, making subsequent
+      // samples measure fresh TLS setup instead of the page response.
+      await res.arrayBuffer();
       expect(res.status).toBe(200);
     }
     times.sort((a, b) => a - b);

@@ -27,6 +27,7 @@ import { channelFor } from './attachment-warm-utils.js'
 const require = createRequire(import.meta.url)
 const attachmentStore = require('./attachment-store.cjs')
 const { extToMime } = require('./attachment-mime.cjs')
+const { parseMediaUrl } = require('./media-policy.cjs')
 
 const LOG = cds.log('attachment-ingest')
 
@@ -44,6 +45,8 @@ const MAX_BYTES = Number(process.env.ATTACHMENT_MAX_BYTES) || 25 * 1024 * 1024
 export async function attachmentIngestHandler(req, res) {
   const u = req.query.u
   if (!u) return res.status(400).json({ error: 'Missing u parameter' })
+  const source = parseMediaUrl(u, 'attachment')
+  if (!source) return res.status(400).json({ error: 'Invalid attachment source' })
 
   const buffer = req.body
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -53,10 +56,12 @@ export async function attachmentIngestHandler(req, res) {
     return res.status(400).json({ error: 'Attachment too large' })
   }
 
-  const slug = typeof req.query.slug === 'string' ? req.query.slug : ''
+  const slug = typeof req.query.slug === 'string' ? req.query.slug : source.slug || ''
   const channel = typeof req.query.channel === 'string' && req.query.channel
     ? req.query.channel
     : channelFor(u)
+  if (!['prod', 'qa'].includes(channel) || channel !== channelFor(u) ||
+      source.slug && slug !== source.slug) return res.status(400).json({ error: 'Invalid media channel or slug' })
 
   // Use the request Content-Type unless absent or generic octet-stream,
   // in which case fall back to extension-based MIME. This lets the push
@@ -80,7 +85,7 @@ export async function attachmentIngestHandler(req, res) {
   try {
     if (!force) {
       const existing = await attachmentStore.head(u)
-      if (existing.exists && existing.contentHash === contentHash) {
+      if (existing.exists && existing.contentHash === contentHash && existing.slug === slug && existing.channel === channel) {
         return res.status(200).json({ action: 'unchanged', contentHash })
       }
     }

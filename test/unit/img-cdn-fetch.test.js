@@ -41,7 +41,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     try {
       const safeFetch = vi.fn().mockResolvedValueOnce(fakeRes(404)).mockResolvedValueOnce(fakeRes(200))
       const res = await fetchImageResponse('https://raw.githubusercontent.com/sap-tutorials/repo-Contribution/main/private.png', {
-        safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]), timeoutMs: 1000,
+        safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]), timeoutMs: 1000,
       })
       expect(res.status).toBe(200)
       expect(JSON.parse(exchange.mock.calls[0][1].body)).toEqual({
@@ -59,7 +59,7 @@ describe('fetchImageResponse — token policy + retry', () => {
       .mockResolvedValueOnce(fakeRes(200))
     const u = 'https://raw.githubusercontent.com/sap-tutorials/repo-Contribution/main/file.png'
     const res = await fetchImageResponse(u, {
-      safeFetch, resolveImageGithubToken, tokenAlias: 'IMAGE_PAT', host: RAW,
+      safeFetch, resolveImageGithubToken, tokenAlias: 'IMAGE_PAT', allowPrivate: true, host: RAW,
       allowedHosts: new Set([RAW]), timeoutMs: 1000, maxRedirects: 1, maxRetries: 2, sleep: noSleep,
     })
     expect(res.status).toBe(200)
@@ -72,7 +72,7 @@ describe('fetchImageResponse — token policy + retry', () => {
   it('keeps a missing file as 404 even when App authentication is available', async () => {
     const safeFetch = vi.fn(async () => fakeRes(404))
     const res = await fetchImageResponse('https://raw.githubusercontent.com/sap-tutorials/repo/main/missing.png', {
-      safeFetch, resolveImageGithubToken: async () => 'ghs_image', host: RAW,
+      safeFetch, resolveImageGithubToken: async () => 'ghs_image', allowPrivate: true, host: RAW,
       allowedHosts: new Set([RAW]), timeoutMs: 1000, sleep: noSleep,
     })
     expect(res.status).toBe(404)
@@ -84,7 +84,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     try {
       const safeFetch = vi.fn().mockResolvedValueOnce(fakeRes(404)).mockResolvedValueOnce(fakeRes(401))
       const res = await fetchImageResponse('https://raw.githubusercontent.com/sap-tutorials/repo/main/image.png', {
-        safeFetch, resolveImageGithubToken: async () => 'SECRET', host: RAW,
+        safeFetch, resolveImageGithubToken: async () => 'SECRET', allowPrivate: true, host: RAW,
         allowedHosts: new Set([RAW]), timeoutMs: 1000, sleep: noSleep,
       })
       expect(res.status).toBe(401)
@@ -100,7 +100,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     const resolveImageGithubToken = async () => { tokenAsked = true; return 'SECRET' }
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 
@@ -119,7 +119,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     const resolveImageGithubToken = async () => 'QA-TOKEN'
 
     const res = await fetchImageResponse('https://x/qa.png', {
-      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 
@@ -134,7 +134,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     const resolveImageGithubToken = async () => null // credstore miss
 
     const res = await fetchImageResponse('https://x/missing.png', {
-      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
     expect(res.status).toBe(404)
@@ -147,7 +147,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     const slept = []
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: (ms) => { slept.push(ms); return Promise.resolve() },
     })
 
@@ -162,7 +162,7 @@ describe('fetchImageResponse — token policy + retry', () => {
     const resolveImageGithubToken = async () => 'SECRET'
 
     const res = await fetchImageResponse('https://x/y.png', {
-      safeFetch, resolveImageGithubToken, host: RAW, allowedHosts: new Set([RAW]),
+      safeFetch, resolveImageGithubToken, allowPrivate: true, host: RAW, allowedHosts: new Set([RAW]),
       timeoutMs: 1000, maxRetries: 2, sleep: noSleep,
     })
 

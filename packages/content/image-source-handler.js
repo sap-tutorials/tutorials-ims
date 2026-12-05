@@ -16,9 +16,11 @@
 
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
+import { Readable } from 'node:stream'
 import { safeFetch } from '@tutorials/core/safe-fetch.js'
 import { resolveImageGithubToken } from '@tutorials/core/github-image-token.js'
 import { channelFor, warmImages } from './image-warm-utils.js'
+import { mediaAccess } from './media-access.js'
 
 export { channelFor } from './image-warm-utils.js'
 export { extractImgCdnUrls } from './image-warm-utils.js'
@@ -27,6 +29,7 @@ const require = createRequire(import.meta.url)
 const imageStore = require('./image-store.cjs')
 const { ingestImage } = require('./image-ingest.cjs')
 const { fetchImageResponse } = require('./img-cdn-fetch.cjs')
+const { MEDIA_CSP, safeImageType } = require('./media-policy.cjs')
 
 const LOG = cds.log('image-source')
 
@@ -63,25 +66,33 @@ export function warmImagesLive(urls, { slug }) {
  * 400 — missing `u` query parameter.
  * 404 — image not in store and ingest self-heal also failed.
  */
-export async function imageSourceHandler(req, res) {
+export async function imageSourceHandler(req, res, options = {}) {
+  res.setHeader('Cache-Control', 'private, no-store')
   const u = req.query.u
   if (!u) return res.status(400).json({ error: 'Missing u parameter' })
 
-  // Fast path: image already in store.
-  let got = await imageStore.getStream(u)
+  const access = await mediaAccess(u, 'image', imageStore, options)
+  const redirectPrivate = channel => res.redirect(307, `/content/media-${channel}/image-source?u=${encodeURIComponent(u)}`)
+  if (!options.privateChannel && access.privateChannel) return redirectPrivate(access.privateChannel)
+  if (access.status !== 200) return res.status(access.status).json({ error: 'Image unavailable' })
+  // Verify publication/channel eligibility even for persisted cache hits.
+  let got = access.stored ? await imageStore.getStream(u) : null
 
   if (!got) {
     // Slow path: self-heal by fetching and storing the original.
     // Single-flight: coalesce concurrent misses for the same URL.
-    let p = _inflight.get(u)
+    const key = `${options.privateChannel || 'public'}:${access.mayPersist === true}:${u}`
+    let p = _inflight.get(key)
     if (!p) {
       const channel = channelFor(u)
       p = ingestImage(u, {
-        slug: '',
+        slug: access.slug || access.source.slug || '',
         channel,
+        allowPrivate: access.allowPrivate,
+        persist: access.mayPersist === true,
         deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: imageStore },
-      }).finally(() => _inflight.delete(u))
-      _inflight.set(u, p)
+      }).finally(() => _inflight.delete(key))
+      _inflight.set(key, p)
     }
 
     let result = { action: 'failed' }
@@ -94,15 +105,24 @@ export async function imageSourceHandler(req, res) {
     }
 
     if (result.action === 'failed') {
+      if (!options.privateChannel && access.fallbackChannel) return redirectPrivate(access.fallbackChannel)
       return res.status(404).json({ error: 'Image unavailable' })
     }
 
-    got = await imageStore.getStream(u)
+    got = result.action === 'fetched'
+      ? { stream: Readable.from(result.buffer), mimeType: result.mimeType }
+      : await imageStore.getStream(u)
     if (!got) return res.status(404).json({ error: 'Image unavailable' })
+  }
+  if (!safeImageType(got.mimeType)) {
+    got.stream.destroy()
+    return res.status(415).json({ error: 'Unsupported image type' })
   }
 
   res.setHeader('Content-Type', got.mimeType || 'application/octet-stream')
-  res.setHeader('Cache-Control', 'public, max-age=3600')
+  res.setHeader('Cache-Control', options.privateChannel ? 'private, no-store' : 'public, max-age=3600')
+  res.setHeader('Content-Security-Policy', MEDIA_CSP)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('X-Content-Source', 'image-store')
 
   got.stream.on('error', (err) => {

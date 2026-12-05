@@ -71,6 +71,16 @@ const SRV_QA_SERVER = join(REPO_ROOT, 'srv-qa', 'server.js');
  * Format: 'METHOD /path'
  */
 const ALLOWLIST_ONLY_ON_SRV: Record<string, string> = {
+  'GET /content/media-${channel}/image-source':
+    'Protected QA/prerelease mounts are on main CAP, which owns TutorialImages and catalog/lifecycle metadata. ' +
+    'AppRouter routes both channels to srv-api; CAP independently authenticates and checks channel-specific roles.',
+  'GET /content/media-${channel}/attachment-source':
+    'Protected attachment mounts use the same main CAP media ownership and independent role checks as images. ' +
+    'QA CAP has no media-store entities; its tutorial preview links resolve through main CAP.',
+  'GET /content/media-access':
+    'Public image eligibility is resolved on main CAP, which owns TutorialImages, Tutorials and RepoCatalog. ' +
+    'AppRouter uses this endpoint before every public image cache lookup. QA preview media is also routed ' +
+    'to main CAP under separately authenticated /content/media-qa/* mounts; srv-qa owns no media store.',
   'GET /content/tutorials-prerelease/_nav':
     'Pre-release navigator nav feed (#3168) — lists ROLE_GATED tutorials behind the ' +
     'Tutorial.PreRelease XSUAA scope. Pre-release reuses srv-api + the main model; srv-qa is the ' +

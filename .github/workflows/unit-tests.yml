@@ -44,6 +44,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Setup nested workspaces (hugo-apps, app/explore, app/channel-atlas) + rebuild native bindings
         run: npm run setup
+      - name: Install AppRouter dependencies for routing schema validation
+        run: npm --prefix approuter ci --no-audit --no-fund
       - name: Generate workspace bundles (srv/lib/_shared etc.) required by bundle guards
         # bundle-load-guard.test.js and cjs-shim-cf-fallback.test.js both need
         # the _shared/ esbuild bundles + copied .cjs files to exist.

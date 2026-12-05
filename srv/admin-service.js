@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { handlePrincipalGrant } from './lib/principal-grant-actions.js';
 import { computeEventStatistics, computeBurnup, computeTrackStats, computeCompletionSpeed } from './lib/event-statistics.js';
 import { formatTaskRecordsCSV, formatAwardMissionsCSV } from './lib/export-helpers.js';
 import { getNextLegacyId } from './lib/legacy-id.js';
@@ -1789,6 +1790,15 @@ export default class AdminService extends cds.ApplicationService {
     });
 
     // --- GDPR / Anonymization ---
+    this.on('grantPrincipalRole', req => handlePrincipalGrant(req));
+    this.on('revokePrincipalRole', req => handlePrincipalGrant(req, true));
+    this.before('DELETE', 'Users', req => req.reject(405, 'Use anonymizeOwner to erase an account.'));
+
+    this.on('anonymizeOwner', async req => {
+      const user = await SELECT.one.from(Users).where({ ID: req.data.ownerId });
+      if (!user) return req.reject(404, 'User not found.');
+      await this._executeAnonymization(user, { dsrRequestNumber: req.data.dsrRequestNumber });
+    });
 
     this.on('anonymizeUser', async (req) => {
       const { sapId } = req.data;

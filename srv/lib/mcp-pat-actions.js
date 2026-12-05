@@ -16,6 +16,7 @@ import { invalidateCacheByPatId } from './mcp-pat-middleware.js';
 import * as metrics from './metrics.js';
 import { isFlagEnabled } from './feature-flags/db-flags.js';
 import { upsertAdminGrant } from './admin-grant.js';
+import { requestPrincipalBinding } from './principal-registry.js';
 
 const VALID_SCOPES = new Set(['read', 'write', 'admin']);
 const MIN_TTL = 1;
@@ -64,11 +65,14 @@ export async function handleMintPAT(req) {
   if (!dbUser) return req.error(401, 'unable to resolve user');
 
   const wantsAdmin = Array.isArray(scopes) && scopes.includes('admin');
+  const managed = ['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE);
+  const verified = managed ? requestPrincipalBinding(req.user) : null;
+  if (managed && (!verified || verified.owner.ID !== dbUser.ID)) return req.reject(403, 'Verified login required to issue a PAT.');
   const ttl = clampTtl(ttlDays, { admin: wantsAdmin });
   if (wantsAdmin) {
     if (!isFlagEnabled('PAT_ADMIN_SCOPE_ENABLED')) return req.reject(503, 'admin-scoped PATs are disabled');
     if (!req.user.is('Admin')) return req.error(403, 'admin scope requires the Tutorials Admin role');
-    await upsertAdminGrant(dbUser.ID, req.user.id, ttl);
+    if (!managed) await upsertAdminGrant(dbUser.ID, req.user.id, ttl);
   }
   const { token, prefix, hashHex } = generateToken();
   const expiresAt = new Date(Date.now() + ttl * 24 * 3600 * 1000);
@@ -77,7 +81,7 @@ export async function handleMintPAT(req) {
   const { PATs } = cds.entities('com.sap.developers.ims');
   const ID = crypto.randomUUID();
   await INSERT.into(PATs).entries({
-    ID, user_ID: dbUser.ID, name, prefix, hashHex,
+    ID, user_ID: dbUser.ID, principal_ID: verified?.binding.ID || null, name, prefix, hashHex,
     scopes, expiresAt, createdFromIP: clientIP || null
   });
 

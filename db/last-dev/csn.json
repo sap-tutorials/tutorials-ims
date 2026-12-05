@@ -106,6 +106,10 @@
           "type": "cds.String",
           "length": 64,
           "@cds.persistence.name": "GITHUBLOGIN"
+        },
+        "anonymizedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "ANONYMIZEDAT"
         }
       },
       "$tableConstraints": {
@@ -2183,6 +2187,223 @@
         }
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_USERIDENTITIES"
+    },
+    "com.sap.developers.ims.VerifiedPrincipals": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "@assert.unique.providerPrincipal": [
+        {
+          "=": "issuer"
+        },
+        {
+          "=": "zoneId"
+        },
+        {
+          "=": "origin"
+        },
+        {
+          "=": "principalId"
+        }
+      ],
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "user_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "user",
+          "@cds.persistence.name": "USER_ID"
+        },
+        "kind": {
+          "type": "cds.String",
+          "length": 8,
+          "@cds.persistence.name": "KIND"
+        },
+        "issuer": {
+          "type": "cds.String",
+          "length": 512,
+          "@cds.persistence.name": "ISSUER"
+        },
+        "zoneId": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "ZONEID"
+        },
+        "origin": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "ORIGIN"
+        },
+        "principalId": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "PRINCIPALID"
+        },
+        "firstSeenAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "FIRSTSEENAT"
+        },
+        "lastSeenAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "LASTSEENAT"
+        },
+        "observedRoles": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "OBSERVEDROLES"
+        },
+        "revokedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "REVOKEDAT"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "providerPrincipal": {
+            "paths": [
+              {
+                "ref": [
+                  "issuer"
+                ],
+                "isChecked": true
+              },
+              {
+                "ref": [
+                  "zoneId"
+                ],
+                "isChecked": true
+              },
+              {
+                "ref": [
+                  "origin"
+                ],
+                "isChecked": true
+              },
+              {
+                "ref": [
+                  "principalId"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.VerifiedPrincipals"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_VERIFIEDPRINCIPALS"
+    },
+    "com.sap.developers.ims.PrincipalRoleGrants": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "@assert.unique.principalRole": [
+        {
+          "=": "principal"
+        },
+        {
+          "=": "role"
+        }
+      ],
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "principal_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "principal",
+          "@cds.persistence.name": "PRINCIPAL_ID"
+        },
+        "role": {
+          "type": "cds.String",
+          "length": 80,
+          "@cds.persistence.name": "ROLE"
+        },
+        "approvedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "APPROVEDAT"
+        },
+        "approvedBy": {
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "APPROVEDBY"
+        },
+        "reason": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "REASON"
+        },
+        "expiresAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "EXPIRESAT"
+        },
+        "revokedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "REVOKEDAT"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "principalRole": {
+            "paths": [
+              {
+                "ref": [
+                  "principal_ID"
+                ]
+              },
+              {
+                "ref": [
+                  "role"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.PrincipalRoleGrants"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_PRINCIPALROLEGRANTS"
     },
     "com.sap.developers.ims.TutorialValidationRules": {
       "kind": "entity",
@@ -7191,6 +7412,62 @@
         }
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CONCEPTRANK"
+    },
+    "com.sap.developers.ims.PrincipalErasureDecisions": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "@assert.unique.erasedPrincipal": [
+        {
+          "=": "keyId"
+        },
+        {
+          "=": "fingerprint"
+        }
+      ],
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "keyId": {
+          "type": "cds.String",
+          "length": 32,
+          "@cds.persistence.name": "KEYID"
+        },
+        "fingerprint": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "FINGERPRINT"
+        },
+        "erasedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "ERASEDAT"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "erasedPrincipal": {
+            "paths": [
+              {
+                "ref": [
+                  "keyId"
+                ],
+                "isChecked": true
+              },
+              {
+                "ref": [
+                  "fingerprint"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.PrincipalErasureDecisions"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_PRINCIPALERASUREDECISIONS"
     },
     "com.sap.developers.ims.GroupSlugRedirects": {
       "kind": "entity",

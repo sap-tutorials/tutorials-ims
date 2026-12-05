@@ -50,7 +50,8 @@ async function assertOwnership(tutorialId, user) {
   const { MyTutorialsView } = cds.entities('com.sap.developers.ims');
   const row = await SELECT.one.from(MyTutorialsView)
     .columns('tutorial_ID')
-    .where({ tutorial_ID: tutorialId, userId: dbUser.uuid });
+    .where({ tutorial_ID: tutorialId, userId: dbUser.uuid,
+      ...(['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE) ? { bestPriority: { in: [1, 2] } } : {}) });
   return !!row;
 }
 
@@ -111,6 +112,7 @@ export default cds.service.impl(async function () {
   this.on('listExposedEntities', () => AUTHOR_EXPOSED_ENTITIES.map((e) => ({ ...e })));
 
   this.before('READ', MyTutorials, async (req) => {
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) req.query.where({ bestPriority: { in: [1, 2] } });
     if (!req.user?.id || req.user.id === 'anonymous') {
       return req.reject(401, 'Authentication required');
     }
@@ -168,6 +170,7 @@ export default cds.service.impl(async function () {
   // was reverted; TutorialMonitors + toggleMonitor from #923 remain for the
   // eye-icon watch feature.
   this.before('READ', MyOwnedTutorials, async (req) => {
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) req.query.where({ bestPriority: 1 });
     if (!req.user?.id || req.user.id === 'anonymous') {
       return req.reject(401, 'Authentication required');
     }

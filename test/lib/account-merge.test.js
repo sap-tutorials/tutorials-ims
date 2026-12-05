@@ -59,4 +59,19 @@ describe('account-merge', () => {
     expect(secondary).toBeTruthy();
     expect(secondary.status).toBe('MERGED');
   });
+
+  it('rejects registered or erased owners before any history transfer', async () => {
+    const { Users, VerifiedPrincipals, TaskRecords } = cds.entities('com.sap.developers.ims');
+    for (const erased of [false, true]) {
+      const primary = { ID: cds.utils.uuid(), uuid: cds.utils.uuid() };
+      const secondary = { ID: cds.utils.uuid(), uuid: cds.utils.uuid(), ...(erased ? { anonymizedAt: new Date().toISOString() } : {}) };
+      await INSERT.into(Users).entries([primary, secondary]);
+      if (!erased) await INSERT.into(VerifiedPrincipals).entries({ ID: cds.utils.uuid(), user_ID: secondary.ID,
+        kind: 'ias', issuer: 'https://fixture.example.invalid', zoneId: 'fixture', origin: 'ias', principalId: cds.utils.uuid() });
+      const record = { ID: cds.utils.uuid(), user_ID: secondary.ID, taskType: 'TUTORIAL' };
+      await INSERT.into(TaskRecords).entries(record);
+      await expect(mergeAccounts(primary.uuid, secondary.uuid)).rejects.toMatchObject({ code: 'IDENTITY_MERGE_BLOCKED' });
+      expect((await SELECT.one.from(TaskRecords).where({ ID: record.ID })).user_ID).toBe(secondary.ID);
+    }
+  });
 });

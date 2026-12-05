@@ -55,6 +55,8 @@ each resource as `org.cloudfoundry.existing-service` and adopt the main MTA's in
 
 ## Step 1: Build & Deploy MTA
 
+For DEV, the full unit CI suite may continue running while deployment proceeds. Complete scoped verification, deploy fresh merged DEV through deploy-watcher, retain source/target/archive guards, and run the post-deploy smoke suite. Review the eventual unit result and resolve failures before promotion; production verification and approval requirements remain in force.
+
 > **Prefer the orchestrated path:** `npm run deploy -- --env <dev|qa|prod>` walks
 > every step (target guard → build → mbt → deploy → smoke gate) so none can be
 > skipped by a human or an AI. See the definitive
@@ -124,6 +126,34 @@ discovery/routing env (`srv-mcp-url`, `XSUAA_MCP_URL`, `MCP_ISSUER_KIND`) stays 
 
 ### SAGE MTA (`tutorials-sage`)
 
+The SAGE bootstrap explicitly supplies the `AuthorSageService` implementation
+to CAP. Its compiled `@source` retains `srv-sage/`, while the isolated archive
+places JavaScript handlers under `srv/`. Automatic sibling discovery therefore
+falls back to generic handlers and omits the custom author and ownership checks.
+Keep the explicit implementation binding when changing the bootstrap or build
+layout; `test/unit/sage-handler-loading.test.js` exercises real isolated startup
+with a missing sibling source path, author denial, caller-scoped reads and actions.
+
+After deploying the SAGE MTA, test both the author-scoped SAGE token and the
+openid-only MCP token. The SAGE token must pass author reads; the MCP token must
+receive 403 from both reads and all author actions. A healthy app and correct
+principal-mode environment setting alone do not prove that handlers loaded.
+Also verify the owned-tutorial response against the caller's verified owner
+UUID and try a foreign-owner filter; it must return no rows. Check preview
+authorization with an invalid body (400 for the author token, 403 for MCP)
+without launching a render. Sequential replay must fail, and two simultaneous
+redemptions of one code must produce exactly one success. Complete expiry,
+replica/Redis recovery and full client checks before persistent DEV broker
+activation; restore the original broker/logging settings after controlled tests.
+
+SAGE and MCP builds run the bundle dependency guard before deployment. Each backend must declare every external package imported by its shipped bundles in its own `package.json`; root dependencies do not install into a CF application. SAGE includes `cheerio` and `@sap-ai-sdk/foundation-models` because its shared core bundle imports them. The guard includes `srv-sage` alongside the main, QA and MCP backends.
+
+DEV SAGE explicitly selects `tutorials-credstore` and reads the `tutorials-principals` namespace through a read-only binding. Mirror the existing principal fingerprint keyring there before deployment; retain the original `tutorials` copy and synchronize future rotations. Cross-namespace reads and writes must return 403. The binding is separate from broker activation and principal policy settings.
+
+DEV SAGE and MCP explicitly configure the IAS strategy's named XSUAA fallback with `cds_requires_auth_xsuaa=xsuaa` and `cds_requires_xsuaa_kind=xsuaa`. CAP looks up the selector as a `requires` key; a boolean `auth.xsuaa=true` selects an absent `requires[true]` entry and leaves valid XSUAA tokens rejected. The DEV overlays retain the IAS binding and resolve the existing `tutorials-xsuaa` credentials.
+
+DEV SAGE also sets `PROVIDER_PRINCIPAL_MODE=capture`. For human requests, this intersects token author scopes with active application grants on a verified SAP-default binding. Register through `/account/identity-registration` and obtain author approval before using the DEV SAGE client. MCP retains its current principal mode for end-user compatibility. These settings are confined to the DEV extensions; broker activation is a separate step.
+
 The SAGE isolated backend (`/author/*` + `/preview/render`) ships as a **separate MTA** (`mta-sage.yaml` at
 repo root, module `tutorials-srv-sage`). It is **not** part of the main MTA archive.
 There is **no orchestrated path** — deploy it by hand:
@@ -137,16 +167,32 @@ cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f    # DEV
 
 | Env | SAGE MTA ext | MTA ID (ext) | Notes |
 | --- | --- | --- | --- |
-| dev | `deploy/mta-sage-dev.mtaext` | `tutorials-sage-dev` | No overrides needed — `tutorials-xsuaa` is the DEV XSUAA name |
+| dev | `deploy/mta-sage-dev.mtaext` | `tutorials-sage-dev` | Explicitly selects `tutorials-credstore` for the principal namespace; `tutorials-xsuaa` is the DEV XSUAA name |
 | prod | `deploy/mta-sage-prod.mtaext` | `tutorials-sage-prod` | Overrides `tutorials-xsuaa` → `service-name: xsuaa-imsprod` (PROD XSUAA, xsappname `tutorials-prod`) |
 
 **Service adoption:** every `resources:` entry in `mta-sage.yaml` is
 `org.cloudfoundry.existing-service` (`tutorials-sage-identity`, `tutorials-xsuaa`,
-`tutorials-hana`). The SAGE MTA creates no instances — it adopts the ones the **main MTA
+`tutorials-hana`, `tutorials-principal-credstore`). The SAGE MTA creates no instances — it adopts the ones the **main MTA
 owns**, plus the dedicated IAS instance provisioned by the [sage-ias-setup.md](sage-ias-setup.md)
 runbook. **Deploy the main MTA first** on a fresh space — `tutorials-hana`, `tutorials-xsuaa`,
 and `tutorials-sage-identity` must all exist before `mta-sage.yaml` can adopt them. On an
-existing space the instances are already present; deploy order does not matter.
+existing space the instances are already present, but schema changes still require
+the main HANA deployer before the SAGE backend consumes the new objects.
+
+**Shared SAGE views:** the main HANA task in `.cdsrc.json` collects `["*",
+"srv-sage"]`. The wildcard preserves the default application, HANA and plugin
+models; `srv-sage` adds `AuthorSageService.Tags` and
+`AuthorSageService.MyOwnedTutorials` to the shared HDI schema. The separate SAGE
+MTA has no database deployer. Deploying only that MTA cannot create these views
+and leaves authenticated reads failing with `invalid table name`.
+
+For this schema repair, build the main MTA from the reviewed DEV revision, verify
+both `AuthorSageService.*.hdbview` files in its database module, and deploy the
+main HANA deployer to DEV through deploy-watcher before repeating SAGE author
+reads and broker security checks. This is a schema deployment; it needs no
+tutorial content publication or identity-provider configuration change.
+`test/unit/shared-hdi-sage-build.test.js` verifies that the production collector
+adds only the two SAGE views and preserves existing compiled HDI definitions.
 
 **Before deploying the SAGE MTA for the first time:** ensure `tutorials-sage-identity` has
 been provisioned out-of-band per [sage-ias-setup.md](sage-ias-setup.md) Step 2. This is a

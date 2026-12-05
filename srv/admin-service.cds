@@ -857,6 +857,11 @@ service AdminService {
 
   // GDPR / Privacy
   action anonymizeUser(sapId : String);
+  action anonymizeOwner(ownerId : UUID, dsrRequestNumber : String);
+  @readonly entity VerifiedPrincipals as projection on ims.VerifiedPrincipals excluding { roleGrants };
+  @readonly entity PrincipalRoleGrants as projection on ims.PrincipalRoleGrants;
+  action grantPrincipalRole(principalId : UUID, role : String, reason : String, expiresAt : Timestamp) returns { ok : Boolean };
+  action revokePrincipalRole(principalId : UUID, role : String) returns { ok : Boolean };
   action anonymizeByDsrRequest(sapId : String, dsrRequestNumber : String);
 
   // Maintenance
