@@ -77,6 +77,14 @@ function isUserUuidEnabled() {
   return String(process.env.GITHUB_OIDC_USER_UUID_ENABLED || '').toLowerCase() === 'true'
 }
 
+// An existing confidential IAS client can retain its non-PKCE flow only by
+// exact configuration. Token redemption still requires its private secret.
+// Every supplied challenge must use S256; public/native brokers are separate.
+function permitsConfidentialPkceOmission(clientId) {
+  return typeof clientId === 'string' && clientId.length > 0 &&
+    process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT === clientId
+}
+
 // UUIDv5 (RFC 9562), using the URL namespace and GitHub's immutable numeric ID.
 // SHA-1 is used only for UUID naming; JWT signing remains RS256.
 function githubUserUuid(subject) {
@@ -269,7 +277,7 @@ async function handleAuthorize(req, res, baseUrl) {
   if (redirectUri !== configuredRedirect) {
     return sendJson(res, 400, { error: 'invalid_request', error_description: 'unregistered redirect_uri' })
   }
-  // Validate the IAS request. We only support code + S256 PKCE.
+  // Validate the pinned IAS client before considering its PKCE policy.
   if (q.get('response_type') !== 'code') {
     return errorRedirect(res, baseUrl, redirectUri, state, 'unsupported_response_type', 'only code is supported')
   }
@@ -279,7 +287,9 @@ async function handleAuthorize(req, res, baseUrl) {
   if (!redirectUri) return sendJson(res, 400, { error: 'invalid_request', error_description: 'redirect_uri required' })
   const challenge = q.get('code_challenge')
   const method = q.get('code_challenge_method')
-  if (!challenge || method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+  const hasPkce = q.has('code_challenge') || q.has('code_challenge_method')
+  const confidentialNoPkce = !hasPkce && permitsConfidentialPkceOmission(iasClientId)
+  if (!confidentialNoPkce && (!challenge || method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))) {
     return errorRedirect(res, baseUrl, redirectUri, state, 'invalid_request', 'S256 PKCE required')
   }
 
@@ -293,6 +303,7 @@ async function handleAuthorize(req, res, baseUrl) {
     ias_nonce: q.get('nonce') ?? null,
     ias_code_challenge: q.get('code_challenge') ?? null,
     ias_code_challenge_method: q.get('code_challenge_method') ?? null,
+    ias_confidential_no_pkce: confidentialNoPkce,
     aud: q.get('client_id') ?? null,
     purpose: 'authorize',
   })
@@ -349,6 +360,7 @@ async function handleCallback(req, res, baseUrl) {
     ias_nonce: ctx.ias_nonce,
     ias_code_challenge: ctx.ias_code_challenge,
     ias_code_challenge_method: ctx.ias_code_challenge_method,
+    ias_confidential_no_pkce: ctx.ias_confidential_no_pkce === true,
     ias_redirect_uri: ctx.ias_redirect_uri,
     aud: ctx.aud,
     purpose: 'code',
@@ -421,9 +433,14 @@ async function handleToken(req, res, baseUrl) {
     return sendJson(res, 400, { error: 'invalid_grant' })
   }
 
-  // Verify the S256 challenge required at /authorize.
+  // A supplied S256 challenge cannot be downgraded. Omission requires the
+  // sealed policy from /authorize AND the still-configured confidential client.
   {
-    if (ctx.ias_code_challenge_method !== 'S256' || !verifyPkce(params.code_verifier, ctx.ias_code_challenge)) {
+    const valid = ctx.ias_confidential_no_pkce === true
+      ? permitsConfidentialPkceOmission(expectClient) && ctx.ias_code_challenge === null &&
+        ctx.ias_code_challenge_method === null && params.code_verifier === undefined
+      : ctx.ias_code_challenge_method === 'S256' && verifyPkce(params.code_verifier, ctx.ias_code_challenge)
+    if (!valid) {
       return sendJson(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' })
     }
   }

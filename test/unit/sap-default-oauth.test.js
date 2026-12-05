@@ -67,6 +67,16 @@ function redemption(code, changes={}) {
   return { method:'POST', headers:{ 'content-type':'application/x-www-form-urlencoded' }, body:new URLSearchParams({ grant_type:'authorization_code', client_id:'tutorials-mcp-dev', redirect_uri:'http://127.0.0.1:43210/oauth/callback', code, code_verifier:verifier, ...changes }).toString() };
 }
 describe('SAP-default public-client broker', () => {
+  it('requires native-client S256 even when a GitHub confidential-client omission policy is configured', async () => {
+    const f = fixture();
+    f.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'tutorials-mcp-dev';
+    const url = new URL(authUrl(), base);
+    url.searchParams.delete('code_challenge');
+    url.searchParams.delete('code_challenge_method');
+    const result = await invoke(f.broker.publicHandler, url.pathname + url.search);
+    expect(result.statusCode).toBe(400);
+    expect(f.store.issue).not.toHaveBeenCalled();
+  });
   it.each([['xsuaa-imsprod', 302], ['tutorials-xsuaa', 503]])('selects only the explicitly configured production binding: %s', async (bindingName, status) => {
     const payload = { origin: 'sap.default', user_uuid: 'I000001', user_id: 'synthetic-user',
       grant_type: 'authorization_code', scope: ['openid'], exp: Math.floor(Date.now() / 1000) + 3600 };

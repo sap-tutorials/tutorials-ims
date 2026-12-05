@@ -17,7 +17,7 @@ Date: 2026-12-02. First implementation batch: media access, AI execution/SQL gen
 | Image/attachment bytes-in uploads | Require supported HTTPS raw-GitHub source, consistent channel/slug; image MIME allowlist. Images/attachments have bounded streamed upstream reads; AppRouter bounds concurrent loads and decoded image pixels. SVG and other media responses use sandbox CSP and `nosniff`. | Ingest handlers, shared/AppRouter media policy | Main CAP + AppRouter |
 | Joule tool execution | Independently require Admin for admin tools; reject model-returned tools outside the invocation registry, including explicit empty registries. Generated SQL passes the common SQL policy and is returned for review without an implicit DB preview. | `srv/lib/chat-orchestrator.js`, `analytics-sql-validator.cjs` | Main CAP |
 | `/pats/MyPATs` | Owner may read and invoke the dedicated revoke action. Service-level policy denies generic insert/update/delete independently of UI capability annotations. | `srv/pat-service.cds` + complete compiled model | Main CAP |
-| `/github-oidc/*` | Exact IAS redirect/client binding, valid S256 PKCE, bounded token body, purpose-bound sealed context, issued-code hash and atomic single-use consumption. Missing configuration/store rejects login. | AppRouter shim/code-store, direct `ioredis` dependency, MTA Redis binding, env descriptors | AppRouter + existing Redis |
+| `/github-oidc/*` | Exact IAS redirect/client binding, S256 for modern flows, bounded token body, purpose-bound sealed context, issued-code hash and atomic single-use consumption. An explicitly named confidential IAS client may retain its existing non-PKCE protocol with mandatory client-secret authentication; partial/supplied PKCE cannot downgrade. Missing configuration/store rejects login. | AppRouter shim/code-store, direct `ioredis` dependency, MTA Redis binding, env descriptors | AppRouter + existing Redis |
 
 QA media remains in the main CAP media store; this batch does not migrate it to the QA HDI container. The QA content bundle receives the new CJS closure, but QA has no media-serving routes. Separate authenticated MCP and SAGE MTAs do not own the changed routes/tools and are not deployment targets for this batch. Recheck consumers if these interfaces move.
 
@@ -724,3 +724,29 @@ be verified, keep that surface contained while restoring other services.
 Grant migration, PAT reissue/revocation/erasure checks and the broader database,
 Redis and integration isolation work remain open independently of this
 weekend's foundation release.
+
+### Existing shared IAS confidential-client compatibility
+
+Read-only authenticated inspection on 2026-12-05 reconfirmed that the shared
+GitHub provider in `atxgsg7zi` uses `ias-github-oidc-prod`, client secret in body,
+and PKCE disabled. No IAS settings were changed. Promoting an unconditional
+S256 gate would break that end-user login.
+
+`GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT` defaults to unset and can name only
+the existing configured confidential IAS client. The production overlay names
+`ias-github-oidc-prod`; DEV has no omission policy. Authorization still pins the
+exact client and callback and requires configured private credentials. The
+sealed authorization/code context records whether both PKCE fields were absent.
+Redemption requires that recorded policy, the still-configured client, exact
+client-secret authentication and callback, then atomic issued-code consumption.
+Removing the policy rejects pending omission codes. Partial/empty/plain PKCE
+requests are rejected; any supplied S256 challenge still requires its verifier.
+
+This preserves the existing confidential protocol while deploying callback,
+client, context and replay hardening. PKCE defense for that one shared client
+remains staged until a separately reviewed provider change or migration is
+authorized. The SAP-default public/native broker always requires S256 and is
+unaffected by this policy. Alternative identities retain end-user access only;
+SAP-default/native-author checks still protect author and administration APIs.
+Verify a fresh production GitHub login after deployment, including replay
+denial and SAP-default privileged access, before closing the release gate.
