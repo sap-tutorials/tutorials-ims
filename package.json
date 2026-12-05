@@ -256,7 +256,8 @@
   "overrides": {
     "@sap/cds-compiler": "7.2.1",
     "cross-spawn@^7": "^7.1.1",
-    "piscina@^5": "^5.3.2"
+    "piscina@^5": "^5.3.2",
+    "tar": "^8.0.2"
   },
   "cds": {
     "protocols": {

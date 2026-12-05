@@ -70,6 +70,9 @@ modules:
     properties:
       NODE_ENV: production
       EXPOSE_CAP_UI: false
+      HUGO_OVERRIDE_VERSION: "0.147.8"
+      HUGO_SKIP_CHECKSUM: "false"
+      HUGO_SKIP_DOWNLOAD: "false"
       CREDSTORE_NAMESPACE: tutorials-principals
     provides:
       - name: srv-sage-api

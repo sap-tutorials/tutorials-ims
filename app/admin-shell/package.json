@@ -12,5 +12,10 @@
   },
   "devDependencies": {
     "@ui5/cli": "^4.0.0"
+  },
+  "overrides": {
+    "cross-spawn@^7": "^7.1.1",
+    "proxy-addr@^2": "^2.0.8",
+    "tar": "^8.0.2"
   }
 }
