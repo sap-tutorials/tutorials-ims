@@ -136,7 +136,13 @@ After deploying the SAGE MTA, test both the author-scoped SAGE token and the
 openid-only MCP token. The SAGE token must pass author reads; the MCP token must
 receive 403 from both reads and all author actions. A healthy app and correct
 principal-mode environment setting alone do not prove that handlers loaded.
-Keep the DEV broker disabled until these deployed checks pass.
+Also verify the owned-tutorial response against the caller's verified owner
+UUID and try a foreign-owner filter; it must return no rows. Check preview
+authorization with an invalid body (400 for the author token, 403 for MCP)
+without launching a render. Sequential replay must fail, and two simultaneous
+redemptions of one code must produce exactly one success. Complete expiry,
+replica/Redis recovery and full client checks before persistent DEV broker
+activation; restore the original broker/logging settings after controlled tests.
 
 SAGE and MCP builds run the bundle dependency guard before deployment. Each backend must declare every external package imported by its shipped bundles in its own `package.json`; root dependencies do not install into a CF application. SAGE includes `cheerio` and `@sap-ai-sdk/foundation-models` because its shared core bundle imports them. The guard includes `srv-sage` alongside the main, QA and MCP backends.
 
