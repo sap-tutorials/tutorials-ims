@@ -18,3 +18,10 @@ extends: tutorials-mcp
 
 parameters:
   dest-main-srv: tutorials-main-srv-api-dev
+
+modules:
+  - name: tutorials-srv-mcp
+    properties:
+      # Retain IAS end-user login and resolve the named XSUAA fallback.
+      cds_requires_auth_xsuaa: xsuaa
+      cds_requires_xsuaa_kind: xsuaa
