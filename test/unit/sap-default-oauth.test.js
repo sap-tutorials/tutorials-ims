@@ -201,7 +201,7 @@ describe('SAP-default public-client broker', () => {
   it('binds consent to the originating browser and exact Origin', async () => {
     const f=fixture();const a=await invoke(f.broker.publicHandler,authUrl());const txn=a.body.match(/name="txn" value="([^"]+)"/)[1];
     const body=new URLSearchParams({ txn,decision:'allow' }).toString();
-    for(const headers of [{ origin:base },{ origin:'https://attacker.invalid',cookie:a.headers['set-cookie'].split(';')[0] }]) {
+    for(const headers of [{ origin:base },{ origin:'https://attacker.invalid',cookie:a.headers['set-cookie'].split(';')[0] },{ origin:'null',cookie:a.headers['set-cookie'].split(';')[0] }]) {
       const r=await invoke(f.broker.publicHandler,'/sap-oauth/consent',{ method:'POST',headers:{ 'content-type':'application/x-www-form-urlencoded',...headers },body });
       expect(r.statusCode).toBe(403);
     }
