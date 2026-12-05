@@ -30,6 +30,8 @@ function getPreviewSitePath() {
 }
 export function getHugoBin() {
   if (process.env.PREVIEW_HUGO_BIN) return process.env.PREVIEW_HUGO_BIN;
+  const nativeBin = join(process.cwd(), 'node_modules', 'hugo-extended', 'bin', process.platform === 'win32' ? 'hugo.exe' : 'hugo');
+  if (existsSync(nativeBin)) return nativeBin;
   // #1102: Prefer the REAL hugo-extended vendor binary over the node_modules/
   // .bin/hugo symlink. That symlink points at hugo-extended/lib/cli.js — a
   // Node shim with a `#!/usr/bin/env node` shebang. On Cloud Foundry the

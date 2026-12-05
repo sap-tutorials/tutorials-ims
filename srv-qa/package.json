@@ -20,10 +20,14 @@
     "@tutorials/core": "*",
     "cheerio": "^1.2.0",
     "express": "^5",
-    "hugo-extended": "0.147.8",
+    "hugo-extended": "0.171.0",
     "jose": "6.2.3",
     "markdown-it": "^14.3.0",
     "undici": "8.9.0"
+  },
+  "overrides": {
+    "proxy-addr@^2": "^2.0.8",
+    "tar": "^8.0.2"
   },
   "cds": {
     "requires": {

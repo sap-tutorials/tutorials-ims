@@ -223,6 +223,10 @@ modules:
     properties:
       EXPOSE_CAP_UI: false
       NODE_ENV: production
+      # Keep preview rendering on the reviewed binary with checksum verification.
+      HUGO_OVERRIDE_VERSION: "0.147.8"
+      HUGO_SKIP_CHECKSUM: "false"
+      HUGO_SKIP_DOWNLOAD: "false"
       # GitHub App runtime path (#1154) — default OFF, per-env mtaext flips to
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
