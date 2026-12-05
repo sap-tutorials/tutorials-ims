@@ -566,6 +566,38 @@ This batch establishes urgent application boundaries. It does not close the full
 
 Track each package as planned → implementation verified → DEV verified → PROD verified. Deployed findings close only after negative/positive checks and required cache/data remediation have evidence.
 
+### Artifact dependency follow-up 2026-12-05
+
+The full lockfile review found critical build/test and QA installer findings
+outside the main backend production dependency graph. The follow-up adds tar
+8.0.2-or-later floors to the root/admin build tools and QA/SAGE installers,
+proxy-addr 2.0.8-or-later to admin and preview dependencies, and patched
+cross-spawn floors to the independent frontend build contexts. Explore and
+Channel Atlas use the already reviewed Happy DOM 20.14.3 test environment.
+
+QA and SAGE use the maintained `hugo-extended` 0.171.0 installer, with MTA
+`HUGO_OVERRIDE_VERSION=0.147.8`, checksum verification enabled and downloads
+enabled. The native Hugo version remains 0.147.8 Extended. Both renderers
+select its native `bin/hugo` executable before the legacy `vendor/hugo` path,
+so Cloud Foundry preview children do not need Node on PATH.
+
+Validate independent source lockfiles and the actual generated QA/MCP/SAGE
+runtime manifests. The latter remove private workspace dependencies only
+after their shared bundles are present, matching MTA packaging. Check native
+Hugo installation/checksums, rendering without Node on PATH, frontend tests
+and builds, every admin preload, and production Node/HANA compilation.
+Bundled dependencies inside SAP tooling cannot be replaced by top-level npm
+overrides; inspect installed versions as well as advisory reports. Remaining
+noncritical findings and environment isolation still need their own review.
+
+Local verification passed 117 scoped frontend/preview tests, four real native
+Hugo version/rendering checks with Node absent from PATH, and three tar
+round-trip/traversal checks. Explore, Channel Atlas, every admin preload and
+production Node/HANA compilation passed. After incorporating the worker/spawn
+floors, all 12 tracked lockfile audits and the separate QA/SAGE/MCP runtime
+audits reported zero critical findings. This is source/build evidence; repeat
+the relevant deployed preview and login checks after merge and deployment.
+
 ## SAP-default enrollment and headless broker preparation 2026-12-04
 
 The approved cleanup removed 13 direct privileged assignments from the duplicate alternative-provider identity: three DEV tutorial collections, three PROD tutorial collections and seven shared BTP administration collections. Before/after checks preserved all SAP-default and excluded alternative-provider memberships, including PreRelease. Fresh main-DEV browser checks returned 200 for SAP-default admin/author APIs, 403 for those APIs under GitHub and 200 for GitHub's authenticated-user endpoint. An expired GitHub transaction succeeded on fresh retry. No IAS configuration was changed. Personal assignment details remain in private evidence.
