@@ -124,6 +124,20 @@ discovery/routing env (`srv-mcp-url`, `XSUAA_MCP_URL`, `MCP_ISSUER_KIND`) stays 
 
 ### SAGE MTA (`tutorials-sage`)
 
+The SAGE bootstrap explicitly supplies the `AuthorSageService` implementation
+to CAP. Its compiled `@source` retains `srv-sage/`, while the isolated archive
+places JavaScript handlers under `srv/`. Automatic sibling discovery therefore
+falls back to generic handlers and omits the custom author and ownership checks.
+Keep the explicit implementation binding when changing the bootstrap or build
+layout; `test/unit/sage-handler-loading.test.js` exercises real isolated startup
+with a missing sibling source path, author denial, caller-scoped reads and actions.
+
+After deploying the SAGE MTA, test both the author-scoped SAGE token and the
+openid-only MCP token. The SAGE token must pass author reads; the MCP token must
+receive 403 from both reads and all author actions. A healthy app and correct
+principal-mode environment setting alone do not prove that handlers loaded.
+Keep the DEV broker disabled until these deployed checks pass.
+
 SAGE and MCP builds run the bundle dependency guard before deployment. Each backend must declare every external package imported by its shipped bundles in its own `package.json`; root dependencies do not install into a CF application. SAGE includes `cheerio` and `@sap-ai-sdk/foundation-models` because its shared core bundle imports them. The guard includes `srv-sage` alongside the main, QA and MCP backends.
 
 DEV SAGE explicitly selects `tutorials-credstore` and reads the `tutorials-principals` namespace through a read-only binding. Mirror the existing principal fingerprint keyring there before deployment; retain the original `tutorials` copy and synchronize future rotations. Cross-namespace reads and writes must return 403. The binding is separate from broker activation and principal policy settings.

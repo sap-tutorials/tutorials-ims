@@ -569,3 +569,33 @@ Remaining rollout steps:
 5. Finish verified-login PAT reissue, current-grant/revocation/erasure checks and other integrations before capture/strict. Preserve the installed fingerprint keyring. No production deployment, content publication or environment/data migration is implied.
 
 Source verification passed 165 scoped tests across ten broker/store/discovery/routing/provider/namespace and existing credential files. Shared bundles and external declarations, route/MTA consistency, public endpoints, CSRF clients, documentation sidebar and known-secret/staged Gitleaks guards passed. The registration page has a committed read-only post-deploy browser specification. Actual broker SDK/scope/audience/Redis assurance, restricted binding behavior and the page's deployed browser result remain pending.
+
+## DEV SAGE schema and handler verification 2026-12-05
+
+The named XSUAA fallback is deployed to DEV SAGE/MCP. SAGE has the restricted
+principal-keyring binding and `PROVIDER_PRINCIPAL_MODE=capture`. The shared
+HANA deployer now creates both `AuthorSageService` views, following PR #3269
+at DEV revision `0bad0ad0`. The database task succeeded and HDI logs confirm
+both view deployments. Watcher run
+`tutorials-granite-shared-hdi-dev-20261205-031034` recorded a failed verdict
+because its subsequent health request hit a network error; independent checks
+then returned 200 for main, SAGE and MCP. No database redeployment was needed.
+
+The controlled SAP-default flow passed callback/state/issuer validation,
+S256/resource mismatch denial, token issuance, sequential replay denial,
+identity/scope narrowing, admin denial and SAGE/MCP positive reads. The
+openid-only MCP token unexpectedly received 200 from SAGE's tag read. The
+deployed archive contains the author guard, but its model's `@source` points
+to `srv-sage/` while the handler is packaged under `srv/`. CAP's sibling
+discovery silently substitutes generic handlers, omitting the author and
+ownership checks. Positive reads alone did not establish isolation.
+
+The DEV broker's three settings were restored and its authorize endpoint
+returned 404. The isolated DEV SAGE app was stopped to close this exposed
+surface. The follow-up explicitly binds `AuthorSageService`'s implementation
+in the JavaScript bootstrap and exercises isolated startup with a missing
+sibling source path. Merge and deploy that repair through deploy-watcher
+before restarting SAGE for real author/non-author and ownership verification.
+Concurrent redemption, expiry, replica/Redis recovery, full client integration
+and persistent broker activation remain open. Production and shared IAS
+configuration were not changed.

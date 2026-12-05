@@ -22,6 +22,7 @@
 //   tutorials-srv-sage CF app.
 
 import cds from '@sap/cds';
+import authorSageImplementation from './author-sage-service.js';
 import { principalPolicyMiddleware } from './lib/principal-policy.js';
 import express from 'express';
 
@@ -115,4 +116,13 @@ cds.on('bootstrap', (app) => {
   );
 });
 
-export default cds.server;
+// The isolated build copies handlers into srv/, while the compiled @source
+// retains srv-sage/. Bind the implementation explicitly: sibling discovery
+// would silently select generic handlers and omit author/ownership checks.
+export default function startSageServer(options) {
+  return cds.server({
+    ...options,
+    service: 'AuthorSageService',
+    with: authorSageImplementation,
+  });
+}
