@@ -10,7 +10,13 @@
       {
         "for": "hana",
         "src": "db",
-        "dest": "db"
+        "dest": "db",
+        "options": {
+          "model": [
+            "*",
+            "srv-sage"
+          ]
+        }
       },
       {
         "for": "nodejs",

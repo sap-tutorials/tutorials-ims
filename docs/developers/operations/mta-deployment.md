@@ -154,7 +154,23 @@ cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f    # DEV
 owns**, plus the dedicated IAS instance provisioned by the [sage-ias-setup.md](sage-ias-setup.md)
 runbook. **Deploy the main MTA first** on a fresh space — `tutorials-hana`, `tutorials-xsuaa`,
 and `tutorials-sage-identity` must all exist before `mta-sage.yaml` can adopt them. On an
-existing space the instances are already present; deploy order does not matter.
+existing space the instances are already present, but schema changes still require
+the main HANA deployer before the SAGE backend consumes the new objects.
+
+**Shared SAGE views:** the main HANA task in `.cdsrc.json` collects `["*",
+"srv-sage"]`. The wildcard preserves the default application, HANA and plugin
+models; `srv-sage` adds `AuthorSageService.Tags` and
+`AuthorSageService.MyOwnedTutorials` to the shared HDI schema. The separate SAGE
+MTA has no database deployer. Deploying only that MTA cannot create these views
+and leaves authenticated reads failing with `invalid table name`.
+
+For this schema repair, build the main MTA from the reviewed DEV revision, verify
+both `AuthorSageService.*.hdbview` files in its database module, and deploy the
+main HANA deployer to DEV through deploy-watcher before repeating SAGE author
+reads and broker security checks. This is a schema deployment; it needs no
+tutorial content publication or identity-provider configuration change.
+`test/unit/shared-hdi-sage-build.test.js` verifies that the production collector
+adds only the two SAGE views and preserves existing compiled HDI definitions.
 
 **Before deploying the SAGE MTA for the first time:** ensure `tutorials-sage-identity` has
 been provisioned out-of-band per [sage-ias-setup.md](sage-ias-setup.md) Step 2. This is a
