@@ -1,7 +1,8 @@
 _schema-version: 3.3.0
 # DEV extension for the SAGE backend MTA (mta-sage.yaml).
-# No parameter overrides needed for DEV — tutorials-xsuaa is the correct
-# XSUAA instance name in the dev space. This file exists as a parallel to
+# DEV explicitly selects tutorials-credstore for the restricted principal
+# namespace binding; tutorials-xsuaa is the XSUAA instance in this space.
+# This file exists as a parallel to
 # mcp-dev.mtaext so the deploy command is symmetric:
 #   mbt build -f mta-sage.yaml -t mta_archives
 #   cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f

@@ -21,6 +21,7 @@ build-parameters:
       commands:
         - npm install
         - bash -c "node scripts/bundle-shared.cjs && npx cds build --production"
+        - bash -c "node scripts/check-bundle-externals-declared.cjs"
         # Build-only impl-binding fix: cds build nests handlers under gen/srv-mcp/
         # srv/ but the service @source is srv-mcp/*.cds, so CAP's sibling-impl
         # auto-discovery misses and serves a generic ApplicationService with NO

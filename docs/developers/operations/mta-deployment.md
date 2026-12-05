@@ -124,6 +124,10 @@ discovery/routing env (`srv-mcp-url`, `XSUAA_MCP_URL`, `MCP_ISSUER_KIND`) stays 
 
 ### SAGE MTA (`tutorials-sage`)
 
+SAGE and MCP builds run the bundle dependency guard before deployment. Each backend must declare every external package imported by its shipped bundles in its own `package.json`; root dependencies do not install into a CF application. SAGE includes `cheerio` and `@sap-ai-sdk/foundation-models` because its shared core bundle imports them. The guard includes `srv-sage` alongside the main, QA and MCP backends.
+
+DEV SAGE explicitly selects `tutorials-credstore` and reads the `tutorials-principals` namespace through a read-only binding. Mirror the existing principal fingerprint keyring there before deployment; retain the original `tutorials` copy and synchronize future rotations. Cross-namespace reads and writes must return 403. This does not enable the SAP-default OAuth broker or principal enforcement.
+
 The SAGE isolated backend (`/author/*` + `/preview/render`) ships as a **separate MTA** (`mta-sage.yaml` at
 repo root, module `tutorials-srv-sage`). It is **not** part of the main MTA archive.
 There is **no orchestrated path** — deploy it by hand:
@@ -137,12 +141,12 @@ cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f    # DEV
 
 | Env | SAGE MTA ext | MTA ID (ext) | Notes |
 | --- | --- | --- | --- |
-| dev | `deploy/mta-sage-dev.mtaext` | `tutorials-sage-dev` | No overrides needed — `tutorials-xsuaa` is the DEV XSUAA name |
+| dev | `deploy/mta-sage-dev.mtaext` | `tutorials-sage-dev` | Explicitly selects `tutorials-credstore` for the principal namespace; `tutorials-xsuaa` is the DEV XSUAA name |
 | prod | `deploy/mta-sage-prod.mtaext` | `tutorials-sage-prod` | Overrides `tutorials-xsuaa` → `service-name: xsuaa-imsprod` (PROD XSUAA, xsappname `tutorials-prod`) |
 
 **Service adoption:** every `resources:` entry in `mta-sage.yaml` is
 `org.cloudfoundry.existing-service` (`tutorials-sage-identity`, `tutorials-xsuaa`,
-`tutorials-hana`). The SAGE MTA creates no instances — it adopts the ones the **main MTA
+`tutorials-hana`, `tutorials-principal-credstore`). The SAGE MTA creates no instances — it adopts the ones the **main MTA
 owns**, plus the dedicated IAS instance provisioned by the [sage-ias-setup.md](sage-ias-setup.md)
 runbook. **Deploy the main MTA first** on a fresh space — `tutorials-hana`, `tutorials-xsuaa`,
 and `tutorials-sage-identity` must all exist before `mta-sage.yaml` can adopt them. On an
