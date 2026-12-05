@@ -10,7 +10,7 @@ const probe = String.raw`
   const path = require('node:path');
   const fs = require('node:fs');
   const os = require('node:os');
-  process.env.PROVIDER_PRINCIPAL_MODE = 'capture';
+  process.env.PROVIDER_PRINCIPAL_MODE = process.argv[1];
   process.env.CDS_LOG_LEVEL = 'error';
   (async () => {
     await cds.plugins;
@@ -87,11 +87,11 @@ const probe = String.raw`
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `;
 
-describe('isolated SAGE explicit handler loading', () => {
+describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler loading (%s)', mode => {
   let result;
   beforeAll(() => {
-    const output = execFileSync(process.execPath, ['-e', probe], {
-      cwd: root, env: { ...process.env, CDS_ENV: 'development' },
+    const output = execFileSync(process.execPath, ['-e', probe, mode], {
+      cwd: root, env: { ...process.env, NODE_ENV: 'test', CDS_ENV: 'development' },
       encoding: 'utf8', timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -10,10 +10,9 @@
 //   4. reviewTutorial    — marks reviewed; returns timestamp + notification count
 //   5. snoozeTutorial    — snoozes notifications; returns next date + count
 //
-// Auth gate: @requires 'authenticated-user' (IAS tokens carry no XSUAA scopes).
-// Per-user isolation is maintained via ownership checks identical to those in
-// srv/author-service.js — dropping from Tutorial.Author → authenticated-user
-// does NOT loosen data access, only the service entry gate.
+// CAP authenticates the bearer. Every operation also requires a verified
+// SAP-default SAP ID and native Tutorial.Author scope, in every registry mode.
+// Capture/strict additionally intersect that scope with current grants.
 //
 // Identity resolution: same tiered resolver as srv-mcp — a before('*') hook
 // calls pinResolvedUser to walk (iss,sub) link → sapId → email. This means
@@ -27,6 +26,7 @@
 // (#task-4 — srv-sage handlers + ownership proof)
 
 import cds from '@sap/cds';
+import { isSapDefaultAuthor } from './author-policy.js';
 import { reviewTutorial, snoozeTutorial } from './lib/tutorial-review.js';
 
 // Workspace-first shim — resolves from @tutorials/core in local dev, from the
@@ -81,8 +81,8 @@ export default cds.service.impl(async function () {
   // Fail-open: an unresolvable identity leaves the context unpinned; each
   // handler's own null/anonymous guard then rejects with 401.
   this.before('*', async (req) => {
-    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE) && !req.user.is('Tutorial.Author')) {
-      return req.reject(403, 'SAP-default author approval required.');
+    if (!isSapDefaultAuthor(req.user)) {
+      return req.reject(403, 'SAP-default author access required.');
     }
     try {
       await pinResolvedUser(req.user);

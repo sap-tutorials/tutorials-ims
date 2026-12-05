@@ -649,3 +649,78 @@ must register through their own SAP-default login before their binding and
 grants can be approved. Reviewed grant coverage, PAT reissue, dependency
 remediation and production promotion remain
 open. Production and shared IAS configuration were not changed.
+
+## Production readiness and weekend promotion 2026-12-05
+
+The weekend is the deployment target. Continue the remaining security work;
+defer the selected second administrator's enrollment until they are available.
+Application-grant enforcement stays `legacy` in all three production overlays
+until two approved SAP-default administrators and reviewed author/PAT migration
+are complete. Shipping the foundation does not activate capture or strict.
+
+SAGE author reads, actions and preview now require SAP-default SAP IDs and the
+native `Tutorial.Author` scope independently of registry mode. Capture/strict
+also retain current-grant enforcement. The local exception requires explicit
+CAP `mocked` authentication and never applies with `NODE_ENV=production`.
+An IAS token or an openid-only MCP token cannot enter the author surface.
+Existing IAS-only SAGE clients therefore need the verified SAP-default client
+profile before this gate can be promoted without disrupting author access.
+
+Read-only production inventory identified `xsuaa-imsprod` with xsappname
+`tutorials-prod!t676072`, `tutorials-credstore` on main/MCP, no SAGE Credential
+Store binding, and no principal keyring or `tutorials-principals` mirror. The
+broker encryption secret is present. These are observations, not provisioning
+or deployment evidence. The production overlays select that existing XSUAA
+service explicitly; DEV retains its default `tutorials-xsuaa` selection.
+SAGE selects the production store with read-only access to the principal
+namespace. The production broker remains disabled while its static MCP/SAGE
+policies and production resources are staged. Shared IAS remains unchanged.
+
+### Promotion sequence
+
+1. Merge the readiness PR, deploy fresh DEV artifacts through deploy-watcher,
+   and repeat native author acceptance and alternative/MCP author denial.
+   Complete cross-replica atomic redemption, controlled per-replica Redis
+   failure/recovery and actual MCP/SAGE client integration. Do not take down
+   the shared Redis service for fault testing. DEV may deploy before the full
+   Unit Suite finishes; resolve eventual CI failures before promotion.
+2. Review an exact production promotion diff and commit list. DEV and main
+   currently differ beyond Granite; inventory those changes explicitly before
+   selecting the release. A full DEV promotion is not implied by this runbook.
+   Prepare a clean independent primary clone on main, preserving existing
+   workstation edits. Use merged source and the normal deployment guards.
+3. Provision a separately generated random production fingerprint keyring in
+   the production store and a matching restricted-namespace mirror. Refuse
+   inconsistent existing values, preserve any installed versions, compare in
+   memory, and retain no values in logs or evidence. Verify the restricted
+   SAGE binding can read the mirror and cannot write or read other namespaces.
+4. Record application health, MTA operations, current routes/configuration and
+   prior deployable archives; prepare app/config rollback before any write.
+   Keep grant enforcement staged and the broker disabled initially. Confirm
+   production Redis binding/readiness: the hardened code store depends on it,
+   and the main MTA supplies the AppRouter binding absent from the inventory.
+5. Contain the old SAGE application during the shared HANA deployment. Adding
+   its views while old generic handlers are running can expose author reads.
+   Within the planned SAGE maintenance window, stop that app, deploy the main
+   MTA fully (including admin assets, Redis binding and additive HANA views),
+   then MCP and the hardened SAGE archive through deploy-watcher. Verify the
+   explicit SAGE bootstrap, author-policy module and shared bundles in the
+   archive. Do not reopen the old generic-handler app against the new views.
+6. With production-native clients verified and available, activate only the
+   production SAP-default broker, check discovery and exact client/scope/
+   callback policies, and verify fresh SAP-default author reads, owned-row
+   isolation, admin denial for MCP, alternative-identity author denial, replay
+   and expiry. Existing IAS-only SAGE clients are incompatible with the new
+   author gate; client rollout and service reopening must be coordinated.
+7. Check public tutorials, main admin/author UI, MCP and SAGE, then monitor
+   authentication failures, app health and deployment diagnostics. Publish
+   content only through the canonical GitHub workflow when the reviewed
+   release requires it; code deployment alone does not publish HANA content.
+
+Rollback must preserve the production keyring and identities. Disable the
+new broker and restore reviewed app/config artifacts as needed, but do not
+restore generic SAGE handlers against deployed author views. If SAGE cannot
+be verified, keep that surface contained while restoring other services.
+Grant migration, PAT reissue/revocation/erasure checks and the broader database,
+Redis and integration isolation work remain open independently of this
+weekend's foundation release.

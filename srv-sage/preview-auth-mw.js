@@ -23,6 +23,7 @@
 // into boot and never affects any route other than /preview/render.
 
 import cds from '@sap/cds';
+import { isSapDefaultAuthor } from './author-policy.js';
 import { applyPrincipalPolicy } from './lib/principal-policy.js';
 import { createRequire } from 'node:module';
 
@@ -163,8 +164,8 @@ function buildIasAuthMiddleware() {
         if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
           try { await applyPrincipalPolicy(user); }
           catch { return res.status(403).json({ error: 'author_access_required' }); }
-          if (!user.is('Tutorial.Author')) return res.status(403).json({ error: 'author_access_required' });
         }
+        if (!isSapDefaultAuthor(user)) return res.status(403).json({ error: 'author_access_required' });
         next();
       });
     });
