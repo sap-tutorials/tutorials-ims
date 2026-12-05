@@ -23,7 +23,7 @@
 //     missing `cheerio` while core.bundle.mjs imported it transitively.
 //
 // WHAT IT CHECKS:
-//   For each MODULE_DIR in { srv, srv-qa, srv-mcp } that has a lib/_shared/
+//   For each MODULE_DIR in { srv, srv-qa, srv-mcp, srv-sage } that has a lib/_shared/
 //   directory, it reads every *.bundle.mjs file, extracts ALL bare import
 //   specifiers (not relative, not Node.js builtins), then asserts that EACH
 //   of those specifiers is present in the module's package.json `dependencies`.
@@ -73,6 +73,7 @@ const MODULE_DIRS = [
   { name: 'srv', pkgOverride: 'package.json' },
   { name: 'srv-qa' },
   { name: 'srv-mcp' },
+  { name: 'srv-sage' },
 ];
 
 /**

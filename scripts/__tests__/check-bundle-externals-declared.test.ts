@@ -330,6 +330,29 @@ describe('checkModule', () => {
 // ── THE CRITICAL REGRESSION TESTS ────────────────────────────────────────────
 
 describe('live incident regressions', () => {
+  it('rejects the SAGE startup incident and accepts both required declarations', () => {
+    const root = makeTempRoot();
+    try {
+      const moduleDir = makeModuleDir(root, 'srv-sage', {
+        'core.bundle.mjs': [
+          'import cds from "@sap/cds";',
+          'import fm from "@sap-ai-sdk/foundation-models";',
+          'import * as cheerio from "cheerio";',
+        ].join('\n'),
+      }, { dependencies: { '@sap/cds': '^10.1.0' } });
+      const missing = scanAllModules(root);
+      expect(missing).toHaveLength(1);
+      expect(missing[0].moduleDir).toBe(moduleDir);
+      expect(missing[0].missing).toEqual(['@sap-ai-sdk/foundation-models', 'cheerio']);
+      writeFileSync(join(moduleDir, 'package.json'), JSON.stringify({ dependencies: {
+        '@sap/cds': '^10.1.0', '@sap-ai-sdk/foundation-models': '^2.12.0', cheerio: '^1.2.0',
+      } }));
+      expect(scanAllModules(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   // ── 2026-09-28: srv-qa missing @sap-ai-sdk/orchestration ──────────────────
   it('catches the pre-fix srv-qa state (orchestration imported but not declared)', () => {
     const root = makeTempRoot();
