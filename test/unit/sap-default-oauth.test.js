@@ -17,7 +17,7 @@ function fixture(overrides = {}) {
   };
   const env = { SAP_DEFAULT_OAUTH_ENABLED:'true', SAP_DEFAULT_OAUTH_BASE_URL:base,
     SAP_DEFAULT_OAUTH_CLIENTS:JSON.stringify([{ id:'tutorials-mcp-dev', redirectUris:['http://127.0.0.1:0/oauth/callback'], scopes:['openid'], resource:base+'/mcp-auth' }]) };
-  const identity = { principalId:'I809764', issuer:'https://xsuaa.example.invalid/oauth/token', zoneId:'synthetic-zone', expiresAt:Math.floor(Date.now()/1000)+3600 };
+  const identity = { principalId:'I000001', issuer:'https://xsuaa.example.invalid/oauth/token', zoneId:'synthetic-zone', expiresAt:Math.floor(Date.now()/1000)+3600 };
   const validateToken = vi.fn(async token => ({ ...identity, scopes:token==='browser-token' ? ['openid', 'tutorials.Admin'] : ['openid'] }));
   const exchangeToken = vi.fn(async () => ({ access_token:'narrow-token' }));
   const dependencies = { env, store, validateToken, exchangeToken, getSecret:async ()=>'synthetic-test-key-material-with-more-than-32-bytes', ...overrides };
@@ -72,14 +72,14 @@ describe('SAP-default public-client broker', () => {
     ['alternative origin',{origin:'sap.custom'},403],
     ['machine grant',{grant_type:'client_credentials'},403],
     ['malformed SAP ID',{user_uuid:'not-a-sap-id'},403],
-    ['coerced SAP ID',{user_uuid:['I809764']},403],
+    ['coerced SAP ID',{user_uuid:['I000001']},403],
     ['missing user ID',{user_id:undefined},403],
     ['malformed user ID',{user_id:123},403],
     ['expired source token',{exp:1},403],
     ['foreign source zone',{zone:'foreign-zone'},403],
     ['foreign source issuer',{issuer:'https://foreign.invalid/oauth/token'},403],
   ])('checks the default SDK-validation path: %s',async(_label,changes,status)=>{
-    const identity={origin:'sap.default',user_uuid:'I809764',user_id:'synthetic-user',grant_type:'authorization_code',scope:['openid'],exp:Math.floor(Date.now()/1000)+3600};
+    const identity={origin:'sap.default',user_uuid:'I000001',user_id:'synthetic-user',grant_type:'authorization_code',scope:['openid'],exp:Math.floor(Date.now()/1000)+3600};
     const createSecurityContext=vi.fn(async(_service,{jwt})=>({token:{
       getPayload:()=>({...identity,...(jwt==='browser-token'?changes:{grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer'})}),
       issuer:jwt==='browser-token'&&changes.issuer?changes.issuer:'https://xsuaa.example.invalid/oauth/token',
@@ -188,7 +188,7 @@ describe('SAP-default public-client broker', () => {
     f.validateToken.mockImplementation(async token => {
       if(token==='browser-token')return { ...f.identity,scopes:['openid','tutorials.Admin'] };
       return { ...f.identity,scopes:defect==='extra-scope'?['openid','tutorials.Admin']:['openid'],
-        ...(defect==='foreign-identity'?{principalId:'I503541'}:{}),...(defect==='foreign-issuer'?{issuer:'https://foreign.invalid'}:{}),
+        ...(defect==='foreign-identity'?{principalId:'I000002'}:{}),...(defect==='foreign-issuer'?{issuer:'https://foreign.invalid'}:{}),
         ...(defect==='foreign-zone'?{zoneId:'foreign-zone'}:{}),...(defect==='expired'?{expiresAt:1}:{}) };
     });
     const flow=await start(f);const r=await invoke(f.broker.protectedHandler,flow.completion,{headers:{cookie:flow.cookie},session:{user:{token:{accessToken:'browser-token'}}}});
