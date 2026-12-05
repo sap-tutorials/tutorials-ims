@@ -594,8 +594,36 @@ The DEV broker's three settings were restored and its authorize endpoint
 returned 404. The isolated DEV SAGE app was stopped to close this exposed
 surface. The follow-up explicitly binds `AuthorSageService`'s implementation
 in the JavaScript bootstrap and exercises isolated startup with a missing
-sibling source path. Merge and deploy that repair through deploy-watcher
-before restarting SAGE for real author/non-author and ownership verification.
-Concurrent redemption, expiry, replica/Redis recovery, full client integration
-and persistent broker activation remain open. Production and shared IAS
-configuration were not changed.
+sibling source path. PR #3270 merged at DEV revision `f3458b75`; watcher run
+`tutorials-granite-sage-handler-dev-20261205-040626` successfully deployed
+SAGE 1.0.2 in 256 seconds. The archive guard verified the explicit bootstrap,
+author/ownership handlers, isolated model and restricted binding before the
+live write. SAGE is running again. The renewed binding read the mirrored
+keyring, denied the original namespace and a synthetic write with 403, and
+left both original and mirrored keyrings unchanged.
+
+Fresh SAGE and MCP flows passed sequential and concurrent redemption checks.
+Each concurrent pair returned exactly one token and one replay denial. Both
+flows preserved SAP-default identity and exact narrowed JWT scopes, rejected
+wrong S256 verifiers and resources, and denied main admin access. The SAGE
+token passed both author reads and the read-only slug action. Returned owned
+rows matched the independently verified caller and strict author priority;
+a foreign-owner filter returned no rows. The MCP-only token received 403 on
+both reads, all three author actions and preview. An invalid preview body
+under the SAGE token returned 400 after authorization; full rendering was not
+part of this check. Both tokens initialized authenticated MCP successfully.
+
+Both clients rejected their expired codes with `400 invalid_grant` after the
+real five-minute lifetime. The controlled run recorded 74 passing protocol
+and access checks across both clients. The original broker/debug/logging
+settings were restored; the broker authorize endpoint returned 404 and main,
+SAGE and MCP health checks returned 200. No test tokens, cookies or codes
+were retained in evidence files.
+
+Replica/Redis recovery, full client integration and persistent broker
+activation remain separate assurance steps. A read-only DEV registry
+check found no verified binding for the selected second administrator. They
+must register through their own SAP-default login before their binding and
+grants can be approved. Reviewed grant coverage, PAT reissue, dependency
+remediation and production promotion remain
+open. Production and shared IAS configuration were not changed.
