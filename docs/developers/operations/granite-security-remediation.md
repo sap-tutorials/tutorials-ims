@@ -566,6 +566,38 @@ This batch establishes urgent application boundaries. It does not close the full
 
 Track each package as planned → implementation verified → DEV verified → PROD verified. Deployed findings close only after negative/positive checks and required cache/data remediation have evidence.
 
+### Artifact dependency follow-up 2026-12-05
+
+The full lockfile review found critical build/test and QA installer findings
+outside the main backend production dependency graph. The follow-up adds tar
+8.0.2-or-later floors to the root/admin build tools and QA/SAGE installers,
+proxy-addr 2.0.8-or-later to admin and preview dependencies, and patched
+cross-spawn floors to the independent frontend build contexts. Explore and
+Channel Atlas use the already reviewed Happy DOM 20.14.3 test environment.
+
+QA and SAGE use the maintained `hugo-extended` 0.171.0 installer, with MTA
+`HUGO_OVERRIDE_VERSION=0.147.8`, checksum verification enabled and downloads
+enabled. The native Hugo version remains 0.147.8 Extended. Both renderers
+select its native `bin/hugo` executable before the legacy `vendor/hugo` path,
+so Cloud Foundry preview children do not need Node on PATH.
+
+Validate independent source lockfiles and the actual generated QA/MCP/SAGE
+runtime manifests. The latter remove private workspace dependencies only
+after their shared bundles are present, matching MTA packaging. Check native
+Hugo installation/checksums, rendering without Node on PATH, frontend tests
+and builds, every admin preload, and production Node/HANA compilation.
+Bundled dependencies inside SAP tooling cannot be replaced by top-level npm
+overrides; inspect installed versions as well as advisory reports. Remaining
+noncritical findings and environment isolation still need their own review.
+
+Local verification passed 117 scoped frontend/preview tests, four real native
+Hugo version/rendering checks with Node absent from PATH, and three tar
+round-trip/traversal checks. Explore, Channel Atlas, every admin preload and
+production Node/HANA compilation passed. After incorporating the worker/spawn
+floors, all 12 tracked lockfile audits and the separate QA/SAGE/MCP runtime
+audits reported zero critical findings. This is source/build evidence; repeat
+the relevant deployed preview and login checks after merge and deployment.
+
 ## SAP-default enrollment and headless broker preparation 2026-12-04
 
 The approved cleanup removed 13 direct privileged assignments from the duplicate alternative-provider identity: three DEV tutorial collections, three PROD tutorial collections and seven shared BTP administration collections. Before/after checks preserved all SAP-default and excluded alternative-provider memberships, including PreRelease. Fresh main-DEV browser checks returned 200 for SAP-default admin/author APIs, 403 for those APIs under GitHub and 200 for GitHub's authenticated-user endpoint. An expired GitHub transaction succeeded on fresh retry. No IAS configuration was changed. Personal assignment details remain in private evidence.
@@ -727,9 +759,11 @@ weekend's foundation release.
 
 ### Assembled production promotion checks
 
-The isolated promotion applies 27 merged Granite PRs onto production main,
-plus confidential-client compatibility from DEV PR #3273. That follow-up must
-merge into DEV before this promotion is eligible for deployment.
+Production foundation PR #3274 is merged on main at `c7fb9dca`, including
+27 merged Granite PRs and confidential-client compatibility from DEV PR #3273.
+The separate dependency promotion applies reviewed DEV PRs #3275 and #3276
+onto that production foundation. DEV verification uses merged revision
+`d581a43c`; the dependency promotion remains gated on its fresh deployment.
 The naming-only test edit bundled into one Granite PR is omitted because the
 naming feature is outside this release; the remaining security changes apply
 without conflicts. Production security JSON matches the verified DEV descriptor
@@ -746,6 +780,47 @@ disabled. The compatibility policy below retains that one confidential
 client's current protocol with client-secret authentication and single-use
 codes. Modern/public clients still require S256. Shared IAS remains unchanged;
 live end-user login and native-client/fleet checks remain release gates.
+
+The combined main-based dependency promotion passed 317 tests in 42 selected
+files, 15 worker/process/MCP compatibility checks, four real native Hugo
+version/render checks, Explore/Atlas builds, production Node/HANA compilation,
+bundle dependency and documentation guards, staged secret scanning and diff
+checks. All 12 tracked lockfiles reported zero critical advisories. Independent
+audits of generated main/QA/SAGE/MCP runtime manifests also reported zero
+critical advisories; noncritical totals were 45, 9, 7 and 11 respectively.
+Generated runtime manifests include dependencies absent from the smaller
+source-only sibling graphs, so retain both contexts when assessing findings.
+
+Current production droplets for main, AppRouter, MCP and SAGE were downloaded
+read-only and matched their Cloud Foundry SHA-256 checksums. This establishes
+application rollback evidence, not HANA or service-configuration rollback.
+Never reopen the old generic SAGE handlers against the new author views.
+SAP-default SAGE client PRs #62 and #63 are merged; #63 removes an older
+diagnostic that printed bearer tokens and patches the client's critical
+cross-spawn dependency. The rebuilt 2.0.8 client passes 49 scoped tests,
+TypeScript/webpack, VSIX and secret checks, with zero critical audit findings.
+Its release remains a draft until native-editor acceptance and coordinated
+production rollout are complete.
+
+Fresh full DEV deployment of d581a43c passed 343 smoke checks, admin/QA
+archive guards and six health/access checks. The separate SAGE 1.0.2 deployment
+also passed its source/policy/binding archive guards and health check. Both
+deployed QA and SAGE run Hugo 0.147.8 Extended on Linux with Node absent from
+PATH. Fresh SAP-ID login returned JSON admin/author data; fresh GitHub login
+had neither role and received 403 on both privileged APIs. The public
+identityProvider label is not a verified provenance contract.
+
+DEV replica routing was proved by successful selectors 0/1 and rejection of
+invalid selector 99. With authorization/code issuance pinned to instance 0,
+redemption on 1 and races between both instances passed for SAGE and MCP.
+The current run records 68 passing protocol/access checks, including two
+positive native-Hugo previews, owner isolation, narrowed scopes, wrong-PKCE
+and wrong-resource denial, replay denial and MCP-only author denial. Real
+expiry and controlled instance/Redis connection recovery remain separate
+checks. Temporary DEV broker/logging/replica/autoscaling settings must be
+restored before concluding verification. Production keyring provisioning,
+native-editor acceptance and coordinated rollout remain release gates.
+Production and shared IAS configuration remain unchanged.
 
 Fresh local builds need a populated tutorial cache and the canonical workflow's
 `SNIPPETS_ENABLED_REPOS=meta-tutorials` setting. The upstream snippet
@@ -778,3 +853,30 @@ unaffected by this policy. Alternative identities retain end-user access only;
 SAP-default/native-author checks still protect author and administration APIs.
 Verify a fresh production GitHub login after deployment, including replay
 denial and SAP-default privileged access, before closing the release gate.
+
+### Critical dependency floors
+
+The generated backend audit identified two critical transitive dependencies:
+`piscina` from `@cap-js/ord`, and `cross-spawn` from the MCP SDK and build tools.
+The root overrides now require `piscina` 5.3.2 or later within major 5 and
+`cross-spawn` 7.1.1 or later within major 7. The lockfile resolves 5.4.0 and
+7.1.2 respectively; both support the project's Node 22 runtime. Existing CAP
+and plugin versions are preserved.
+
+The Piscina advisories concern inherited worker options and prototype
+pollution. The cross-spawn advisories concern Windows command/argument
+injection, which also matters to workstation and build tooling. Keep these
+exposure paths distinct when reviewing the remaining dependency advisories.
+
+Validate both the root and generated backend lockfiles, worker execution with
+inherited options, Windows argument handling, MCP stdio negotiation and shared
+bundle loading. Zero critical advisories for this change does not close the
+remaining high/moderate advisories or establish a complete dependency audit
+for every frontend and separately deployed MTA.
+
+The 2026-12-05 validation passed 30 scoped bundle/authentication tests, 15
+worker/argument/MCP-stdio checks, and production Node/HANA compilation. Root
+and generated-backend audits each reported zero critical advisories and 45
+remaining advisories (31 high, 12 moderate, two low). Optional ORD generation
+still fails on `A2aService` OpenAPI metadata with both baseline Piscina 5.1.4
+and patched 5.4.0; this pre-existing generator gap remains open.
