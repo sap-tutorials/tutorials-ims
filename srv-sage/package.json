@@ -18,8 +18,12 @@
     "@sap/xssec": "^4.13.1",
     "cheerio": "^1.2.0",
     "express": "^5",
-    "hugo-extended": "0.147.8",
+    "hugo-extended": "0.171.0",
     "@tutorials/core": "*"
+  },
+  "overrides": {
+    "proxy-addr@^2": "^2.0.8",
+    "tar": "^8.0.2"
   },
   "cds": {
     "requires": {
