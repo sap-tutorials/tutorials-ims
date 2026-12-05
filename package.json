@@ -254,7 +254,9 @@
     "vue-virtual-scroller": "3.0.5"
   },
   "overrides": {
-    "@sap/cds-compiler": "7.2.1"
+    "@sap/cds-compiler": "7.2.1",
+    "cross-spawn@^7": "^7.1.1",
+    "piscina@^5": "^5.3.2"
   },
   "cds": {
     "protocols": {
