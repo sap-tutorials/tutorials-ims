@@ -4,7 +4,12 @@ _schema-version: 3.3.0
 # This file lives at repo root → path: gen/srv-sage (root-relative, no ../).
 # before-all runs from ROOT (no cd ..) — mbt uses the descriptor's directory as cwd.
 ID: tutorials-sage
-version: 1.0.0
+version: 1.0.2
+
+# Each environment must explicitly select its own existing Credential Store.
+# DEV supplies this parameter; an unreviewed PROD deployment cannot inherit it.
+parameters:
+  principal-credstore: UNSET-review-principal-credstore-target
 
 build-parameters:
   before-all:
@@ -16,6 +21,7 @@ build-parameters:
         # prebuild:parsers-bundle writes srv-sage/lib/parsers.bundle.mjs
         # (entry: scripts/parsers/index.ts; exports composeTutorial/renderHugoFrontmatter/normalizeVideo).
         - bash -c "node scripts/bundle-shared.cjs"
+        - bash -c "node scripts/check-bundle-externals-declared.cjs"
         - bash -c "npm run prebuild:parsers-bundle"
         - bash -c "npx cds build --production"
         # @tutorials/core is a workspace package resolved via esbuild bundle in
@@ -64,12 +70,20 @@ modules:
     properties:
       NODE_ENV: production
       EXPOSE_CAP_UI: false
+      CREDSTORE_NAMESPACE: tutorials-principals
     provides:
       - name: srv-sage-api
         properties:
           srv-url: ${default-url}
     requires:
       - name: tutorials-hana
+      - name: tutorials-principal-credstore
+        parameters:
+          config:
+            authorization:
+              default_permissions: []
+              namespace_permissions:
+                tutorials-principals: [read]
       - name: tutorials-sage-identity
       # Hybrid auth: IAS primary (tutorials-sage-identity) + XSUAA fallback.
       # CAP `auth: {kind:ias, xsuaa:true}` in srv-sage/package.json requires TWO bindings.
@@ -78,6 +92,14 @@ modules:
       - name: tutorials-xsuaa
 
 resources:
+  # Copy the installed DEV fingerprint keyring into this dedicated namespace
+  # before deploying SAGE. This binding can read only that namespace, not the
+  # unrelated tutorial secrets, and cannot create/update/delete/list values.
+  - name: tutorials-principal-credstore
+    type: org.cloudfoundry.existing-service
+    parameters:
+      service-name: ${principal-credstore}
+
   # Dedicated IAS public-client instance for SAGE (tutorials-sage-identity).
   # Created out-of-band (see docs/developers/operations/sage-ias-setup.md).
   # Adopted as existing-service so the clientid is STABLE across deploys —

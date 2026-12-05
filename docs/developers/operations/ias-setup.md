@@ -241,6 +241,16 @@ The shim mounts at `/github-oidc/*` on the approuter and exposes the full OIDC s
 
 **IAS admin steps** — register the shim as a Corporate IdP:
 
+Before creating or changing a provider, identify every trusting application by application ID and environment. An application with **Trust All Identity Providers** enabled also trusts newly created providers; adding a DEV provider to a shared tenant can therefore change production authentication. Obtain authorization for that full scope, or establish application-specific trust or a separate DEV tenant first. Duplicate display names are not enough to distinguish DEV and PROD applications.
+
+Verify the provider discovery URL, issuer and client ID against the intended AppRouter environment. A successful DEV application login through a provider backed by the PROD shim does not verify the DEV shim. The S256 setting below is a required configuration step, not evidence that it is already enabled. See the [dated Granite DEV verification](granite-security-remediation.md#dev-verification-2026-12-02-to-2026-12-03).
+
+Trace the actual browser-login client as well as service bindings. Separate CF spaces or IAS service clients can still use one subaccount-wide XSUAA trust and one parent IAS application. The [DEV isolation preparation](granite-security-remediation.md#dev-identity-isolation-preparation-2026-12-03) records that observed topology and the separate-subaccount/test-tenant proposal.
+
+The [separate DEV canary runbook](granite-security-remediation.md#separate-dev-authentication-canary-preparation-on-2026-12-03) records the new DEV subaccount and its trust to the selected existing `al7quhru7` realm, which SAP labels Productive. Before creating that realm's GitHub provider, restrict corporate-provider trust on Administration Console/User Profile while preserving local administrator access. Inspect the actual DEV business application after XSUAA provisioning, then grant only the canary tester role after authenticated missing-role denial. The shared `atxgsg7zi` provider is outside this scope.
+
+The [completed canary verification](granite-security-remediation.md#dev-canary-verification-2026-12-03) records registered SAP/GitHub access, explicit business-application trust and the exact DEV-only bridge callback/restart. Its GitHub provider uses S256 and nonce, with IAS user-store federation disabled. **Enforce Issuer Validation** is an additional RFC 9207 authorization-response check: enable it only when discovery advertises `authorization_response_iss_parameter_supported: true` and responses emit the matching `iss` parameter. [SAP documents this prerequisite](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enforce-issuer-validation-for-corporate-identity-providers). PR #3250 is now deployed to DEV, those prerequisites passed, and the extra checkbox is enabled and verified only on the dedicated `al7quhru7` GitHub provider. BTP still reuses the same origin/email principal for local IAS and GitHub; verify downstream subject/UUID and privileged-role isolation before platform migration. Refresh both the new XSUAA and app sessions after a role change; app-only logout can retain stale scopes.
+
 1. **IAS Admin Console** → **Identity Providers** → **Corporate Identity Providers** → **Create**
    - **Display Name**: `GitHub` *(must match `sap_idp=sap.custom,GitHub`)*
    - **Type**: **OpenID Connect Compliant**
@@ -250,7 +260,9 @@ The shim mounts at `/github-oidc/*` on the approuter and exposes the full OIDC s
    - **Client Secret**: the value you put in `GITHUB_OIDC_IAS_CLIENT_SECRET`
    - **Scopes**: `openid profile email`
    - **PKCE**: S256 (the shim requires it)
-3. **Identity Federation** → "Use Identity Authentication user store" (email-based matching). **Caveat:** GitHub emails are advisory — the shim keys identity on the **GitHub numeric user id** (OIDC `sub`), never on email, because `/user.email` is frequently null and noreply synthetics are not unique. A GitHub user whose verified primary email is private, or whose SAP-ID row has no email yet, will land on a **separate** `Users` row until an explicit account merge (the known #2552 boundary — see [authentication.md](../architecture/authentication.md#known-boundary-social-login-without-sap-id-account)).
+   - **AppRouter callback configuration**: set `GITHUB_OIDC_IAS_REDIRECT_URI` to the exact redirect URI IAS sends for this provider (normally `https://<ias-tenant>/oauth2/callback`). The configured DEV/PROD descriptors use the existing IAS tenant; verify it during the DEV login rehearsal.
+   - **Shared code store**: bind `tutorials-redis-websocket` to AppRouter. Authorization-code issuance and redemption fail closed if the store is unavailable. Codes minted by an older deployment have no issued marker and cannot be redeemed after rollout; finish or restart outstanding logins.
+3. **Identity Federation**: leave **Use Identity Authentication user store** disabled for the dedicated DEV canary. Do not enable email-based profile lookup as a repair for principal reuse. GitHub emails are advisory; the bridge keys its OIDC `sub` on the **GitHub numeric user ID**. Verify actual IAS/XSUAA subjects and grants separately: disabled federation and a numeric bridge subject did not prevent downstream email-principal reuse. See the [current principal gate](granite-security-remediation.md#dev-issuer-rollout-and-principal-mapping-results-2026-12-03) before inferring identity linking or separate platform `Users` records.
 4. Save, then **Enable** `GitHub` for the tutorials application (same place as Step 8a #5).
 
 **Verify the shim is reachable before registering in IAS:**
@@ -266,12 +278,23 @@ If either returns a 503 `server_error`, a credstore secret is missing (`GITHUB_O
 
 ---
 
+## DEV principal and issuer rollout status
+
+The [rollout results](granite-security-remediation.md#dev-issuer-rollout-and-principal-mapping-results-2026-12-03) record completed DEV deployment, canonical GitHub UUID propagation and issuer enforcement. Principal isolation remains open. The business application's Global User ID/None experiment did not separate XSUAA principals and was restored to Email/None. [SAP's subject guidance](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/configure-subject-name-identifier-sent-to-application) says application subject settings are ignored when corporate user-store federation is disabled.
+
+[Enriched Token Claims](https://help.sap.com/docs/cloud-identity-services/cloud-identity-services/enrich-token-claims-coming-from-corporate-idp) supports changing `NameID` with federation disabled. A dedicated-provider `NameID` expression using `user_uuid` was saved and validated, but fresh SDK-validated tokens still reused the XSUAA principal. That experiment was also removed. No UUID-principal grants were created; the original canary grant and SAP-default administrator grants are preserved. Investigate supported IAS/XSUAA identifier propagation and shadow-user behavior before another mapping or privileged-role change. Do not repeat the ineffective application mapping, enable user-store lookup, add email fallback or weaken the UUID checker. Shared IAS/production remain outside this rollout.
+
+Subsequent [token-log diagnosis and support reproduction](granite-security-remediation.md#ias-to-xsuaa-principal-diagnosis-2026-12-03) confirms that IAS sent the UUID-valued `sub` during the earlier experiment. A separate `user_name` enrichment was also correctly forwarded, but XSUAA still resolved the same email-based principal. That test was rolled back too. Support is optional for diagnosing that native behavior; it is no longer the authorization rollout's critical path. Do not add speculative IAS mappings or delete shadow users to force a result.
+
+**Privileged-provider policy:** BTP administration, authoring and application administration require SAP-default sign-in using the user's SAP ID and an explicit approved grant. Alternative providers, including `sap.custom`, are end-user-only. The [canary implementation](granite-security-remediation.md#sap-default-privileged-access-and-uuid-grants-2026-12-03) checks the signed origin and independent provider-ID grants at router and backend. The [SAP-default compatibility fix](granite-security-remediation.md#sap-default-token-compatibility-2026-12-04) supports SAP IDs in the validated `user_uuid` claim; it does not infer identity from email or user name. [DEV canary 1.1.1 assurance](granite-security-remediation.md#dev-canary-deployment-and-grant-assurance-2026-12-04) verified the policy with SAP-default, GitHub and local-IAS logins, independent grants, revocation and expiry. Use fresh provider-selected sessions for grant verification. Main-platform integration and inventory/migration of existing privileged BTP grants follow this assurance.
+
 ## Troubleshooting
 
 ### Users See IDP Picker
 
-**Cause:** Both SAP ID Service and IAS trust are set to "Available for User Logon".
-**Fix:** Disable one — set "Available for User Logon: No" for the one you don't want.
+When multiple trusts are available for user logon, a request without a valid provider selector can show the chooser. For provider-specific AppRouter links, use `sap_idp`: `/login?sap_idp=sap.default` or `/login?sap_idp=sap.custom,GitHub`. The dedicated canary uses the same selectors on `/verified`. Direct XSUAA `/oauth/authorize` requests use `idp` instead; `?idp=` on an AppRouter route does not select the provider.
+
+The DEV browser-test chooser was caused by that parameter mismatch and disappeared with a fresh corrected GitHub login. The product buttons already used `sap_idp`. Preserve required trusts; changing a shared trust to remove this test-link chooser is unnecessary.
 
 ### IAS Login Fails with "Identity Provider could not process the authentication request"
 

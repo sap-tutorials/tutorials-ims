@@ -340,6 +340,8 @@ modules:
       XS_APP_LOG_LEVEL: info
       IMG_GITHUB_AUTH_MODE: 'app'
       IMG_GITHUB_OWNER: 'sap-tutorials'
+      # UUID emission stays dormant unless an environment extension opts in.
+      GITHUB_OIDC_USER_UUID_ENABLED: "false"
       # Public MCP XSUAA issuer (non-secret) that approuter/lib/well-known-oauth.js
       # advertises in the .well-known OAuth discovery docs mcp-remote reads for
       # PKCE. Supplied as env — NOT a 2nd xsuaa binding (see requires note) — so
@@ -405,6 +407,7 @@ modules:
       # approuter resolves runtime secrets from the credstore via
       # approuter/lib/credstore-secret.js (same binding the srv uses).
       - name: tutorials-credstore
+      - name: tutorials-redis-websocket   # atomic, fleet-wide OIDC code consumption
       - name: srv-api
         group: destinations
         properties:

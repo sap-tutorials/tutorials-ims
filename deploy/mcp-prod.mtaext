@@ -24,6 +24,13 @@ _schema-version: 3.3.0
 ID: tutorials-mcp-prod
 extends: tutorials-mcp
 
+modules:
+  - name: tutorials-srv-mcp
+    properties:
+      cds_requires_auth_xsuaa: xsuaa
+      cds_requires_xsuaa_kind: xsuaa
+      PROVIDER_PRINCIPAL_MODE: legacy
+
 resources:
   - name: tutorials-xsuaa
     parameters:

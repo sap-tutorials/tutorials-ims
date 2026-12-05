@@ -212,6 +212,7 @@ export default defineConfig({
           { text: 'Gameboard PROD data troubleshooting', link: '/developers/operations/gameboard-prod-data-troubleshooting' },
           { text: 'GitHub App setup',          link: '/developers/operations/github-app-setup' },
           { text: 'GitHub dispatch PAT rotation', link: '/developers/operations/github-dispatch-pat-rotation' },
+          { text: 'Granite security remediation', link: '/developers/operations/granite-security-remediation' },
           { text: 'HANA AI Core embeddings',   link: '/developers/operations/hana-aicore-embeddings' },
           { text: 'HDI deploy checklist',      link: '/developers/operations/hdi-deploy-checklist' },
           { text: 'IAS setup',                 link: '/developers/operations/ias-setup' },

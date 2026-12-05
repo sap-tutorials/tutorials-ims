@@ -16,6 +16,7 @@
 // (#1105 Task 11 — srv-mcp dedicated authenticated MCP module)
 
 import cds from '@sap/cds';
+import { principalPolicyMiddleware } from './lib/principal-policy.js';
 import { isFlagEnabled } from './lib/db-flags.js';
 
 // Process-level safety net (#2828). srv-mcp was crash-looping in PROD with CF
@@ -41,6 +42,7 @@ process.on('uncaughtException', (err) => {
 });
 
 cds.on('bootstrap', (app) => {
+  cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
   app.disable('x-powered-by');
 
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', channel: 'mcp' }));

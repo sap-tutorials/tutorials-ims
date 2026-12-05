@@ -19,6 +19,18 @@ _schema-version: 3.3.0
 ID: tutorials-sage-prod
 extends: tutorials-sage
 
+parameters:
+  principal-credstore: tutorials-credstore
+
+modules:
+  - name: tutorials-srv-sage
+    properties:
+      cds_requires_auth_xsuaa: xsuaa
+      cds_requires_xsuaa_kind: xsuaa
+      # Native SAP-default author checks apply independently of registry mode.
+      # Enable grant enforcement only after reviewed enrollment/PAT migration.
+      PROVIDER_PRINCIPAL_MODE: legacy
+
 resources:
   - name: tutorials-xsuaa
     parameters:

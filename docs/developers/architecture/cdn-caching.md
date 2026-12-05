@@ -1,5 +1,9 @@
 # CDN / edge caching
 
+Media authorization now uses tutorial status/visibility and `RepoCatalog` source ownership before opening persisted bytes or consulting the AppRouter image LRU. Catalog visibility and `mdFileUrl` are not public-access evidence. Public misses fetch anonymously; unknown historical rows are never served or overwritten by that fetch. Legacy QA/prerelease media URLs redirect to authenticated mounts; private responses use `private, no-store` and bypass public caches. Images receive sandbox CSP and `nosniff`, including SVG passthrough/cache hits.
+
+These source changes cannot revoke bytes already stored at the CDN or browser. The [Granite release runbook](../operations/granite-security-remediation.md) requires a scoped cache inventory/purge and direct-origin checks before closing the media finding.
+
 > **Status:** origin + AppRouter changes **implemented** (this doc's §"The
 > origin is CDN-shaped" and §"Static assets" describe live behavior); the
 > **publish-time purge hook remains proposed** (§"Invalidation on publish").

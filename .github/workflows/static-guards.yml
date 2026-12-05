@@ -31,3 +31,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Static build guards
         run: npm run static-guards
+      - name: DEV identity isolation preflight regressions
+        run: node --test scripts/__tests__/check-dev-identity-isolation.test.cjs
+      - name: DEV provider principal evidence regressions
+        run: node --test scripts/__tests__/check-dev-provider-principals.test.cjs
+      - name: DEV identity canary boundary regressions
+        run: |
+          npm ci --prefix app/identity-canary --ignore-scripts --no-audit --no-fund
+          node --test scripts/__tests__/check-identity-canary.test.cjs scripts/__tests__/identity-canary-authorization.test.cjs

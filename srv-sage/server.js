@@ -22,6 +22,8 @@
 //   tutorials-srv-sage CF app.
 
 import cds from '@sap/cds';
+import authorSageImplementation from './author-sage-service.js';
+import { principalPolicyMiddleware } from './lib/principal-policy.js';
 import express from 'express';
 
 import { createSemaphore } from './preview-semaphore.js';
@@ -46,6 +48,7 @@ const previewSemaphore = createSemaphore(Number(process.env.PREVIEW_MAX_CONCURRE
 const PREVIEW_QUEUE_TIMEOUT_MS = Number(process.env.PREVIEW_QUEUE_TIMEOUT_MS ?? 10_000);
 
 cds.on('bootstrap', (app) => {
+  cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
   app.disable('x-powered-by');
 
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', channel: 'sage' }));
@@ -113,4 +116,13 @@ cds.on('bootstrap', (app) => {
   );
 });
 
-export default cds.server;
+// The isolated build copies handlers into srv/, while the compiled @source
+// retains srv-sage/. Bind the implementation explicitly: sibling discovery
+// would silently select generic handlers and omit author/ownership checks.
+export default function startSageServer(options) {
+  return cds.server({
+    ...options,
+    service: 'AuthorSageService',
+    with: authorSageImplementation,
+  });
+}

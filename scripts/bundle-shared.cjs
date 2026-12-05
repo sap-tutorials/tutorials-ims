@@ -39,6 +39,7 @@ for (const dir of [outDir, 'srv-qa/lib/_shared', 'approuter/lib']) {
 
 // 7 .cjs files from packages/content that must be copied beside the bundle.
 const CONTENT_CJS = [
+  'media-policy.cjs',
   'attachment-ingest.cjs',
   'attachment-mime.cjs',
   'attachment-store.cjs',
@@ -112,7 +113,7 @@ for (const t of targets) {
   console.log('bundled', t.out);
 }
 
-// Copy the 7 .cjs files from packages/content beside the content bundle
+// Copy the external .cjs files from packages/content beside the content bundle
 // so the createRequire('./x.cjs') calls in image-source-handler /
 // attachment-source-handler resolve at CF runtime.
 const contentPkgDir = path.dirname(require.resolve('@tutorials/content'));

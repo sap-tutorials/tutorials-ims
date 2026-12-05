@@ -22,7 +22,7 @@ describe('ingestImage', () => {
       .mockResolvedValueOnce(okResponse())
     const store = fakeStore(null)
     const url = 'https://raw.githubusercontent.com/sap-tutorials/repo-Contribution/main/new.png'
-    const result = await ingestImage(url, { slug: 's', channel: 'qa', deps: {
+    const result = await ingestImage(url, { slug: 's', channel: 'qa', allowPrivate: true, deps: {
       fetchImageResponse, safeFetch, resolveImageGithubToken, store,
     } })
     expect(result.action).toBe('stored')

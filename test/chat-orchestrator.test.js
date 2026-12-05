@@ -114,6 +114,41 @@ describe('chat-orchestrator', () => {
     expect(result).toEqual({ error: 'search_failed', hits: [] });
   });
 
+  it.each(['searchAdminDocs', 'analyticsQuery', 'generateAnalyticsQuery', 'explainAnalyticsResult'])(
+    'denies direct %s dispatch without an authenticated Admin role', async name => {
+      for (const user of [undefined, { id: 'learner' }, { id: 'learner', is: () => false }]) {
+        expect(await dispatchTool(name, {}, user)).toEqual({ error: 'forbidden' });
+      }
+      expect(connectMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([false, true])('rejects an unadvertised model tool even when Admin=%s', async isAdmin => {
+    streamMock.mockReturnValueOnce(makeResponse([], [{
+      id: 'forbidden-query', function: { name: 'generateAnalyticsQuery', arguments: '{}' }
+    }]));
+    streamMock.mockReturnValueOnce(makeResponse([{ getDeltaContent: () => 'Done' }]));
+    const res = fakeRes();
+    await streamChat({
+      res, system: 's', messages: [], deploymentId: 'd1',
+      user: { id: 'caller', is: () => isAdmin }
+    });
+    expect(connectMock).not.toHaveBeenCalled();
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(streamMock.mock.calls[1])).toContain('tool_not_allowed');
+    expect(res.chunks.join('')).not.toContain('"type":"generated-query"');
+  });
+
+  it('does not enable default search when the caller explicitly supplies no tools', async () => {
+    streamMock.mockReturnValueOnce(makeResponse([], [{
+      id: 'unadvertised-search', function: { name: 'searchTutorials', arguments: '{"query":"cap"}' }
+    }]));
+    streamMock.mockReturnValueOnce(makeResponse([{ getDeltaContent: () => 'Done' }]));
+    await streamChat({ res: fakeRes(), system: 's', messages: [], deploymentId: 'd1', tools: [] });
+    expect(connectMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(streamMock.mock.calls[1])).toContain('tool_not_allowed');
+  });
+
   it('emits an error SSE event when the SDK throws', async () => {
     streamMock.mockImplementationOnce(() => { throw new Error('boom'); });
     const res = fakeRes();

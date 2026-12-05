@@ -38,6 +38,12 @@
 
 import cds from '@sap/cds';
 import { getNextLegacyId } from './legacy-id.js';
+import { principalMode, hasSdkIdentity, verifiedPrincipalFromUser, isSapDefaultPrincipal, PrincipalPolicyError } from './provider-principal.js';
+import { findPrincipalUser, ensurePrincipalUser, requestPrincipalBinding } from './principal-registry.js';
+
+function usesPrincipalRegistry(user) {
+  return principalMode() !== 'legacy' && (hasSdkIdentity(user) || !!requestPrincipalBinding(user));
+}
 
 /**
  * Extract the SAP ID for the authenticated user from the request context.
@@ -48,6 +54,10 @@ import { getNextLegacyId } from './legacy-id.js';
  */
 export function resolveUserSapId(user) {
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (usesPrincipalRegistry(user)) {
+    const principal = requestPrincipalBinding(user)?.principal || verifiedPrincipalFromUser(user);
+    return isSapDefaultPrincipal(principal) ? principal.principalId : null;
+  }
   const t = user.authInfo?.token;
   if (t?.userId) return t.userId;
   if (t?.payload?.user_uuid) return t.payload.user_uuid;
@@ -236,6 +246,12 @@ async function linkGithubIdentity(user_ID, gh, db) {
  */
 export async function resolveUser(user, db) {
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (usesPrincipalRegistry(user)) {
+    const pinned = requestPrincipalBinding(user);
+    if (pinned) return pinned.owner;
+    if (!verifiedPrincipalFromUser(user)) throw new PrincipalPolicyError();
+    return (await findPrincipalUser(user, db))?.owner || null;
+  }
   const { Users, UserIdentities } = cds.entities('com.sap.developers.ims');
   const run = (stmt) => (db ? db.run(stmt) : stmt);
 
@@ -348,6 +364,17 @@ export async function resolveUser(user, db) {
  */
 export async function pinResolvedUser(user, db) {
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (usesPrincipalRegistry(user)) {
+    const owner = await resolveUser(user, db);
+    user.attr = { ...user.attr };
+    delete user.attr.dbUserId;
+    delete user.attr.sapId;
+    if (owner) {
+      user.attr.dbUserId = owner.ID;
+      if (owner.sapId) user.attr.sapId = owner.sapId;
+    }
+    return owner;
+  }
   // Idempotent: if already pinned this request, don't re-resolve. Read the
   // cached sapId from user.attr (always writable) first, falling back to the
   // token for older pins.
@@ -443,6 +470,10 @@ export function pickCanonicalRow(rows) {
  * @returns {Promise<object | null>} The Users row (or null if not found / anonymous).
  */
 export async function resolveDbUser(user, columns) {
+  if (usesPrincipalRegistry(user)) {
+    const owner = await resolveUser(user);
+    return owner && columns?.length ? Object.fromEntries(columns.map(key => [key, owner[key]])) : owner;
+  }
   const { Users } = cds.entities('com.sap.developers.ims');
   let q;
   if (user?.attr?.dbUserId) {
@@ -641,6 +672,10 @@ export async function refreshUserPicture(user) {
  */
 export async function provisionDbUser(user, columns) {
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (usesPrincipalRegistry(user)) {
+    const owner = (requestPrincipalBinding(user) || await ensurePrincipalUser(user)).owner;
+    return columns?.length ? Object.fromEntries(columns.map(key => [key, owner[key]])) : owner;
+  }
   const { Users } = cds.entities('com.sap.developers.ims');
   const isu = issuerSubjectFromUser(user);
 
@@ -726,6 +761,7 @@ export async function provisionDbUser(user, columns) {
 export async function resolveDbUserScoped(req, columns) {
   const user = req?.user;
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (usesPrincipalRegistry(user)) return resolveDbUser(user, columns);
   // Thread the request's active tx when present (prevents SQLite deadlock in
   // handlers that already hold the request tx). Falls back to ambient when
   // req.tx is absent (e.g. unit-test synthetic req, MCP path).
@@ -764,6 +800,7 @@ export async function resolveDbUserScoped(req, columns) {
  */
 export async function getOrProvisionDbUser(req, { sapId } = {}, columns) {
   const user = req?.user;
+  if (usesPrincipalRegistry(user)) return provisionDbUser(user, columns);
   // #2738: honor the before('*') pin FIRST. A PAT req.user (mcp-pat-middleware.js)
   // pins the exact attr.dbUserId but has NO iss/sub and, for a migrated user, a
   // NULL sapId → hasToken is false and the sapId fallback below would mint a

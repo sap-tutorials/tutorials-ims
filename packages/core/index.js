@@ -12,6 +12,9 @@
 
 // Previously moved (Task 4)
 export { getNextLegacyId, resetCounters } from './legacy-id.js';
+export * from './provider-principal.js';
+export * from './principal-registry.js';
+export * from './principal-policy.js';
 
 // Moved in Task 6 — re-export public surface; skip test-helper duplicates.
 // secret-resolver.js

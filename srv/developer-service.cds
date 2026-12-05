@@ -7,6 +7,12 @@ using { com.sap.developers.ims as ims } from '../db/schema';
 // `/api` (preserving /api/completeStep etc.); mcp mounts at `/mcp/api`.
 @protocol: [{ kind: 'odata', path: '/api' }, 'graphql', { kind: 'mcp', path: '/mcp/api' }]
 service DeveloperService {
+  @(requires: 'authenticated-user')
+  action registerIdentity() returns { ownerId : UUID; principalId : UUID; };
+  @(requires: 'authenticated-user')
+  action registerFreshIdentity(acknowledgeNewAccount : Boolean) returns {
+    ownerId : UUID;
+  };
 
   // Exposed entities (restricted projections)
   //
@@ -71,13 +77,13 @@ service DeveloperService {
   // reach these (no InternalWrite scope) so there is no IDOR — contrast the
   // #1231 fix where user-scoping params on public actions were made non-trusted.
   @(requires: 'InternalWrite')
-  action completeStepFor(actingSapId : String, slug : String, stepNumber : Integer) returns {
+  action completeStepFor(actingSapId : String, actingOwnerId : UUID, actorToken : LargeString, slug : String, stepNumber : Integer) returns {
     completedSteps : array of Integer;
     points         : Integer;
   };
 
   @(requires: 'InternalWrite')
-  action resetTutorialProgressFor(actingSapId : String, slug : String) returns {
+  action resetTutorialProgressFor(actingSapId : String, actingOwnerId : UUID, actorToken : LargeString, slug : String) returns {
     newAttemptNumber           : Integer;
     previousAttemptCompletedAt : DateTime;
     supersededRecordCount      : Integer;

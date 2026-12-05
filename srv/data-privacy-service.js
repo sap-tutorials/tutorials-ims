@@ -30,6 +30,7 @@ const LOG = cds.log('data-privacy-service');
 const USER_PERSONAL_FIELDS = [
   'firstName', 'lastName', 'email', 'displayName',
   'sapId', 'khorosId', 'khorosLogin', 'khorosAvatarUrl', 'uuid',
+  'githubLogin', 'pictureUrl', 'khorosLinkedAt',
 ];
 
 // Additional columns to project alongside personalFields in each section row.
@@ -119,6 +120,18 @@ export default class DataPrivacyService extends cds.ApplicationService {
       const rows = await this._selectRows(entityName, column, values, personalFields, definitions);
       sections.push({ entity: entityName, count: rows.length, rows });
     }
+
+    // Explicit identity export: omit advisory scope observations, operator
+    // identity/reasons, managed fields and erasure fingerprints.
+    const { VerifiedPrincipals, PrincipalRoleGrants } = cds.entities('com.sap.developers.ims');
+    const bindings = await SELECT.from(VerifiedPrincipals)
+      .columns('ID', 'kind', 'issuer', 'zoneId', 'origin', 'principalId', 'firstSeenAt', 'lastSeenAt', 'revokedAt')
+      .where({ user_ID: user.ID });
+    const grants = bindings.length ? await SELECT.from(PrincipalRoleGrants)
+      .columns('principal_ID', 'role', 'approvedAt', 'expiresAt', 'revokedAt')
+      .where({ principal_ID: { in: bindings.map(binding => binding.ID) } }) : [];
+    sections.push({ entity: VerifiedPrincipals.name, count: bindings.length, rows: bindings });
+    sections.push({ entity: PrincipalRoleGrants.name, count: grants.length, rows: grants });
 
     // -- 4. Emit audit event (fail-open) ------------------------------------
     // createAuditEmitter is already fail-open; binding may be null in unit tests.

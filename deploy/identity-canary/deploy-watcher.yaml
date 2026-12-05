@@ -1,0 +1,25 @@
+project: tutorials-identity-canary
+chain:
+  command: node ../../scripts/deploy-identity-canary.cjs
+  env_flag: '--env {env}'
+envs: [dev]
+exec_policy:
+  hitl: [dev]
+steps:
+  - match: 'CANARY TARGET VERIFIED'
+    name: canary target and source verification
+  - match: 'CANARY ARCHIVE VERIFIED'
+    name: canary archive verification
+  - match: 'CANARY HTTP CHECK FAILED'
+    name: canary public boundary checks
+    status: smoke_regressed
+signals:
+  - id: canary_boundary
+    pattern: 'CANARY BOUNDARY REJECTED'
+    next_action: 'Check the canary target, merged DEV revision and archive; do not bypass the guard.'
+  - id: canary_http
+    pattern: 'CANARY HTTP CHECK FAILED'
+    next_action: 'Inspect only the new identity-canary app; registered login and role checks remain required.'
+# The canary runner enforces API/org/space GUIDs. Main-platform preflights and
+# smoke tests have different targets and do not apply to this separate MTA.
+preflight: []

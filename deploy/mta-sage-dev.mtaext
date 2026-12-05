@@ -1,7 +1,8 @@
 _schema-version: 3.3.0
 # DEV extension for the SAGE backend MTA (mta-sage.yaml).
-# No parameter overrides needed for DEV — tutorials-xsuaa is the correct
-# XSUAA instance name in the dev space. This file exists as a parallel to
+# DEV explicitly selects tutorials-credstore for the restricted principal
+# namespace binding; tutorials-xsuaa is the XSUAA instance in this space.
+# This file exists as a parallel to
 # mcp-dev.mtaext so the deploy command is symmetric:
 #   mbt build -f mta-sage.yaml -t mta_archives
 #   cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f
@@ -12,3 +13,15 @@ _schema-version: 3.3.0
 #   cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f
 ID: tutorials-sage-dev
 extends: tutorials-sage
+
+parameters:
+  principal-credstore: tutorials-credstore
+
+modules:
+  - name: tutorials-srv-sage
+    properties:
+      # CAP's IAS fallback selects a named requires entry, not a boolean.
+      cds_requires_auth_xsuaa: xsuaa
+      cds_requires_xsuaa_kind: xsuaa
+      # SAGE authors need a verified SAP-default binding and active approval.
+      PROVIDER_PRINCIPAL_MODE: capture

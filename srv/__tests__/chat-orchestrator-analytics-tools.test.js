@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import cds from '@sap/cds';
 
 cds.test('serve', '--project', '.', '--in-memory');
@@ -6,7 +6,7 @@ cds.test('serve', '--project', '.', '--in-memory');
 const { dispatchTool } = await import('../lib/chat-orchestrator.js');
 
 describe('generateAnalyticsQuery (Phase 5)', () => {
-  it('validates LLM-emitted spec and returns sql + preview on success', async () => {
+  it('validates LLM-emitted spec and returns SQL without executing a preview', async () => {
     const user = new cds.User.Privileged();
     const llmSpec = {
       version: 1,
@@ -18,11 +18,30 @@ describe('generateAnalyticsQuery (Phase 5)', () => {
       orderBy: [],
       limit: 5,
     };
+    const run = vi.spyOn(cds.db, 'run');
     const result = await dispatchTool('generateAnalyticsQuery', { spec: llmSpec }, user);
+    expect(run).not.toHaveBeenCalled();
+    run.mockRestore();
     expect(result.errors).toEqual([]);
     expect(result.spec).toEqual(llmSpec);
     expect(result.sql).toMatch(/SELECT\s+tr\.ID\s+FROM/i);
-    expect(Array.isArray(result.preview?.rows)).toBe(true);
+    expect(result.preview).toBeUndefined();
+  });
+
+  it('rejects an expression that reads a table outside the analytics allowlist', async () => {
+    const spec = {
+      version: 1, from: { entity: 'TaskRecords', alias: 'tr' }, joins: [],
+      filterTree: null, groupBy: [], orderBy: [], limit: 1,
+      select: [{ kind: 'expression', id: 's1', alias: 'stolen',
+        sql: '(SELECT MAX(value) FROM COM_SAP_DEVELOPERS_IMS_SECRETS)' }]
+    };
+    const run = vi.spyOn(cds.db, 'run');
+    const result = await dispatchTool('generateAnalyticsQuery', { spec }, new cds.User.Privileged());
+    expect(run).not.toHaveBeenCalled();
+    run.mockRestore();
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(result.sql).toBeUndefined();
+    expect(result.preview).toBeUndefined();
   });
 
   it('returns errors on invalid spec', async () => {

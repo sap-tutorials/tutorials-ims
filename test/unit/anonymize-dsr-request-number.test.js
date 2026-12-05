@@ -11,6 +11,14 @@
 
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import cds from '@sap/cds';
+import { randomBytes } from 'node:crypto';
+import { afterAll } from 'vitest';
+const previousFingerprintKeys = process.env.PRINCIPAL_FINGERPRINT_KEYRING;
+process.env.PRINCIPAL_FINGERPRINT_KEYRING = JSON.stringify({ active: 'fixture', keys: { fixture: randomBytes(32).toString('base64') } });
+afterAll(() => {
+  if (previousFingerprintKeys === undefined) delete process.env.PRINCIPAL_FINGERPRINT_KEYRING;
+  else process.env.PRINCIPAL_FINGERPRINT_KEYRING = previousFingerprintKeys;
+});
 
 const project = cds.test('serve', '--project', '.', '--in-memory');
 

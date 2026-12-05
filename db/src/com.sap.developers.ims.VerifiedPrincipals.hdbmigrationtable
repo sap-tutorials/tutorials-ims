@@ -1,0 +1,19 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_VerifiedPrincipals (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  user_ID NVARCHAR(36),
+  kind NVARCHAR(8),
+  issuer NVARCHAR(512),
+  zoneId NVARCHAR(64),
+  origin NVARCHAR(255),
+  principalId NVARCHAR(255),
+  firstSeenAt TIMESTAMP,
+  lastSeenAt TIMESTAMP,
+  observedRoles NCLOB,
+  revokedAt TIMESTAMP,
+  PRIMARY KEY(ID)
+)

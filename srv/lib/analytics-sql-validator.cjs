@@ -161,6 +161,7 @@ function validateTableScopes(node, allowed, inScope) {
     // 2a) Check this select's own FROM tables.
     if (Array.isArray(node.from)) {
       for (const f of node.from) {
+        if (f.db) throw new Error('Schema-qualified tables are not in the analytics allowlist')
         if (f.table && typeof f.table === 'string') {
           assertTableAllowed(f.table, allowed, selfScope)
         }
@@ -168,16 +169,15 @@ function validateTableScopes(node, allowed, inScope) {
         // frame. node-sql-parser exposes the subquery select either directly on
         // f.expr (type:'select') or wrapped as f.expr.ast (with tableList/
         // columnList/ast/parentheses). Unwrap both shapes.
-        const sub = f.expr && (f.expr.type === 'select' ? f.expr : f.expr.ast)
-        if (sub && sub.type === 'select') {
-          validateTableScopes(sub, allowed, selfScope)
-        }
+        descendSelects(f, allowed, selfScope)
       }
     }
 
-    // 2b) Subqueries in WHERE / HAVING / columns inherit this scope frame.
-    for (const key of ['where', 'having', 'columns']) {
-      descendSelects(node[key], allowed, selfScope)
+    // Expressions in every clause inherit this scope frame, including JOIN
+    // conditions (above), ORDER BY and GROUP BY. Skip the scope-bearing
+    // clauses already handled explicitly.
+    for (const [key, value] of Object.entries(node)) {
+      if (!['with', 'from', '_next'].includes(key)) descendSelects(value, allowed, selfScope)
     }
 
     // 2c) Set-operation arms (UNION/INTERSECT/EXCEPT) share this scope's CTEs.

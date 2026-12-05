@@ -30,6 +30,7 @@ modules:
       # resolveGithubToken (App-first, PAT fallback). Requires the GitHub App
       # installed on tutorials-ims with Actions:write + Contents:write.
       USE_GITHUB_APP: 'true'
+      PROVIDER_PRINCIPAL_MODE: legacy
       # A2A agent card tokenUrl derivation (srv/lib/runtime-config/a2a-settings.js reads XSUAA_MCP_URL) — #2593
       XSUAA_MCP_URL: https://atxgsg7zi.accounts.ondemand.com
       MCP_ISSUER_KIND: ias
@@ -77,6 +78,18 @@ modules:
       # /SECRET, GITHUB_OIDC_SIGNING_KEY, GITHUB_OIDC_STATE_SECRET, GITHUB_OIDC_IAS_
       # CLIENT_ID/SECRET) live in the PROD BTP Credential Store, never here.
       GITHUB_OIDC_ENABLED: "true"
+      # The existing shared IAS provider uses confidential client authentication
+      # without PKCE. Retain only that exact client's flow; no IAS changes.
+      # Supplied challenges, DEV and public/native brokers still require S256.
+      GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT: ias-github-oidc-prod
+      # Staged production broker; activation follows independent DEV recovery
+      # and full client verification. Shared IAS settings are unchanged.
+      SAP_DEFAULT_OAUTH_ENABLED: "false"
+      SAP_DEFAULT_OAUTH_BASE_URL: https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com
+      SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME: xsuaa-imsprod
+      SAP_DEFAULT_OAUTH_CLIENTS: >-
+        [{"id":"tutorials-mcp-prod","redirectUris":["http://127.0.0.1:0/oauth/callback"],"scopes":["openid"],"resource":"https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/mcp-auth"},{"id":"tutorials-sage-prod","redirectUris":["vscode://sap-tutorials.sage-tutorial-extension/oauth/callback"],"scopes":["openid","tutorials-prod!t676072.Tutorial.Author"],"resource":"https://tutorial-system-prod-tutorials-srv-sage.cfapps.eu10-005.hana.ondemand.com/author"}]
+      GITHUB_OIDC_IAS_REDIRECT_URI: https://atxgsg7zi.accounts.ondemand.com/oauth2/callback
       # MCP consent-proxy authorization server (approuter/lib/mcp-consent.js) — the
       # per-request "Application Access Request" consent screen before brokering the
       # real IAS public-PKCE flow. When ON, protected-resource + authorization-server
