@@ -5,6 +5,23 @@ description: Why the shared caching service uses the CDS-Database store in hybri
 
 # `cds-caching` CDS-Database store + metrics
 
+## Runtime patch delivery
+
+The main MTA module installs its own production dependencies, then explicitly
+runs `scripts/patch-cap-runtime.cjs` from `gen/srv`. Both MTA descriptors use
+this sequence. The build applies the reviewed `cds-caching+2.1.0.patch` to
+that installed runtime copy and retains the patch files in the generated
+module for CF installation/rebuild hooks. It fails if the dependency version,
+patch application or atomic cache implementation differs from expectations.
+The repository's npm script policy remains unchanged.
+
+Before release approval, inspect `tutorials-srv/data.zip` inside the actual
+MTA archive: its `node_modules/cds-caching/lib/support/KeyvCDS.js` must use
+the atomic UPSERT and its `patches/cds-caching+2.1.0.patch` must match source.
+A patched root dependency tree does not establish deployed runtime parity.
+The packaging regression executes the real adapter before/after patching
+an isolated installed-module fixture; it makes no live database writes.
+
 > Issue #1179. Builds on the #1177 prototype ([kg-neighborhood cache](../../../srv/lib/kg-neighborhood-cache.js), PR #1178) and the #1181 [on-read fetch caching](./on-read-fetch-caching.md). Unblocked once #1178 landed.
 >
 > **⚠️ Read the [CF boot resolve-guard](#cf-boot-the-resolve-guard-crash-1179-revert--1182-fix) section first.** The first srv deploy carrying `store: "cds"` crash-looped on CF (#1179 was reverted in PR #1207). The store is re-enabled by #1182, which pairs the config with a resolve-guard fix. Do not re-enable `store: "cds"` without both halves of that fix in place.

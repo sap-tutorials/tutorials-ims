@@ -48,6 +48,20 @@ each resource as `org.cloudfoundry.existing-service` and adopt the main MTA's in
 
 ## Prerequisites
 
+### Production release approval
+
+A deadline, a merged PR and approval to prepare a release do not authorize
+production deployment. Complete the full DEV/main scope review, CI and scoped
+validation, source/archive checks, service/database rollback review and
+coordinated client plan first. Present the exact target, modules, content
+publication scope and operator-controlled cutover for explicit approval.
+Until approval, production deployment, provisioning, activation, configuration
+changes and workflow dispatch remain on hold. The deploy-watcher descriptor
+marks PROD as operator-only; its confirmation flag does not supply approval.
+
+SAGE client validation uses the normal production setup. The client supports
+PROD only; do not introduce a DEV client configuration for release acceptance.
+
 - CF CLI logged in to target org/space
 - `mbt` (MTA Build Tool) installed: `npm i -g mbt`
 - `cf deploy` plugin installed: `cf install-plugin multiapps`
@@ -152,7 +166,7 @@ DEV SAGE explicitly selects `tutorials-credstore` and reads the `tutorials-princ
 
 DEV SAGE and MCP explicitly configure the IAS strategy's named XSUAA fallback with `cds_requires_auth_xsuaa=xsuaa` and `cds_requires_xsuaa_kind=xsuaa`. CAP looks up the selector as a `requires` key; a boolean `auth.xsuaa=true` selects an absent `requires[true]` entry and leaves valid XSUAA tokens rejected. The DEV overlays retain the IAS binding and resolve the existing `tutorials-xsuaa` credentials.
 
-DEV SAGE also sets `PROVIDER_PRINCIPAL_MODE=capture`. For human requests, this intersects token author scopes with active application grants on a verified SAP-default binding. Register through `/account/identity-registration` and obtain author approval before using the DEV SAGE client. MCP retains its current principal mode for end-user compatibility. These settings are confined to the DEV extensions; broker activation is a separate step.
+The DEV backend descriptor sets `PROVIDER_PRINCIPAL_MODE=capture` for server authorization checks, intersecting token author scopes with active application grants on a verified SAP-default binding. This does not make DEV a supported SAGE client environment. SAGE release acceptance uses its normal PROD setup during an explicitly approved deployment window. MCP retains its current principal mode for end-user compatibility; broker activation is a separate approved step.
 
 The SAGE isolated backend (`/author/*` + `/preview/render`) ships as a **separate MTA** (`mta-sage.yaml` at
 repo root, module `tutorials-srv-sage`). It is **not** part of the main MTA archive.
