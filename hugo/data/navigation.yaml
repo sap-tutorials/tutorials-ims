@@ -63,9 +63,9 @@ groups:
         label: Operate
         href: /operate/
         icon: settings
-        paletteLabel: Operate — deploy, run, secure, govern on BTP
+        paletteLabel: Operate — deploy, run, secure, govern on SAP Business AI Platform
         paletteIcon: shield
-        keywords: [operate, deploy, run, btp, security, govern, devops, verb]
+        keywords: [operate, deploy, run, btp, business ai platform, sap platform, security, govern, devops, verb]
       - id: explore-ai
         label: Extend with AI
         href: /ai/

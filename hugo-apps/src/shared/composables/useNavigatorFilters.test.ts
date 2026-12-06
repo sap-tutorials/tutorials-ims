@@ -13,6 +13,28 @@ const cards: CardItem[] = [
 ]
 
 describe('useNavigatorFilters', () => {
+  it('preserves bookmarked product and topic filters after a display-label rename', async () => {
+    const slug = 'software-product>sap-btp-cloud-foundry-environment'
+    const allCards = ref([{ ...cards[0], displayTags: ['Cloud Foundry environment on SAP platform'], displayTagSlugs: [slug] }])
+    const tutorials = ref<TutorialEntry[]>([{ slug: 'cf-env', title: 'Environment overview', description: '', time: 10,
+      level: 'beginner', stepCount: 1, primaryTag: '', displayTags: ['Cloud Foundry environment on SAP platform'], displayTagSlugs: [slug] }])
+    const f = useNavigatorFilters({ allCards, tutorials, syncURL: false })
+    f.filters.products = [slug]
+    f.filters.topics = ['Cloud']
+    await nextTick()
+    expect(f.displayedItems.value.map(c => c.id)).toEqual(['m1'])
+    expect(f.selectedProducts.value).toEqual([{ label: 'Cloud Foundry environment on SAP platform', slugs: [slug] }])
+    expect(f.availableTopics.value).toContain('Cloud')
+  })
+
+  it('keeps the approved Cloud Foundry runtime and environment as distinct product choices', () => {
+    const labels = ['Cloud Foundry runtime on SAP platform', 'Cloud Foundry environment on SAP platform']
+    const tutorials = ref<TutorialEntry[]>(labels.map((label, i) => ({ slug: `cf-${i}`, title: label, description: '',
+      time: 10, level: 'beginner', stepCount: 1, primaryTag: '', displayTags: [label], displayTagSlugs: [`cf-${i}`] })))
+    const f = useNavigatorFilters({ allCards: ref([]), tutorials, syncURL: false })
+    expect(f.availableProducts.value.map(p => p.label).sort()).toEqual([...labels].sort())
+  })
+
   it('returns all cards when no filters active', () => {
     const allCards = ref(cards)
     const { displayedItems } = useNavigatorFilters({ allCards, syncURL: false })

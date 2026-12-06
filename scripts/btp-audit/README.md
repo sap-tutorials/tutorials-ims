@@ -1,5 +1,11 @@
 # BTP → BAIP Homepage Content Audit
 
+For the approved December 2026 Tranche 1/2 migration, use
+[the product naming audit](../product-naming/README.md). The historical
+classifier below does not produce the newly approved service names, and its
+field map predates the current verb/shelf entity keys. Do not run it or apply
+historical changesets for that migration.
+
 One-off data-cleanse pipeline: audit BTP references in Production homepage
 descriptive text and rewrite them for the Business AI Platform rename.
 

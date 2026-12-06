@@ -2,6 +2,8 @@
 
 This folder is the operational manual for everyone working with the SAP Developers tutorial system. It replaces the historical `meta-tutorials` run-book.
 
+For current terminology, see [Product and service name changes: Tranches 1 and 2](product-and-service-name-changes.md). Both tranches are approved and live; the guide covers all 27 entries and their usage rules.
+
 ## Pick your persona
 
 If you have never published through this platform, start with **New tutorial author** — it comes first because you complete it first. Once you are set up and writing markdown day-to-day, **Tutorial author** is your reference.

@@ -1,0 +1,251 @@
+{
+    "version":  "2026-12-03",
+    "status":  "approved-and-live",
+    "sourceSha256":  "214d98f4276e4521d1aafd5b9c73347a73c3685fbda80b9db29e615586f86d64",
+    "scope":  "The 27 named entries only. Parent-name metadata is not an automatic replacement rule for all BTP mentions.",
+    "entries":  [
+                    {
+                        "id":  "T1-2",
+                        "oldName":  "OAuth 2.0 on SAP BTP",
+                        "newName":  "OAuth 2.0 service on SAP platform",
+                        "firstMention":  "OAuth 2.0 service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-3",
+                        "oldName":  "Object Store on SAP BTP",
+                        "newName":  "Object Store service on SAP platform",
+                        "firstMention":  "Object Store service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-4",
+                        "oldName":  "PostgreSQL on SAP BTP, hyperscaler option",
+                        "newName":  "PostgreSQL on SAP platform, hyperscaler option",
+                        "firstMention":  "PostgreSQL on SAP platform, hyperscaler option",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-5",
+                        "oldName":  "Redis on SAP BTP",
+                        "newName":  "Redis service on SAP platform",
+                        "firstMention":  "Redis service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-6",
+                        "oldName":  "Redis on SAP BTP, hyperscaler option",
+                        "newName":  "Redis service on SAP platform, hyperscaler option",
+                        "firstMention":  "Redis service on SAP platform, hyperscaler option",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-7",
+                        "oldName":  "SAP Alert Notification service for SAP BTP",
+                        "newName":  "SAP alert notification service on SAP platform",
+                        "firstMention":  "SAP alert notification service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-8",
+                        "oldName":  "SAP Application Logging service for SAP BTP",
+                        "newName":  "SAP Application Logging service on SAP platform",
+                        "firstMention":  "SAP Application Logging service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-9",
+                        "oldName":  "SAP BTP, Cloud Foundry runtime",
+                        "newName":  "Cloud Foundry runtime on SAP platform",
+                        "firstMention":  "Cloud Foundry runtime on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-10",
+                        "oldName":  "SAP BTP, Kyma runtime",
+                        "newName":  "Kyma runtime on SAP platform",
+                        "firstMention":  "Kyma runtime on SAP platform",
+                        "aliases":  [
+                                        "SAP BTP Kyma Runtime"
+                                    ]
+                    },
+                    {
+                        "id":  "T1-11",
+                        "oldName":  "SAP Cloud Management service for SAP BTP",
+                        "newName":  "SAP Cloud Management service on SAP platform",
+                        "firstMention":  "SAP Cloud Management service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-12",
+                        "oldName":  "SAP HANA service for SAP BTP",
+                        "newName":  "SAP HANA service on SAP platform",
+                        "firstMention":  "SAP HANA service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-13",
+                        "oldName":  "SAP HTML5 Application Repository service for SAP BTP",
+                        "newName":  "SAP HTML5 Application Repository service on SAP platform",
+                        "firstMention":  "SAP HTML5 Application Repository service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-14",
+                        "oldName":  "SAP Monitoring service for SAP BTP",
+                        "newName":  "SAP Monitoring service on SAP platform",
+                        "firstMention":  "SAP Monitoring service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-15",
+                        "oldName":  "SAP Solution Lifecycle Management service for SAP BTP",
+                        "newName":  "SAP Solution Lifecycle Management service on SAP platform",
+                        "firstMention":  "SAP Solution Lifecycle Management service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-16",
+                        "oldName":  "SAP Usage Data Management service for SAP BTP",
+                        "newName":  "SAP Usage Data Management service on SAP platform",
+                        "firstMention":  "SAP Usage Data Management service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T1-17",
+                        "oldName":  "Dynatrace Agent Activation for SAP BTP",
+                        "newName":  "Dynatrace Agent Activation service on SAP platform",
+                        "firstMention":  "Dynatrace Agent Activation service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-2",
+                        "oldName":  "SAP BTP Administrator\u0027s Guide",
+                        "newName":  "SAP Business AI Platform Administration Guide",
+                        "firstMention":  "SAP Business AI Platform Administration Guide",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-3",
+                        "oldName":  "SAP BTP Developer\u0027s Guide",
+                        "newName":  "SAP Business AI Platform Developer\u0027s Guide",
+                        "firstMention":  "SAP Business AI Platform Developer\u0027s Guide",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-4",
+                        "oldName":  "SAP BTP, Cloud Foundry environment",
+                        "newName":  "Cloud Foundry environment on SAP platform",
+                        "firstMention":  "Cloud Foundry environment on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-5",
+                        "oldName":  "SAP BTP, Kyma runtime, private cloud edition",
+                        "newName":  "Kyma runtime on SAP platform, private cloud edition",
+                        "firstMention":  "Kyma runtime on SAP platform, private cloud edition",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-6",
+                        "oldName":  "SAP BTP, partner-managed edition",
+                        "newName":  "SAP platform, partner-managed edition",
+                        "firstMention":  "SAP platform, partner-managed edition",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-7",
+                        "oldName":  "MCP server for SAP BTP administration",
+                        "newName":  "MCP server for SAP platform",
+                        "firstMention":  "MCP server for SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-8",
+                        "oldName":  "PostgreSQL on SAP BTP",
+                        "newName":  "PostgreSQL on SAP platform",
+                        "firstMention":  "PostgreSQL service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-9",
+                        "oldName":  "PostgreSQL on SAP BTP for partners",
+                        "newName":  "PostgreSQL on SAP platform, partner-managed edition",
+                        "firstMention":  "PostgreSQL service on SAP platform, partner-managed edition",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-10",
+                        "oldName":  "SAP Alert Notification service for SAP BTP, partner-managed edition",
+                        "newName":  "SAP alert notification service on SAP platform, partner-managed edition",
+                        "firstMention":  "SAP alert notification service on SAP platform, partner-managed edition",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-11",
+                        "oldName":  "business notifications option for SAP Alert Notification service for SAP BTP",
+                        "newName":  "business notifications option for SAP alert notification service on SAP platform",
+                        "firstMention":  "business notifications option for SAP alert notification service on SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    },
+                    {
+                        "id":  "T2-12",
+                        "oldName":  "multi-cloud foundation for SAP BTP",
+                        "newName":  "multi-cloud foundation for SAP platform",
+                        "firstMention":  "multi-cloud foundation for SAP platform",
+                        "aliases":  [
+
+                                    ]
+                    }
+                ]
+}
