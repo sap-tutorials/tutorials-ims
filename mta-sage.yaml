@@ -16,6 +16,7 @@ build-parameters:
     - builder: custom
       commands:
         - npm install
+        - npm run prepare:dependency-security
         # Bundle workspace packages + build parsers bundle for srv-sage.
         # bundle-shared.cjs writes srv-sage/lib/_shared/core.bundle.mjs.
         # prebuild:parsers-bundle writes srv-sage/lib/parsers.bundle.mjs

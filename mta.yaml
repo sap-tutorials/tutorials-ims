@@ -26,6 +26,7 @@ build-parameters:
     - builder: custom
       commands:
         - npm install
+        - npm run prepare:dependency-security
         # Run cds build, hugo-apps install, and display-app install+build in
         # parallel — they're independent of each other. cds build is the long
         # pole (~15s); the other two complete during its window. Saves ~20-40s
