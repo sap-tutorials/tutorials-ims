@@ -25,6 +25,13 @@ function fixture() {
   if (fs.readFileSync(implementation, 'utf8').includes(ATOMIC_SET)) {
     execFileSync('git', ['apply', '--reverse', path.join(ROOT, 'patches', 'cds-caching+2.1.0.patch')], { cwd: runtime });
   }
+  const globDirectory = path.dirname(require.resolve('glob/package.json'));
+  fs.cpSync(globDirectory, path.join(runtime, 'node_modules', 'glob'), { recursive: true });
+  // Restore the reviewed upstream Glob entry so the runtime fixture proves
+  // that both cache and callback patches are reapplied after installation.
+  if (fs.readFileSync(path.join(globDirectory, 'dist', 'commonjs', 'index.js'), 'utf8').includes('function legacyGlob')) {
+    execFileSync('git', ['apply', '--reverse', path.join(ROOT, 'patches', 'glob+14.0.7.patch')], { cwd: runtime });
+  }
   return { runtime, installed, implementation };
 }
 function loadImplementation(file) {
@@ -44,6 +51,15 @@ afterEach(() => {
 });
 
 describe('CAP runtime patch packaging', () => {
+  for (const descriptor of ['mta.yaml', '.deploy/mta.yaml', 'mta-mcp.yaml', 'mta-sage.yaml']) {
+    it('prepares patched developer tools before compilation in ' + descriptor, () => {
+      const commands = YAML.parse(fs.readFileSync(descriptor, 'utf8'))['build-parameters']['before-all'][0].commands;
+      const preparation = commands.findIndex(command => command.includes('prepare:dependency-security'));
+      const compilation = commands.findIndex(command => command.includes('cds build'));
+      expect(preparation).toBeGreaterThan(0);
+      expect(preparation).toBeLessThan(compilation);
+    });
+  }
   for (const descriptor of ['mta.yaml', '.deploy/mta.yaml']) {
     it('patches the actual installed module after npm installation in ' + descriptor, () => {
       const model = YAML.parse(fs.readFileSync(descriptor, 'utf8'));
@@ -71,6 +87,12 @@ describe('CAP runtime patch packaging', () => {
     expect(db.run).not.toHaveBeenCalled();
     context.log.error.mockClear(); db.read.mockClear();
     expect(patchRuntime(runtime).atomicCacheSet).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(runtime, 'package.json'), 'utf8')).scripts.postinstall)
+      .toBe('patch-package --error-on-fail && node scripts/replace-cds-dk-bundles.cjs');
+    for (const script of ['replace-cds-dk-bundles.cjs', 'repair-cds-dk-lock.cjs']) {
+      expect(fs.readFileSync(path.join(runtime, 'scripts', script)))
+        .toEqual(fs.readFileSync(path.join(ROOT, 'scripts', script)));
+    }
     const patched = loadImplementation(implementation);
     await Promise.all(['first', 'second'].map(value => patched.prototype.set.call(context, 'same-key', value, 1000)));
     expect(db.read).not.toHaveBeenCalled();

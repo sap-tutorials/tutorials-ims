@@ -1,9 +1,27 @@
 ---
 title: Granite security remediation
-description: First implementation batch, release boundaries, and deployed closure checks.
+description: Security changes, dependency preparation, release boundaries and deployed verification.
 ---
 
 # Granite security remediation
+
+## Dependency advisory closure (2026-12-06)
+
+The merged dependency remediation reduces the root full audit from 107 findings to zero and the SAGE client full audit from 24 findings to zero. Full and production audits pass with zero findings for all 12 tracked platform lockfiles. Fresh compiled main, QA, authenticated MCP and SAGE runtime dependency graphs also audit clean. These results apply to the remediated source candidates; the previous production archives must be rebuilt after review and source promotion.
+
+Updates cover HTTP/TLS clients, mail, YAML and Markdown processing, HTML sanitization, uploads/image processing, frontend dependencies and build tools. The existing CAP database-provider versions are retained. npm release-age policy is preserved; eligible patched YAML and Nodemailer releases are used.
+
+UI5 CLI is an explicit root build dependency so root overrides apply to its dependency graph. CAP developer kit 10.2.1 bundles tar/ws copies that npm overrides leave installed. Explicit dependency preparation replaces those copies with audited upstream tar 8.1.3 and ws 8.23.1 and verifies the actual installed versions. The generated main runtime carries the replacement scripts and runs them during postinstall, including a staging refresh. The effective lockfile records the real replacements; an audit alone does not prove the bundled files were replaced.
+
+Glob 14 uses a reviewed CommonJS callback compatibility patch for existing archive dependencies. IMG.LY background removal 1.7.0 embeds Zod 3 in its ESM distribution; the guarded Vite transformation removes the embedded implementation and uses patched Zod 4 while preserving model aliases, nested defaults and progress callbacks. A changed upstream bundle fails the build pending review. The root Vite peer and VitePress use the same patched Vite 6.4.6; this avoids npm 10.9.9’s conflicting-peer installer crash. Explore uses patched Terser to meet its existing 3D gzip budget.
+
+Local verification includes scoped credential/mail/upload/sanitizer/image/archive tests, a real developer-kit archive round-trip, runtime patch packaging, all affected Vue/UI5 builds, production HANA compilation, parser/shared bundle closure and documentation rendering. Real HTTPS checks pass through both source and the shipped shared bundle: valid mTLS is propagated; untrusted server certificates, wrong hostnames, untrusted client certificates and missing client credentials are rejected. A disposable restaging check restores the reviewed tar/ws bytes after simulating the original bundled copies.
+
+SAGE verification uses local TypeScript, webpack, scoped authentication/Markdown tests and VSIX packaging. Native sign-in and preview remain reserved for the supported normal PROD setup during the separately approved deployment window.
+
+The isolated DEV identity-canary guard pins AppRouter 23.5.0 in both its manifest and lock checks. Its real AppRouter fixture allows cold startup while retaining every binding, provider, grant and route rejection check.
+
+Release closure still requires reviewed PR merges, a fresh DEV deployment and smoke checks, the normal version/changelog and DEV-to-main promotion, rebuilt release artifacts and explicit production deployment authorization.
 
 ## Native browser consent correction (2026-12-05)
 

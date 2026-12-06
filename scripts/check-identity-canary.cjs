@@ -85,11 +85,11 @@ function readSource() {
   const security = JSON.parse(read(appDir + '/xs-security.json'));
   checkDescriptor(yaml.parse(read('mta-identity-canary.yaml')), security);
   const pkg = JSON.parse(read(appDir + '/package.json'));
-  requireBoundary(isDeepStrictEqual(pkg.dependencies, { '@sap/approuter': '23.3.0', '@sap/xssec': '4.12.2' })
+  requireBoundary(isDeepStrictEqual(pkg.dependencies, { '@sap/approuter': '23.5.0', '@sap/xssec': '4.12.2' })
     && pkg.version === '1.1.1' && pkg.engines.node === '22.x' && pkg.scripts.start === 'node server.cjs');
   const lock = JSON.parse(read(appDir + '/package-lock.json'));
   requireBoundary(lock.version === '1.1.1' && lock.packages[''].version === '1.1.1');
-  requireBoundary(lock.packages['node_modules/@sap/approuter'].version === '23.3.0');
+  requireBoundary(lock.packages['node_modules/@sap/approuter'].version === '23.5.0');
   requireBoundary(lock.packages['node_modules/@sap/xssec'].version === '4.12.2');
   return { security };
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 // Spawn-based test for scripts/check-e2e-coverage-nudge.ts, mirroring
 // test/unit/check-icon-imports.test.ts. The changed-file list is injected
@@ -16,7 +17,7 @@ const SCRIPT = join(__dirname, '..', '..', 'scripts', 'check-e2e-coverage-nudge.
 // testTimeout. That contention — not any real slowness — is what the timeout
 // bumps in 0096070f were chasing. Spawning node directly also drops the
 // Windows `shell:true` layer that `npx.cmd` needed.
-const TSX_CLI = fileURLToPath(import.meta.resolve('tsx/cli'));
+const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 
 interface RunResult { stdout: string; status: number; }
 

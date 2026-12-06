@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import cssInjectedByJsPlugin from 'vite-plugin-css-injected-by-js'
 import { resolve } from 'path'
 import { gzipSync } from 'node:zlib'
+import { backgroundRemovalSecurityPatch } from '../scripts/lib/background-removal-security-patch.mjs'
 
 const MAX_TUTORIAL_PREFS_GZIP = 8 * 1024;
 const MAX_CODE_CHECK_GZIP = 8 * 1024;
@@ -272,7 +273,7 @@ function petoberfestBudget() {
 }
 
 export default defineConfig({
-  plugins: [vue(), cssInjectedByJsPlugin({ relativeCSSInjection: true }), tutorialPrefsBudget(), codeCheckBudget(), validationBudget(), tutorialBranchesBudget(), advocatesBudget(), puzzleBudget(), relatedGraphBudget(), learningPathBudget(), alertsBudget(), homepageExplainersBudget(), advocateProfileBudget(), homepagePersonalizerBudget(), petoberfestBudget(), goalCompletionBudget()],
+  plugins: [backgroundRemovalSecurityPatch(), vue(), cssInjectedByJsPlugin({ relativeCSSInjection: true }), tutorialPrefsBudget(), codeCheckBudget(), validationBudget(), tutorialBranchesBudget(), advocatesBudget(), puzzleBudget(), relatedGraphBudget(), learningPathBudget(), alertsBudget(), homepageExplainersBudget(), advocateProfileBudget(), homepagePersonalizerBudget(), petoberfestBudget(), goalCompletionBudget()],
   // Approuter serves these bundles at /js/. Without `base`, Vite emits
   // dynamic-import paths as `./chunks/x.js` which the browser resolves
   // against the *document URL* (e.g. `/` → `/chunks/x.js` → 404). Setting
@@ -281,6 +282,8 @@ export default defineConfig({
   // imports later will silently break in prod without this. Issue: eye/hand
   // tracking 404s on chunks/* 2026-05-29.
   base: '/js/',
+  // The embedded-Zod replacement must also run during local Vite development.
+  optimizeDeps: { exclude: ['@imgly/background-removal'] },
   resolve: {
     alias: {
       '@shared': resolve(__dirname, 'src/shared'),

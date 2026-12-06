@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T15:43:37.857Z",
+  "generatedAt": "2026-12-06T21:43:44.225Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,45 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3292",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3292,
+      "title": "Fix DEV identity-canary dependency checks",
+      "summary": "Keep isolated sign-in validation aligned with patched dependencies while preserving identity and access restrictions.",
+      "mergedAt": "2026-12-06T21:33:01Z",
+      "category": "Maintenance",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3292"
+    },
+    {
+      "id": "tutorials-ims#3291",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3291,
+      "title": "Fix remaining platform dependency advisories",
+      "summary": "Update dependencies for secure requests, email, Markdown, uploads and frontend builds, with verified runtime compatibility.",
+      "mergedAt": "2026-12-06T21:28:18Z",
+      "category": "Fix",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3291"
+    },
+    {
+      "id": "tutorials-ims#3288",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3288,
+      "title": "Fix public GraphQL deployment smoke coverage",
+      "summary": "Verify public GraphQL reads and private identity-field rejection during normal deployment checks.",
+      "mergedAt": "2026-12-06T17:46:18Z",
+      "category": "Maintenance",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3288"
+    },
     {
       "id": "tutorials-ims#3285",
       "repo": "tutorials-ims",
