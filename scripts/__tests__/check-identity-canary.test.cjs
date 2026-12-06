@@ -183,7 +183,8 @@ test('real AppRouter serves only public files and protects query-bearing verific
   const get = url => fetch(base + url, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
   try {
     let home;
-    for (let attempt = 0; attempt < 80 && !home; attempt++) {
+    // Allow cold SDK/AppRouter startup on slower worktrees; keep all HTTP assertions.
+    for (let attempt = 0; attempt < 600 && !home; attempt++) {
       assert.equal(child.exitCode, null, 'AppRouter should start with the fixture binding');
       try { home = await get('/'); } catch { await new Promise(resolve => setTimeout(resolve, 50)); }
     }
