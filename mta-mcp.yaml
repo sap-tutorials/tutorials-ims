@@ -20,6 +20,7 @@ build-parameters:
     - builder: custom
       commands:
         - npm install
+        - npm run prepare:dependency-security
         - bash -c "node scripts/bundle-shared.cjs && npx cds build --production"
         - bash -c "node scripts/check-bundle-externals-declared.cjs"
         # Build-only impl-binding fix: cds build nests handlers under gen/srv-mcp/

@@ -9,16 +9,25 @@ This guide covers everything a platform engineer needs to clone, build, run, and
 
 ## Prerequisites
 
-- Node.js 20+ (build scripts use native `fetch`)
+- Node.js 22.23.4 (the deployed runtime and dependency checks use this version)
 - npm 10+
 - `cf` CLI (Cloud Foundry) — required for hybrid dev and deploys
 - `mbt` (Multi-Target Application Build Tool) — required for local deploys
 - Docker (optional) — for running MailHog or other local SMTP during email testing
 
+
+### Security dependency preparation
+
+The explicit setup step applies reviewed dependency patches even when npm lifecycle scripts are disabled. It replaces the CAP developer kit’s bundled tar and ws with the audited upstream packages installed at the repository root, verifies the installed versions and preserves the legacy Glob callback API used by archive dependencies. The shared-bundle build, CDS build and all MTA build paths run this preparation before compilation.
+
+When refreshing the root lockfile, run npm run fix:cds-dk-lock, then npm run prepare:dependency-security. The repair is pinned to developer kit 10.2.1; a developer-kit upgrade requires reviewing its bundled dependencies and repeating the installed-code, compilation and audit checks. npm release-age policy remains in effect.
+
 ## Install and run locally
 
 ```bash
 npm install
+npm run setup
+npm run prebuild:shared-bundle
 npm run fetch-tutorials   # Fetch tutorial markdown from GitHub + CAP catalog
 cds watch                 # Start CAP server (http://localhost:4004)
 npm run dev               # Hugo dev server (separate terminal)

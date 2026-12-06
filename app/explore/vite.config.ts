@@ -54,6 +54,8 @@ export default defineConfig({
   base: '/explore-ui/',
   plugins: [vue(), exploreBudget()],
   build: {
+    // Preserve the existing lazy-3D gzip budget with the patched Vite toolchain.
+    minify: 'terser',
     outDir: 'dist',
     rollupOptions: {
       output: {
