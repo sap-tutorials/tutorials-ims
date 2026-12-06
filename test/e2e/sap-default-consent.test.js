@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { BASE_URL, hasBaseUrl } from './e2e.config.js';
 import { launchBrowser, newPage } from './_browser.js';
 
-// Explicitly opt into an enabled DEV broker window. This only issues and
+// Explicitly opt into an authorized PROD broker window. This only issues and
 // consumes a synthetic consent transaction; it never signs in or grants access.
 describe.skipIf(!hasBaseUrl() || process.env.SAP_DEFAULT_CONSENT_BROWSER_CHECK !== 'true')('SAP-default browser consent', () => {
   let browser;
@@ -11,16 +11,16 @@ describe.skipIf(!hasBaseUrl() || process.env.SAP_DEFAULT_CONSENT_BROWSER_CHECK !
   afterAll(async () => { await browser?.close(); });
   it('submits the real form with exact Origin, browser binding and no URL query in Referer', async () => {
     const base = new URL(BASE_URL).origin;
-    expect(new URL(base).hostname).toBe('tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com');
+    expect(new URL(base).hostname).toBe('tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com');
     const { context, page } = await newPage(browser, { authenticated: false });
     try {
       const verifier = randomBytes(32).toString('base64url');
-      const params = new URLSearchParams({ client_id: 'tutorials-sage-dev',
+      const params = new URLSearchParams({ client_id: 'tutorials-sage-prod',
         redirect_uri: 'vscode://sap-tutorials.sage-tutorial-extension/oauth/callback',
-        response_type: 'code', scope: 'openid tutorials!t676072.Tutorial.Author',
+        response_type: 'code', scope: 'openid tutorials-prod!t676072.Tutorial.Author',
         code_challenge: createHash('sha256').update(verifier).digest('base64url'),
         code_challenge_method: 'S256', state: 'synthetic-browser-consent',
-        resource: 'https://tutorial-system-dev-tutorials-srv-sage.cfapps.eu10-005.hana.ondemand.com/author' });
+        resource: 'https://tutorial-system-prod-tutorials-srv-sage.cfapps.eu10-005.hana.ondemand.com/author' });
       let observed;
       await page.route('**/sap-oauth/consent', async route => {
         const headers = await route.request().allHeaders();

@@ -1,117 +1,122 @@
 # Meta Tutorials — the tutorials that teach you to write tutorials
 
-The `sap-tutorials/meta-tutorials-Contribution` repo holds the platform's own
-"how to author" content: a set of tutorials that walk a new author from an empty
-machine all the way through writing, validating, and publishing a tutorial.
+Start with the [Tutorial Authoring mission](https://developers.sap.com/tutorials/mission-tutorial-authoring).
+The published tutorials live in [sap-tutorials/meta-tutorials](https://github.com/sap-tutorials/meta-tutorials/tree/main/tutorials)
+and are available at `https://developers.sap.com/tutorials/<slug>`.
 
-Because they live in a `*-Contribution` repo, they are **not** published to the
-public catalog at `developers.sap.com/tutorials/`. Instead they are exposed on
-the **QA author-preview channel** at `/tutorials-qa/<slug>`, so authors can read
-them exactly as a reader would — rendered by the same Hugo pipeline, before
-anything reaches production. See [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md)
-for how that channel is wired.
-
-> **Access.** The QA channel is XSUAA-gated and needs the `Tutorial.Author`
-> scope. If you don't have it yet, see [Requesting QA channel access](README.md#requesting-qa-channel-access).
-> Open the links below in a browser where you're logged in to the
-> platform — an unauthenticated request lands on the login shell, not the page.
-
-**QA base URL (production deployment):**
-
-```
-https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/<slug>
-```
-
----
+Draft changes live in the matching [meta-tutorials-Contribution repository](https://github.com/sap-tutorials/meta-tutorials-Contribution/tree/main/tutorials).
+The QA author-preview channel at `/tutorials-qa/<slug>` uses the same rendering
+pipeline before a change is promoted to production. QA access requires the
+`Tutorial.Author` scope; see [Requesting QA channel access](README.md#requesting-qa-channel-access)
+and [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md).
+Public tutorial pages can be read without QA access.
 
 ## Recommended path
 
-Read these roughly in order. Steps 1–2 orient you; 3 sets up tooling; 4–7 are the
-core author loop (write → validate → publish); 8+ are for groups, files, and
-day-to-day monitoring.
+Use VS Code with Sage for new authoring work. Follow the main path below from
+orientation through maintenance. The supporting and legacy references at the
+end are for specific needs and sit outside the mission's completion path.
+
+The modern feature tutorials use BTP and CAP scenarios to demonstrate syntax.
+You can inspect the rendered examples and adapt their Markdown without setting
+up those products. Product accounts and tools are needed only when you choose
+to execute an example scenario.
 
 ### 1. Orientation
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 1 | [The Big Picture on Tutorials](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-0-big-picture-2022) | 30 min | The purpose of our tutorials and how the whole authoring system fits together. |
-| 2 | [Configure your machine for Tutorial Authoring](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-1-getting-started-newv2) | 30 min | How to plan for writing tutorials and get your local environment ready. |
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [The Big Picture on Tutorials](https://developers.sap.com/tutorials/docs-tutorial-0-big-picture-2022) | 30 min | The purpose of tutorials, author responsibilities, and the authoring process. |
 
-### 2. Choose and set up your editor
+### 2. Set up your machine
 
-Pick the toolchain you'll author in. **VS Code + Sage is the current
-recommendation**; the Atom helper tutorials are legacy and only needed if you're
-maintaining older workflows.
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [Configure your machine for Tutorial Authoring](https://developers.sap.com/tutorials/docs-tutorial-1-getting-started-newv2) | 30 min | Plan your work and prepare the local authoring environment. |
+| [Install and Set Up the Sage Tutorial Authoring Extension](https://developers.sap.com/tutorials/sage-getting-started) | 30 min | Install Sage, run its setup wizard, and use authoring, preview, and publishing features. |
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 3 | [Use Visual Studio Code to Author Tutorials](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/vscode-getting-started) | 10 min | How to author `.md` and `.vr` files in Visual Studio Code. |
-| 4 | [Install and Set Up the Sage Tutorial Authoring Extension](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/sage-getting-started) | 30 min | How to download, install, and use the Sage VS Code extension for author-time linting and preview. |
-| — | [Prepare Atom Editor for Individual Repos (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/update-tutorial-helperv2) | 10 min | _(Legacy)_ Prepare the Atom editor to write and publish with individual GitHub repositories. |
-| — | [Prepare Atom Editor for Individual Repos](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/update-tutorial-helper) | 10 min | _(Legacy, pre-v2)_ Same as above for the original parser. |
+### 3. Write and update a tutorial
 
-### 3. Write
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [Create a Tutorial](https://developers.sap.com/tutorials/docs-tutorial-2-writing-tutorial-newv2) | 15 min | Create a tutorial from scratch. |
+| [Tutorial Platform Feature Cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook) | 20 min | Explore OS variants, option blocks, branches, skippable steps, diagrams, code tabs, glossary tooltips, and image viewing after learning the basic structure. |
+| [Update an Existing Tutorial (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-2a-updating-tutorialv2) | 5 min | Update a published tutorial. |
+| [Use Variables to Personalize Your Tutorials](https://developers.sap.com/tutorials/use-variables-in-tutorials) | 15 min | Substitute each reader's values throughout prose and code. |
+| [Examples of Markdown Syntax for v2 Parser](https://developers.sap.com/tutorials/v2-example-tutorial) | 10 min | Consult examples of the basic tutorial Markdown structure and validation syntax. |
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 5 | [Create a Tutorial](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-2-writing-tutorial-newv2) | 15 min | How to create a new tutorial from scratch. |
-| 6 | [Update an Existing Tutorial (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-2a-updating-tutorialv2) | 5 min | How to update a tutorial that's already published. |
-| — | [Examples of Markdown Syntax for v2 Parser](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/v2-example-tutorial) | 10 min | A reference of every markdown/callout/validation construct the v2 parser supports. Keep it open while you write. |
-| — | [(Optional) Create a new tutorial using the DITA CMS (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-6-dita-markdownv2) | — | For UA information developers: author from the DITA CMS using the 1DX markdown output type, then deploy to QA. |
+### 4. Modern authoring features
 
-### 4. Validate
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [UI Instruction Directives](https://developers.sap.com/tutorials/directive-ui-instructions) | 15 min | Style menu paths, controls, icons, keyboard shortcuts, and follow-up questions consistently. |
+| [Code Block Enhancements](https://developers.sap.com/tutorials/directive-code-blocks) | 10 min | Use console blocks, diff markers, placeholders, file trees, and code walkthroughs. |
+| [Tutorial Callout Enhancements](https://developers.sap.com/tutorials/directive-callouts) | 10 min | Add collapsible troubleshooting, hints, solutions, results, and inline spoilers. Keep the [Alert Callout Reference](https://developers.sap.com/tutorials/tutorial-callout-reference) open as a visual reference. |
+| [Synced Option Tabs](https://developers.sap.com/tutorials/directive-synced-option-tabs) | 10 min | Remember the reader's choice across option groups and steps. |
+| [Rich Media and Tables](https://developers.sap.com/tutorials/directive-rich-media) | 30 min | Use figures, comparisons, diagrams, hotspots, screencasts, and interactive tables. |
+| [Content Reuse and References](https://developers.sap.com/tutorials/directive-content-reuse) | 20 min | Reuse snippets and add smart links, tested versions, and prerequisite cards. |
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 7 | [Add Validation to a Tutorial (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-3-adding-validationv2) | 10 min | How to create a rules file with validation steps so readers can check their work. |
+### 5. Add validation and AI features
 
-### 5. Publish and manage
+The AI tutorials are published publicly. Their authoring and grading features
+require the relevant platform settings to be enabled; each tutorial describes
+its prerequisites. Begin with the rules-file fundamentals.
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 8 | [Publish a Tutorial to Production (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-4-publishing-production-newv2) | 5 min | How to move your tutorial from your fork through to production. |
-| 9 | [Delete a Tutorial from QA (v2 parser)](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-6-delete-tutorialv2) | 5 min | How to delete a tutorial from QA that is not yet in production. |
-| 10 | [Groups and Missions](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/docs-tutorial-5-create-groupv2) | 10 min | How to compose and request a tutorial mission or group. |
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [Add Validation to a Tutorial (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-3-adding-validationv2) | 10 min | Write rules and add validation to tutorial steps. |
+| [Use AI-graded VALIDATE for free-text answers](https://developers.sap.com/tutorials/use-validate-to-ai-grade-free-text-answers) | 10 min | Judge open-ended answers against a reference answer. |
+| [Use CODECHECK to AI-grade reader code](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code) | 15 min | Grade code against a stated goal and reference solution. |
+| [Use AUTOAUTHOR to generate quiz questions](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions) | 15 min | Generate questions at build time from step content or video transcripts. |
 
-### 6. Supporting tools
+### 6. Publish, organize, and maintain
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 11 | [Upload Files to FCMS for Developer Downloads](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/fcms-upload-file) | 10 min | How to gain access to FCMS and upload downloadable assets for your tutorial. |
-| 12 | [Introduction to the Tutorial Dashboard](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/tutorial-dashboard-intro) | 10 min | How to access the Tutorial Dashboard to monitor the health of your content. |
+| Tutorial | Time | What you'll learn |
+| --- | --- | --- |
+| [Use Authoring Aids to Annotate and Review Tutorials](https://developers.sap.com/tutorials/directive-authoring-aids) | 10 min | Prepare a review with author notes, QA-only blocks, and CLI freshness checks before publishing. |
+| [Publish a Tutorial to Production (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-4-publishing-production-newv2) | 5 min | Promote reviewed source through the contribution and production repositories. |
+| [Groups and Missions](https://developers.sap.com/tutorials/docs-tutorial-5-create-groupv2) | 10 min | Compose and request a mission or group. |
+| [Delete a Tutorial from QA (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-6-delete-tutorialv2) | 5 min | Remove an unpublished tutorial from QA. |
+| [Introduction to the Tutorial Dashboard](https://developers.sap.com/tutorials/tutorial-dashboard-intro) | 10 min | Monitor tutorial ownership and lifecycle. |
 
-### 7. AI-assisted authoring
+## Supporting references
 
-Optional. Once you're comfortable with hand-authored validation (step 7 above),
-these tutorials show how to let AI generate or grade your quizzes.
+These references are available when relevant to your work and do not add
+requirements to the main authoring path.
 
-| # | Tutorial | Time | What you'll learn |
-| --- | --- | --- | --- |
-| 13 | [Use AUTOAUTHOR to Generate Quiz Questions with AI](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/use-autoauthor-to-generate-quiz-questions) | 15 min | How the `[AUTOAUTHOR_*]` directives generate quiz questions at build time from step content — or, with `[AUTOAUTHOR_VIDEO_*]`, from a YouTube video's transcript. |
-| 14 | [Use CODECHECK to AI-Grade Reader Code](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/use-codecheck-to-ai-grade-reader-code) | 15 min | How `[CODECHECK_N]` gives readers a code editor and grades their submission against a goal you describe, not an exact string. |
-| 15 | [Use VALIDATE to AI-Grade Free-Text Answers](https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials-qa/use-validate-to-ai-grade-free-text-answers) | 15 min | How `ai-judged` grading accepts open-ended answers in the reader's own words, judged against a server-side reference answer. |
+| Reference | Time | When to use it |
+| --- | --- | --- |
+| [Alert Callout Reference](https://developers.sap.com/tutorials/tutorial-callout-reference) | 10 min | Compare alert appearances alongside Tutorial Callout Enhancements. |
+| [Create a new tutorial using the DITA CMS (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-6-dita-markdownv2) | 30 min | For UA information developers authoring from the DITA CMS. |
+| [Upload Files to FCMS for Developer Downloads](https://developers.sap.com/tutorials/fcms-upload-file) | 10 min | For authors supplying downloadable files through FCMS. |
 
----
+## Legacy references
 
-## Notes and caveats
+The older VS Code tutorial is explicitly deprecated in its source. Both Atom
+helper tutorials document older editor workflows. Use Sage for current work;
+retain these links for maintaining or understanding older workflows.
 
-- **16 meta tutorials are live** on the QA channel and verified reachable
-  (2026-07-25).
-- **The three AI-authoring tutorials are being restored.**
-  `use-autoauthor-to-generate-quiz-questions`,
-  `use-codecheck-to-ai-grade-reader-code`, and
-  `use-validate-to-ai-grade-free-text-answers` previously returned **404**
-  because their source markdown was missing from the
-  `meta-tutorials-Contribution` repo (only `rules.vr` remained). The markdown is
-  restored in [meta-tutorials-Contribution#11](https://github.com/sap-tutorials/meta-tutorials-Contribution/pull/11)
-  (issue #2374); once that PR merges and the QA channel rebuilds, the three
-  entries in §7 above resolve. Until then they may still 404.
-- The two **Atom** editor tutorials are legacy. New authors should use
-  **VS Code + Sage** and can skip them.
+| Reference | Time |
+| --- | --- |
+| [Use Visual Studio Code to Author Tutorials](https://developers.sap.com/tutorials/vscode-getting-started) | 10 min |
+| [Prepare Atom Editor for Individual Repos (v2 parser)](https://developers.sap.com/tutorials/update-tutorial-helperv2) | 10 min |
+| [Prepare Atom Editor for Individual Repos (original parser)](https://developers.sap.com/tutorials/update-tutorial-helper) | 10 min |
+
+## Publication and maintenance
+
+The public source inventory contained 29 tutorials when audited on 2026-12-03:
+23 in the main path above and six supporting or legacy references. The seven
+directive tutorials were published in [meta-tutorials#15](https://github.com/sap-tutorials/meta-tutorials/pull/15).
+The former QA-only availability and AI-restoration notices are obsolete.
+
+Tutorial source and the mission catalog have separate owners. Change Markdown
+in the upstream repository. Edit the mission's groups, ordering, and completion
+items through the admin catalog, then let the catalog rebuild publish the pages.
+See [Rebuild Content Workflow](../developers/operations/rebuild-content-workflow.md).
 
 ## Related
 
-- [Writing tutorials](./writing-tutorials.md) — this repo's own author workflow (fetch → parse → Hugo → HANA)
-- [Repo / group owners](./repo-group-owners.md) — reviewing PRs and managing `sap-tutorials` repos
-- [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md) — how the `/tutorials-qa/*` preview channel is set up
-- [Sage VS Code extension](../developers/reference/sage-extension-migration.md) — author-time linting and preview
+- [Writing tutorials](./writing-tutorials.md) — the current source, preview, and publishing workflow.
+- [Repo / group owners](./repo-group-owners.md) — reviewing PRs and managing tutorial repositories.
+- [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md) — the draft preview channel.
+- [Sage VS Code extension](../developers/reference/sage-extension-migration.md) — author-time linting and preview.

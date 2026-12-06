@@ -15,13 +15,23 @@ without the authorization path or query. Other broker responses retain
 `no-referrer`; null/foreign Origin and missing browser bindings remain denied.
 
 The deployed browser regression is `test/e2e/sap-default-consent.test.js`.
-Run it only during an authorized, enabled DEV broker window with
-`SAP_DEFAULT_CONSENT_BROWSER_CHECK=true` and the DEV `SMOKE_BASE_URL`. It
+Run it only during an authorized, enabled PROD broker window with
+`SAP_DEFAULT_CONSENT_BROWSER_CHECK=true` and the PROD `SMOKE_BASE_URL`. It
 submits a real synthetic consent form and verifies the original browser
 headers and backend response, then stops before SAP sign-in. Local protocol
-checks alone cannot establish browser-generated Origin behavior. Native-client
-acceptance must be repeated after the fix is deployed; production and shared
-IAS remain unchanged during this diagnosis.
+checks alone cannot establish browser-generated Origin behavior. SAGE supports
+production only: validate native sign-in, connection and preview through the
+normal PROD setup during the coordinated deployment window. The temporary DEV
+SAGE client experiment was stopped and its settings were removed.
+
+DEV deployment of b5b02718 completed through deploy-watcher on 2026-12-05:
+343 smoke checks passed, 72 were skipped and one remains a todo. The archive
+contains the exact merged broker source and consent policy. All CI checks and
+six follow-up health/access probes passed; the DEV broker remains disabled.
+[SAGE client PR #64](https://github.tools.sap/developer-relations/sage-tutorial-extension/pull/64)
+removes the unsupported DEV selector/profile from the draft release. Existing
+CAP cache patch packaging remains open in
+[issue #3279](https://github.com/sap-tutorials/tutorials-ims/issues/3279).
 
 Date: 2026-12-02. First implementation batch: media access, AI execution/SQL generation, PAT service authorization, and GitHub OIDC. Local verification is recorded below; DEV/PROD closure requires the release checks in this runbook. No deployed changes, credential rotation, cache purge, or historical data cleanup are implied by a passing unit test.
 
@@ -729,9 +739,10 @@ policies and production resources are staged. Shared IAS remains unchanged.
 ### Promotion sequence
 
 1. Merge the readiness PR, deploy fresh DEV artifacts through deploy-watcher,
-   and repeat native author acceptance and alternative/MCP author denial.
+   and repeat server author-policy checks and alternative/MCP author denial.
    Complete cross-replica atomic redemption, controlled per-replica Redis
-   failure/recovery and actual MCP/SAGE client integration. Do not take down
+   failure/recovery checks. SAGE client acceptance uses its normal PROD setup
+   during the coordinated production deployment window. Do not take down
    the shared Redis service for fault testing. DEV may deploy before the full
    Unit Suite finishes; resolve eventual CI failures before promotion.
 2. Review an exact production promotion diff and commit list. DEV and main
@@ -775,6 +786,77 @@ Grant migration, PAT reissue/revocation/erasure checks and the broader database,
 Redis and integration isolation work remain open independently of this
 weekend's foundation release.
 
+### Assembled production promotion checks
+
+Production foundation PR #3274 is merged on main at `c7fb9dca`, including
+27 merged Granite PRs and confidential-client compatibility from DEV PR #3273.
+The separate dependency promotion applies reviewed DEV PRs #3275 and #3276
+onto that production foundation. DEV verification uses merged revision
+`d581a43c`; the dependency promotion remains gated on its fresh deployment.
+The naming-only test edit bundled into one Granite PR is omitted because the
+naming feature is outside this release; the remaining security changes apply
+without conflicts. Production security JSON matches the verified DEV descriptor
+semantically, with line endings normalized for the diff guard.
+
+Local preparation completed root install/setup and explicit shared/parser
+bundles. Scoped readiness, principal/PAT/privacy/SQL and media checks passed
+on this assembled source; production CDS/HANA compilation, bundle dependency
+and documentation checks passed. These checks do not establish live production
+GitHub compatibility or native-client/fleet recovery.
+
+Fresh authenticated shared-IAS inspection reconfirmed that GitHub PKCE is
+disabled. The compatibility policy below retains that one confidential
+client's current protocol with client-secret authentication and single-use
+codes. Modern/public clients still require S256. Shared IAS remains unchanged;
+live end-user login and native-client/fleet checks remain release gates.
+
+The combined main-based dependency promotion passed 317 tests in 42 selected
+files, 15 worker/process/MCP compatibility checks, four real native Hugo
+version/render checks, Explore/Atlas builds, production Node/HANA compilation,
+bundle dependency and documentation guards, staged secret scanning and diff
+checks. All 12 tracked lockfiles reported zero critical advisories. Independent
+audits of generated main/QA/SAGE/MCP runtime manifests also reported zero
+critical advisories; noncritical totals were 45, 9, 7 and 11 respectively.
+Generated runtime manifests include dependencies absent from the smaller
+source-only sibling graphs, so retain both contexts when assessing findings.
+
+Current production droplets for main, AppRouter, MCP and SAGE were downloaded
+read-only and matched their Cloud Foundry SHA-256 checksums. This establishes
+application rollback evidence, not HANA or service-configuration rollback.
+Never reopen the old generic SAGE handlers against the new author views.
+SAP-default SAGE client PRs #62 and #63 are merged; #63 removes an older
+diagnostic that printed bearer tokens and patches the client's critical
+cross-spawn dependency. The rebuilt 2.0.8 client passes 49 scoped tests,
+TypeScript/webpack, VSIX and secret checks, with zero critical audit findings.
+Its release remains a draft until native-editor acceptance and coordinated
+production rollout are complete.
+
+Fresh full DEV deployment of d581a43c passed 343 smoke checks, admin/QA
+archive guards and six health/access checks. The separate SAGE 1.0.2 deployment
+also passed its source/policy/binding archive guards and health check. Both
+deployed QA and SAGE run Hugo 0.147.8 Extended on Linux with Node absent from
+PATH. Fresh SAP-ID login returned JSON admin/author data; fresh GitHub login
+had neither role and received 403 on both privileged APIs. The public
+identityProvider label is not a verified provenance contract.
+
+DEV replica routing was proved by successful selectors 0/1 and rejection of
+invalid selector 99. With authorization/code issuance pinned to instance 0,
+redemption on 1 and races between both instances passed for SAGE and MCP.
+The current run records 68 passing protocol/access checks, including two
+positive native-Hugo previews, owner isolation, narrowed scopes, wrong-PKCE
+and wrong-resource denial, replay denial and MCP-only author denial. Real
+expiry and controlled instance/Redis connection recovery remain separate
+checks. Temporary DEV broker/logging/replica/autoscaling settings must be
+restored before concluding verification. Production keyring provisioning,
+native-editor acceptance and coordinated rollout remain release gates.
+Production and shared IAS configuration remain unchanged.
+
+Fresh local builds need a populated tutorial cache and the canonical workflow's
+`SNIPPETS_ENABLED_REPOS=meta-tutorials` setting. The upstream snippet
+`meta-tutorials/_snippets/btp-trial-setup.md` exists; a missing environment gate
+can otherwise make its content-reuse example fail composition. Fetch cache
+inputs normally before regeneration. Do not weaken directive validation or
+edit generated tutorial Markdown to work around that failure.
 ### Existing shared IAS confidential-client compatibility
 
 Read-only authenticated inspection on 2026-12-05 reconfirmed that the shared
