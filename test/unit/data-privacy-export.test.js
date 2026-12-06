@@ -18,7 +18,7 @@
 //     NOT appear in sections and does NOT crash
 //   - unknown userId -> handler rejects with a 404-shaped error
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import path from 'node:path';
 import cds from '@sap/cds';
 import { _resetPlanForTest } from '../../srv/lib/anonymization-cascade.js';
@@ -59,6 +59,13 @@ describe('DataPrivacyService.exportDataSubject', () => {
     // CAP's internal scheduling queue accesses cds.model.definitions at commit time;
     // backfill cds.model from cds.db.model to prevent unhandled rejections.
     if (!cds.model && cds.db?.model) cds.model = cds.db.model;
+  });
+
+  afterAll(async () => {
+    // Stop CAP queue/scheduling work before SQLite closes, so no background
+    // console RPC reaches a Vitest worker after its environment is torn down.
+    await cds.emit('shutdown');
+    await cds.db?.disconnect();
   });
 
   beforeEach(async () => {
