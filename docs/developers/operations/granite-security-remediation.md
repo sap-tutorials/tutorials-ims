@@ -7,7 +7,7 @@ description: Security changes, dependency preparation, release boundaries and de
 
 ## Dependency advisory closure (2026-12-06)
 
-The feature-branch dependency remediation reduces the root full audit from 107 findings to zero and the SAGE client full audit from 24 findings to zero. Full and production audits pass with zero findings for all 12 tracked platform lockfiles. Fresh compiled main, QA, authenticated MCP and SAGE runtime dependency graphs also audit clean. These results apply to the remediated source candidates; the previous production archives must be rebuilt after review and source promotion.
+The merged dependency remediation reduces the root full audit from 107 findings to zero and the SAGE client full audit from 24 findings to zero. Full and production audits pass with zero findings for all 12 tracked platform lockfiles. Fresh compiled main, QA, authenticated MCP and SAGE runtime dependency graphs also audit clean. These results apply to the remediated source candidates; the previous production archives must be rebuilt after review and source promotion.
 
 Updates cover HTTP/TLS clients, mail, YAML and Markdown processing, HTML sanitization, uploads/image processing, frontend dependencies and build tools. The existing CAP database-provider versions are retained. npm release-age policy is preserved; eligible patched YAML and Nodemailer releases are used.
 
@@ -18,6 +18,8 @@ Glob 14 uses a reviewed CommonJS callback compatibility patch for existing archi
 Local verification includes scoped credential/mail/upload/sanitizer/image/archive tests, a real developer-kit archive round-trip, runtime patch packaging, all affected Vue/UI5 builds, production HANA compilation, parser/shared bundle closure and documentation rendering. Real HTTPS checks pass through both source and the shipped shared bundle: valid mTLS is propagated; untrusted server certificates, wrong hostnames, untrusted client certificates and missing client credentials are rejected. A disposable restaging check restores the reviewed tar/ws bytes after simulating the original bundled copies.
 
 SAGE verification uses local TypeScript, webpack, scoped authentication/Markdown tests and VSIX packaging. Native sign-in and preview remain reserved for the supported normal PROD setup during the separately approved deployment window.
+
+The isolated DEV identity-canary guard pins AppRouter 23.5.0 in both its manifest and lock checks. Its real AppRouter fixture allows cold startup while retaining every binding, provider, grant and route rejection check.
 
 Release closure still requires reviewed PR merges, a fresh DEV deployment and smoke checks, the normal version/changelog and DEV-to-main promotion, rebuilt release artifacts and explicit production deployment authorization.
 
