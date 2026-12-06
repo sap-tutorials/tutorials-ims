@@ -5,6 +5,34 @@ description: First implementation batch, release boundaries, and deployed closur
 
 # Granite security remediation
 
+## Native browser consent correction (2026-12-05)
+
+Actual editor testing exposed a browser-only consent failure: Chromium sends
+`Origin: null` for an HTML form POST when its page uses `no-referrer`, causing
+the broker's exact-Origin check to return 403. The consent page now uses
+`strict-origin`: the browser sends its real Origin and an origin-only Referer,
+without the authorization path or query. Other broker responses retain
+`no-referrer`; null/foreign Origin and missing browser bindings remain denied.
+
+The deployed browser regression is `test/e2e/sap-default-consent.test.js`.
+Run it only during an authorized, enabled PROD broker window with
+`SAP_DEFAULT_CONSENT_BROWSER_CHECK=true` and the PROD `SMOKE_BASE_URL`. It
+submits a real synthetic consent form and verifies the original browser
+headers and backend response, then stops before SAP sign-in. Local protocol
+checks alone cannot establish browser-generated Origin behavior. SAGE supports
+production only: validate native sign-in, connection and preview through the
+normal PROD setup during the coordinated deployment window. The temporary DEV
+SAGE client experiment was stopped and its settings were removed.
+
+DEV deployment of b5b02718 completed through deploy-watcher on 2026-12-05:
+343 smoke checks passed, 72 were skipped and one remains a todo. The archive
+contains the exact merged broker source and consent policy. All CI checks and
+six follow-up health/access probes passed; the DEV broker remains disabled.
+[SAGE client PR #64](https://github.tools.sap/developer-relations/sage-tutorial-extension/pull/64)
+removes the unsupported DEV selector/profile from the draft release. Existing
+CAP cache patch packaging remains open in
+[issue #3279](https://github.com/sap-tutorials/tutorials-ims/issues/3279).
+
 Date: 2026-12-02. First implementation batch: media access, AI execution/SQL generation, PAT service authorization, and GitHub OIDC. Local verification is recorded below; DEV/PROD closure requires the release checks in this runbook. No deployed changes, credential rotation, cache purge, or historical data cleanup are implied by a passing unit test.
 
 ## Changes and artifact ownership
@@ -711,9 +739,10 @@ policies and production resources are staged. Shared IAS remains unchanged.
 ### Promotion sequence
 
 1. Merge the readiness PR, deploy fresh DEV artifacts through deploy-watcher,
-   and repeat native author acceptance and alternative/MCP author denial.
+   and repeat server author-policy checks and alternative/MCP author denial.
    Complete cross-replica atomic redemption, controlled per-replica Redis
-   failure/recovery and actual MCP/SAGE client integration. Do not take down
+   failure/recovery checks. SAGE client acceptance uses its normal PROD setup
+   during the coordinated production deployment window. Do not take down
    the shared Redis service for fault testing. DEV may deploy before the full
    Unit Suite finishes; resolve eventual CI failures before promotion.
 2. Review an exact production promotion diff and commit list. DEV and main

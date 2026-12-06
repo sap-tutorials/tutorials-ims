@@ -162,6 +162,11 @@ function createBroker(dependencies = {}) {
     if (!await store.issue(txn, config.baseUrl + '/consent', TTL)) fail(503, 'broker_store_unavailable')
     res.setHeader('Set-Cookie', COOKIE + '=' + binding + '; Path=/; Max-Age=' + TTL + '; HttpOnly; Secure; SameSite=Lax')
     noStore(res); res.statusCode = 200
+    // Chromium sends Origin: null on form POSTs under no-referrer. Keep an
+    // origin-only referrer here so exact-Origin consent validation works
+    // without disclosing the authorization URL path or query. Other broker
+    // responses retain no-referrer.
+    res.setHeader('Referrer-Policy', 'strict-origin')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
     res.end('<!doctype html><html lang="en"><meta charset="utf-8"><title>SAP account access</title><h1>Connect your SAP account</h1><p>Application: ' + esc(policy.clientId) + '</p><p>Access: ' + esc(policy.scopes.join(', ')) + '</p><p>Callback: ' + esc(policy.redirectUri) + '</p><form method="post" action="' + BASE + '/consent"><input type="hidden" name="txn" value="' + esc(txn) + '"><button name="decision" value="allow">Continue with SAP account</button><button name="decision" value="deny">Cancel</button></form></html>')
