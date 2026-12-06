@@ -23,7 +23,11 @@ test('processPetUpload produces display + thumb webp and a sha256', async () => 
 test('processPetUpload rejects bad mime and animated', async () => {
   const png = await makePng(50, 50);
   await expect(processPetUpload(png, 'application/pdf')).rejects.toThrow(/unsupported MIME/i);
-  const gif = await sharp({ create: { width: 20, height: 20, channels: 4, background: { r:0,g:0,b:0,alpha:1 } }, animated: true, pages: 2 })
-    .gif().toBuffer().catch(() => null);
-  if (gif) await expect(processPetUpload(gif, 'image/gif')).rejects.toThrow(/animated/i);
+  // Two distinct one-pixel GIF89a frames; encoder settings alone do not create animation.
+  const gif = Buffer.from(
+    '47494638396101000100800000000000ffffff' +
+    '21f904000a0000002c0000000001000100000202440100' +
+    '21f904000a0000002c00000000010001000002024c01003b', 'hex');
+  expect((await sharp(gif, { animated: true }).metadata()).pages).toBe(2);
+  await expect(processPetUpload(gif, 'image/gif')).rejects.toThrow(/animated/i);
 });

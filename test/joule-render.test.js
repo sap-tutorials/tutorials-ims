@@ -22,8 +22,9 @@ beforeAll(() => {
   const mdSrc     = readFileSync(mdPath, 'utf8');
   const purifySrc = readFileSync(purifyPath, 'utf8');
   const renderSrc = readFileSync(resolve(root, 'hugo/static/js/joule-render.js'), 'utf8');
+  // Keep source-map line comments from swallowing the next script's wrapper.
   // eslint-disable-next-line no-eval
-  (0, eval)(mdSrc + ';' + purifySrc + ';' + renderSrc);
+  (0, eval)([mdSrc, purifySrc, renderSrc].join('\n;\n'));
 });
 
 describe('joule render', () => {

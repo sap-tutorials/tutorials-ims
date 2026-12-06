@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 // Spawn-based test for scripts/check-slug-lookups.ts.
 // Mirrors the test pattern of check-icon-imports / check-xs-app-mta /
@@ -21,7 +22,7 @@ const SCRIPT = join(__dirname, '..', '..', 'scripts', 'check-slug-lookups.ts');
 // bumps in 0096070f were chasing (whack-a-mole: bumping 3 files pushed the
 // breach onto 9 others). Spawning node directly also drops the Windows
 // `shell:true` layer that `npx.cmd` needed.
-const TSX_CLI = fileURLToPath(import.meta.resolve('tsx/cli'));
+const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 
 interface RunResult {
   stdout: string;

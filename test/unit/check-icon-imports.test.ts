@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 // Spawn-based test for scripts/check-icon-imports.ts.
 //
@@ -23,7 +24,7 @@ const SCRIPT = join(__dirname, '..', '..', 'scripts', 'check-icon-imports.ts');
 // testTimeout. That contention — not any real slowness — is what the timeout
 // bumps in 0096070f were chasing. Spawning node directly also drops the
 // Windows `shell:true` layer that `npx.cmd` needed.
-const TSX_CLI = fileURLToPath(import.meta.resolve('tsx/cli'));
+const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 
 interface RunResult {
   stdout: string;
