@@ -29,9 +29,17 @@ import { buildPublicValidationRules } from './lib/graphql-guard.js';
 
 const _require = createRequire(import.meta.url);
 const GraphQLAdapter = _require('@cap-js/graphql/lib/GraphQLAdapter');
+const { publicGraphQLServices } = _require('./lib/graphql-public-services.cjs');
 // ^^ INTERNAL import path — no `exports` map entry. Stable across @cap-js/graphql
 //    0.x. If the plugin upgrades and moves this file, the require throws at
 //    boot with a clear "Cannot find module" — not silent behavioural drift.
+
+export function blockInternalGraphQLAdapter(app) {
+  const path = cds.env.protocols?.graphql?.path;
+  if (path !== '/graphql/_plugin') throw new Error('Unexpected internal GraphQL mount; review the private-model boundary');
+  app.use(path, (_req, res) => res.status(404).json({ error: 'not_found' }));
+}
+cds.on('bootstrap', blockInternalGraphQLAdapter);
 
 const PUBLIC_SERVICES = ['KnowledgeGraphService', 'SearchService'];
 // HomepageService intentionally excluded — dropped from v1 after the Task 1
@@ -59,7 +67,7 @@ cds.on('served', () => {
     '/graphql/public',
     cds.middlewares.before,
     GraphQLAdapter({
-      services: pick(PUBLIC_SERVICES),
+      services: publicGraphQLServices(pick(PUBLIC_SERVICES)),
       path: '/graphql/public',
       graphiql: false,
       validationRules: buildPublicValidationRules,
@@ -70,7 +78,7 @@ cds.on('served', () => {
   app.use(
     '/graphql',
     cds.middlewares.before,
-    GraphQLAdapter({ services: pick(AUTH_SERVICES), path: '/graphql', graphiql: true }),
+    GraphQLAdapter({ services: publicGraphQLServices(pick(AUTH_SERVICES)), path: '/graphql', graphiql: true }),
     cds.middlewares.after
   );
 

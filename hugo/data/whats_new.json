@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T09:17:58.620Z",
+  "generatedAt": "2026-12-06T15:43:37.857Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,45 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3285",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3285,
+      "title": "Fix GraphQL disclosure of principal identities and grant approvals",
+      "summary": "Keep identity bindings, access approvals and erasure metadata out of developer-facing GraphQL queries.",
+      "category": "Fix",
+      "mergedAt": "2026-12-06T15:27:34Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3285"
+    },
+    {
+      "id": "tutorials-ims#3284",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3284,
+      "title": "Release 1.47.0: complete DEV-to-main promotion",
+      "summary": "Complete the reviewed release source promotion with versioned backends and preserved change history.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-06T14:00:06Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3284"
+    },
+    {
+      "id": "tutorials-ims#3283",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3283,
+      "title": "Release 1.47.0 prep: versions, changelog and main-to-DEV sync",
+      "summary": "Prepare release versions and the weekly digest while synchronizing reviewed platform corrections.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-06T13:57:31Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3283"
+    },
     {
       "id": "tutorials-ims#3282",
       "repo": "tutorials-ims",
