@@ -909,3 +909,26 @@ and generated-backend audits each reported zero critical advisories and 45
 remaining advisories (31 high, 12 moderate, two low). Optional ORD generation
 still fails on `A2aService` OpenAPI metadata with both baseline Piscina 5.1.4
 and patched 5.4.0; this pre-existing generator gap remains open.
+
+### GraphQL registry privacy boundary
+
+Release artifact inspection found that the GraphQL plugin followed the new
+Users-to-VerifiedPrincipals composition, including role-grant approval notes
+and approver identifiers. A local synthetic fixture reproduced the traversal
+with Tutorial.API authority and no Admin role; this is not a production probe.
+The plugin does not honor @cds.api.ignore, so that annotation is insufficient.
+
+Both supported GraphQL mounts now build their schema from a separate model
+that removes registry entities, projected aliases, their navigation and foreign
+keys, and the new anonymizedAt marker. Output, filter and ordering types all use
+that same model. Requests still dispatch through the original CAP service,
+preserving its authorization and custom handlers. The default internal
+/graphql/_plugin adapter is blocked before it mounts; it must not provide
+an alternate route to the unfiltered model. The emitted public SDL applies the
+same boundary. Dedicated AdminService registry access and database models stay
+intact.
+
+Before production readiness, merge and verify this fix in DEV, promote it to
+main and rebuild the exact final release artifacts. Verify normal GraphQL reads,
+private-field rejection and internal-mount denial after the DEV deployment.
+No production deployment, shared IAS change or principal activation is implied.

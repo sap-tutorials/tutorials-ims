@@ -56,6 +56,7 @@ type DeveloperService_Tutorials {
   categories(top: Int, skip: Int, filter: [DeveloperService_TutorialCategories_filter], orderBy: [DeveloperService_TutorialCategories_orderBy]): DeveloperService_TutorialCategories_connection
   variables(top: Int, skip: Int, filter: [DeveloperService_TutorialVariables_filter], orderBy: [DeveloperService_TutorialVariables_orderBy]): DeveloperService_TutorialVariables_connection
   author: com_sap_developers_ims_Users
+  visibility: String
   conceptLinks(top: Int, skip: Int, filter: [DeveloperService_TutorialConceptLinks_filter], orderBy: [DeveloperService_TutorialConceptLinks_orderBy]): DeveloperService_TutorialConceptLinks_connection
   authorEmail: String
   authorDisplayName: String
@@ -217,6 +218,7 @@ type com_sap_developers_ims_Tutorials {
   categories(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialCategories_filter], orderBy: [com_sap_developers_ims_TutorialCategories_orderBy]): com_sap_developers_ims_TutorialCategories_connection
   variables(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialVariables_filter], orderBy: [com_sap_developers_ims_TutorialVariables_orderBy]): com_sap_developers_ims_TutorialVariables_connection
   author: com_sap_developers_ims_Users
+  visibility: String
   conceptLinks(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialConceptLinks_filter], orderBy: [com_sap_developers_ims_TutorialConceptLinks_orderBy]): com_sap_developers_ims_TutorialConceptLinks_connection
 }
 
@@ -1082,6 +1084,7 @@ input com_sap_developers_ims_Tutorials_filter {
   stepCount: [Int_filter]
   optionalSteps: [String_filter]
   redirectUrl: [String_filter]
+  visibility: [String_filter]
 }
 
 input com_sap_developers_ims_Tutorials_orderBy {
@@ -1107,6 +1110,7 @@ input com_sap_developers_ims_Tutorials_orderBy {
   stepCount: SortDirection
   optionalSteps: SortDirection
   redirectUrl: SortDirection
+  visibility: SortDirection
 }
 
 type com_sap_developers_ims_TutorialContributors_connection {
@@ -1595,6 +1599,7 @@ input DeveloperService_Tutorials_filter {
   stepCount: [Int_filter]
   optionalSteps: [String_filter]
   redirectUrl: [String_filter]
+  visibility: [String_filter]
   authorEmail: [String_filter]
   authorDisplayName: [String_filter]
   authorFirstName: [String_filter]
@@ -1624,6 +1629,7 @@ input DeveloperService_Tutorials_orderBy {
   stepCount: SortDirection
   optionalSteps: SortDirection
   redirectUrl: SortDirection
+  visibility: SortDirection
   authorEmail: SortDirection
   authorDisplayName: SortDirection
   authorFirstName: SortDirection
@@ -2701,6 +2707,7 @@ input DeveloperService_Tutorials_C {
   categories: [DeveloperService_TutorialCategories_C]
   variables: [DeveloperService_TutorialVariables_C]
   author: com_sap_developers_ims_Users_C
+  visibility: String
   conceptLinks: [DeveloperService_TutorialConceptLinks_C]
   authorEmail: String
   authorDisplayName: String
@@ -2763,6 +2770,7 @@ input com_sap_developers_ims_Tutorials_C {
   categories: [com_sap_developers_ims_TutorialCategories_C]
   variables: [com_sap_developers_ims_TutorialVariables_C]
   author: com_sap_developers_ims_Users_C
+  visibility: String
   conceptLinks: [com_sap_developers_ims_TutorialConceptLinks_C]
 }
 
@@ -3293,6 +3301,7 @@ input DeveloperService_Tutorials_U {
   categories: [DeveloperService_TutorialCategories_C]
   variables: [DeveloperService_TutorialVariables_C]
   author: com_sap_developers_ims_Users_C
+  visibility: String
   conceptLinks: [DeveloperService_TutorialConceptLinks_C]
   authorEmail: String
   authorDisplayName: String

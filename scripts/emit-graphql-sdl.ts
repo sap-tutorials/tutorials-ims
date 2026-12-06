@@ -46,7 +46,8 @@ export async function emitSdl(csn?: unknown): Promise<string> {
       })
   );
 
-  const schema = generateSchema4(services);
+  const { publicGraphQLServices } = _require('../srv/lib/graphql-public-services.cjs');
+  const schema = generateSchema4(publicGraphQLServices(services));
 
   // generateSchema4 returns a GraphQLSchema object; printSchema turns it into SDL.
   // Use require() to stay in the CJS realm and avoid the dual-instance error.
