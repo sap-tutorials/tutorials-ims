@@ -107,6 +107,11 @@ modules:
   - name: tutorials-srv
     type: nodejs
     path: ../gen/srv
+    build-parameters:
+      builder: custom
+      commands:
+        - npm install --production
+        - node ../../scripts/patch-cap-runtime.cjs
     parameters:
       # Bumped 1024M→2048M: the 1GB container OOM-crashed (V8 heap-limit
       # SIGABRT, exit 134) under concurrent load, crash-looping the single

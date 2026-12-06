@@ -1,0 +1,90 @@
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Module, { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+const require = createRequire(import.meta.url);
+const YAML = require('yaml');
+const { patchRuntime, ATOMIC_SET } = require('../../scripts/patch-cap-runtime.cjs');
+const ROOT = process.cwd();
+const temporary = [];
+
+function fixture() {
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-cache-runtime-'));
+  temporary.push(runtime);
+  fs.writeFileSync(path.join(runtime, 'package.json'), JSON.stringify({ name: 'runtime-patch-fixture', version: '1.0.0' }));
+  const installed = path.join(runtime, 'node_modules', 'cds-caching');
+  const implementation = path.join(installed, 'lib', 'support', 'KeyvCDS.js');
+  fs.mkdirSync(path.dirname(implementation), { recursive: true });
+  const actualPackage = path.dirname(require.resolve('cds-caching/package.json'));
+  fs.copyFileSync(path.join(actualPackage, 'package.json'), path.join(installed, 'package.json'));
+  fs.copyFileSync(path.join(actualPackage, 'lib', 'support', 'KeyvCDS.js'), implementation);
+  // CI may have applied root postinstall already. Restore the upstream runtime
+  // copy in this isolated fixture to exercise the missing-patch negative case.
+  if (fs.readFileSync(implementation, 'utf8').includes(ATOMIC_SET)) {
+    execFileSync('git', ['apply', '--reverse', path.join(ROOT, 'patches', 'cds-caching+2.1.0.patch')], { cwd: runtime });
+  }
+  return { runtime, installed, implementation };
+}
+function loadImplementation(file) {
+  const loaded = new Module(file);
+  loaded.paths = Module._nodeModulePaths(ROOT);
+  loaded._compile(fs.readFileSync(file, 'utf8'), file);
+  return loaded.exports;
+}
+afterEach(() => {
+  for (const directory of temporary.splice(0)) {
+    const resolved = path.resolve(directory);
+    if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('cap-cache-runtime-')) {
+      throw new Error('Refuse cleanup outside the owned test directory');
+    }
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
+describe('CAP runtime patch packaging', () => {
+  for (const descriptor of ['mta.yaml', '.deploy/mta.yaml']) {
+    it('patches the actual installed module after npm installation in ' + descriptor, () => {
+      const model = YAML.parse(fs.readFileSync(descriptor, 'utf8'));
+      const module = model.modules.find(item => item.name === 'tutorials-srv');
+      const runtime = path.resolve(path.dirname(path.resolve(descriptor)), module.path);
+      expect(runtime).toBe(path.join(ROOT, 'gen', 'srv'));
+      expect(module['build-parameters'].builder).toBe('custom');
+      expect(module['build-parameters'].commands[0]).toBe('npm install --production');
+      const command = module['build-parameters'].commands[1].split(' ');
+      expect(command[0]).toBe('node');
+      expect(path.resolve(runtime, command[1])).toBe(path.join(ROOT, 'scripts', 'patch-cap-runtime.cjs'));
+    });
+  }
+  it('replaces the upstream read/write race with actual atomic UPSERTs and packages the staging patch', async () => {
+    const { runtime, implementation } = fixture();
+    const values = new Map();
+    const db = { read: vi.fn(async () => { throw new Error('synthetic concurrent read/write conflict'); }),
+      run: vi.fn(async query => {
+        expect(query.UPSERT.into.ref).toEqual(['CacheStore']);
+        const entry = query.UPSERT.entries[0]; values.set(entry.ID, entry.value);
+      }) };
+    const context = { _getDB: async () => ({ db, entity: 'CacheStore' }), log: { error: vi.fn() } };
+    await loadImplementation(implementation).prototype.set.call(context, 'same-key', 'before', 1000);
+    expect(context.log.error).toHaveBeenCalledTimes(1);
+    expect(db.run).not.toHaveBeenCalled();
+    context.log.error.mockClear(); db.read.mockClear();
+    expect(patchRuntime(runtime).atomicCacheSet).toBe(true);
+    const patched = loadImplementation(implementation);
+    await Promise.all(['first', 'second'].map(value => patched.prototype.set.call(context, 'same-key', value, 1000)));
+    expect(db.read).not.toHaveBeenCalled();
+    expect(context.log.error).not.toHaveBeenCalled();
+    expect(db.run).toHaveBeenCalledTimes(2);
+    expect(values.size).toBe(1);
+    expect(values.get('same-key')).toBe('second');
+    expect(fs.readFileSync(path.join(runtime, 'patches', 'cds-caching+2.1.0.patch')))
+      .toEqual(fs.readFileSync(path.join(ROOT, 'patches', 'cds-caching+2.1.0.patch')));
+  });
+  it('fails the build on an unexpected cache dependency version', () => {
+    const { runtime, installed } = fixture();
+    fs.writeFileSync(path.join(installed, 'package.json'), JSON.stringify({ name: 'cds-caching', version: '2.2.0' }));
+    expect(() => patchRuntime(runtime)).toThrow('dependency/patch version mismatch');
+    expect(fs.existsSync(path.join(runtime, 'patches'))).toBe(false);
+  });
+});
