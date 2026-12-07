@@ -345,3 +345,45 @@ describe('composeTutorial testedWith/requires passthrough (task 4 review fix)', 
     expect(result.requires).toEqual(['hana-cloud-tutorial-1'])
   })
 })
+
+describe('composeTutorial bare-slug tutorial links in Prerequisites / You will learn', () => {
+  // Regression: #2752 rewrote `[x](slug)` -> `/tutorials/<slug>` in the body only,
+  // so tutorial links in `## Prerequisites` rendered dead
+  // (btp-transport-management-cpi-01-use-case).
+  const md = [
+    '---',
+    'parser: v2',
+    'title: Scenario Overview',
+    'time: 5',
+    'tags: [tutorial>intermediate]',
+    'primary_tag: tutorial>intermediate',
+    'author_name: Tester',
+    'author_profile: https://example.com',
+    '---',
+    '',
+    '# Scenario Overview',
+    '',
+    '## You will learn',
+    '  - Use [the other tutorial](learn-slug)',
+    '',
+    '## Prerequisites',
+    ' - Follow [Get an Account](hcp-create-trial-account) or [docs](https://example.com/x).',
+    '',
+    '### Step',
+    '',
+    'See [body](body-slug).',
+  ].join('\n')
+
+  it('rewrites bare slugs in prerequisites and youWillLearn, leaving absolute URLs alone', () => {
+    const r = composeTutorial(md, {
+      repo: 'Tutorials-Contribution',
+      branch: 'master',
+      slug: 'x',
+      target: 'hugo',
+      rewriteImages: true,
+    })
+    expect(r.prerequisites).toContain('[Get an Account](/tutorials/hcp-create-trial-account)')
+    expect(r.prerequisites).toContain('(https://example.com/x)')
+    expect(r.youWillLearn.join('\n')).toContain('(/tutorials/learn-slug)')
+  })
+})
