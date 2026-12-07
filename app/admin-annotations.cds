@@ -660,7 +660,7 @@ annotate AdminService.Tutorials with @UI: {
     Title: { Value: title },
     Description: { Value: slug }
   },
-  SelectionFields: [ title, primaryTag, experienceTag, status, owner, ownerEmail, isolated ],
+  SelectionFields: [ title, primaryTag, experienceTag, status, visibility, owner, ownerEmail, isolated ],
   LineItem: [
     { Value: legacyIdStr },
     { Value: title },
@@ -669,6 +669,7 @@ annotate AdminService.Tutorials with @UI: {
     { Value: experienceTag },
     { Value: averageTimeToComplete },
     { Value: status },
+    { Value: visibility },
     { Value: owner, Label: 'Owner' },
     { Value: ownerEmail, Label: 'Owner Email' },
     { Value: redirectTo.title, Label: 'Redirect To' },
@@ -831,6 +832,7 @@ annotate AdminService.Tutorials with @UI: {
   ],
   FieldGroup#Lifecycle: { Data: [
     { Value: status },
+    { Value: visibility },
     { Value: deletionReason },
     { Value: redirectTo_ID, Label: 'Redirect To' },
     { Value: redirectUrl, Label: 'Redirect URL (external)' },
