@@ -13,6 +13,7 @@
 // (supersedes singleton sections of 2026-06-22-devtoberfest-homepage-design.md §6)
 
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import { resolveUser } from '../lib/resolve-user.js';
 import { resolveUser as resolveDbUserTiered } from '../lib/resolve-db-user.js';
 import { fetchBanner } from '../lib/devtoberfest-banner-store.js';
@@ -137,7 +138,7 @@ export function register(app) {
   // callers, and the handler keeps joined=false in that case. Same
   // pattern as the analytics export bridge (server.js).
   const _contextMw = cds.middlewares?.context?.() || ((req, _res, next) => next());
-  const _authMw    = cds.middlewares?.auth?.()    || ((req, _res, next) => next());
+  const _authMw    = cds.middlewares?.auth ? principalAuthMiddleware() : ((req, _res, next) => next()); // #3306: pin identity + privileged-role policy
   app.get('/api/devtoberfest/status', _contextMw, _authMw, statusHandler);
   app.get('/api/devtoberfest/terms',  _contextMw, _authMw, termsHandler);
   app.get('/api/devtoberfest/faq',    _contextMw, _authMw, faqHandler);

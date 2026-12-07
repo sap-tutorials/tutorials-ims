@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { principalMode, verifiedPrincipalFromUser, hasSdkIdentity, MANAGED_PRINCIPAL_ROLES, observedPrincipalRoles, PrincipalPolicyError } from './provider-principal.js';
+import { principalMode, verifiedPrincipalFromUser, hasSdkIdentity, enforceSapDefaultPrivilegedRoles, MANAGED_PRINCIPAL_ROLES, observedPrincipalRoles, PrincipalPolicyError } from './provider-principal.js';
 import { ensurePrincipalUser, activePrincipalRoles, requestPrincipalBinding } from './principal-registry.js';
 import { pinResolvedUser } from './resolve-db-user.js';
 
@@ -55,6 +55,9 @@ export function principalPolicyMiddleware(req, res, next) {
     user.attr = { ...user.attr };
     delete user.attr.dbUserId;
     delete user.attr.sapId;
+    // No DB grant tables in legacy mode, but privileged roles still require a
+    // verified sap.default principal (#3306).
+    enforceSapDefaultPrivilegedRoles(user);
   }
   const policy = mode === 'legacy' ? pinResolvedUser(user)
     : applyPrincipalPolicy(user, { mode, registration: req.method === 'POST' && (req.path || '').endsWith('/api/registerFreshIdentity') });

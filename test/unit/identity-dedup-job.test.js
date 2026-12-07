@@ -156,4 +156,41 @@ describe('reconcileDuplicateEmails — dry-run batch dedup (#2651)', () => {
 
     expect(report.clusters).toBe(1);
   });
+
+  // #3306: email equality alone never merges across provider / sapId boundaries.
+  it('execute: does NOT merge same-email rows across different providers or a sapId boundary', async () => {
+    const { UserIdentities } = cds.entities('com.sap.developers.ims');
+    const email = `xprov-${cds.utils.uuid()}@x.io`;
+    const mk = async (legacyId, sapId, provider) => {
+      const ID = cds.utils.uuid();
+      await INSERT.into(Users).entries({ ID, uuid: cds.utils.uuid(), email, legacyId, sapId,
+        createdAt: '2026-09-20T00:00:00Z' });
+      if (provider) await INSERT.into(UserIdentities).entries({ ID: cds.utils.uuid(), user_ID: ID,
+        issuer: `https://${provider}.example.com`, subject: ID, provider });
+      return ID;
+    };
+    const sapRow = await mk(4001, 'I809764', 'sap-id');
+    const ghRow = await mk(4002, null, 'github');
+    const iasRow = await mk(4003, null, 'ias');
+
+    const report = await reconcileDuplicateEmails({ dryRun: false });
+    expect(report.skippedCrossProvider).toBeGreaterThanOrEqual(3);
+    const left = await SELECT.from(Users).where({ email });
+    expect(left.map(r => r.ID).sort()).toEqual([sapRow, ghRow, iasRow].sort());
+  });
+
+  it('execute: still merges same-email rows that share sapId and provider binding', async () => {
+    const { UserIdentities } = cds.entities('com.sap.developers.ims');
+    const email = `same-${cds.utils.uuid()}@x.io`;
+    const uuids = [];
+    for (const [legacyId, created] of [[4101, '2026-09-20T00:00:00Z'], [4102, '2026-09-25T00:00:00Z']]) {
+      const ID = cds.utils.uuid(); const uuid = cds.utils.uuid(); uuids.push(uuid);
+      await INSERT.into(Users).entries({ ID, uuid, email, legacyId, sapId: null, createdAt: created });
+      await INSERT.into(UserIdentities).entries({ ID: cds.utils.uuid(), user_ID: ID,
+        issuer: 'https://github.com', subject: ID, provider: 'github' });
+    }
+    await reconcileDuplicateEmails({ dryRun: false });
+    const merged = await SELECT.from(SecondaryAccounts).where({ uuid: uuids[1] });
+    expect(merged.some(r => r.status === 'MERGED')).toBe(true);
+  });
 });
