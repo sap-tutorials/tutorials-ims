@@ -1480,6 +1480,8 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       const useCurrent = isDeltaRead();
       const db = await cds.connect.to('db');
       const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+      const { table: tutorialsTable } = tutorialsTableInfo(namespace, isHana);
+      const sqlitePrefix = namespace.replace(/\./g, '_');
 
       let activeVersion = null;
       if (!useCurrent) {
@@ -1506,14 +1508,14 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
           ? (await db.run(
               `SELECT cc."SLUG" AS "slug", cc."SOURCEHASH" AS "sourceHash"
                  FROM "${hanaCurrentTableName()}" AS cc
-                 LEFT JOIN "COM_SAP_DEVELOPERS_IMS_TUTORIALS" AS t
+                 LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc."SLUG") = LOWER(t."SLUG")
                 WHERE (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`
             ))
           : (await db.run(
               `SELECT cc.slug AS slug, cc.sourceHash AS sourceHash
-                 FROM com_sap_developers_ims_contentcurrent AS cc
-                 LEFT JOIN com_sap_developers_ims_tutorials AS t
+                 FROM "${sqlitePrefix}_ContentCurrent" AS cc
+                 LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc.slug) = LOWER(t.slug)
                 WHERE (t.status IS NULL OR t.status != 'INACTIVE')`
             ));
@@ -1521,8 +1523,8 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         rows = isHana
           ? (await db.run(
               `SELECT cf."SLUG" AS "slug", cf."SOURCEHASH" AS "sourceHash"
-                 FROM "COM_SAP_DEVELOPERS_IMS_CONTENTFILES" AS cf
-                 LEFT JOIN "COM_SAP_DEVELOPERS_IMS_TUTORIALS" AS t
+                 FROM "${hanaTableName()}" AS cf
+                 LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf."SLUG") = LOWER(t."SLUG")
                 WHERE cf."VERSION" = ?
                   AND (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`,
@@ -1530,8 +1532,8 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
             ))
           : (await db.run(
               `SELECT cf.slug AS slug, cf.sourceHash AS sourceHash
-                 FROM com_sap_developers_ims_contentfiles AS cf
-                 LEFT JOIN com_sap_developers_ims_tutorials AS t
+                 FROM "${sqlitePrefix}_ContentFiles" AS cf
+                 LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf.slug) = LOWER(t.slug)
                 WHERE cf.version = ?
                   AND (t.status IS NULL OR t.status != 'INACTIVE')`,
@@ -1566,15 +1568,16 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
     try {
       const db = await cds.connect.to('db');
       const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+      const { table: tutorialsTable } = tutorialsTableInfo(namespace, isHana);
       const rows = isHana
         ? (await db.run(
             `SELECT DISTINCT LOWER(t."SLUG") AS "slug"
-               FROM "COM_SAP_DEVELOPERS_IMS_TUTORIALS" AS t
+               FROM ${tutorialsTable} AS t
               WHERE t."STATUS" IN ('DELETED','INACTIVE')`
           ))
         : (await db.run(
             `SELECT DISTINCT LOWER(t.slug) AS slug
-               FROM com_sap_developers_ims_tutorials AS t
+               FROM ${tutorialsTable} AS t
               WHERE t.status IN ('DELETED','INACTIVE')`
           ));
       const slugs = [];

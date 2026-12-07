@@ -62,6 +62,31 @@ marks PROD as operator-only; its confirmation flag does not supply approval.
 SAGE client validation uses the normal production setup. The client supports
 PROD only; do not introduce a DEV client configuration for release acceptance.
 
+### SAP-default broker activation and MCP discovery
+
+`SAP_DEFAULT_OAUTH_ENABLED=true` enables the `/sap-oauth` broker for approved
+SAGE clients. It does not change the existing MCP IAS/consent/DCR discovery.
+Keep `SAP_DEFAULT_MCP_OAUTH_ENABLED=false` during the SAGE cutover. Switching
+MCP clients to the static SAP-default broker requires a separate explicit
+opt-in: both flags must be `true`, with exactly one configured client whose
+resource is `SAP_DEFAULT_OAUTH_BASE_URL + '/mcp-auth'`. No DEV client ID is
+assumed, and MCP discovery advertises only that client's approved scopes.
+Invalid or ambiguous MCP opt-in configuration returns 503 from both discovery
+documents. The broker's own discovery remains under `/sap-oauth/.well-known/`.
+
+Before and after activating SAGE, check both root OAuth discovery documents
+return 200 and still advertise `/mcp-oauth/authorize`, `/mcp-oauth/token` and
+`/mcp-oauth/register`. Also verify the broker discovery and supported normal
+PROD SAGE sign-in/preview before publishing the client release. Roll back
+SAGE activation by disabling its broker flag and completing a rolling restart.
+Shared IAS provider configuration is outside this activation scope.
+
+QA content publication uses `com.sap.developers.ims.qa` tables for source
+hashes and excluded slugs in both snapshot and delta-read modes. It skips
+user-progress recomputation: the QA schema has no users, steps or TaskRecords.
+After a QA publication failure, confirm the session is aborted and lock
+released, deploy the fixed main MTA, then rerun the canonical QA workflow.
+
 - CF CLI logged in to target org/space
 - `mbt` (MTA Build Tool) installed: `npm i -g mbt`
 - `cf deploy` plugin installed: `cf install-plugin multiapps`
