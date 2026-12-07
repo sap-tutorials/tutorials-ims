@@ -25,7 +25,10 @@ service AuthorService {
   @readonly entity Tasks                  as projection on ims.Tasks;
   @readonly entity CompletionAnalytics    as projection on ims.CompletionAnalytics;
   @readonly entity ActiveLearnersDaily    as projection on ims.ActiveLearnersDaily;
-  @readonly entity TaskRecords            as projection on ims.TaskRecords;
+  // #3330: raw TaskRecords span ALL learners; the learner reference and the
+  // free-text progress note are not exposed. Authors get aggregates via
+  // CompletionAnalytics / AuthorTutorial* views.
+  @readonly entity TaskRecords            as projection on ims.TaskRecords excluding { user, progressNote };
 
   // Standard reports (#2138). Read-only views; no date slicer on engagement
   // (see spec §4.3). Parents/Distribution also projected on AnalyticsService
@@ -45,13 +48,13 @@ service AuthorService {
   @readonly entity CodeCheckSubmissions   as projection on ims.CodeCheckSubmissions {
     ID, tutorialSlug, stepNumber, language, verdict, modelName,
     promptTokens, completionTokens, latencyMs, errorReason,
-    createdAt, modifiedAt, user
+    createdAt, modifiedAt
   };
 
   @readonly entity ValidateAnswerSubmissions as projection on ims.ValidateAnswerSubmissions {
     ID, tutorialSlug, stepNumber, questionId, verdict, modelName,
     promptVersion, promptTokens, completionTokens, latencyMs,
-    errorReason, createdAt, modifiedAt, user
+    errorReason, createdAt, modifiedAt
   };
 
   @readonly entity UIEvents as projection on ims.UIEvent;
