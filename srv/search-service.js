@@ -485,16 +485,17 @@ export default class SearchService extends cds.ApplicationService {
             const { Tutorials } = cds.entities('com.sap.developers.ims');
             const tutRows = await cds.db.run(
               SELECT.from(Tutorials)
-                .columns('ID', 'slug', 'title', 'status')
+                .columns('ID', 'slug', 'title', 'status', 'visibility')
                 .where({ ID: { in: tutorialIds } })
             );
-            // Drop soft-deleted (INACTIVE) tutorials so anonymous MCP callers
-            // never see tombstones. Match views.cds semantics exactly:
-            // ACTIVE = (status is null OR status = 'ACTIVE'). A DB-side
-            // `status != 'INACTIVE'` would wrongly discard null-status rows.
+            // Drop soft-deleted (INACTIVE) and ROLE_GATED tutorials so anonymous
+            // MCP callers never see tombstones or pre-release items. Match
+            // views.cds semantics: ACTIVE = (status is null OR status = 'ACTIVE').
             const isActive = (s) => s == null || s === 'ACTIVE';
+            const canSeePreRelease = Boolean(req.user?.is?.('Tutorial.PreRelease'));
+            const isVisible = (v) => canSeePreRelease || (v ?? null) !== 'ROLE_GATED';
             const tutMap = new Map(
-              tutRows.filter(t => isActive(t.status)).map(t => [t.ID, t]),
+              tutRows.filter(t => isActive(t.status) && isVisible(t.visibility ?? t.VISIBILITY)).map(t => [t.ID, t]),
             );
             tutorials = items
               .map(i => {
@@ -534,10 +535,13 @@ export default class SearchService extends cds.ApplicationService {
 
       // slug-canonical: pre-canonicalized
       const tutorial = await SELECT.one.from(Tutorials)
-        .columns('ID', 'slug', 'title', 'description', 'primaryTag')
+        .columns('ID', 'slug', 'title', 'description', 'primaryTag', 'visibility')
         // slug-canonical: pre-canonicalized
         .where({ slug, status: 'ACTIVE' });
       if (!tutorial) return null;
+      if ((tutorial.visibility ?? tutorial.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease')) {
+        return null;
+      }
 
       const stepRows = await cds.db.run(
         SELECT.from(Steps)

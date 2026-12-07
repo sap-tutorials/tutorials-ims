@@ -197,6 +197,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.TUTORIALS_GITHUB_TOKEN || github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
           CAP_BASE_URL: ${{ steps.cap-url.outputs.url }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           # Enable `::include` snippet resolution (fetchSnippets gate). Unset =>
           # empty map => repo-snippet `::include` throws include-not-found, now
           # fatal (38c13118b). Mirror rebuild-content.yml. See deploy.yml below.
@@ -207,6 +208,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.TUTORIALS_GITHUB_TOKEN || github.token }}
           CAP_BASE_URL: ${{ steps.cap-url.outputs.url }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           SNIPPETS_ENABLED_REPOS: meta-tutorials
 
       - name: Prefetch prerelease tutorials (warms .tutorial-cache-prerelease)
@@ -214,6 +216,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.TUTORIALS_GITHUB_TOKEN || github.token }}
           CAP_BASE_URL: ${{ steps.cap-url.outputs.url }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           SNIPPETS_ENABLED_REPOS: meta-tutorials
 
       # [#797] Hugo safeHTML XSS-guard. Sweeps hugo/layouts/**/*.{html,xml,xsl}

@@ -51,6 +51,7 @@ export async function recommend({ currentSlug, user, limit = 3 }, deps) {
   for (const c of all) {
     if (c.slug === currentSlug) continue;
     if (c.published === false) continue;
+    if (c.visibility && c.visibility !== 'LISTED') continue;
     const cCentroid = await deps.loadCentroid(c.ID);
     const sim = cosineNorm(curCentroid, cCentroid);
     const co = (coBySlug.get(c.slug) || 0) / coMax;

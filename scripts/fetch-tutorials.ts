@@ -220,16 +220,34 @@ export function prereleaseNavigatorPageMarkdown(): string {
 }
 
 /**
+ * [#3168 Phase 2] Filter `navEntries` for public discovery surfaces (`_nav.json`
+ * and `browse.json`). On the `prod` channel, `UNLISTED` and `ROLE_GATED`
+ * tutorials must be suppressed from the public navigator and browse cards even
+ * when their pages are rendered for direct-URL serving. On `prerelease`, only
+ * `ROLE_GATED` entries are already present; on `qa`, all entries pass.
+ */
+export function filterPublicNavEntries<T extends { slug: string }>(
+  entries: T[],
+  visibilityBySlug: Map<string, string>,
+  channel: Channel,
+): T[] {
+  if (channel !== 'prod') return entries
+  return entries.filter(e => !isPrivateVisibility(visibilityBySlug.get(e.slug.toLowerCase())))
+}
+
+/**
  * Visibility predicate for channel-based filtering.
  *
  * - prerelease: only ROLE_GATED tutorials are included (they are not publicly
- *   listed and are exclusively for the prerelease gated surface).
- * - prod: ROLE_GATED tutorials are excluded (they must not appear on the public
- *   site — mirrors the semantic search exclusion from Task 1 of #3168).
+ *   listed and are exclusively for the prerelease gated navigator shell).
+ * - prod: all tutorials pass so Hugo renders HTML pages for LISTED, UNLISTED,
+ *   and ROLE_GATED tutorials into hugo/public/tutorials/<slug>/index.html for
+ *   single-pass atomic publication to ContentCurrent (#3168 Phase 3).
+ *   Public discovery surfaces (_nav.json, browse.json, author_index.json,
+ *   sitemaps, RSS, llms-full.txt) independently filter out UNLISTED and
+ *   ROLE_GATED via filterPublicNavEntries / .Params.private; serveHandler
+ *   hard-gates ROLE_GATED on the public route (404).
  * - qa: all tutorials pass (QA filters by repo, not by visibility).
- *
- * `undefined`/`null` visibility is treated as LISTED (the default for openly
- * published tutorials) — it passes the prod filter and fails the prerelease one.
  *
  * @param visibility — the tutorial's CAP catalog `visibility` field value
  * @param channel — the active build channel
@@ -237,9 +255,8 @@ export function prereleaseNavigatorPageMarkdown(): string {
 export function keepForChannel(visibility: string | undefined, channel: Channel): boolean {
   const v = visibility ?? ''
   if (channel === 'prerelease') return v === 'ROLE_GATED'
-  if (channel === 'prod') return v !== 'ROLE_GATED'
-  // qa: no visibility-based filter — QA scope is determined by the -Contribution
-  // repo discovery (ONLY_CONTRIBUTION_REPOS), not by visibility flags.
+  // prod + qa: keep all tutorials for page generation; public discovery
+  // surfaces filter via filterPublicNavEntries / isPrivateVisibility.
   return true
 }
 
@@ -2162,7 +2179,11 @@ async function main() {
     }
   }
 
-  const recommendations = computeRecommendations(navEntries, { coCompletions })
+  const listedNavEntries = filterPublicNavEntries(navEntries, visibilityBySlug, channel)
+  const recommendations = computeRecommendations(
+    channel === 'prod' ? listedNavEntries : navEntries,
+    { coCompletions },
+  )
   for (const nav of navEntries) {
     const recs = recommendations.get(nav.slug) ?? []
     if (recs.length > 0) nav.recommendations = recs
@@ -2183,9 +2204,10 @@ async function main() {
   // Skip when catalog data is empty (ALLOW_EMPTY_CAP=1 path) — /browse/
   // degrades gracefully if browse.json is missing, and we don't want to
   // ship an empty rail file from a deliberately-degraded build.
+  // [#3168 Phase 2] On prod, exclude UNLISTED/ROLE_GATED from browse.json and _nav.json.
   if (missions.length > 0) {
     try {
-      writeBrowseData(navEntries, missions, hierarchies, standaloneGroups, categories, tutorialMetas, featured, channel)
+      writeBrowseData(listedNavEntries, missions, hierarchies, standaloneGroups, categories, tutorialMetas, featured, channel)
     } catch (err) {
       // Non-fatal — don't block the existing build pipeline on this.
       console.warn(`  [browse] writeBrowseData failed: ${err instanceof Error ? err.message : err}`)
@@ -2204,10 +2226,15 @@ async function main() {
         'data')
       // Active/published catalog slugs (lowercase) — same ACTIVE-only set the
       // navigator/browse use (status='ACTIVE' or null, srv/lib/build-catalog.js).
-      // Excludes INACTIVE/soft-deleted tutorials + stale-cache slugs from the
-      // author pages, "more from author" rail, and byline eligibility. Empty in
-      // degraded/ALLOW_EMPTY_CAP builds → buildAuthorIndex fail-opens (no filter).
-      const activeSlugs = new Set(tutorialMetas.map((m) => m.slug.toLowerCase()))
+      // Excludes INACTIVE/soft-deleted tutorials + stale-cache slugs + non-LISTED
+      // (UNLISTED / ROLE_GATED) tutorials from the author pages, "more from author"
+      // rail, and byline eligibility. Empty in degraded/ALLOW_EMPTY_CAP builds →
+      // buildAuthorIndex fail-opens (no filter).
+      const activeSlugs = new Set(
+        tutorialMetas
+          .filter((m) => channel !== 'prod' || !isPrivateVisibility(m.visibility))
+          .map((m) => m.slug.toLowerCase())
+      )
       // Publish a served copy of author_index.json (prod channel only) so a
       // catalog-only rebuild — which skips this GitHub fetch and therefore
       // cannot rebuild authorRows — can re-hydrate it from the deployed
@@ -2237,9 +2264,10 @@ async function main() {
 
   // ── Phase 5: Write outputs ──
   navEntries.sort((a, b) => a.slug.localeCompare(b.slug))
+  listedNavEntries.sort((a, b) => a.slug.localeCompare(b.slug))
 
   const navData: NavData = {
-    tutorials: navEntries,
+    tutorials: listedNavEntries,
     missions: missionsMeta,
     groups: allGroupRefs,
   }

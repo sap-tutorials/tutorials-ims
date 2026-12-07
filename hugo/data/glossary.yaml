@@ -18,8 +18,8 @@
 
 terms:
   BTP:
-    term: SAP Business AI Platform
-    definition: SAP's unified cloud platform for building, extending, and integrating applications.
+    term: SAP Business Technology Platform
+    definition: BTP stands for SAP Business Technology Platform. Current naming guidance uses SAP Business AI Platform as the parent name; some product and tool names retain BTP.
     link: https://www.sap.com/products/technology-platform.html
   CAP:
     term: SAP Cloud Application Programming Model

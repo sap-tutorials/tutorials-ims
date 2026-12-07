@@ -82,6 +82,14 @@ function dropCatalogSlugs(obj) {
 
 export { toBuffer, isCatalogSlug, dropCatalogSlugs, recomputeTutorialProgress };
 
+function rewriteGatedTutorialLinks(buf) {
+  const html = buf.toString('utf-8');
+  const rewritten = html
+    .replace(/href="\/tutorial-navigator\/"/g, 'href="/tutorials-prerelease/"')
+    .replace(/href="\/tutorials\/([a-z0-9][a-z0-9-]*)(\/?(?:\?[^"]*)?)"/g, 'href="/tutorials-prerelease/$1$2"');
+  return rewritten === html ? buf : Buffer.from(rewritten, 'utf-8');
+}
+
 // Advisory provenance helpers — called from serveStoredSlug. Fail-open: any
 // error or missing data returns null so the serve path is never blocked.
 async function computeAdvisory(slug) {
@@ -360,6 +368,23 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // any throw inside the try block becomes `next(err)` so Express's
   // error-handling chain (or the default handler) surfaces a 500 rather than
   // hanging the connection.
+  async function hasValidContentKey(req) {
+    try {
+      const token = await resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` });
+      if (!token) return false;
+      const auth = req.headers?.authorization || '';
+      const candidate = auth.startsWith('Bearer ')
+        ? auth.slice(7).trim()
+        : String(req.headers?.['x-api-key'] || '').trim();
+      if (!candidate) return false;
+      const provided = Buffer.from(candidate);
+      const expected = Buffer.from(token);
+      return provided.length === expected.length && timingSafeEqual(expected, provided);
+    } catch {
+      return false;
+    }
+  }
+
   async function contentAuthMiddleware(req, res, next) {
     try {
       const token = await resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` });
@@ -1125,16 +1150,20 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
       res.setHeader('Content-Type', `${mimeType || meta.mimeType}; charset=utf-8`);
       res.setHeader('ETag', `"${meta.contentHash}"`);
-      if (isRoleGated) {
+      if (isRoleGated || gated) {
         // Gated content: tell every intermediary (CDN/AppRouter/browser) not to
-        // cache or store this response. It is scoped to authenticated sessions.
+        // cache or store this response, and instruct crawlers not to index it.
         res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       } else {
         setContentCacheHeaders(res, { slug: tagSlug });
       }
       res.setHeader('X-Content-Source', source === 'current' ? 'db-current' : 'db');
       setAdvisoryHeaders(res, advisory);
-      res.send(decompressed);
+      const outBuf = (gated && (mimeType || meta.mimeType) === 'text/html')
+        ? rewriteGatedTutorialLinks(decompressed)
+        : decompressed;
+      res.send(outBuf);
       return 'served';
     } finally {
       slot.release();
@@ -1389,7 +1418,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       // markdown request. #agent-readiness.
       res.setHeader('Vary', 'Accept');
       if (prefersMarkdown(req.get?.('accept'))) {
-        return markdownServeHandler(req, res);
+        return markdownServeHandler(req, res, { gated });
       }
     }
 
@@ -1414,9 +1443,16 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // --- GET /content/hashes ---
 
   async function hashesHandler(req, res) {
-    const { ContentFiles, ContentCurrent, ContentManifest } = cds.entities(namespace);
+    const { ContentFiles, ContentCurrent, ContentManifest, Tutorials } = cds.entities(namespace);
 
     try {
+      const includeRoleGated = await hasValidContentKey(req);
+      let gatedSlugs = new Set();
+      if (!includeRoleGated && Tutorials) {
+        const gatedRows = await SELECT.from(Tutorials).columns('slug').where({ visibility: 'ROLE_GATED' });
+        gatedSlugs = new Set(gatedRows.map(r => String(r.slug || '').toLowerCase()));
+      }
+
       // Option B: enumerate ContentCurrent (no version) when the read flag is on
       // — correct once ContentCurrent is fully seeded (task 4.3). Metadata-only,
       // so plain CQL is fine on HANA + SQLite (no LOB). Else legacy active snapshot.
@@ -1436,6 +1472,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       const map = {};
       for (const row of rows) {
         if (row.slug === '__nav__' || row.slug === '__404__' || row.slug === '__shell__') continue;
+        if (gatedSlugs.has(String(row.slug || '').toLowerCase())) continue;
         map[row.slug] = row.contentHash;
       }
 
@@ -1477,6 +1514,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
   async function sourceHashesHandler(req, res) {
     try {
+      const includeRoleGated = await hasValidContentKey(req);
       const useCurrent = isDeltaRead();
       const db = await cds.connect.to('db');
       const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
@@ -1490,6 +1528,9 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
           return res.json({});
         }
       }
+
+      const hanaVisClause = includeRoleGated ? '' : ` AND (t."VISIBILITY" IS NULL OR t."VISIBILITY" != 'ROLE_GATED')`;
+      const sqliteVisClause = includeRoleGated ? '' : ` AND (t.visibility IS NULL OR t.visibility != 'ROLE_GATED')`;
 
       // Exclude soft-deleted tutorials so the daily drift workflow stops re-
       // reporting them as "missing locally" forever. Carry-forward keeps
@@ -1510,14 +1551,14 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  FROM "${hanaCurrentTableName()}" AS cc
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc."SLUG") = LOWER(t."SLUG")
-                WHERE (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`
+                WHERE (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')${hanaVisClause}`
             ))
           : (await db.run(
               `SELECT cc.slug AS slug, cc.sourceHash AS sourceHash
                  FROM "${sqlitePrefix}_ContentCurrent" AS cc
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc.slug) = LOWER(t.slug)
-                WHERE (t.status IS NULL OR t.status != 'INACTIVE')`
+                WHERE (t.status IS NULL OR t.status != 'INACTIVE')${sqliteVisClause}`
             ));
       } else {
         rows = isHana
@@ -1527,7 +1568,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf."SLUG") = LOWER(t."SLUG")
                 WHERE cf."VERSION" = ?
-                  AND (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`,
+                  AND (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')${hanaVisClause}`,
               [activeVersion]
             ))
           : (await db.run(
@@ -1536,7 +1577,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf.slug) = LOWER(t.slug)
                 WHERE cf.version = ?
-                  AND (t.status IS NULL OR t.status != 'INACTIVE')`,
+                  AND (t.status IS NULL OR t.status != 'INACTIVE')${sqliteVisClause}`,
               [activeVersion]
             ));
       }
@@ -1715,7 +1756,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // Discovery is wired separately: a `<link rel="alternate" type="text/markdown">`
   // in the tutorial HTML head, an HTTP `Link` header on the HTML response, sitemap
   // `xhtml:link` alternates, and the llms.txt family.
-  async function markdownServeHandler(req, res) {
+  async function markdownServeHandler(req, res, { gated = false } = {}) {
     const segments = Array.isArray(req.params?.slug) ? req.params.slug : [req.params?.slug];
     let slug = segments.join('/');
     slug = slug.replace(/\.md$/i, '').replace(/\/$/, '').toLowerCase();
@@ -1725,6 +1766,25 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
     }
 
     try {
+      const db = await cds.connect.to('db');
+      const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+      const tut = tutorialsTableInfo(namespace, isHana);
+      const tutHits = await db.run(
+        `SELECT ${tut.statusCol} AS "status", ${isHana ? '"VISIBILITY"' : 'visibility'} AS "visibility" FROM ${tut.table} WHERE LOWER(${tut.slugCol}) = ?`,
+        [slug]
+      );
+      const tutMeta = tutHits.find(r => (r.status ?? r.STATUS) !== 'INACTIVE')
+                   ?? tutHits[0]
+                   ?? null;
+      if (tutMeta && (tutMeta.status ?? tutMeta.STATUS) === 'INACTIVE') {
+        return serveNotFound(res, slug);
+      }
+      const visibility = tutMeta?.visibility ?? tutMeta?.VISIBILITY ?? null;
+      const isRoleGated = visibility === 'ROLE_GATED';
+      if (isRoleGated && !gated) {
+        return serveNotFound(res, slug);
+      }
+
       const { markdown } = await getTutorialSource(slug);
       if (!markdown) {
         return serveNotFound(res, slug);
@@ -1754,7 +1814,12 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
       res.setHeader('ETag', `"${etag}"`);
       res.setHeader('Link', `<${canonicalUrl}>; rel="canonical"`);
-      setContentCacheHeaders(res, { slug });
+      if (isRoleGated || gated) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      } else {
+        setContentCacheHeaders(res, { slug });
+      }
       res.setHeader('X-Content-Source', 'db-source');
       res.status(200).send(buffer);
     } catch (err) {
@@ -1797,11 +1862,11 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         // Gated feed: keep only ROLE_GATED tutorials.
         return t.visibility === 'ROLE_GATED';
       } else {
-        // Public feed: keep LISTED-or-null, exclude ROLE_GATED.
+        // Public feed: keep LISTED-or-null, exclude UNLISTED and ROLE_GATED.
         // Defense-in-depth: hardens the cold-start fallback which previously had
         // no visibility filter. The hot path (baked __nav__ blob) already excludes
-        // ROLE_GATED at build time — this change is a safety net for the fallback only.
-        return t.visibility !== 'ROLE_GATED';
+        // non-LISTED at build time — this change is a safety net for the fallback only.
+        return !t.visibility || t.visibility === 'LISTED';
       }
     });
 
@@ -1809,13 +1874,14 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       allTutRows.filter(t => slugSet.has(t.slug) && t.status === 'INACTIVE').map(t => t.slug)
     );
 
-    // Public-feed exclusion set: slugs whose Tutorials row is ROLE_GATED. Used to
-    // drop gated tutorials from the public feed WITHOUT dropping content slugs that
-    // simply have no Tutorials row yet (e.g. published-but-not-yet-indexed, or the
-    // metadata-light fallback path). Pre-#3168 the fallback required no Tutorials
-    // join at all; requiring tutMap[r.slug] here regressed those slugs to invisible.
-    const gatedSlugs = new Set(
-      allTutRows.filter(t => slugSet.has(t.slug) && t.visibility === 'ROLE_GATED').map(t => t.slug)
+    // Public-feed exclusion set: slugs whose Tutorials row is non-LISTED (UNLISTED or
+    // ROLE_GATED). Used to drop hidden/gated tutorials from the public feed WITHOUT
+    // dropping content slugs that simply have no Tutorials row yet (e.g.
+    // published-but-not-yet-indexed, or the metadata-light fallback path).
+    const nonListedSlugs = new Set(
+      allTutRows
+        .filter(t => slugSet.has(t.slug) && t.visibility && t.visibility !== 'LISTED')
+        .map(t => t.slug)
     );
 
     const tutMap = Object.fromEntries(tutRows.map(t => [t.slug, t]));
@@ -1883,9 +1949,10 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
           return Boolean(tutMap[r.slug]);
         }
         // Public feed: keep every content slug EXCEPT those whose Tutorials row is
-        // ROLE_GATED. Slugs with no Tutorials row fall through as public (metadata
-        // defaults below) — restores the pre-#3168 fallback behavior.
-        return !gatedSlugs.has(r.slug);
+        // non-LISTED (UNLISTED or ROLE_GATED). Slugs with no Tutorials row fall
+        // through as public (metadata defaults below) — restores the pre-#3168
+        // fallback behavior.
+        return !nonListedSlugs.has(r.slug);
       })
       .map(r => {
         const meta = tutMap[r.slug];
@@ -1978,6 +2045,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
       if (slugs.length === 0) {
         res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         return res.json({ version: activeVersion, count: 0, tutorials: [] });
       }
 
@@ -1987,6 +2055,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       const tutorials = await buildNavTutorials(slugSet, contentRows, { visibilityFilter: 'ROLE_GATED' });
 
       res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       return res.json({ version: activeVersion, count: tutorials.length, tutorials });
     } catch (err) {
       console.error('[content/prerelease-nav]', err instanceof Error ? err.message : String(err));

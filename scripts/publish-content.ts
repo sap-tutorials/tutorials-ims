@@ -36,6 +36,11 @@ export interface PublishConfig {
 }
 
 export function resolvePublishConfig({ channel }: { channel: Channel }): PublishConfig {
+  if (channel === 'prerelease') {
+    throw new Error(
+      "publish-content does not support --channel prerelease: ROLE_GATED tutorial HTML BLOBs are published into shared ContentCurrent via the standard prod publish pass (#3168 Phase 3). A prerelease-only publish against hugo/public-prerelease would treat all LISTED tutorials as orphans.",
+    );
+  }
   if (channel === 'qa') {
     return {
       baseUrl: process.env.CAP_QA_BASE_URL ?? 'http://localhost:4005',
@@ -916,6 +921,9 @@ async function main() {
   const channel = parseChannel(process.argv);
   const opts = parseArgs(process.argv.slice(2));
 
+  if (channel === 'prerelease') {
+    resolvePublishConfig({ channel });
+  }
   if (channel === 'qa') {
     const cfg = resolvePublishConfig({ channel });
     opts.hugoDir = cfg.sourceDir;

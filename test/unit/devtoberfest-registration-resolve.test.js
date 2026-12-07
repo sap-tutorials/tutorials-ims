@@ -41,12 +41,15 @@ describe('isJoinedCurrentEvent resolves via the tiered resolver (read agrees wit
     expect(await isJoinedCurrentEvent(user)).toBe(true);
   });
 
-  it('joined=true via trusted email (Tier 3) when no (iss,sub) link and sapId mismatches', async () => {
+  it('joined=false for an email-only match: no cross-provider auto-link (#3306)', async () => {
+    // #3306 removed Tier 3. A token email that matches Users.email but has no
+    // (iss,sub) link and a non-matching sapId must NOT resolve to that user —
+    // cross-provider linking now goes through the verified /me/merge flow.
     const user = { id: 'u@example.com', authInfo: { token: {
       userId: 'no-match-uuid',
       payload: { email: 'u@example.com' },
     } } };
-    expect(await isJoinedCurrentEvent(user)).toBe(true);
+    expect(await isJoinedCurrentEvent(user)).toBe(false);
   });
 
   it('joined=false when nothing resolves (unknown sub, no email, non-matching sapId)', async () => {

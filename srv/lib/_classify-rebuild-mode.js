@@ -148,7 +148,16 @@ export function classifyRebuildMode(entityOrActionName, kind = 'crud') {
       return { mode: 'catalog-only', forceCapRefetch: false, needsSlug: false, needsSlugsByTag: false };
     }
     if (SLUG_TARGETED_ENTITIES.has(entityOrActionName)) {
-      return { mode: 'slug-targeted', forceCapRefetch: false, needsSlug: true, needsSlugsByTag: false };
+      // #3168 Phase 4: Tutorials edits (e.g. changing visibility between LISTED /
+      // UNLISTED / ROLE_GATED, or status/title) mutate rows that /build/catalog
+      // serves. Without forceCapRefetch: true, fetch-tutorials reads the 24-hour
+      // cached .tutorial-cache/cap-catalog.json and misses the visibility change.
+      return {
+        mode: 'slug-targeted',
+        forceCapRefetch: entityOrActionName === 'Tutorials',
+        needsSlug: true,
+        needsSlugsByTag: false,
+      };
     }
     if (TAG_REVERSE_LOOKUP_ENTITIES.has(entityOrActionName)) {
       // #541: recommend slug-targeted (forceCapRefetch=true preserved as the

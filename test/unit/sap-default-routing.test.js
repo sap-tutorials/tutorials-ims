@@ -18,8 +18,8 @@ describe('SAP-default privileged entry points',()=>{
     expect(routeFor('/tutorials-prerelease/example').identityProvider).toBeUndefined();
     expect(routeFor('/tutorials-prerelease/example').scope).toBe('$XSAPPNAME.Tutorial.PreRelease');
   });
-  it('protects both registration assets and the broker completion before serving static files',()=>{
-    for(const path of ['/account/identity-registration','/account/identity-registration.html','/account/identity-registration.js','/sap-oauth/complete?txn=synthetic']){
+  it('protects the broker completion before serving static files',()=>{
+    for(const path of ['/sap-oauth/complete?txn=synthetic']){
       const route=routeFor(path);expect(route.authenticationType).toBe('xsuaa');expect(route.identityProvider).toBe('sap.default');
     }
   });

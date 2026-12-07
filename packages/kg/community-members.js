@@ -35,15 +35,15 @@ export async function resolveCommunityMembers({ db, fingerprint, limit, excludeS
       .filter((s) => s !== exclude);
     if (slugs.length === 0) return [];
 
-    // Fetch status alongside slug/title and filter in JS — SQL IN(...) does not
-    // match NULL, so we cannot filter status in the WHERE.
+    // Fetch status + visibility alongside slug/title and filter in JS — SQL IN(...)
+    // does not match NULL, so we cannot filter status/visibility in the WHERE.
     const tutRows = await db.run(
-      SELECT.from(Tutorials).columns('slug', 'title', 'status')
+      SELECT.from(Tutorials).columns('slug', 'title', 'status', 'visibility')
         .where({ slug: { in: slugs } })
         .orderBy('title asc')
     );
     return tutRows
-      .filter((t) => !t.status || t.status === 'ACTIVE')
+      .filter((t) => (!t.status || t.status === 'ACTIVE') && (!t.visibility || t.visibility === 'LISTED'))
       .slice(0, cap)
       .map((t) => ({
         slug: t.slug,

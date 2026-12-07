@@ -52,11 +52,16 @@ export async function modelJsonHandler(req, res) {
         'primaryTag',
         'averageTimeToComplete',
         'status',
+        'visibility',
         'redirectTo_ID',
         'redirectUrl',
       );
 
     if (!tut) {
+      return res.status(404).json({ error: `Tutorial not found: ${slug}` });
+    }
+
+    if (tut.visibility === 'ROLE_GATED') {
       return res.status(404).json({ error: `Tutorial not found: ${slug}` });
     }
 

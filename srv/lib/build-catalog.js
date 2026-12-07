@@ -1,9 +1,28 @@
 import cds from '@sap/cds';
+import { timingSafeEqual } from 'node:crypto';
 import { categorySlugsFor, buildCategoriesPayload } from './build-catalog-categories.js';
 import { assembleMissionHierarchy, collectAltGroups } from './catalog-mission-hierarchy.js';
 import { resolveFeatured } from './featured-resolve.js';
+import { resolveSecret } from './secret-resolver.js';
 
 const FEATURED_LIMIT = 6;
+
+async function hasValidBuildApiKey(req) {
+  try {
+    const token = await resolveSecret('CONTENT_API_KEY', { logTag: '[build/catalog:auth]' });
+    if (!token) return false;
+    const auth = req.headers?.authorization || '';
+    const candidate = auth.startsWith('Bearer ')
+      ? auth.slice(7).trim()
+      : String(req.headers?.['x-api-key'] || '').trim();
+    if (!candidate) return false;
+    const provided = Buffer.from(candidate);
+    const expected = Buffer.from(token);
+    return provided.length === expected.length && timingSafeEqual(expected, provided);
+  } catch {
+    return false;
+  }
+}
 
 // NOTE: collectAltGroups + the inline hierarchy walk that lived here
 // previously have moved to srv/lib/catalog-mission-hierarchy.js so this
@@ -21,9 +40,13 @@ export async function buildCatalogHandler(req, res) {
     const missions = await SELECT.from(Missions).where({ published: true });
     const paths = await SELECT.from(CompletionPaths).orderBy`mission_ID, coalesce(pathOrder, 999999), name`;
     const items = await SELECT.from(CompletionPathItems).orderBy('itemOrder');
-    const tutorials = await SELECT.from(Tutorials)
+    const includeRoleGated = await hasValidBuildApiKey(req);
+    const allTutorials = await SELECT.from(Tutorials)
       .columns('ID', 'legacyId', 'slug', 'title', 'description', 'visibility')
       .where(`status = 'ACTIVE' or status is null`);
+    const tutorials = includeRoleGated
+      ? allTutorials
+      : allTutorials.filter(t => (t.visibility ?? t.VISIBILITY) !== 'ROLE_GATED');
     const featuredRows = await SELECT.from(FeaturedTasks)
       .orderBy('featuredOrder')
       .limit(FEATURED_LIMIT);
@@ -215,7 +238,7 @@ export async function buildCatalogHandler(req, res) {
     // Shared, non-personalized catalog. 60s edge cache matches the other
     // /build/* island feeds (homepage-shelves, verb-definitions, etc.) and
     // caps HANA load without letting the CDN serve badly stale data.
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', includeRoleGated ? 'private, no-store' : 'public, max-age=60');
     res.json({ missions: missionList, hierarchies, featured, standaloneGroups, tutorials: tutorialList, categories: categoriesPayload });
   } catch (err) {
     console.error('[build/catalog]', err instanceof Error ? err.message : String(err));

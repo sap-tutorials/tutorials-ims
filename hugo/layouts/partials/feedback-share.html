@@ -1,16 +1,17 @@
 {{ if not site.Params.previewMode }}
+{{ $tutBase := cond (eq site.Params.prerelease true) "/tutorials-prerelease" (cond (eq site.Params.qa true) "/tutorials-qa" "/tutorials") }}
 {{/* Sticky prev/next footer — only renders if at least one neighbour exists */}}
 {{ if or .Params.prev .Params.next }}
 <div class="tutorial-stepnav" role="navigation" aria-label="Tutorial navigation">
   <div class="tutorial-stepnav__inner">
     <div class="tutorial-stepnav__slot tutorial-stepnav__slot--prev">
       {{ with .Params.prev }}
-      <a href="/tutorials/{{ . }}" class="nav-pill">&larr; Previous</a>
+      <a href="{{ $tutBase }}/{{ . }}" class="nav-pill">&larr; Previous</a>
       {{ end }}
     </div>
     <div class="tutorial-stepnav__slot tutorial-stepnav__slot--next">
       {{ with .Params.next }}
-      <a href="/tutorials/{{ . }}" class="nav-pill nav-pill--primary">Next &rarr;</a>
+      <a href="{{ $tutBase }}/{{ . }}" class="nav-pill nav-pill--primary">Next &rarr;</a>
       {{ end }}
     </div>
   </div>

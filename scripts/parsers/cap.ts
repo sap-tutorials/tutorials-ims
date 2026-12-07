@@ -39,6 +39,8 @@ export function loadCapCache(): CapCacheData | null {
     // Treat caches missing the new field as stale to force refetch.
     if (!Array.isArray(data.standaloneGroups)) return null
     if (!Array.isArray(data.featured)) return null
+    if (!Array.isArray(data.tutorialMetas)) return null
+    if (data.tutorialMetas.length > 0 && !data.tutorialMetas.some(m => typeof m.visibility === 'string')) return null
     return data
   } catch {
     return null
@@ -67,8 +69,12 @@ export async function fetchBuildCatalog(baseUrl: string): Promise<{
   featured: BrowseFeaturedEntry[]
 }> {
   const url = `${baseUrl}/build/catalog`
+  const apiKey = process.env.CONTENT_API_KEY
   const res = await fetch(url, {
-    headers: { 'Accept': 'application/json' },
+    headers: {
+      'Accept': 'application/json',
+      ...(apiKey ? { 'x-api-key': apiKey } : {}),
+    },
   })
 
   if (!res.ok) {

@@ -1,10 +1,16 @@
 # Branch Protection & Pull Requests for Authors
 
 **Why this page exists:** In September 2026, SAP's Open Source Program Office (OSPO) applied an
-organization-wide branch-protection ruleset to every repository in the
-[`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization. **You can no longer push
-directly to the default branch** (`main` or `master`). Every change — even a one-line typo fix —
-now goes through a **pull request** that must be **reviewed and approved** before it can be merged.
+organization-wide branch-protection ruleset to the repositories in the
+[`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization. On the **public source
+repos** you **cannot push directly to the default branch** (`main` or `master`). Every change —
+even a one-line typo fix — goes through a **pull request** that must be **reviewed and approved**
+before it can be merged.
+
+> [!IMPORTANT]
+> **The private `*-Contribution` (QA) repos are exempt from this ruleset** (since 2026-12-07), so
+> authors can merge their own PRs there with no second reviewer. The review rules below apply to
+> the **public** repos only. See §9 for details.
 
 If you used to `git push` straight to `main`, this page is the new workflow you must follow. It
 explains the concepts (branches, forks, pull requests), the exact rules OSPO enforces, and gives
@@ -19,23 +25,25 @@ you step-by-step instructions for both the web UI and the command line.
 
 ## 1. The rules, in one table
 
-These are the actual rules enforced by the OSPO ruleset **"Protect default branch (org-wide)"**,
-applied to the **default branch** of every repo in `sap-tutorials`. Verified live via the GitHub
-API on 2026-09-23.
+These are the actual rules enforced by the org ruleset **"Protect default branch (org-wide)"**
+(id `23601554`), applied to the **default branch** of the **public** repos in `sap-tutorials` (plus a
+few private non-Contribution repos such as `sandbox` and the templates). The `*-Contribution` repos
+are **not** in its target list. Verified live via the GitHub API / org audit log on 2026-12-07.
 
 | Rule | What it means for you |
 |------|-----------------------|
 | **No direct pushes** | You cannot `git push` to `main`/`master`. The push is rejected. All changes arrive via pull request. |
 | **Pull request required** | Every change to the default branch must go through a PR. |
 | **≥ 1 approving review** | A PR needs **at least one approval** from someone other than the author before it can merge. |
+| **Last push needs another approver** | The most recent push must be approved by someone other than the person who pushed it. Added 2026-11-13. |
+| **Review threads must be resolved** | All review conversations must be resolved before merge. |
 | **Stale reviews dismissed on push** | If you push new commits *after* getting an approval, that approval is **cleared** and you must be re-approved. |
 | **Extra approval for unattributed changes** | If a commit's author can't be matched to a GitHub identity (e.g. a bad `user.email`), the PR needs an **additional** approval. Set your git identity correctly to avoid this — see §7. |
 | **No force-pushes** | `git push --force` to the default branch is blocked (`non_fast_forward`). |
 | **No branch deletion** | The default branch cannot be deleted. |
-| **No bypass** | There is **no bypass list**. Repo admins and org owners follow the same rules — nobody can push directly. |
+| **Bypass** | The only bypass is **organization admins** (mode: always). Repo admins and everyone else have none — nobody else can push directly. |
 
-**What is NOT required** (so you don't over-think it): code-owner review is *not* mandated,
-last-push approval is *not* required, and review-thread resolution is *not* enforced by the rule.
+**What is NOT required** (so you don't over-think it): code-owner review is *not* mandated.
 All three merge methods (**merge**, **squash**, **rebase**) are allowed.
 
 > [!NOTE]
@@ -244,16 +252,29 @@ identity and re-pushing clears it; otherwise you'll simply need a second approve
 | Your approval vanished after you pushed a fix | "Dismiss stale reviews on push" is on. | Re-request approval; batch changes next time. |
 | PR wants a **second** approval unexpectedly | Commit is unattributed. | Fix git identity (§7); re-approval or a second approver clears it. |
 | `git push --force` rejected | Force-push to a protected branch is blocked. | Don't force-push shared branches; if you must rewrite, do it on your **feature** branch before others pull it. |
-| I'm a repo admin — can't I just bypass? | The ruleset has **no bypass list**. | No. Everyone uses PRs, including admins. |
+| I'm a repo admin — can't I just bypass? | Only **org admins** can bypass the ruleset. | No. Repo admins use PRs like everyone else. |
+| PR in a `*-Contribution` repo demands a review | The repo should be exempt — it was likely re-added to the ruleset's target list. | Tell the platform team; an org owner fixes it (§9, "How is the exemption maintained?"). |
 
 ---
 
 ## 9. FAQ
 
 **Do I need this for the `-Contribution` (QA) repos too?**
-The ruleset targets every repo's default branch in the org, so treat `*-Contribution` repos the same
-way — branch/fork and PR. QA preview then works as described in
-[writing-tutorials.md](writing-tutorials.md) §5.1.
+**No review is required there.** The private `*-Contribution` repos are not covered by the org
+ruleset (since 2026-12-07), so you can open a PR and merge it yourself without a second approver.
+Branches and PRs are still the recommended workflow — QA preview works as described in
+[writing-tutorials.md](writing-tutorials.md) §5.1. The review requirement applies only when you
+promote the tutorial to the **public** repo (see the `tutorial-qa-to-prod` flow).
+
+**How is the exemption maintained?**
+The org ruleset targets an **explicit list of repository IDs**, not a name pattern. A repo is
+exempt simply because its ID is not in the list. When a new `*-Contribution` repo is created, do
+**not** add it to the ruleset. Only an org owner can view or edit the ruleset
+(**Org settings → Rules → Rulesets**, or `gh api orgs/sap-tutorials/rulesets/23601554`). History:
+the review count was raised from 0 to 1 on 2026-11-12 and last-push approval added on 2026-11-13,
+which is when self-merge stopped working; the Contribution repos were removed from the list on
+2026-12-07. `integration-Contribution` additionally has its own repo-level ruleset
+(`ghc-5-default-and-release-branches`, 0 required reviews).
 
 **Can I still make quick typo fixes?**
 Yes — the fastest path is the **web-UI edit** (§4.2). GitHub auto-creates the branch and PR for you;

@@ -7,7 +7,7 @@ description: Approved names and usage guidance for authors updating SAP Develope
 
 **Status: approved and live.** Both tranches were confirmed approved and live by the platform owner on 3 December 2026. Authors should use the names below in new content and update existing content they own.
 
-<a href="/tutorials-ims/downloads/product-and-service-name-changes.docx" download>Download the Word version</a> for sharing with authors. The Markdown page is the maintained source; the Word document is a snapshot prepared on 3 December 2026.
+<a href="/tutorials-ims/downloads/product-and-service-name-changes.docx" download>Download the Word version</a> for sharing with authors. The [Markdown source for this page](https://github.com/sap-tutorials/tutorials-ims/blob/DEV/docs/authors/product-and-service-name-changes.md) is maintained in GitHub; the Word document is a snapshot prepared on 3 December 2026.
 
 **Source:** `BTP_BAIP_names.xlsx`, tabs **Tranche 1** and **Tranche 2**, supplied on 3 December 2026. This guide covers all 27 entries: 16 in Tranche 1 and 11 in Tranche 2. Other workbook tabs are outside this guide. Naming links below lead to the [SAP Naming Center request](https://brand.sap.com/naming-center/requests/10022) and may require SAP access.
 

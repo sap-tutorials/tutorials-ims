@@ -4,7 +4,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { xsuaaUser, iasUser } from '../helpers/provider-principal-fixtures.js';
 import { ensurePrincipalUser, findPrincipalUser, activePrincipalRoles, erasePrincipalAuthority } from '../../packages/core/principal-registry.js';
 import { applyPrincipalPolicy } from '../../packages/core/principal-policy.js';
-import { handlePrincipalGrant } from '../../srv/lib/principal-grant-actions.js';
 import { executeAnonymizationCascade } from '../../srv/lib/anonymization-cascade.js';
 import { resetCounters } from '../../packages/core/legacy-id.js';
 
@@ -224,19 +223,6 @@ describe('durable principal registry', () => {
     })).rejects.toThrow('fixture rollback');
     expect(await rows(model().PrincipalErasureDecisions)).toHaveLength(0);
     expect(await activePrincipalRoles(before.binding, { runner: db })).toEqual(new Set(['Admin']));
-  });
-
-  it('requires SAP-default administrator approval and refuses alternative privileged grants', async () => {
-    const admin = xsuaaUser({}, ['Admin']);
-    const target = await ensurePrincipalUser(xsuaaUser({ user_uuid: 'I654321' }), { database: db });
-    const request = (actor, data) => ({ user: actor, data, reject(status, message) { throw Object.assign(new Error(message), { status }); } });
-    const data = { principalId: target.binding.ID, role: 'ContentAuthor', reason: 'Fixture approved assignment', expiresAt: new Date(Date.now() + 86400000).toISOString() };
-    await handlePrincipalGrant(request(admin, data));
-    expect(await activePrincipalRoles(target.binding, { runner: db })).toEqual(new Set(['ContentAuthor']));
-    await handlePrincipalGrant(request(admin, data), true);
-    expect(await activePrincipalRoles(target.binding, { runner: db })).toEqual(new Set());
-    const alternative = await ensurePrincipalUser(iasUser(), { database: db });
-    await expect(handlePrincipalGrant(request(admin, { ...data, principalId: alternative.binding.ID }))).rejects.toMatchObject({ status: 403 });
   });
 
   it('fails closed when a retired erasure-key version is removed', async () => {

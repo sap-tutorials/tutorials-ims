@@ -133,7 +133,8 @@ function connect(creds, label) {
       password,
       useTLS: true,
       encrypt: true,
-      sslValidateCertificate: false,
+      ...(creds.certificate ? { ca: creds.certificate } : {}),
+      sslValidateCertificate: true,
     });
     client.connect((err) => (err ? reject(new Error(`HANA connect to ${label} failed: ${err.message}`)) : resolve(client)));
   });

@@ -104,6 +104,7 @@ export async function rankTutorialsByQueryVector({ db, queryVector, limit = 5 })
        FROM COM_SAP_DEVELOPERS_IMS_TUTORIALEMBEDDING te
        JOIN COM_SAP_DEVELOPERS_IMS_TUTORIALS t ON t.ID = te.TUTORIAL_ID
        WHERE te.EMBEDDING IS NOT NULL AND t.STATUS = 'ACTIVE'
+         AND (t.VISIBILITY IS NULL OR t.VISIBILITY = 'LISTED')
        GROUP BY te.TUTORIAL_ID
        ORDER BY "score" DESC`,
       [limit, vecStr]
@@ -129,7 +130,7 @@ export async function rankTutorialsByQueryVector({ db, queryVector, limit = 5 })
   // TutorialEmbedding table + ACTIVE Tutorials join. See git history for
   // the pre-#1113 implementation.
   const rows = await db.run(
-    `SELECT ID, slug, title FROM com_sap_developers_ims_Tutorials WHERE status = 'ACTIVE'`
+    `SELECT ID, slug, title FROM com_sap_developers_ims_Tutorials WHERE status = 'ACTIVE' AND (visibility IS NULL OR visibility = 'LISTED')`
   );
   if (!rows || rows.length === 0) return [];
   const metaById = new Map(rows.map(t => [t.ID, t]));

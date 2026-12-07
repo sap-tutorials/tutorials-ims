@@ -489,6 +489,8 @@ export function buildLiveTitleMap(titleRows) {
   const out = new Map();
   for (const r of titleRows) {
     if (r.status && r.status !== 'ACTIVE') continue;
+    const vis = r.visibility ?? r.VISIBILITY ?? null;
+    if (vis && vis !== 'LISTED') continue;
     out.set(r.slug, r.title ?? r.slug);
   }
   return out;
@@ -564,6 +566,7 @@ import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
 import { handleSharedConcepts, handleNeighborhood, handleSearchConcepts, handleCommunity } from './lib/mcp-kg-tools.js';
 import { computeLearningPath } from './lib/kg/learning-path.js';
 import { assembleLearningPathGraph } from './lib/kg/learning-path-graph.js';
+import { resolveDbUserScoped } from './lib/resolve-db-user.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 
@@ -1153,7 +1156,7 @@ export default cds.service.impl(async function () {
     const [titleRows, publishedRows] = await Promise.all([
       candidateSlugs.size > 0
         ? SELECT.from(Tutorials)
-            .columns('slug', 'title', 'status')
+            .columns('slug', 'title', 'status', 'visibility')
             .where({ slug: { in: [...candidateSlugs] } })
         : Promise.resolve([]),
       teachesSlugs.length > 0
@@ -1563,11 +1566,12 @@ export default cds.service.impl(async function () {
   // ChatSettings.kgPathBetweenEnabled — when false, returns empty coverage
   // so the pathBetween handler (and any direct CDS callers) short-circuit
   // gracefully without hitting the SPARQL layer.
-  this.on('conceptsForUser', async (req) => {
-    const userId = req.data?.userId || req.user?.id;
-    if (!userId) {
-      return { learned: [], partial: [] };
-    }
+  // #3330: the function is @requires 'authenticated-user' and ALWAYS resolves
+  // the caller's own Users.ID — the `userId` parameter is accepted for wire
+  // compatibility but ignored (it was an anonymous IDOR: any caller could read
+  // any user's learned/partial concepts by passing their UUID).
+  const coverageForDbUser = async (dbUserId) => {
+    if (!dbUserId) return { learned: [], partial: [] };
     try {
       const { ChatSettings } = cds.entities('com.sap.developers.ims');
       const settings = await SELECT.one.from(ChatSettings);
@@ -1575,12 +1579,17 @@ export default cds.service.impl(async function () {
         return { learned: [], partial: [] };
       }
       const { getConceptsForUser } = await import('./lib/kg/concepts-for-user.js');
-      const result = await getConceptsForUser({ db: cds.db, userId });
+      const result = await getConceptsForUser({ db: cds.db, userId: dbUserId });
       return { learned: result.learned, partial: result.partial };
     } catch (err) {
       log.warn(`kg-service: conceptsForUser failed: ${err.message}`);
       return { learned: [], partial: [] };
     }
+  };
+
+  this.on('conceptsForUser', async (req) => {
+    const dbUser = await resolveDbUserScoped(req, ['ID']);
+    return coverageForDbUser(dbUser?.ID);
   });
 
   // ─── learningPath — ordered prerequisite chain (kg-learning-path feature) ─
@@ -1609,9 +1618,11 @@ export default cds.service.impl(async function () {
       let learnedConcepts = []
       let partialConcepts = []
       let personalized = false
-      const userId = req.user?.id
-      if (userId) {
-        const cov = await this.send('conceptsForUser', { userId })
+      // #3330: req.user.id is the token email under XSUAA, NOT Users.ID — resolve
+      // the caller's DB user (null for anonymous) instead of passing it through.
+      const dbUser = await resolveDbUserScoped(req, ['ID'])
+      if (dbUser?.ID) {
+        const cov = await coverageForDbUser(dbUser.ID)
         // conceptsForUser returns { learned: string[], partial: string[] } at the
         // service layer — bare slug strings (getConceptsForUser returns Set → array
         // of strings). The typeof guard is defensive for any future shape change.

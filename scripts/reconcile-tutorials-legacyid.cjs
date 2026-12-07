@@ -87,7 +87,9 @@ function connect(c, label) {
     const client = hdb.createClient({
       host: c.host, port: parseInt(c.port, 10),
       user: c.user, password: c.password,
-      useTLS: true, encrypt: true, sslValidateCertificate: false,
+      useTLS: true, encrypt: true,
+      ...(c.certificate ? { ca: c.certificate } : {}),
+      sslValidateCertificate: true,
     });
     client.connect(err => {
       if (err) reject(new Error(`HANA connect to ${label} failed: ${err.message}`));

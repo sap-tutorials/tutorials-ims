@@ -97,6 +97,15 @@ export default class McpDeveloperService extends cds.ApplicationService {
     // limitation, tracked for a follow-up main-srv actingId contract.
 
     this.on('complete_step', async (req) => {
+      const lcSlug = String(req.data.slug || '').toLowerCase();
+      const { Tutorials } = cds.entities('com.sap.developers.ims') ?? {};
+      if (Tutorials && lcSlug) {
+        const tutRows = await SELECT.from(Tutorials).columns('status', 'visibility').where`LOWER(slug) = ${lcSlug}`;
+        const tut = tutRows?.find(r => (r.status ?? r.STATUS) !== 'INACTIVE') ?? tutRows?.[0] ?? null;
+        if ((tut?.visibility ?? tut?.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease')) {
+          return req.reject(404, `Tutorial not found: ${lcSlug}`);
+        }
+      }
       if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
         const actorToken = req.user.authInfo?.token?.jwt;
         const actingOwnerId = req.user.attr?.dbUserId;
@@ -115,6 +124,15 @@ export default class McpDeveloperService extends cds.ApplicationService {
     });
 
     this.on('reset_tutorial_progress', async (req) => {
+      const lcSlug = String(req.data.slug || '').toLowerCase();
+      const { Tutorials } = cds.entities('com.sap.developers.ims') ?? {};
+      if (Tutorials && lcSlug) {
+        const tutRows = await SELECT.from(Tutorials).columns('status', 'visibility').where`LOWER(slug) = ${lcSlug}`;
+        const tut = tutRows?.find(r => (r.status ?? r.STATUS) !== 'INACTIVE') ?? tutRows?.[0] ?? null;
+        if ((tut?.visibility ?? tut?.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease')) {
+          return req.reject(404, `Tutorial not found: ${lcSlug}`);
+        }
+      }
       if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
         const actorToken = req.user.authInfo?.token?.jwt;
         const actingOwnerId = req.user.attr?.dbUserId;

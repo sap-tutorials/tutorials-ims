@@ -49,24 +49,6 @@
   ],
   "routes": [
     {
-      "source": "^/account/identity-registration(?:\\.html)?$",
-      "authenticationType": "xsuaa",
-      "identityProvider": "sap.default",
-      "dynamicIdentityProvider": false,
-      "target": "/identity-registration.html",
-      "localDir": "static",
-      "cacheControl": "no-store, private"
-    },
-    {
-      "source": "^/account/identity-registration\\.js$",
-      "authenticationType": "xsuaa",
-      "identityProvider": "sap.default",
-      "dynamicIdentityProvider": false,
-      "target": "/identity-registration.js",
-      "localDir": "static",
-      "cacheControl": "no-store, private"
-    },
-    {
       "source": "^/sap-oauth/complete(\\?.*)?$",
       "authenticationType": "xsuaa",
       "identityProvider": "sap.default",
@@ -434,7 +416,7 @@
       "authenticationType": "xsuaa"
     },
     {
-      "source": "^/graph/(neighborhood(?:Full)?|Concepts|ConceptEdges|TutorialConceptLinks|pathBetween|conceptsForUser|explore-data|clusters-data|path|searchKG|PublishedConcepts)(\\(.*\\))?(/.*)?(\\?.*)?$",
+      "source": "^/graph/(neighborhood(?:Full)?|ConceptEdges|TutorialConceptLinks|pathBetween|explore-data|clusters-data|path|searchKG|PublishedConcepts)(\\(.*\\))?(/.*)?(\\?.*)?$",
       "target": "/graph/$1$2$3$4",
       "destination": "srv-api",
       "authenticationType": "none"

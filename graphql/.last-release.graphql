@@ -199,7 +199,6 @@ type com_sap_developers_ims_Tutorials {
   redirectTo: com_sap_developers_ims_Tutorials
   steps(top: Int, skip: Int, filter: [com_sap_developers_ims_Steps_filter], orderBy: [com_sap_developers_ims_Steps_orderBy]): com_sap_developers_ims_Steps_connection
   tags(top: Int, skip: Int): com_sap_developers_ims_TutorialTags_connection
-  meta(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialMeta_filter], orderBy: [com_sap_developers_ims_TutorialMeta_orderBy]): com_sap_developers_ims_TutorialMeta_connection
   contributors(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialContributors_filter], orderBy: [com_sap_developers_ims_TutorialContributors_orderBy]): com_sap_developers_ims_TutorialContributors_connection
   categories(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialCategories_filter], orderBy: [com_sap_developers_ims_TutorialCategories_orderBy]): com_sap_developers_ims_TutorialCategories_connection
   author: com_sap_developers_ims_Users
@@ -266,36 +265,6 @@ input com_sap_developers_ims_Steps_orderBy {
   contentHash: SortDirection
 }
 
-type com_sap_developers_ims_TutorialMeta_connection {
-  nodes: [com_sap_developers_ims_TutorialMeta]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_TutorialMeta {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  tutorial: com_sap_developers_ims_Tutorials
-  reviewedDate: Timestamp
-  owner: String
-  ownerEmail: String
-  monitoredStatus: String
-  notificationNumber: Int
-  lastNotificationDate: Timestamp
-  firstNotificationDate: Timestamp
-  repository: com_sap_developers_ims_TutorialRepositories
-}
-
-type com_sap_developers_ims_TutorialRepositories {
-  ID: ID
-  legacyId: Int
-  name: String
-  repositoryOwner: com_sap_developers_ims_TutorialContributors
-}
-
 type com_sap_developers_ims_TutorialContributors {
   ID: ID
   legacyId: Int
@@ -308,109 +277,18 @@ type com_sap_developers_ims_TutorialContributors {
 
 type com_sap_developers_ims_Users {
   ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  uuid: String
-  sapId: String
-  firstName: String
-  lastName: String
-  email: String
   displayName: String
-  khorosId: String
   khorosLogin: String
   khorosAvatarUrl: String
-  khorosLinkedAt: Timestamp
   githubLogin: String
-  taskRecords(top: Int, skip: Int, filter: [com_sap_developers_ims_TaskRecords_filter], orderBy: [com_sap_developers_ims_TaskRecords_orderBy]): com_sap_developers_ims_TaskRecords_connection
-  prizeRecords(top: Int, skip: Int, filter: [com_sap_developers_ims_PrizeRecords_filter], orderBy: [com_sap_developers_ims_PrizeRecords_orderBy]): com_sap_developers_ims_PrizeRecords_connection
-  accomplishments(top: Int, skip: Int, filter: [com_sap_developers_ims_AccomplishmentRecords_filter], orderBy: [com_sap_developers_ims_AccomplishmentRecords_orderBy]): com_sap_developers_ims_AccomplishmentRecords_connection
-  metadata(top: Int, skip: Int, filter: [com_sap_developers_ims_UserMetaData_filter], orderBy: [com_sap_developers_ims_UserMetaData_orderBy]): com_sap_developers_ims_UserMetaData_connection
-  environmentTabs(top: Int, skip: Int, filter: [com_sap_developers_ims_DeveloperEnvironmentTabs_filter], orderBy: [com_sap_developers_ims_DeveloperEnvironmentTabs_orderBy]): com_sap_developers_ims_DeveloperEnvironmentTabs_connection
   authoredTutorials(top: Int, skip: Int, filter: [com_sap_developers_ims_Tutorials_filter], orderBy: [com_sap_developers_ims_Tutorials_orderBy]): com_sap_developers_ims_Tutorials_connection
   tutorialContributions(top: Int, skip: Int, filter: [com_sap_developers_ims_TutorialContributors_filter], orderBy: [com_sap_developers_ims_TutorialContributors_orderBy]): com_sap_developers_ims_TutorialContributors_connection
-}
-
-type com_sap_developers_ims_TaskRecords_connection {
-  nodes: [com_sap_developers_ims_TaskRecords]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_TaskRecords {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  user: com_sap_developers_ims_Users
-  taskLegacyId: Int
-  taskType: String
-  status: String
-  progress: Int
-  completionTime: Int64
-  completionDate: Timestamp
-  contentLanguage: String
-  siteLanguage: String
-  submissionIdStarted: ID
-  submissionIdCompleted: ID
-  titleSnapshot: String
-  progressNote: String
-  event: com_sap_developers_ims_Events
-  attemptNumber: Int
 }
 
 """
 The `Int64` scalar type represents 64-bit non-fractional signed whole numeric values. Int64 can represent values between -(2^63) and 2^63 - 1.
 """
 scalar Int64
-
-type com_sap_developers_ims_Events {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  name: String
-  startDate: Timestamp
-  endDate: Timestamp
-  timeZone: String
-  eventType: String
-  mission: com_sap_developers_ims_Missions
-  taskRecords(top: Int, skip: Int, filter: [com_sap_developers_ims_TaskRecords_filter], orderBy: [com_sap_developers_ims_TaskRecords_orderBy]): com_sap_developers_ims_TaskRecords_connection
-  prizes(top: Int, skip: Int, filter: [com_sap_developers_ims_Prizes_filter], orderBy: [com_sap_developers_ims_Prizes_orderBy]): com_sap_developers_ims_Prizes_connection
-}
-
-type com_sap_developers_ims_Missions {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  title: String
-  description: String
-  status: String
-  deletionReason: String
-  primaryTag: String
-  experienceTag: String
-  averageTimeToComplete: Int
-  slug: String
-  communityMissionId: String
-  sourceKgCommunityId: Int
-  sourceKgCommunityFingerprint: String
-  missionType: String
-  published: Boolean
-  primaryTagRef: com_sap_developers_ims_Tags
-  group: com_sap_developers_ims_Groups
-  event: com_sap_developers_ims_Events
-  completionPaths(top: Int, skip: Int, filter: [com_sap_developers_ims_CompletionPaths_filter], orderBy: [com_sap_developers_ims_CompletionPaths_orderBy]): com_sap_developers_ims_CompletionPaths_connection
-  tags(top: Int, skip: Int, filter: [com_sap_developers_ims_MissionTags_filter], orderBy: [com_sap_developers_ims_MissionTags_orderBy]): com_sap_developers_ims_MissionTags_connection
-  categories(top: Int, skip: Int, filter: [com_sap_developers_ims_MissionCategories_filter], orderBy: [com_sap_developers_ims_MissionCategories_orderBy]): com_sap_developers_ims_MissionCategories_connection
-}
 
 type com_sap_developers_ims_Tags {
   ID: ID
@@ -424,146 +302,9 @@ type com_sap_developers_ims_Tags {
   isInterestItem: Boolean
 }
 
-type com_sap_developers_ims_Groups {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  title: String
-  description: String
-  status: String
-  deletionReason: String
-  primaryTag: String
-  experienceTag: String
-  averageTimeToComplete: Int
-  slug: String
-  published: Boolean
-  primaryTagRef: com_sap_developers_ims_Tags
-  missions(top: Int, skip: Int, filter: [com_sap_developers_ims_Missions_filter], orderBy: [com_sap_developers_ims_Missions_orderBy]): com_sap_developers_ims_Missions_connection
-  tags(top: Int, skip: Int, filter: [com_sap_developers_ims_GroupTags_filter], orderBy: [com_sap_developers_ims_GroupTags_orderBy]): com_sap_developers_ims_GroupTags_connection
-  items(top: Int, skip: Int, filter: [com_sap_developers_ims_GroupPathItems_filter], orderBy: [com_sap_developers_ims_GroupPathItems_orderBy]): com_sap_developers_ims_GroupPathItems_connection
-  categories(top: Int, skip: Int, filter: [com_sap_developers_ims_GroupCategories_filter], orderBy: [com_sap_developers_ims_GroupCategories_orderBy]): com_sap_developers_ims_GroupCategories_connection
-}
-
-type com_sap_developers_ims_Missions_connection {
-  nodes: [com_sap_developers_ims_Missions]
-  totalCount: Int
-}
-
-input com_sap_developers_ims_Missions_filter {
-  ID: [ID_filter]
-  createdAt: [Timestamp_filter]
-  createdBy: [String_filter]
-  modifiedAt: [Timestamp_filter]
-  modifiedBy: [String_filter]
-  legacyId: [Int_filter]
-  title: [String_filter]
-  description: [String_filter]
-  status: [String_filter]
-  deletionReason: [String_filter]
-  primaryTag: [String_filter]
-  experienceTag: [String_filter]
-  averageTimeToComplete: [Int_filter]
-  slug: [String_filter]
-  communityMissionId: [String_filter]
-  sourceKgCommunityId: [Int_filter]
-  sourceKgCommunityFingerprint: [String_filter]
-  missionType: [String_filter]
-  published: [Boolean_filter]
-}
-
 input Boolean_filter {
   eq: Boolean
   ne: [Boolean]
-}
-
-input com_sap_developers_ims_Missions_orderBy {
-  ID: SortDirection
-  createdAt: SortDirection
-  createdBy: SortDirection
-  modifiedAt: SortDirection
-  modifiedBy: SortDirection
-  legacyId: SortDirection
-  title: SortDirection
-  description: SortDirection
-  status: SortDirection
-  deletionReason: SortDirection
-  primaryTag: SortDirection
-  experienceTag: SortDirection
-  averageTimeToComplete: SortDirection
-  slug: SortDirection
-  communityMissionId: SortDirection
-  sourceKgCommunityId: SortDirection
-  sourceKgCommunityFingerprint: SortDirection
-  missionType: SortDirection
-  published: SortDirection
-}
-
-type com_sap_developers_ims_GroupTags_connection {
-  nodes: [com_sap_developers_ims_GroupTags]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_GroupTags {
-  ID: ID
-  group: com_sap_developers_ims_Groups
-  tag: com_sap_developers_ims_Tags
-}
-
-input com_sap_developers_ims_GroupTags_filter {
-  ID: [ID_filter]
-}
-
-input com_sap_developers_ims_GroupTags_orderBy {
-  ID: SortDirection
-}
-
-type com_sap_developers_ims_GroupPathItems_connection {
-  nodes: [com_sap_developers_ims_GroupPathItems]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_GroupPathItems {
-  ID: ID
-  legacyId: Int
-  group: com_sap_developers_ims_Groups
-  tutorial: com_sap_developers_ims_Tutorials
-  itemOrder: Int
-  altGroupKey: String
-  altGroupLabel: String
-  altCondition: String
-}
-
-input com_sap_developers_ims_GroupPathItems_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  itemOrder: [Int_filter]
-  altGroupKey: [String_filter]
-  altGroupLabel: [String_filter]
-  altCondition: [String_filter]
-}
-
-input com_sap_developers_ims_GroupPathItems_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  itemOrder: SortDirection
-  altGroupKey: SortDirection
-  altGroupLabel: SortDirection
-  altCondition: SortDirection
-}
-
-type com_sap_developers_ims_GroupCategories_connection {
-  nodes: [com_sap_developers_ims_GroupCategories]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_GroupCategories {
-  ID: ID
-  group: com_sap_developers_ims_Groups
-  category: com_sap_developers_ims_Categories
-  score: Decimal
 }
 
 type com_sap_developers_ims_Categories {
@@ -583,11 +324,6 @@ The `Decimal` scalar type represents exact signed decimal values. Decimal repres
 """
 scalar Decimal
 
-input com_sap_developers_ims_GroupCategories_filter {
-  ID: [ID_filter]
-  score: [Decimal_filter]
-}
-
 input Decimal_filter {
   eq: Decimal
   ne: [Decimal]
@@ -598,157 +334,6 @@ input Decimal_filter {
   in: [Decimal]
 }
 
-input com_sap_developers_ims_GroupCategories_orderBy {
-  ID: SortDirection
-  score: SortDirection
-}
-
-type com_sap_developers_ims_CompletionPaths_connection {
-  nodes: [com_sap_developers_ims_CompletionPaths]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_CompletionPaths {
-  ID: ID
-  legacyId: Int
-  mission: com_sap_developers_ims_Missions
-  name: String
-  description: String
-  slug: String
-  items(top: Int, skip: Int, filter: [com_sap_developers_ims_CompletionPathItems_filter], orderBy: [com_sap_developers_ims_CompletionPathItems_orderBy]): com_sap_developers_ims_CompletionPathItems_connection
-}
-
-type com_sap_developers_ims_CompletionPathItems_connection {
-  nodes: [com_sap_developers_ims_CompletionPathItems]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_CompletionPathItems {
-  ID: ID
-  legacyId: Int
-  path: com_sap_developers_ims_CompletionPaths
-  taskLegacyId: Int
-  taskType: String
-  tutorial: com_sap_developers_ims_Tutorials
-  group: com_sap_developers_ims_Groups
-  checkpointTitle: String
-  prize: com_sap_developers_ims_Prizes
-  itemOrder: Int
-  altGroupKey: String
-  altGroupLabel: String
-  altCondition: String
-}
-
-type com_sap_developers_ims_Prizes {
-  ID: ID
-  legacyId: Int
-  name: String
-  event: com_sap_developers_ims_Events
-}
-
-input com_sap_developers_ims_CompletionPathItems_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  taskLegacyId: [Int_filter]
-  taskType: [String_filter]
-  checkpointTitle: [String_filter]
-  itemOrder: [Int_filter]
-  altGroupKey: [String_filter]
-  altGroupLabel: [String_filter]
-  altCondition: [String_filter]
-}
-
-input com_sap_developers_ims_CompletionPathItems_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  taskLegacyId: SortDirection
-  taskType: SortDirection
-  checkpointTitle: SortDirection
-  itemOrder: SortDirection
-  altGroupKey: SortDirection
-  altGroupLabel: SortDirection
-  altCondition: SortDirection
-}
-
-input com_sap_developers_ims_CompletionPaths_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  name: [String_filter]
-  description: [String_filter]
-  slug: [String_filter]
-}
-
-input com_sap_developers_ims_CompletionPaths_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  name: SortDirection
-  description: SortDirection
-  slug: SortDirection
-}
-
-type com_sap_developers_ims_MissionTags_connection {
-  nodes: [com_sap_developers_ims_MissionTags]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_MissionTags {
-  ID: ID
-  mission: com_sap_developers_ims_Missions
-  tag: com_sap_developers_ims_Tags
-}
-
-input com_sap_developers_ims_MissionTags_filter {
-  ID: [ID_filter]
-}
-
-input com_sap_developers_ims_MissionTags_orderBy {
-  ID: SortDirection
-}
-
-type com_sap_developers_ims_MissionCategories_connection {
-  nodes: [com_sap_developers_ims_MissionCategories]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_MissionCategories {
-  ID: ID
-  mission: com_sap_developers_ims_Missions
-  category: com_sap_developers_ims_Categories
-  score: Decimal
-}
-
-input com_sap_developers_ims_MissionCategories_filter {
-  ID: [ID_filter]
-  score: [Decimal_filter]
-}
-
-input com_sap_developers_ims_MissionCategories_orderBy {
-  ID: SortDirection
-  score: SortDirection
-}
-
-input com_sap_developers_ims_TaskRecords_filter {
-  ID: [ID_filter]
-  createdAt: [Timestamp_filter]
-  createdBy: [String_filter]
-  modifiedAt: [Timestamp_filter]
-  modifiedBy: [String_filter]
-  legacyId: [Int_filter]
-  taskLegacyId: [Int_filter]
-  taskType: [String_filter]
-  status: [String_filter]
-  progress: [Int_filter]
-  completionTime: [Int64_filter]
-  completionDate: [Timestamp_filter]
-  contentLanguage: [String_filter]
-  siteLanguage: [String_filter]
-  submissionIdStarted: [ID_filter]
-  submissionIdCompleted: [ID_filter]
-  titleSnapshot: [String_filter]
-  progressNote: [String_filter]
-  attemptNumber: [Int_filter]
-}
-
 input Int64_filter {
   eq: Int64
   ne: [Int64]
@@ -757,190 +342,6 @@ input Int64_filter {
   le: Int64
   lt: Int64
   in: [Int64]
-}
-
-input com_sap_developers_ims_TaskRecords_orderBy {
-  ID: SortDirection
-  createdAt: SortDirection
-  createdBy: SortDirection
-  modifiedAt: SortDirection
-  modifiedBy: SortDirection
-  legacyId: SortDirection
-  taskLegacyId: SortDirection
-  taskType: SortDirection
-  status: SortDirection
-  progress: SortDirection
-  completionTime: SortDirection
-  completionDate: SortDirection
-  contentLanguage: SortDirection
-  siteLanguage: SortDirection
-  submissionIdStarted: SortDirection
-  submissionIdCompleted: SortDirection
-  titleSnapshot: SortDirection
-  progressNote: SortDirection
-  attemptNumber: SortDirection
-}
-
-type com_sap_developers_ims_Prizes_connection {
-  nodes: [com_sap_developers_ims_Prizes]
-  totalCount: Int
-}
-
-input com_sap_developers_ims_Prizes_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  name: [String_filter]
-}
-
-input com_sap_developers_ims_Prizes_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  name: SortDirection
-}
-
-type com_sap_developers_ims_PrizeRecords_connection {
-  nodes: [com_sap_developers_ims_PrizeRecords]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_PrizeRecords {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users
-  event: com_sap_developers_ims_Events
-  prize: com_sap_developers_ims_Prizes
-  completionPathItem: com_sap_developers_ims_CompletionPathItems
-  status: String
-}
-
-input com_sap_developers_ims_PrizeRecords_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  status: [String_filter]
-}
-
-input com_sap_developers_ims_PrizeRecords_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  status: SortDirection
-}
-
-type com_sap_developers_ims_AccomplishmentRecords_connection {
-  nodes: [com_sap_developers_ims_AccomplishmentRecords]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_AccomplishmentRecords {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users
-  accomplishment: com_sap_developers_ims_Accomplishments
-  awardedAt: Timestamp
-}
-
-type com_sap_developers_ims_Accomplishments {
-  ID: ID
-  legacyId: Int
-  name: String
-  rule: String
-  description: String
-}
-
-input com_sap_developers_ims_AccomplishmentRecords_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  awardedAt: [Timestamp_filter]
-}
-
-input com_sap_developers_ims_AccomplishmentRecords_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  awardedAt: SortDirection
-}
-
-type com_sap_developers_ims_UserMetaData_connection {
-  nodes: [com_sap_developers_ims_UserMetaData]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_UserMetaData {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users
-  key: String
-  value: String
-}
-
-input com_sap_developers_ims_UserMetaData_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  key: [String_filter]
-  value: [String_filter]
-}
-
-input com_sap_developers_ims_UserMetaData_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  key: SortDirection
-  value: SortDirection
-}
-
-type com_sap_developers_ims_DeveloperEnvironmentTabs_connection {
-  nodes: [com_sap_developers_ims_DeveloperEnvironmentTabs]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_DeveloperEnvironmentTabs {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users
-  tabName: String
-  tabOrder: Int
-  links(top: Int, skip: Int, filter: [com_sap_developers_ims_DeveloperEnvironmentLinks_filter], orderBy: [com_sap_developers_ims_DeveloperEnvironmentLinks_orderBy]): com_sap_developers_ims_DeveloperEnvironmentLinks_connection
-}
-
-type com_sap_developers_ims_DeveloperEnvironmentLinks_connection {
-  nodes: [com_sap_developers_ims_DeveloperEnvironmentLinks]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_DeveloperEnvironmentLinks {
-  ID: ID
-  legacyId: Int
-  tab: com_sap_developers_ims_DeveloperEnvironmentTabs
-  title: String
-  url: String
-  linkOrder: Int
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentLinks_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  title: [String_filter]
-  url: [String_filter]
-  linkOrder: [Int_filter]
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentLinks_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  title: SortDirection
-  url: SortDirection
-  linkOrder: SortDirection
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentTabs_filter {
-  ID: [ID_filter]
-  legacyId: [Int_filter]
-  tabName: [String_filter]
-  tabOrder: [Int_filter]
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentTabs_orderBy {
-  ID: SortDirection
-  legacyId: SortDirection
-  tabName: SortDirection
-  tabOrder: SortDirection
 }
 
 type com_sap_developers_ims_Tutorials_connection {
@@ -1007,38 +408,6 @@ input com_sap_developers_ims_TutorialContributors_orderBy {
   name: SortDirection
   email: SortDirection
   role: SortDirection
-}
-
-input com_sap_developers_ims_TutorialMeta_filter {
-  ID: [ID_filter]
-  createdAt: [Timestamp_filter]
-  createdBy: [String_filter]
-  modifiedAt: [Timestamp_filter]
-  modifiedBy: [String_filter]
-  legacyId: [Int_filter]
-  reviewedDate: [Timestamp_filter]
-  owner: [String_filter]
-  ownerEmail: [String_filter]
-  monitoredStatus: [String_filter]
-  notificationNumber: [Int_filter]
-  lastNotificationDate: [Timestamp_filter]
-  firstNotificationDate: [Timestamp_filter]
-}
-
-input com_sap_developers_ims_TutorialMeta_orderBy {
-  ID: SortDirection
-  createdAt: SortDirection
-  createdBy: SortDirection
-  modifiedAt: SortDirection
-  modifiedBy: SortDirection
-  legacyId: SortDirection
-  reviewedDate: SortDirection
-  owner: SortDirection
-  ownerEmail: SortDirection
-  monitoredStatus: SortDirection
-  notificationNumber: SortDirection
-  lastNotificationDate: SortDirection
-  firstNotificationDate: SortDirection
 }
 
 type com_sap_developers_ims_TutorialCategories_connection {
@@ -1486,7 +855,6 @@ type DeveloperService_Advocates {
   user: com_sap_developers_ims_Users
   authoredTutorials(top: Int, skip: Int, filter: [DeveloperService_Tutorials_filter], orderBy: [DeveloperService_Tutorials_orderBy]): DeveloperService_Tutorials_connection
   contributedTutorials(top: Int, skip: Int, filter: [DeveloperService_TutorialContributors_filter], orderBy: [DeveloperService_TutorialContributors_orderBy]): DeveloperService_TutorialContributors_connection
-  ownedTutorials(top: Int, skip: Int, filter: [com_sap_developers_ims_MyTutorialsByUserId_filter], orderBy: [com_sap_developers_ims_MyTutorialsByUserId_orderBy]): com_sap_developers_ims_MyTutorialsByUserId_connection
   topics(top: Int, skip: Int, filter: [DeveloperService_AdvocateTopics_filter], orderBy: [DeveloperService_AdvocateTopics_orderBy]): DeveloperService_AdvocateTopics_connection
   links(top: Int, skip: Int, filter: [DeveloperService_AdvocateLinks_filter], orderBy: [DeveloperService_AdvocateLinks_orderBy]): DeveloperService_AdvocateLinks_connection
   photo: DeveloperService_AdvocatePhotos
@@ -1526,74 +894,6 @@ input DeveloperService_TutorialContributors_orderBy {
   name: SortDirection
   email: SortDirection
   role: SortDirection
-}
-
-type com_sap_developers_ims_MyTutorialsByUserId_connection {
-  nodes: [com_sap_developers_ims_MyTutorialsByUserId]
-  totalCount: Int
-}
-
-type com_sap_developers_ims_MyTutorialsByUserId {
-  user_ID: ID
-  tutorial_ID: ID
-  userId: String
-  bestPriority: Int
-  slug: String
-  title: String
-  primaryTag: String
-  status: String
-  reviewedDate: Timestamp
-  monitoredStatus: String
-  notificationNumber: Int
-  notificationDate: Timestamp
-  firstNotificationDate: Timestamp
-  owner: String
-  ownerEmail: String
-  repositoryName: String
-  monitored: Boolean
-  daysSinceReview: Int
-}
-
-input com_sap_developers_ims_MyTutorialsByUserId_filter {
-  user_ID: [ID_filter]
-  tutorial_ID: [ID_filter]
-  userId: [String_filter]
-  bestPriority: [Int_filter]
-  slug: [String_filter]
-  title: [String_filter]
-  primaryTag: [String_filter]
-  status: [String_filter]
-  reviewedDate: [Timestamp_filter]
-  monitoredStatus: [String_filter]
-  notificationNumber: [Int_filter]
-  notificationDate: [Timestamp_filter]
-  firstNotificationDate: [Timestamp_filter]
-  owner: [String_filter]
-  ownerEmail: [String_filter]
-  repositoryName: [String_filter]
-  monitored: [Boolean_filter]
-  daysSinceReview: [Int_filter]
-}
-
-input com_sap_developers_ims_MyTutorialsByUserId_orderBy {
-  user_ID: SortDirection
-  tutorial_ID: SortDirection
-  userId: SortDirection
-  bestPriority: SortDirection
-  slug: SortDirection
-  title: SortDirection
-  primaryTag: SortDirection
-  status: SortDirection
-  reviewedDate: SortDirection
-  monitoredStatus: SortDirection
-  notificationNumber: SortDirection
-  notificationDate: SortDirection
-  firstNotificationDate: SortDirection
-  owner: SortDirection
-  ownerEmail: SortDirection
-  repositoryName: SortDirection
-  monitored: SortDirection
-  daysSinceReview: SortDirection
 }
 
 type DeveloperService_AdvocateTopics_connection {
@@ -2140,7 +1440,6 @@ input com_sap_developers_ims_Tutorials_C {
   redirectTo: com_sap_developers_ims_Tutorials_C
   steps: [com_sap_developers_ims_Steps_C]
   tags: [com_sap_developers_ims_TutorialTags_C]
-  meta: [com_sap_developers_ims_TutorialMeta_C]
   contributors: [com_sap_developers_ims_TutorialContributors_C]
   categories: [com_sap_developers_ims_TutorialCategories_C]
   author: com_sap_developers_ims_Users_C
@@ -2166,31 +1465,6 @@ input com_sap_developers_ims_Steps_C {
   contentHash: String
 }
 
-input com_sap_developers_ims_TutorialMeta_C {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  tutorial: com_sap_developers_ims_Tutorials_C
-  reviewedDate: Timestamp
-  owner: String
-  ownerEmail: String
-  monitoredStatus: String
-  notificationNumber: Int
-  lastNotificationDate: Timestamp
-  firstNotificationDate: Timestamp
-  repository: com_sap_developers_ims_TutorialRepositories_C
-}
-
-input com_sap_developers_ims_TutorialRepositories_C {
-  ID: ID
-  legacyId: Int
-  name: String
-  repositoryOwner: com_sap_developers_ims_TutorialContributors_C
-}
-
 input com_sap_developers_ims_TutorialContributors_C {
   ID: ID
   legacyId: Int
@@ -2203,98 +1477,12 @@ input com_sap_developers_ims_TutorialContributors_C {
 
 input com_sap_developers_ims_Users_C {
   ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  uuid: String
-  sapId: String
-  firstName: String
-  lastName: String
-  email: String
   displayName: String
-  khorosId: String
   khorosLogin: String
   khorosAvatarUrl: String
-  khorosLinkedAt: Timestamp
   githubLogin: String
-  taskRecords: [com_sap_developers_ims_TaskRecords_C]
-  prizeRecords: [com_sap_developers_ims_PrizeRecords_C]
-  accomplishments: [com_sap_developers_ims_AccomplishmentRecords_C]
-  metadata: [com_sap_developers_ims_UserMetaData_C]
-  environmentTabs: [com_sap_developers_ims_DeveloperEnvironmentTabs_C]
   authoredTutorials: [com_sap_developers_ims_Tutorials_C]
   tutorialContributions: [com_sap_developers_ims_TutorialContributors_C]
-}
-
-input com_sap_developers_ims_TaskRecords_C {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  user: com_sap_developers_ims_Users_C
-  taskLegacyId: Int
-  taskType: String
-  status: String
-  progress: Int
-  completionTime: Int64
-  completionDate: Timestamp
-  contentLanguage: String
-  siteLanguage: String
-  submissionIdStarted: ID
-  submissionIdCompleted: ID
-  titleSnapshot: String
-  progressNote: String
-  event: com_sap_developers_ims_Events_C
-  attemptNumber: Int
-}
-
-input com_sap_developers_ims_Events_C {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  name: String
-  startDate: Timestamp
-  endDate: Timestamp
-  timeZone: String
-  eventType: String
-  mission: com_sap_developers_ims_Missions_C
-  taskRecords: [com_sap_developers_ims_TaskRecords_C]
-  prizes: [com_sap_developers_ims_Prizes_C]
-}
-
-input com_sap_developers_ims_Missions_C {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  title: String
-  description: String
-  status: String
-  deletionReason: String
-  primaryTag: String
-  experienceTag: String
-  averageTimeToComplete: Int
-  slug: String
-  communityMissionId: String
-  sourceKgCommunityId: Int
-  sourceKgCommunityFingerprint: String
-  missionType: String
-  published: Boolean
-  primaryTagRef: com_sap_developers_ims_Tags_C
-  group: com_sap_developers_ims_Groups_C
-  event: com_sap_developers_ims_Events_C
-  completionPaths: [com_sap_developers_ims_CompletionPaths_C]
-  tags: [com_sap_developers_ims_MissionTags_C]
-  categories: [com_sap_developers_ims_MissionCategories_C]
 }
 
 input com_sap_developers_ims_Tags_C {
@@ -2309,53 +1497,6 @@ input com_sap_developers_ims_Tags_C {
   isInterestItem: Boolean
 }
 
-input com_sap_developers_ims_Groups_C {
-  ID: ID
-  createdAt: Timestamp
-  createdBy: String
-  modifiedAt: Timestamp
-  modifiedBy: String
-  legacyId: Int
-  title: String
-  description: String
-  status: String
-  deletionReason: String
-  primaryTag: String
-  experienceTag: String
-  averageTimeToComplete: Int
-  slug: String
-  published: Boolean
-  primaryTagRef: com_sap_developers_ims_Tags_C
-  missions: [com_sap_developers_ims_Missions_C]
-  tags: [com_sap_developers_ims_GroupTags_C]
-  items: [com_sap_developers_ims_GroupPathItems_C]
-  categories: [com_sap_developers_ims_GroupCategories_C]
-}
-
-input com_sap_developers_ims_GroupTags_C {
-  ID: ID
-  group: com_sap_developers_ims_Groups_C
-  tag: com_sap_developers_ims_Tags_C
-}
-
-input com_sap_developers_ims_GroupPathItems_C {
-  ID: ID
-  legacyId: Int
-  group: com_sap_developers_ims_Groups_C
-  tutorial: com_sap_developers_ims_Tutorials_C
-  itemOrder: Int
-  altGroupKey: String
-  altGroupLabel: String
-  altCondition: String
-}
-
-input com_sap_developers_ims_GroupCategories_C {
-  ID: ID
-  group: com_sap_developers_ims_Groups_C
-  category: com_sap_developers_ims_Categories_C
-  score: Decimal
-}
-
 input com_sap_developers_ims_Categories_C {
   ID: ID
   createdAt: Timestamp
@@ -2366,104 +1507,6 @@ input com_sap_developers_ims_Categories_C {
   label: String
   sortOrder: Int
   seedDescription: String
-}
-
-input com_sap_developers_ims_CompletionPaths_C {
-  ID: ID
-  legacyId: Int
-  mission: com_sap_developers_ims_Missions_C
-  name: String
-  description: String
-  slug: String
-  items: [com_sap_developers_ims_CompletionPathItems_C]
-}
-
-input com_sap_developers_ims_CompletionPathItems_C {
-  ID: ID
-  legacyId: Int
-  path: com_sap_developers_ims_CompletionPaths_C
-  taskLegacyId: Int
-  taskType: String
-  tutorial: com_sap_developers_ims_Tutorials_C
-  group: com_sap_developers_ims_Groups_C
-  checkpointTitle: String
-  prize: com_sap_developers_ims_Prizes_C
-  itemOrder: Int
-  altGroupKey: String
-  altGroupLabel: String
-  altCondition: String
-}
-
-input com_sap_developers_ims_Prizes_C {
-  ID: ID
-  legacyId: Int
-  name: String
-  event: com_sap_developers_ims_Events_C
-}
-
-input com_sap_developers_ims_MissionTags_C {
-  ID: ID
-  mission: com_sap_developers_ims_Missions_C
-  tag: com_sap_developers_ims_Tags_C
-}
-
-input com_sap_developers_ims_MissionCategories_C {
-  ID: ID
-  mission: com_sap_developers_ims_Missions_C
-  category: com_sap_developers_ims_Categories_C
-  score: Decimal
-}
-
-input com_sap_developers_ims_PrizeRecords_C {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users_C
-  event: com_sap_developers_ims_Events_C
-  prize: com_sap_developers_ims_Prizes_C
-  completionPathItem: com_sap_developers_ims_CompletionPathItems_C
-  status: String
-}
-
-input com_sap_developers_ims_AccomplishmentRecords_C {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users_C
-  accomplishment: com_sap_developers_ims_Accomplishments_C
-  awardedAt: Timestamp
-}
-
-input com_sap_developers_ims_Accomplishments_C {
-  ID: ID
-  legacyId: Int
-  name: String
-  rule: String
-  description: String
-}
-
-input com_sap_developers_ims_UserMetaData_C {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users_C
-  key: String
-  value: String
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentTabs_C {
-  ID: ID
-  legacyId: Int
-  user: com_sap_developers_ims_Users_C
-  tabName: String
-  tabOrder: Int
-  links: [com_sap_developers_ims_DeveloperEnvironmentLinks_C]
-}
-
-input com_sap_developers_ims_DeveloperEnvironmentLinks_C {
-  ID: ID
-  legacyId: Int
-  tab: com_sap_developers_ims_DeveloperEnvironmentTabs_C
-  title: String
-  url: String
-  linkOrder: Int
 }
 
 input com_sap_developers_ims_TutorialCategories_C {
@@ -2779,7 +1822,6 @@ input DeveloperService_Advocates_C {
   user: com_sap_developers_ims_Users_C
   authoredTutorials: [DeveloperService_Tutorials_C]
   contributedTutorials: [DeveloperService_TutorialContributors_C]
-  ownedTutorials: [com_sap_developers_ims_MyTutorialsByUserId_C]
   topics: [DeveloperService_AdvocateTopics_C]
   links: [DeveloperService_AdvocateLinks_C]
   photo: DeveloperService_AdvocatePhotos_C
@@ -2793,27 +1835,6 @@ input DeveloperService_TutorialContributors_C {
   email: String
   role: String
   user: com_sap_developers_ims_Users_C
-}
-
-input com_sap_developers_ims_MyTutorialsByUserId_C {
-  user_ID: ID
-  tutorial_ID: ID
-  userId: String
-  bestPriority: Int
-  slug: String
-  title: String
-  primaryTag: String
-  status: String
-  reviewedDate: Timestamp
-  monitoredStatus: String
-  notificationNumber: Int
-  notificationDate: Timestamp
-  firstNotificationDate: Timestamp
-  owner: String
-  ownerEmail: String
-  repositoryName: String
-  monitored: Boolean
-  daysSinceReview: Int
 }
 
 input DeveloperService_AdvocateTopics_C {
@@ -2863,7 +1884,6 @@ input DeveloperService_Advocates_U {
   user: com_sap_developers_ims_Users_C
   authoredTutorials: [DeveloperService_Tutorials_C]
   contributedTutorials: [DeveloperService_TutorialContributors_C]
-  ownedTutorials: [com_sap_developers_ims_MyTutorialsByUserId_C]
   topics: [DeveloperService_AdvocateTopics_C]
   links: [DeveloperService_AdvocateLinks_C]
   photo: DeveloperService_AdvocatePhotos_C

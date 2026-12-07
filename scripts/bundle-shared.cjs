@@ -28,10 +28,24 @@ fs.mkdirSync(outDir, { recursive: true });
 const outDirMcp = 'srv-mcp/lib/_shared';
 fs.mkdirSync(outDirMcp, { recursive: true });
 
+// Resolve workspace packages directly from this checkout's packages/* directory
+// (not require.resolve('@tutorials/*'), which follows parent-repo node_modules
+// symlinks when executed inside a git worktree — see #2990).
+const packagesDir = path.resolve(__dirname, '..', 'packages');
+const resolveWorkspacePkg = (pkgName, subpath = 'index.js') =>
+  path.join(packagesDir, pkgName, subpath);
+const workspaceAliases = {
+  '@tutorials/core': path.join(packagesDir, 'core'),
+  '@tutorials/content': path.join(packagesDir, 'content'),
+  '@tutorials/mcp': path.join(packagesDir, 'mcp'),
+  '@tutorials/kg': path.join(packagesDir, 'kg'),
+  '@tutorials/channels': path.join(packagesDir, 'channels'),
+};
+
 // Shared minting engine: backend facade and standalone approuter both require
 // a local CJS file. The ESM core/content bundles also inline the same engine.
 // Its global Symbol keeps rotation/refresh state shared across those copies.
-const githubTokenEngine = require.resolve('@tutorials/core/github-app-token.cjs');
+const githubTokenEngine = resolveWorkspacePkg('core', 'github-app-token.cjs');
 for (const dir of [outDir, 'srv-qa/lib/_shared', 'approuter/lib']) {
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(githubTokenEngine, path.join(dir, 'github-app-token.cjs'));
@@ -63,26 +77,26 @@ const targets = [
     out: path.join(outDir, 'parsers.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/core'),
+    entry: resolveWorkspacePkg('core'),
     out: path.join(outDir, 'core.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/content'),
+    entry: resolveWorkspacePkg('content'),
     out: path.join(outDir, 'content.bundle.mjs'),
     // Mark the 7 .cjs files as external so esbuild doesn't try to inline them.
     // They will be copied beside the bundle below.
     extraExternal: CONTENT_CJS.map(f => `./${f}`),
   },
   {
-    entry: require.resolve('@tutorials/mcp'),
+    entry: resolveWorkspacePkg('mcp'),
     out: path.join(outDir, 'mcp.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/kg'),
+    entry: resolveWorkspacePkg('kg'),
     out: path.join(outDir, 'kg.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/channels'),
+    entry: resolveWorkspacePkg('channels'),
     out: path.join(outDir, 'channels.bundle.mjs'),
     // Mark the 4 channels .cjs files as external (CJS singletons, ship alongside).
     extraExternal: CHANNELS_CJS.map(f => `./${f}`),
@@ -96,6 +110,7 @@ for (const t of targets) {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    alias: workspaceAliases,
     external: [
       '@sap/*',
       '@cap-js/*',
@@ -116,7 +131,7 @@ for (const t of targets) {
 // Copy the external .cjs files from packages/content beside the content bundle
 // so the createRequire('./x.cjs') calls in image-source-handler /
 // attachment-source-handler resolve at CF runtime.
-const contentPkgDir = path.dirname(require.resolve('@tutorials/content'));
+const contentPkgDir = path.join(packagesDir, 'content');
 for (const cjsFile of CONTENT_CJS) {
   const src = path.join(contentPkgDir, cjsFile);
   const dst = path.join(outDir, cjsFile);
@@ -125,7 +140,7 @@ for (const cjsFile of CONTENT_CJS) {
 }
 
 // Copy the 4 .cjs files from packages/channels beside the channels bundle.
-const channelsPkgDir = path.dirname(require.resolve('@tutorials/channels'));
+const channelsPkgDir = path.join(packagesDir, 'channels');
 for (const cjsFile of CHANNELS_CJS) {
   const src = path.join(channelsPkgDir, cjsFile);
   const dst = path.join(outDir, cjsFile);
@@ -150,11 +165,11 @@ fs.mkdirSync(outDirQa, { recursive: true });
 
 const qaTargets = [
   {
-    entry: require.resolve('@tutorials/core'),
+    entry: resolveWorkspacePkg('core'),
     out: path.join(outDirQa, 'core.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/content'),
+    entry: resolveWorkspacePkg('content'),
     out: path.join(outDirQa, 'content.bundle.mjs'),
     extraExternal: CONTENT_CJS.map(f => `./${f}`),
   },
@@ -167,6 +182,7 @@ for (const t of qaTargets) {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    alias: workspaceAliases,
     external: [
       '@sap/*',
       '@cap-js/*',
@@ -206,11 +222,11 @@ copyIslandManifestBeside([outDir, outDirQa, contentPkgDir], ISLAND_MANIFEST_SRC)
 // srv-mcp/lib/_shared/ — core + mcp only (7 MCP tools don't need content/kg/channels).
 const mcpTargets = [
   {
-    entry: require.resolve('@tutorials/core'),
+    entry: resolveWorkspacePkg('core'),
     out: path.join(outDirMcp, 'core.bundle.mjs'),
   },
   {
-    entry: require.resolve('@tutorials/mcp'),
+    entry: resolveWorkspacePkg('mcp'),
     out: path.join(outDirMcp, 'mcp.bundle.mjs'),
   },
 ];
@@ -222,6 +238,7 @@ for (const t of mcpTargets) {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    alias: workspaceAliases,
     external: [
       '@sap/*',
       '@cap-js/*',
@@ -250,7 +267,7 @@ fs.mkdirSync(outDirSage, { recursive: true });
 
 const sageTargets = [
   {
-    entry: require.resolve('@tutorials/core'),
+    entry: resolveWorkspacePkg('core'),
     out: path.join(outDirSage, 'core.bundle.mjs'),
   },
 ];
@@ -262,6 +279,7 @@ for (const t of sageTargets) {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    alias: workspaceAliases,
     external: [
       '@sap/*',
       '@cap-js/*',

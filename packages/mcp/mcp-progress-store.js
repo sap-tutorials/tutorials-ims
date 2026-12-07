@@ -114,8 +114,9 @@ export async function getMyCompletedSteps(user, slug) {
   if (!dbUser) return null;
   const { Tutorials, Steps, TaskRecords } = cds.entities(NS);
   const [tutorial] = await SELECT.from(Tutorials).where({ slug: slug.toLowerCase() })
-    .columns('ID', 'legacyId');
+    .columns('ID', 'legacyId', 'visibility');
   if (!tutorial) return null;
+  if (tutorial.visibility === 'ROLE_GATED' && !user?.is?.('Tutorial.PreRelease')) return null;
 
   const steps = await SELECT.from(Steps).where({ tutorial_ID: tutorial.ID })
     .columns('legacyId', 'stepOrder');

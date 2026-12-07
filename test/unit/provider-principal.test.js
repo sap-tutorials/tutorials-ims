@@ -3,6 +3,7 @@ import { xsuaaUser, iasUser } from '../helpers/provider-principal-fixtures.js';
 import {
   verifiedPrincipalFromUser, principalKey, isSapDefaultPrincipal,
   principalMayHoldRole, principalMode, observedPrincipalRoles,
+  enforceSapDefaultPrivilegedRoles, isHumanProviderToken,
 } from '../../packages/core/provider-principal.js';
 
 describe('verified provider principal', () => {
@@ -109,5 +110,39 @@ describe('verified provider principal', () => {
     expect(principalMode({ PROVIDER_PRINCIPAL_MODE: 'capture' })).toBe('capture');
     expect(principalMode({ PROVIDER_PRINCIPAL_MODE: 'strict' })).toBe('strict');
     expect(() => principalMode({ PROVIDER_PRINCIPAL_MODE: 'tru' })).toThrow('Identity verification unavailable');
+  });
+});
+
+describe('legacy-mode privileged-role enforcement (#3306)', () => {
+  const withRoles = (user, roles) => { user.roles = Object.fromEntries(roles.map(r => [r, 1])); return user; };
+
+  it('keeps privileged roles for a verified sap.default principal', () => {
+    const user = withRoles(xsuaaUser(), ['Admin', 'Tutorial.Author', 'authenticated-user']);
+    expect(enforceSapDefaultPrivilegedRoles(user)).toEqual([]);
+    expect(user.roles.Admin).toBe(1);
+  });
+
+  it('strips privileged roles from a non-sap.default human token but keeps others', () => {
+    const user = withRoles(xsuaaUser({ origin: 'sap.custom',
+      user_uuid: '22222222-2222-4222-8222-222222222222' }), ['Admin', 'SuperAdmin', 'ContentAuthor',
+      'Tutorial.Author', 'KnowledgeGraph.Admin', 'authenticated-user']);
+    expect(enforceSapDefaultPrivilegedRoles(user).sort()).toEqual(
+      ['Admin', 'ContentAuthor', 'KnowledgeGraph.Admin', 'SuperAdmin', 'Tutorial.Author']);
+    expect(user.roles.Admin).toBeUndefined();
+    expect(user.roles['authenticated-user']).toBe(1);
+  });
+
+  it('strips privileged roles from an IAS human token (IAS can never be sap.default)', () => {
+    const user = withRoles(iasUser(), ['Admin']);
+    expect(enforceSapDefaultPrivilegedRoles(user)).toEqual(['Admin']);
+  });
+
+  it('leaves technical client-credential tokens and non-SDK users alone', () => {
+    const tech = withRoles(xsuaaUser({ grant_type: 'client_credentials' }), ['Admin']);
+    expect(isHumanProviderToken(tech)).toBe(false);
+    expect(enforceSapDefaultPrivilegedRoles(tech)).toEqual([]);
+    expect(tech.roles.Admin).toBe(1);
+    const mocked = { id: 'alice', roles: { Admin: 1 }, attr: {} };
+    expect(enforceSapDefaultPrivilegedRoles(mocked)).toEqual([]);
   });
 });

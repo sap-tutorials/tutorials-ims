@@ -809,7 +809,7 @@ export default class HomepageService extends cds.ApplicationService {
         // status filter mirrors srv/handlers/recommendations.js — hides soft-deleted
         // (INACTIVE / DELETED) tutorials that must not leak onto public surfaces.
         SELECT.from(Tutorials)
-          .where`featuredOrder is not null and (status = 'ACTIVE' or status is null)`
+          .where`featuredOrder is not null and (status = 'ACTIVE' or status is null) and (visibility = 'LISTED' or visibility is null)`
           .columns('slug', 'featuredOrder')
           .orderBy('featuredOrder')
           .limit(8),
@@ -864,7 +864,7 @@ export default class HomepageService extends cds.ApplicationService {
       // INACTIVE/DELETED tutorials from the public /homepage/tutorialCards path.
       const rows = await SELECT.from(Tutorials)
         .where({ slug: { in: slugs } })
-        .and(`status = 'ACTIVE' or status is null`)
+        .and(`(status = 'ACTIVE' or status is null) and (visibility = 'LISTED' or visibility is null)`)
         .columns('slug', 'title', 'description', 'primaryTag', 'experienceTag', 'averageTimeToComplete');
 
       // HTML-escape helper — guards against XSS if a title/tag ever contains markup.
