@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T21:43:44.225Z",
+  "generatedAt": "2026-12-07T15:03:06.087Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,19 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3293",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3293,
+      "title": "Release secure dependency updates",
+      "summary": "Bring secure dependency updates and compatibility improvements to the developer portal.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-06T23:14:17Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3293"
+    },
     {
       "id": "tutorials-ims#3292",
       "repo": "tutorials-ims",
@@ -35,6 +48,19 @@
       "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3291"
     },
     {
+      "id": "tutorials-ims#3289",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3289,
+      "title": "Verify public GraphQL behavior",
+      "summary": "Check public catalog queries and confirm private identity fields stay protected.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-06T18:08:17Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3289"
+    },
+    {
       "id": "tutorials-ims#3288",
       "repo": "tutorials-ims",
       "label": "Developer Portal",
@@ -46,6 +72,32 @@
       "week": "2026-W49",
       "weekStart": "2026-11-30",
       "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3288"
+    },
+    {
+      "id": "tutorials-ims#3287",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3287,
+      "title": "Protect identity details in GraphQL",
+      "summary": "Keep identity bindings and access approval details out of developer-facing GraphQL responses.",
+      "category": "Fix",
+      "mergedAt": "2026-12-06T16:51:43Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3287"
+    },
+    {
+      "id": "tutorials-ims#3286",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3286,
+      "title": "Document portal security improvements",
+      "summary": "Update the portal change history with the latest security and privacy improvements.",
+      "category": "Docs",
+      "mergedAt": "2026-12-06T16:17:39Z",
+      "week": "2026-W49",
+      "weekStart": "2026-11-30",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3286"
     },
     {
       "id": "tutorials-ims#3285",

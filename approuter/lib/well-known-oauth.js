@@ -28,6 +28,19 @@ const OPENID_CONFIG_PATH = '/.well-known/openid-configuration'
 // The MCP authenticated mount the resource metadata advertises.
 const MCP_RESOURCE_SUFFIX = '/mcp-auth'
 
+// SAGE uses the broker independently; changing MCP clients requires its own opt-in.
+function sapDefaultMcpClient() {
+  if (process.env.SAP_DEFAULT_MCP_OAUTH_ENABLED !== 'true') return null
+  if (process.env.SAP_DEFAULT_OAUTH_ENABLED !== 'true') {
+    throw new Error('SAP-default MCP discovery requires the OAuth broker')
+  }
+  const { configuration } = require('./sap-default-oauth')
+  const config = configuration(process.env)
+  const clients = config.clients.filter(client => client.resource === config.baseUrl + MCP_RESOURCE_SUFFIX)
+  if (clients.length !== 1) throw new Error('Exactly one approved MCP OAuth client is required')
+  return { config, client: clients[0] }
+}
+
 // The MCP scope, in its short (application-local) form. XSUAA only grants it
 // at the /oauth/authorize endpoint under its FULLY-QUALIFIED name —
 // `<xsappname>.<scope>` (e.g. `tutorials!t676072.Tutorial.MCP`). A request for
@@ -157,9 +170,9 @@ function sendJson(res, status, body) {
 //   RFC 8414 doc here) keeps XSUAA's broken well-known out of the discovery
 //   path entirely; the actual authorize/token calls still hit XSUAA.
 function authorizationServerMetadata(issuer, endpointBase, scope) {
-  if (process.env.SAP_DEFAULT_OAUTH_ENABLED === 'true') {
-    const { configuration } = require('./sap-default-oauth')
-    const config = configuration(process.env)
+  const mcp = sapDefaultMcpClient()
+  if (mcp) {
+    const { config, client } = mcp
     return {
       issuer: config.baseUrl + '/sap-oauth',
       authorization_endpoint: config.baseUrl + '/sap-oauth/authorize',
@@ -169,7 +182,7 @@ function authorizationServerMetadata(issuer, endpointBase, scope) {
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       authorization_response_iss_parameter_supported: true,
-      scopes_supported: [...new Set(config.clients.flatMap(client => client.scopes))],
+      scopes_supported: client.scopes,
     }
   }
   // Consent-proxy flip (highest precedence): when MCP_CONSENT_ENABLED, we ARE the
@@ -248,11 +261,9 @@ function authorizationServerMetadata(issuer, endpointBase, scope) {
 // doc — the consent screen would be bypassed entirely. Must match the flip in
 // authorizationServerMetadata().
 function protectedResourceMetadata(baseUrl, scope) {
-  if (process.env.SAP_DEFAULT_OAUTH_ENABLED === 'true') {
-    const { configuration } = require('./sap-default-oauth')
-    const config = configuration(process.env)
-    const client = config.clients.find(client => client.id === 'tutorials-mcp-dev')
-    if (!client) throw new Error('Approved MCP OAuth client unavailable')
+  const mcp = sapDefaultMcpClient()
+  if (mcp) {
+    const { config, client } = mcp
     return { resource: client.resource, authorization_servers: [config.baseUrl + '/sap-oauth'],
       scopes_supported: client.scopes, bearer_methods_supported: ['header'] }
   }

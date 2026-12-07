@@ -1936,6 +1936,8 @@ async function dualWriteCurrentAndHistory(namespace, newVersion, freshSlugs, han
 // per slug). This was validated in Phase C.
 // ---------------------------------------------------------------------------
 async function recomputeProgressForChangedTutorials(namespace, newVersion) {
+  // QA is a content-only schema: it has no users, steps or TaskRecords.
+  if (namespace !== 'com.sap.developers.ims') return;
   const { ContentFiles } = cds.entities(namespace);
   const db = await cds.connect.to('db');
 
