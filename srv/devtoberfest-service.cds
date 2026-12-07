@@ -2,7 +2,10 @@ using { external.devtoberfest as ext } from '../db/external/devtoberfest';
 
 // Read-only cross-container access to Devtoberfest Planner data
 // (devtoberfest-planner-db, via synonyms + @cds.persistence.exists facades).
-@requires: 'authenticated-user'
+// #3330: exposes speaker PII (EMAIL), private Zoom invite details, consent
+// status and unconfirmed sessions -> Admin only. Public pages use
+// /api/devtoberfest/schedule instead.
+@requires: 'Admin'
 service DevtoberfestService @(path: '/devtoberfest') {
   @readonly entity Edition as projection on ext.Edition;
   @readonly entity Track as projection on ext.Track;

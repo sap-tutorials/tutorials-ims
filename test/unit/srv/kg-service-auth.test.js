@@ -57,11 +57,17 @@ describe('KnowledgeGraphService auth annotations', () => {
   })
 
   it('reader operations carry no @requires (anonymous-allowed)', () => {
-    const READER_OPS = ['neighborhood', 'pathBetween', 'conceptsForUser']
+    const READER_OPS = ['neighborhood', 'pathBetween']
     for (const name of READER_OPS) {
       const op = csn.definitions[`KnowledgeGraphService.${name}`]
       expect(op, name).toBeTruthy()
       expect(op['@requires'], name).toBeUndefined()
     }
+  })
+
+  it('conceptsForUser requires an authenticated user (#3330 — was an anonymous IDOR)', () => {
+    const op = csn.definitions['KnowledgeGraphService.conceptsForUser']
+    expect(op).toBeTruthy()
+    expect(op['@requires']).toBe('authenticated-user')
   })
 })

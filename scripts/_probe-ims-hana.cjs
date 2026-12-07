@@ -17,7 +17,8 @@ const client = hdb.createClient({
   password: creds.password,
   useTLS: true,
   encrypt: true,
-  sslValidateCertificate: false,
+  ...(creds.certificate ? { ca: creds.certificate } : {}),
+  sslValidateCertificate: true,
 });
 const t0 = Date.now();
 client.connect(err => {

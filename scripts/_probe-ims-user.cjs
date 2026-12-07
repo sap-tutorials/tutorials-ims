@@ -3,7 +3,9 @@ const creds = JSON.parse(process.env.IMS_HANA_CREDENTIALS);
 const client = hdb.createClient({
   host: creds.host, port: parseInt(creds.port),
   user: creds.user, password: creds.password,
-  useTLS: true, encrypt: true, sslValidateCertificate: false,
+  useTLS: true, encrypt: true,
+  ...(creds.certificate ? { ca: creds.certificate } : {}),
+  sslValidateCertificate: true,
 });
 const t0 = Date.now();
 client.connect(err => {

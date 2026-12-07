@@ -229,6 +229,7 @@ jobs:
           INPUT_SLUGS: ${{ inputs.slugs }}
           INPUT_PURGE_ORPHANS: ${{ inputs.purge-orphans }}
           EVENT: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
           # Content-cache fast path opt-out. Only workflow_dispatch carries this
           # input; repository_dispatch (the real author hotfix trigger) has no
           # inputs, so it arrives as '' → treated as "not opted out" → ON.
@@ -298,7 +299,7 @@ jobs:
             # it — the fix is to populate client_payload.slug / .slugs upstream
             # (notify-qa.yml.template + per-repo push workflows).
             if [ "$EFFECTIVE" != 'slug-targeted' ]; then
-              echo "::warning title=Rebuild demoted to full::repository_dispatch '${{ github.event.action }}' arrived with no usable client_payload.slug/slugs (slug='$PAYLOAD_SLUG' slugs='$PAYLOAD_SLUGS') — running a full-corpus rebuild (~10 min) instead of a slug-targeted one (~2 min). The dispatcher should send the changed slug(s)."
+              echo "::warning title=Rebuild demoted to full::repository_dispatch '$EVENT_ACTION' arrived with no usable client_payload.slug/slugs (slug='$PAYLOAD_SLUG' slugs='$PAYLOAD_SLUGS') — running a full-corpus rebuild (~10 min) instead of a slug-targeted one (~2 min). The dispatcher should send the changed slug(s)."
             fi
           fi
 
@@ -1099,12 +1100,14 @@ jobs:
             --trigger "ci/${{ github.event_name }}@${{ github.sha }}" \
             --hugo-version "0.147.7" \
             --initiator "ci/${{ github.run_id }}" \
-            --concurrency "${{ inputs.publish-concurrency || '4' }}" \
-            --batch-size "${{ inputs.publish-batch-size || '25' }}" \
+            --concurrency "$PUBLISH_CONCURRENCY" \
+            --batch-size "$PUBLISH_BATCH_SIZE" \
             ${{ inputs.force-publish == true && '--force' || '' }} \
             ${{ (inputs.allow-revert == true && (steps.mode-override.outputs.effective_mode || steps.mode.outputs.effective_mode) == 'slug-targeted') && '--allow-revert' || '' }} \
             --verbose
         env:
+          PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
+          PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           # #1278 — single-tutorial fast path. In slug-targeted mode, scope the
           # publish to just the changed slug (publish-content.ts reads
@@ -1268,27 +1271,39 @@ jobs:
       # droplet static) are gone.
 
       - name: Summary
+        # #3330: every user/payload-controlled value is bound via env: — never
+        # interpolated into the shell script text (script injection).
+        env:
+          S_TARGET: ${{ steps.env.outputs.target }}
+          S_EVENT: ${{ github.event_name }}
+          S_EFFECTIVE_MODE: ${{ steps.mode.outputs.effective_mode }}
+          S_EFFECTIVE_REASON: ${{ steps.mode.outputs.effective_reason }}
+          S_CACHE_FAST_PATH: ${{ steps.mode.outputs.fast_path == 'true' && 'ENABLED (reusing unchanged tutorials)' || (steps.mode.outputs.content_cache_enabled == 'true' && 'priming only (full/catalog run)' || 'disabled (-f content-cache=false)') }}
+          S_INPUT_SLUG: ${{ inputs.slug }}
+          S_INPUT_SLUGS: ${{ inputs.slugs }}
+          S_SOURCE_REPO: ${{ github.event.client_payload.repository }}
+          S_AI_CAP: ${{ inputs.ai-author-build-cap }}
         run: |
           echo "### Content Rebuild Complete" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Environment:** ${{ steps.env.outputs.target }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Trigger:** ${{ github.event_name }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Effective mode:** \`${{ steps.mode.outputs.effective_mode }}\` — ${{ steps.mode.outputs.effective_reason }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Content-cache fast path:** \`${{ steps.mode.outputs.fast_path == 'true' && 'ENABLED (reusing unchanged tutorials)' || (steps.mode.outputs.content_cache_enabled == 'true' && 'priming only (full/catalog run)' || 'disabled (-f content-cache=false)') }}\`" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "${{ inputs.slug }}" ] || [ -n "${{ inputs.slugs }}" ]; then
-            FILTER="${{ inputs.slug }}"
-            if [ -n "${{ inputs.slugs }}" ]; then
-              if [ -n "$FILTER" ]; then FILTER="$FILTER,${{ inputs.slugs }}"
-              else FILTER="${{ inputs.slugs }}"
+          echo "- **Environment:** $S_TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Trigger:** $S_EVENT" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Effective mode:** \`$S_EFFECTIVE_MODE\` — $S_EFFECTIVE_REASON" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Content-cache fast path:** \`$S_CACHE_FAST_PATH\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$S_INPUT_SLUG" ] || [ -n "$S_INPUT_SLUGS" ]; then
+            FILTER="$S_INPUT_SLUG"
+            if [ -n "$S_INPUT_SLUGS" ]; then
+              if [ -n "$FILTER" ]; then FILTER="$FILTER,$S_INPUT_SLUGS"
+              else FILTER="$S_INPUT_SLUGS"
               fi
             fi
             echo "- **Slug filter:** $FILTER (partial refresh)" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            echo "- **Source repo:** ${{ github.event.client_payload.repository }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$S_EVENT" = "repository_dispatch" ]; then
+            echo "- **Source repo:** $S_SOURCE_REPO" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "${{ steps.mode.outputs.effective_mode }}" != "catalog-only" ]; then
-            echo "- **AI authoring:** enabled (cap=${{ inputs.ai-author-build-cap }})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$S_EFFECTIVE_MODE" != "catalog-only" ]; then
+            echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Observability (#observability): if any step above failed, record a FAILED

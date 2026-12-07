@@ -553,30 +553,39 @@ jobs:
       - name: Refresh QA tutorial images (slug-targeted)
         if: ${{ (github.event.client_payload.slug || inputs.slug) && steps.source_errors.outputs.bad_slug == '' }}
         continue-on-error: true
-        run: npx tsx scripts/backfill-images.ts --channel qa --slug "${{ github.event.client_payload.slug || inputs.slug }}"
+        run: npx tsx scripts/backfill-images.ts --channel qa --slug "$BACKFILL_SLUG"
         env:
+          BACKFILL_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
           CAP_QA_BASE_URL: ${{ secrets.CAP_SRV_URL_QA }}
           CONTENT_API_KEY_QA: ${{ secrets.CONTENT_API_KEY_QA }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIAL_FETCH_TOKEN || secrets.TUTORIALS_GITHUB_TOKEN }}
 
       - name: Summary
+        # #3330: payload/input-controlled values bound via env:, never
+        # interpolated into the script text (script injection).
+        env:
+          S_EVENT: ${{ github.event_name }}
+          S_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
+          S_BAD_SLUG: ${{ steps.source_errors.outputs.bad_slug }}
+          S_SOURCE_REPO: ${{ github.event.client_payload.repository }}
+          S_AI_CAP: ${{ inputs.ai-author-build-cap }}
         run: |
           echo "### QA Content Rebuild Complete" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Channel:** qa" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Trigger:** ${{ github.event_name }}" >> "$GITHUB_STEP_SUMMARY"
-          SLUG="${{ github.event.client_payload.slug || inputs.slug }}"
+          echo "- **Trigger:** $S_EVENT" >> "$GITHUB_STEP_SUMMARY"
+          SLUG="$S_SLUG"
           if [ -n "$SLUG" ]; then
             echo "- **Slug filter:** $SLUG (single-tutorial refresh)" >> "$GITHUB_STEP_SUMMARY"
           fi
-          BAD_SLUG="${{ steps.source_errors.outputs.bad_slug }}"
+          BAD_SLUG="$S_BAD_SLUG"
           if [ -n "$BAD_SLUG" ]; then
             echo "- **⚠️ Skipped (author source error):** \`$BAD_SLUG\` — source markdown missing/misnamed; per-tutorial issue filed on the source repo. Publish was skipped for this slug; the rest of the channel is unaffected." >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            echo "- **Source repo:** ${{ github.event.client_payload.repository }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$S_EVENT" = "repository_dispatch" ]; then
+            echo "- **Source repo:** $S_SOURCE_REPO" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "- **AI authoring:** enabled (cap=${{ inputs.ai-author-build-cap }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
 
       # Observability (#observability): report CI failures (build gate,
       # verify-qa-build, publish 503) to the QA srv's PipelineLog so they surface

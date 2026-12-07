@@ -311,7 +311,10 @@ service KnowledgeGraphService {
   // larger caps for the /tutorials/*/ ExpandedPanel dialog.
   function neighborhoodFull(slug : String)                    returns NeighborhoodFullResult;
   function pathBetween(fromSlug : String, toSlug : String)    returns array of String;     // Phase 2 stub
-  function conceptsForUser(userId : String)                   returns ConceptCoverage;     // Phase 2 stub
+  // #3330: authenticated-only; always resolves the CALLER's own user. `userId` is
+  // accepted for wire compatibility but ignored (was an anonymous IDOR).
+  @requires: 'authenticated-user'
+  function conceptsForUser(userId : String)                   returns ConceptCoverage;
 
   // ─── MCP curated functions (Task 10 of #912) ──────────────────────────
   /**
