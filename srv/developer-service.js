@@ -135,6 +135,9 @@ export default class DeveloperService extends cds.ApplicationService {
       // the column matches the publish/serveHandler read path (PR #130).
       const tutorial = await SELECT.one.from(dbTutorials).where`LOWER(slug) = ${slugLower}`;
       if (!tutorial) return req.reject(404, `Tutorial not found: ${slugLower}`);
+      if ((tutorial.visibility ?? tutorial.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease') && !req.user?.is?.('InternalWrite')) {
+        return req.reject(404, `Tutorial not found: ${slugLower}`);
+      }
 
       let step = await SELECT.one.from(dbSteps).where({
         tutorial_ID: tutorial.ID, stepOrder: stepNumber
@@ -231,6 +234,9 @@ export default class DeveloperService extends cds.ApplicationService {
       // 1. Resolve slug → tutorial (case-insensitive, issue #2714 — see completeStep)
       const tutorial = await SELECT.one.from(dbTutorials).where`LOWER(slug) = ${slug.toLowerCase()}`;
       if (!tutorial) return req.reject(404, `Tutorial not found: ${slug}`);
+      if ((tutorial.visibility ?? tutorial.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease') && !req.user?.is?.('InternalWrite')) {
+        return req.reject(404, `Tutorial not found: ${slug}`);
+      }
 
       // 2. Resolve user (sapId → dbUser). #2730: tiered resolver so null-sapId
       // IAS/social/GitHub logins are found via (iss,sub) identity link.
@@ -328,6 +334,9 @@ export default class DeveloperService extends cds.ApplicationService {
       // Case-insensitive lookup (issue #2714 — see completeStep)
       const tutorial = await SELECT.one.from(dbTutorials).where`LOWER(slug) = ${slug}`;
       if (!tutorial) return req.reject(404, `Tutorial not found: ${slug}`);
+      if ((tutorial.visibility ?? tutorial.VISIBILITY) === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease')) {
+        return req.reject(404, `Tutorial not found: ${slug}`);
+      }
 
       const steps = await SELECT.from(dbSteps).where({ tutorial_ID: tutorial.ID });
 
@@ -409,6 +418,13 @@ export default class DeveloperService extends cds.ApplicationService {
     this.on('createTaskRecord', async (req) => {
       const { taskLegacyId, taskType, eventLegacyId } = req.data;
       const user = req.user;
+
+      if (taskType === 'TUTORIAL' && taskLegacyId != null) {
+        const tut = await SELECT.one.from(dbTutorials).columns('visibility').where({ legacyId: taskLegacyId });
+        if ((tut?.visibility ?? tut?.VISIBILITY) === 'ROLE_GATED' && !user?.is?.('Tutorial.PreRelease')) {
+          return req.reject(404, `Tutorial not found: ${taskLegacyId}`);
+        }
+      }
 
       // #2730: resolve via tiered resolver so null-sapId IAS/social/GitHub logins
       // are found via (iss,sub) identity link. Legacy endpoint: no provision,
@@ -972,6 +988,16 @@ export default class DeveloperService extends cds.ApplicationService {
       });
 
       return { submissionId: id };
+    });
+
+    // #3168 Phase 1 — Visibility filter on DeveloperService.Tutorials:
+    // ROLE_GATED tutorials must only be visible to callers who hold the
+    // Tutorial.PreRelease scope (even if they hold Tutorial.API). Service-layer
+    // before('READ') covers both the OData /api mount and GraphQL uniformly.
+    this.before('READ', 'Tutorials', (req) => {
+      if (!req.user?.is?.('Tutorial.PreRelease')) {
+        req.query.where(`visibility is null or visibility != 'ROLE_GATED'`);
+      }
     });
 
     // #1232 — Self-service row filter: scope every authenticated READ on

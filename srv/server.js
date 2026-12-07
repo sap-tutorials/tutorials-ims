@@ -873,6 +873,11 @@ cds.on('bootstrap', (app) => {
   };
   app.get('/content/tutorials-prerelease/_nav', prereleaseContext, prereleaseAuth, requirePrerelease,
     (req, res) => preReleaseNavHandler(req, res, { gated: true }));
+  app.get(/^\/content\/tutorials-prerelease\/(.+)\.md$/, prereleaseContext, prereleaseAuth, requirePrerelease,
+    (req, res) => {
+      req.params.slug = req.params[0];
+      return markdownServeHandler(req, res, { gated: true });
+    });
   app.get('/content/tutorials-prerelease/*slug', prereleaseContext, prereleaseAuth, requirePrerelease,
     (req, res) => serveHandler(req, res, { gated: true }));
   // Legacy AEM `.model.json` compatibility for SAP Discovery Center (#DC cards).

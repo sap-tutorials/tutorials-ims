@@ -1389,7 +1389,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       // markdown request. #agent-readiness.
       res.setHeader('Vary', 'Accept');
       if (prefersMarkdown(req.get?.('accept'))) {
-        return markdownServeHandler(req, res);
+        return markdownServeHandler(req, res, { gated });
       }
     }
 
@@ -1715,7 +1715,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // Discovery is wired separately: a `<link rel="alternate" type="text/markdown">`
   // in the tutorial HTML head, an HTTP `Link` header on the HTML response, sitemap
   // `xhtml:link` alternates, and the llms.txt family.
-  async function markdownServeHandler(req, res) {
+  async function markdownServeHandler(req, res, { gated = false } = {}) {
     const segments = Array.isArray(req.params?.slug) ? req.params.slug : [req.params?.slug];
     let slug = segments.join('/');
     slug = slug.replace(/\.md$/i, '').replace(/\/$/, '').toLowerCase();
@@ -1725,6 +1725,25 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
     }
 
     try {
+      const db = await cds.connect.to('db');
+      const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+      const tut = tutorialsTableInfo(namespace, isHana);
+      const tutHits = await db.run(
+        `SELECT ${tut.statusCol} AS "status", ${isHana ? '"VISIBILITY"' : 'visibility'} AS "visibility" FROM ${tut.table} WHERE LOWER(${tut.slugCol}) = ?`,
+        [slug]
+      );
+      const tutMeta = tutHits.find(r => (r.status ?? r.STATUS) !== 'INACTIVE')
+                   ?? tutHits[0]
+                   ?? null;
+      if (tutMeta && (tutMeta.status ?? tutMeta.STATUS) === 'INACTIVE') {
+        return serveNotFound(res, slug);
+      }
+      const visibility = tutMeta?.visibility ?? tutMeta?.VISIBILITY ?? null;
+      const isRoleGated = visibility === 'ROLE_GATED';
+      if (isRoleGated && !gated) {
+        return serveNotFound(res, slug);
+      }
+
       const { markdown } = await getTutorialSource(slug);
       if (!markdown) {
         return serveNotFound(res, slug);
@@ -1754,7 +1773,11 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
       res.setHeader('ETag', `"${etag}"`);
       res.setHeader('Link', `<${canonicalUrl}>; rel="canonical"`);
-      setContentCacheHeaders(res, { slug });
+      if (isRoleGated) {
+        res.setHeader('Cache-Control', 'private, no-store');
+      } else {
+        setContentCacheHeaders(res, { slug });
+      }
       res.setHeader('X-Content-Source', 'db-source');
       res.status(200).send(buffer);
     } catch (err) {

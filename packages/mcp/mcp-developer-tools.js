@@ -129,6 +129,17 @@ export async function handleGetTutorialStep(req) {
     }
 
     const lcSlug = slug.toLowerCase();
+    const { Tutorials } = cds.entities('com.sap.developers.ims') ?? {};
+    if (Tutorials) {
+      const tutRows = await SELECT.from(Tutorials)
+        .columns('status', 'visibility')
+        .where`LOWER(slug) = ${lcSlug}`;
+      const tut = tutRows?.find(r => (r.status ?? r.STATUS) !== 'INACTIVE') ?? tutRows?.[0] ?? null;
+      const vis = tut?.visibility ?? tut?.VISIBILITY ?? null;
+      if (vis === 'ROLE_GATED' && !req.user?.is?.('Tutorial.PreRelease')) {
+        return req.reject(404, 'step not found');
+      }
+    }
     if (format === 'html') {
       const slice = await sliceStep(lcSlug, stepNumber);
       if (!slice) return req.reject(404, 'step not found');

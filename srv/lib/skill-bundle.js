@@ -171,6 +171,22 @@ export const buildFreshnessStamp = (slug, opts) =>
 
 const VALID_SLUG = /^[a-z0-9]+(?:[-/][a-z0-9]+)*$/;
 
+export async function isRoleGatedTutorial(slug) {
+  try {
+    const lcSlug = String(slug || '').toLowerCase();
+    const { Tutorials } = cds.entities?.('com.sap.developers.ims') ?? {};
+    if (!Tutorials) return false;
+    const rows = await SELECT.from(Tutorials)
+      .columns('status', 'visibility')
+      .where`LOWER(slug) = ${lcSlug}`;
+    const tut = rows?.find(r => (r.status ?? r.STATUS) !== 'INACTIVE') ?? rows?.[0] ?? null;
+    const vis = tut?.visibility ?? tut?.VISIBILITY ?? null;
+    return vis === 'ROLE_GATED';
+  } catch {
+    return false;
+  }
+}
+
 export function createSkillBundleHandler(deps = {}) {
   const {
     isFlagEnabled = _isFlagEnabled,
@@ -179,10 +195,11 @@ export function createSkillBundleHandler(deps = {}) {
     buildFreshnessStamp: _stamp = buildFreshnessStamp,
     buildSkillMd: _buildSkillMd = buildSkillMd,
     buildVerifyScript: _buildVerifyScript = buildVerifyScript,
+    isRoleGated: _isRoleGated = isRoleGatedTutorial,
     provenanceFlagKey = 'PROVENANCE_ENVELOPE_ENABLED',
   } = deps;
 
-  return async function handler(req, res) {
+  return async function handler(req, res, { gated = false } = {}) {
     if (!isFlagEnabled('SKILL_BUNDLE_ENABLED')) return res.status(404).end();
 
     const raw = Array.isArray(req.params?.slug) ? req.params.slug.join('/') : req.params?.slug;
@@ -195,6 +212,9 @@ export function createSkillBundleHandler(deps = {}) {
       return res.status(301).end();
     }
     const slug = canonical;
+
+    const roleGated = await _isRoleGated(slug);
+    if (roleGated && !gated) return res.status(404).json({ error: 'not_found' });
 
     const src = await getTutorialSource(slug);
     if (!src || !src.markdown) return res.status(404).json({ error: 'not_found' });
@@ -210,7 +230,7 @@ export function createSkillBundleHandler(deps = {}) {
     res.status(200);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${slug.replace(/\//g, '-')}-skill.zip"`);
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=600');
+    res.setHeader('Cache-Control', roleGated ? 'private, no-store' : 'public, max-age=60, s-maxage=600');
 
     const archive = new ZipArchive({ zlib: { level: 9 } });
 

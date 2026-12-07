@@ -65,8 +65,9 @@ export async function readTutorialResource(slug, { db = cds.db, slicer = default
       // slug-canonical: pre-canonicalized
       SELECT.one.from(`${NS}.Tutorials`).where({ slug: s, status: { '!=': 'INACTIVE' } }),
     );
-    // If the tutorial is absent (unpublished/soft-deleted), return empty envelope.
-    if (!row) {
+    const canSeePreRelease = Boolean(cds.context?.user?.is?.('Tutorial.PreRelease'));
+    // If the tutorial is absent (unpublished/soft-deleted) or ROLE_GATED without scope, return empty envelope.
+    if (!row || ((row.visibility ?? row.VISIBILITY) === 'ROLE_GATED' && !canSeePreRelease)) {
       return { contents: [jsonBlock(`tutorial://${s}`, { slug: s, title: s, totalSteps: 0, steps: [], tags: [] })] };
     }
     // Tutorials.tags is Association to many TutorialTags — NOT a plain string.
@@ -113,7 +114,7 @@ export async function readMissionResource(slug, { db = cds.db } = {}) {
 
     // Step 1: get all CompletionPaths for this mission.
     const paths = await db.run(
-      SELECT.from(`${NS}.CompletionPaths`).columns('ID').where({ 'mission.slug': s }),
+      SELECT.from(`${NS}.CompletionPaths`).columns('ID').where(row.ID ? { mission_ID: row.ID } : { 'mission.slug': s }),
     );
 
     let tutorials = [];
@@ -123,13 +124,14 @@ export async function readMissionResource(slug, { db = cds.db } = {}) {
       // Step 2: get all CompletionPathItems for those paths, expand tutorial association.
       const items = await db.run(
         SELECT.from(`${NS}.CompletionPathItems`)
-          .columns('itemOrder', { ref: ['tutorial'], expand: ['slug', 'title'] })
+          .columns('itemOrder', { ref: ['tutorial'], expand: [{ ref: ['slug'] }, { ref: ['title'] }, { ref: ['visibility'] }] })
           .where({ path_ID: { in: pathIds } })
           .orderBy('itemOrder'),
       );
 
+      const canSeePreRelease = Boolean(cds.context?.user?.is?.('Tutorial.PreRelease'));
       tutorials = items
-        .filter((i) => i.tutorial)
+        .filter((i) => i.tutorial && (canSeePreRelease || (i.tutorial.visibility ?? i.tutorial.VISIBILITY ?? i.tutorial_visibility) !== 'ROLE_GATED'))
         .sort((a, b) => (a.itemOrder ?? 0) - (b.itemOrder ?? 0))
         .map((i) => ({
           slug:  i.tutorial.slug  ?? i.tutorial_slug  ?? null,
@@ -250,7 +252,13 @@ export function registerResources(server, { db = cds.db, slicer = defaultSlicer 
   server.registerResource(
     'tutorial',
     new ResourceTemplate('tutorial://{slug}', {
-      list: () => listResources(`${NS}.Tutorials`, 'tutorial', { db, nameCol: 'title', where: { status: { '!=': 'INACTIVE' } } }),
+      list: () => {
+        const canSeePreRelease = Boolean(cds.context?.user?.is?.('Tutorial.PreRelease'));
+        const where = canSeePreRelease
+          ? '(status is null or status != \'INACTIVE\')'
+          : '(status is null or status != \'INACTIVE\') and (visibility is null or visibility != \'ROLE_GATED\')';
+        return listResources(`${NS}.Tutorials`, 'tutorial', { db, nameCol: 'title', where });
+      },
     }),
     { title: 'Tutorial', description: 'A published SAP tutorial: metadata, step titles, and rendered HTML.' },
     async (_uri, { slug }) => readTutorialResource(slug, { db, slicer }),
