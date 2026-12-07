@@ -22,9 +22,12 @@ const navEl = typeof document !== 'undefined' ? document.getElementById('tutoria
 const searchBase = navEl?.dataset.searchBase || '/search'
 const navBase = navEl?.dataset.navBase || '/tutorials'
 const hrefBase = navEl?.dataset.hrefBase || '/tutorials'
-// #1939: QA sets data-client-search so search runs client-side over allCards
-// (srv-qa exposes no SearchableItems/getFacets). Prod leaves it unset → server search.
+// #1939: QA and prerelease set data-client-search so search runs client-side
+// over allCards (srv-qa exposes no SearchableItems/getFacets, and prerelease
+// lists only ROLE_GATED tutorials from /tutorials-prerelease/_nav.json).
+// Prod leaves it unset → server search.
 const clientSearch = navEl?.dataset.clientSearch === 'true'
+const isPrereleaseChannel = navBase === '/tutorials-prerelease' || hrefBase === '/tutorials-prerelease'
 
 // `/`-specific data shapes — fetched in onMounted below.
 const tutorials = ref<TutorialEntry[]>([])
@@ -271,7 +274,7 @@ function handleJouleClick() {
 onMounted(async () => {
   const [navRes, catalogRes, progRes] = await Promise.all([
     fetch(`${navBase}/_nav.json`),
-    fetch('/build/navigator'),
+    isPrereleaseChannel ? Promise.resolve(null) : fetch('/build/navigator'),
     fetch('/build/my-progress', { credentials: 'include' }).catch(() => null),
   ])
 
@@ -281,7 +284,7 @@ onMounted(async () => {
     tutorials.value = tuts
   }
 
-  if (catalogRes.ok) {
+  if (catalogRes && catalogRes.ok) {
     const catalog = await catalogRes.json()
     missionsMeta.value = catalog.missions ?? []
     groupsMeta.value = catalog.groups ?? []

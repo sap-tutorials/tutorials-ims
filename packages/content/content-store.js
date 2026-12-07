@@ -82,6 +82,14 @@ function dropCatalogSlugs(obj) {
 
 export { toBuffer, isCatalogSlug, dropCatalogSlugs, recomputeTutorialProgress };
 
+function rewriteGatedTutorialLinks(buf) {
+  const html = buf.toString('utf-8');
+  const rewritten = html
+    .replace(/href="\/tutorial-navigator\/"/g, 'href="/tutorials-prerelease/"')
+    .replace(/href="\/tutorials\/([a-z0-9][a-z0-9-]*)(\/?(?:\?[^"]*)?)"/g, 'href="/tutorials-prerelease/$1$2"');
+  return rewritten === html ? buf : Buffer.from(rewritten, 'utf-8');
+}
+
 // Advisory provenance helpers — called from serveStoredSlug. Fail-open: any
 // error or missing data returns null so the serve path is never blocked.
 async function computeAdvisory(slug) {
@@ -1142,16 +1150,20 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
       res.setHeader('Content-Type', `${mimeType || meta.mimeType}; charset=utf-8`);
       res.setHeader('ETag', `"${meta.contentHash}"`);
-      if (isRoleGated) {
+      if (isRoleGated || gated) {
         // Gated content: tell every intermediary (CDN/AppRouter/browser) not to
-        // cache or store this response. It is scoped to authenticated sessions.
+        // cache or store this response, and instruct crawlers not to index it.
         res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       } else {
         setContentCacheHeaders(res, { slug: tagSlug });
       }
       res.setHeader('X-Content-Source', source === 'current' ? 'db-current' : 'db');
       setAdvisoryHeaders(res, advisory);
-      res.send(decompressed);
+      const outBuf = (gated && (mimeType || meta.mimeType) === 'text/html')
+        ? rewriteGatedTutorialLinks(decompressed)
+        : decompressed;
+      res.send(outBuf);
       return 'served';
     } finally {
       slot.release();
@@ -1802,8 +1814,9 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
       res.setHeader('ETag', `"${etag}"`);
       res.setHeader('Link', `<${canonicalUrl}>; rel="canonical"`);
-      if (isRoleGated) {
+      if (isRoleGated || gated) {
         res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       } else {
         setContentCacheHeaders(res, { slug });
       }
@@ -2032,6 +2045,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
       if (slugs.length === 0) {
         res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         return res.json({ version: activeVersion, count: 0, tutorials: [] });
       }
 
@@ -2041,6 +2055,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       const tutorials = await buildNavTutorials(slugSet, contentRows, { visibilityFilter: 'ROLE_GATED' });
 
       res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       return res.json({ version: activeVersion, count: tutorials.length, tutorials });
     } catch (err) {
       console.error('[content/prerelease-nav]', err instanceof Error ? err.message : String(err));
