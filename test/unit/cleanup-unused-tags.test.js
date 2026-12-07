@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import { cleanupUnusedTags } from '../../srv/jobs/cleanup.js';
 
 const schemaPath = path.join(process.cwd(), 'db', 'schema.cds');
+const schemaExtPath = path.join(process.cwd(), 'db', 'schema-ext.cds');
 
 // Repro guard for the "Failed to set parameters, maximum packet size exceeded"
 // HANA failure — before the fix, cleanupUnusedTags built a single
@@ -30,7 +31,7 @@ async function linkTag(tutorialId, tagId) {
 
 describe('cleanupUnusedTags', () => {
   beforeEach(async () => {
-    await cds.deploy(schemaPath).to('sqlite::memory:');
+    await cds.deploy([schemaPath, schemaExtPath]).to('sqlite::memory:');
   });
 
   it('deletes only unused tags, keeps used ones', async () => {
@@ -83,5 +84,81 @@ describe('cleanupUnusedTags', () => {
     const { Tags } = cds.entities('com.sap.developers.ims');
     const remaining = await SELECT.from(Tags).columns('ID');
     expect(remaining.map(r => r.ID)).toEqual(['tag-used']);
+  });
+
+  it('preserves tags referenced only by GroupTags, MissionTags, AdvocateTopics, or primaryTagRef_ID (#3299)', async () => {
+    const {
+      Tags,
+      Tutorials,
+      Missions,
+      Groups,
+      GroupTags,
+      MissionTags,
+      Advocates,
+      AdvocateTopics,
+    } = cds.entities('com.sap.developers.ims');
+
+    await insertTag('tag-group-link', 'group-link');
+    await insertTag('tag-mission-link', 'mission-link');
+    await insertTag('tag-advocate-topic', 'advocate-topic');
+    await insertTag('tag-tutorial-primary', 'tutorial-primary');
+    await insertTag('tag-mission-primary', 'mission-primary');
+    await insertTag('tag-group-primary', 'group-primary');
+    await insertTag('tag-truly-unused', 'truly-unused');
+
+    await INSERT.into(Tutorials).entries({
+      ID: 'tut-primary',
+      title: 'Tut Primary',
+      slug: 'tut-primary',
+      status: 'ACTIVE',
+      primaryTagRef_ID: 'tag-tutorial-primary',
+    });
+    await INSERT.into(Missions).entries({
+      ID: 'mis-1',
+      title: 'Mission 1',
+      slug: 'mis-1',
+      status: 'ACTIVE',
+      primaryTagRef_ID: 'tag-mission-primary',
+    });
+    await INSERT.into(Groups).entries({
+      ID: 'grp-1',
+      title: 'Group 1',
+      slug: 'grp-1',
+      status: 'ACTIVE',
+      primaryTagRef_ID: 'tag-group-primary',
+    });
+    await INSERT.into(GroupTags).entries({
+      ID: 'gt-1',
+      group_ID: 'grp-1',
+      tag_ID: 'tag-group-link',
+    });
+    await INSERT.into(MissionTags).entries({
+      ID: 'mt-1',
+      mission_ID: 'mis-1',
+      tag_ID: 'tag-mission-link',
+    });
+    await INSERT.into(Advocates).entries({
+      ID: 'adv-1',
+      slug: 'adv-1',
+      displayName: 'Advocate 1',
+    });
+    await INSERT.into(AdvocateTopics).entries({
+      ID: 'at-1',
+      advocate_ID: 'adv-1',
+      tag_ID: 'tag-advocate-topic',
+    });
+
+    const deleted = await cleanupUnusedTags();
+    expect(deleted).toBe(1);
+
+    const remaining = await SELECT.from(Tags).columns('ID');
+    expect(remaining.map(r => r.ID).sort()).toEqual([
+      'tag-advocate-topic',
+      'tag-group-link',
+      'tag-group-primary',
+      'tag-mission-link',
+      'tag-mission-primary',
+      'tag-tutorial-primary',
+    ]);
   });
 });
