@@ -31,8 +31,9 @@ describe('classifyRebuildMode', () => {
     ['CompletionPathItems',   'crud', 'catalog-only',  false, false, false],
     ['GroupPathItems',        'crud', 'catalog-only',  false, false, false],
     ['FeaturedTasks',         'crud', 'catalog-only',  false, false, false],
-    // Slug-targeted
-    ['Tutorials',             'crud', 'slug-targeted', false, true,  false],
+    // Slug-targeted (#3168 Phase 4: Tutorials sets forceCapRefetch=true so
+    // visibility/status edits bypass the 24h cap-catalog.json cache)
+    ['Tutorials',             'crud', 'slug-targeted', true,  true,  false],
     ['Steps',                 'crud', 'slug-targeted', false, true,  false],
     // #541: Tags now opt into tag-reverse-lookup; the hook decides between
     // slug-targeted (per-tutorial) and full+force-cap-refetch based on the

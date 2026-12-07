@@ -80,6 +80,32 @@ describe('UI Annotations in $metadata', () => {
         expect(block, `${url} missing from Lifecycle FieldGroup`).toContain(url);
       }
     });
+
+    it('exposes visibility in Tutorials Lifecycle FieldGroup, LineItem, and SelectionFields (#3168 Phase 4)', () => {
+      const tutRegion = metadata.match(
+        /<Annotations Target="AdminService\.Tutorials">[\s\S]*?<\/Annotations>/,
+      );
+      expect(tutRegion, 'AdminService.Tutorials annotations region not found').toBeTruthy();
+      const tutBlock = tutRegion[0];
+
+      const lifecycleFg = tutBlock.match(
+        /<Annotation Term="UI\.FieldGroup" Qualifier="Lifecycle">[\s\S]*?<\/Annotation>/,
+      );
+      expect(lifecycleFg, 'Tutorials Lifecycle FieldGroup not found').toBeTruthy();
+      expect(lifecycleFg[0]).toMatch(/Path="visibility"/);
+
+      const lineItem = tutBlock.match(
+        /<Annotation Term="UI\.LineItem">[\s\S]*?<\/Annotation>/,
+      );
+      expect(lineItem, 'Tutorials LineItem not found').toBeTruthy();
+      expect(lineItem[0]).toMatch(/Path="visibility"/);
+
+      const selFields = tutBlock.match(
+        /<Annotation Term="UI\.SelectionFields">[\s\S]*?<\/Annotation>/,
+      );
+      expect(selFields, 'Tutorials SelectionFields not found').toBeTruthy();
+      expect(selFields[0]).toMatch(/<PropertyPath>visibility<\/PropertyPath>/);
+    });
   });
 
   it('Missions + Groups General FieldGroups carry the 2 DataFieldWithUrl link rows', () => {

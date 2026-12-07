@@ -39,6 +39,8 @@ export function loadCapCache(): CapCacheData | null {
     // Treat caches missing the new field as stale to force refetch.
     if (!Array.isArray(data.standaloneGroups)) return null
     if (!Array.isArray(data.featured)) return null
+    if (!Array.isArray(data.tutorialMetas)) return null
+    if (data.tutorialMetas.length > 0 && !data.tutorialMetas.some(m => typeof m.visibility === 'string')) return null
     return data
   } catch {
     return null
