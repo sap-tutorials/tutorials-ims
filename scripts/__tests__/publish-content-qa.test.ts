@@ -65,6 +65,10 @@ describe('publish-content qa channel', () => {
     }
   });
 
+  it('rejects channel=prerelease in resolvePublishConfig to prevent orphan-purge of LISTED tutorials (#3168 Phase 3)', () => {
+    expect(() => resolvePublishConfig({ channel: 'prerelease' })).toThrow(/does not support --channel prerelease/);
+  });
+
   // Regression guard: the render-concepts phase (#1327) hits
   // POST /content/publish/render-concepts, which is intentionally NOT
   // registered on srv-qa (allowlisted prod-only in

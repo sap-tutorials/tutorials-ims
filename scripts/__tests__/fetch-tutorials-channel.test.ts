@@ -94,7 +94,9 @@ describe('keepForChannel — ROLE_GATED visibility filter', () => {
     expect(keepForChannel('UNLISTED', 'prerelease')).toBe(false)
   })
 
-  // ── prod: ROLE_GATED is excluded, everything else passes ─────────────────
+  // ── prod: all tutorials pass page generation so ROLE_GATED HTML BLOBs
+  //    are published to ContentCurrent; filterPublicNavEntries / private:true
+  //    handle discovery suppression (#3168 Phase 3) ─────────────────────────
   it('prod keeps LISTED', () => {
     expect(keepForChannel('LISTED', 'prod')).toBe(true)
   })
@@ -106,11 +108,11 @@ describe('keepForChannel — ROLE_GATED visibility filter', () => {
   })
   it('prod keeps UNLISTED', () => {
     // UNLISTED tutorials are suppressed via sitemap/private flag in Hugo
-    // frontmatter, but they DO appear in the prod fetch (not gated content).
+    // frontmatter and filterPublicNavEntries, but they DO appear in the prod fetch.
     expect(keepForChannel('UNLISTED', 'prod')).toBe(true)
   })
-  it('prod drops ROLE_GATED', () => {
-    expect(keepForChannel('ROLE_GATED', 'prod')).toBe(false)
+  it('prod keeps ROLE_GATED for HTML BLOB generation (#3168 Phase 3)', () => {
+    expect(keepForChannel('ROLE_GATED', 'prod')).toBe(true)
   })
 
   // ── qa: no visibility filter — all pass regardless ────────────────────────
@@ -136,7 +138,7 @@ describe('keepForChannel — ROLE_GATED visibility filter', () => {
     expect(kept.map(t => t.slug)).toEqual(['tut-role-gated'])
   })
 
-  it('filters a mixed catalog correctly for prod channel', () => {
+  it('keeps all tutorials in prod page-generation pass while filterPublicNavEntries drops UNLISTED and ROLE_GATED', () => {
     const catalog = [
       { slug: 'tut-role-gated', visibility: 'ROLE_GATED' },
       { slug: 'tut-listed', visibility: 'LISTED' },
@@ -144,7 +146,7 @@ describe('keepForChannel — ROLE_GATED visibility filter', () => {
       { slug: 'tut-unlisted', visibility: 'UNLISTED' },
     ]
     const kept = catalog.filter(t => keepForChannel(t.visibility, 'prod'))
-    expect(kept.map(t => t.slug)).toEqual(['tut-listed', 'tut-no-vis', 'tut-unlisted'])
+    expect(kept.map(t => t.slug)).toEqual(['tut-role-gated', 'tut-listed', 'tut-no-vis', 'tut-unlisted'])
   })
 
   it('filters a mixed catalog correctly for qa channel (all pass)', () => {
