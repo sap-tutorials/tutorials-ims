@@ -10,6 +10,7 @@
 // Spec: docs/superpowers/specs/2026-06-22-devtoberfest-homepage-design.md §6
 
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import express from 'express';
 import { resolveUser } from '../lib/resolve-user.js';
 import { resolveUserSapId, resolveUser as resolveDbUserTiered, provisionDbUser } from '../lib/resolve-db-user.js';
@@ -143,7 +144,7 @@ export function register(app) {
   // never gets populated and resolveUser would always return null (false 401s).
   // Same idiom as srv/server.js:272-277 (analytics export) and devtoberfest-public.js.
   const _contextMw = cds.middlewares?.context?.() || ((req, _res, next) => next());
-  const _authMw    = cds.middlewares?.auth?.()    || ((req, _res, next) => next());
+  const _authMw    = cds.middlewares?.auth ? principalAuthMiddleware() : ((req, _res, next) => next()); // #3306: pin identity + privileged-role policy
   app.get('/api/devtoberfest/me',    _contextMw, _authMw, meHandler);
   app.post('/api/devtoberfest/join', express.json({ limit: '8kb' }), _contextMw, _authMw, joinHandler);
 }

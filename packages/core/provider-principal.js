@@ -77,6 +77,40 @@ export function hasSdkIdentity(user) {
   return token instanceof XsuaaToken || token instanceof IdentityServiceToken;
 }
 
+/** Client-credential / app tokens: SDK identities that carry no human principal. */
+function isMachineToken(user) {
+  const token = user?.authInfo?.token;
+  if (!hasSdkIdentity(user)) return false;
+  const payload = token.getPayload?.() || {};
+  return ['client_credentials', 'client_x509'].includes(payload.grant_type) || token.idType === 'app';
+}
+
+/** SDK-authenticated human (not a technical client). Legacy-mode role policy applies to these. */
+export function isHumanProviderToken(user) {
+  return hasSdkIdentity(user) && !isMachineToken(user);
+}
+
+/**
+ * Legacy-mode (no DB grant tables) privileged-role enforcement: a human provider
+ * token may hold a PRIVILEGED_PRINCIPAL_ROLE only when its verified principal is
+ * `origin === 'sap.default'` with an SAP ID. Strips the roles in place otherwise.
+ * Returns the list of stripped roles. Technical clients and non-SDK users
+ * (basic tech users, local mocked auth) are untouched.
+ */
+export function enforceSapDefaultPrivilegedRoles(user) {
+  if (!user || user._is_anonymous || user._is_privileged || user.is?.('system-user')) return [];
+  if (!isHumanProviderToken(user)) return [];
+  let principal = null;
+  try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed below */ }
+  if (isSapDefaultPrincipal(principal)) return [];
+  const stripped = PRIVILEGED_PRINCIPAL_ROLES.filter(role => user.roles?.[role]);
+  if (stripped.length) {
+    user.roles = { ...user.roles };
+    for (const role of stripped) delete user.roles[role];
+  }
+  return stripped;
+}
+
 export function isSapDefaultPrincipal(principal) {
   return !!principal && principal.kind === 'xsuaa' && principal.origin === 'sap.default'
     && SAP_ID.test(principal.principalId);

@@ -11,6 +11,7 @@
 // (/api/devtoberfest/join). Anonymous → 401.
 
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import express from 'express';
 import { resolveUser } from '../lib/resolve-user.js';
 import { provisionDbUser } from '../lib/resolve-db-user.js';
@@ -54,7 +55,7 @@ export function register(app) {
   // context+auth middlewares REQUIRED so resolveUser sees the JWT (same idiom as
   // devtoberfest-auth.js). Body is optional/ignored; keep a tiny json limit.
   const _contextMw = cds.middlewares?.context?.() || ((req, _res, next) => next());
-  const _authMw    = cds.middlewares?.auth?.()    || ((req, _res, next) => next());
+  const _authMw    = cds.middlewares?.auth ? principalAuthMiddleware() : ((req, _res, next) => next()); // #3306: pin identity + privileged-role policy
   app.post('/api/devtoberfest/cat-game/award',
     express.json({ limit: '4kb' }), _contextMw, _authMw, awardHandler);
 }

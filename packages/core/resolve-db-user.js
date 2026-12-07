@@ -234,7 +234,7 @@ async function linkGithubIdentity(user_ID, gh, db) {
  * layer (#2552). Tiers, in order:
  *   1. (issuer, subject) link in UserIdentities — durable, all providers.
  *   2. sapId fast-path (+ self-healing link write) — migrated SAP users.  [Task 3]
- *   3. trusted-token-email → Users.email (+ link write).                  [Task 4]
+ *   (No email tier — cross-provider email auto-link removed, #3306.)
  * Miss on all tiers → null (caller stays fail-closed).
  *
  * @param {object} user — CAP cds.context.user / req.user.
@@ -298,7 +298,14 @@ export async function resolveUser(user, db) {
   // A canonical sapId is an SAP employee ID (letter + digits), NOT a SCIM UUID
   // (IAS user_uuid) and NOT an email (XSUAA user.id fallback). Only treat a
   // canonical value as a Tier-2 key — a SCIM-UUID or email here is not a sapId.
-  const canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
+  let canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
+  // #3306: for SDK-verified logins only a sap.default principal can claim an SAP
+  // ID; a social / custom-IdP token must not reach a SAP user's row via sapId.
+  if (canonicalSapId && hasSdkIdentity(user)) {
+    let principal = null;
+    try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed */ }
+    if (!isSapDefaultPrincipal(principal) || principal.principalId !== canonicalSapId) canonicalSapId = null;
+  }
   if (canonicalSapId) {
     const row = await run(SELECT.one.from(Users).where({ sapId: canonicalSapId }));
     if (row) {
@@ -314,34 +321,11 @@ export async function resolveUser(user, db) {
     }
   }
 
-  // ── Tier 3: trusted-token-email → Users.email (+ self-heal link write) ──
-  const email = tokenEmail(user);
-  if (email) {
-    const rows = await run(SELECT.from(Users).where`lower(email) = ${email}`);
-    const candidates = (rows ?? []).filter(
-      (r) => r.email && !NOREPLY_GITHUB_RE.test(r.email),
-    );
-    if (candidates.length) {
-      // Tag registration-bearing rows so pickCanonicalRow prefers them — the
-      // same tagging the reconciliation job applies, so login-canonical and
-      // job-canonical agree on which row wins for a cluster (#2651).
-      const { EventRegistrations } = cds.entities('com.sap.developers.ims');
-      for (const c of candidates) {
-        const reg = await run(SELECT.one.from(EventRegistrations).where({ user_ID: c.ID }));
-        c.__hasRegistration = !!reg;
-      }
-      const row = pickCanonicalRow(candidates);
-      if (isu) {
-        await writeIdentityLink(row.ID, isu, {
-          provider: providerFromIssuer(isu.issuer),
-          email,
-          emailVerified: true,
-        }, db);
-      }
-      if (gh) await linkGithubIdentity(row.ID, gh, db);
-      return row;
-    }
-  }
+  // ── No Tier 3 (#3306) ───────────────────────────────────────────────────
+  // A matching email string is NOT proof of the same person across providers,
+  // so a first-time login never auto-links to an existing Users row by email.
+  // The caller (provisionDbUser) mints the login's own row; users combine
+  // histories through the verified /me/merge flow (account-merge-request.js).
 
   return null;
 }

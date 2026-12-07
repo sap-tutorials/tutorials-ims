@@ -138,32 +138,18 @@ describe('resolveUser — Tier 2 sapId fast-path + self-heal', () => {
   });
 });
 
-describe('resolveUser — Tier 3 trusted-token-email', () => {
+describe('resolveUser — no email auto-link (#3306)', () => {
   beforeEach(() => { captured = undefined; stub = {}; installSelect(); installInsert(); });
   afterEach(() => { delete globalThis.SELECT; delete globalThis.INSERT; });
 
-  it('matches token email → Users.email, prefers the non-SCIM-UUID row, writes a link', async () => {
-    stub.identityRow = null;    // T1 miss
-    // T2: IAS token has no canonical sapId (sub is the email), so T2 is skipped.
-    // T3: email match returns TWO rows — a stray SCIM-UUID row and the real I-number row.
+  it('does NOT link a first-time IAS login to a Users row that merely shares its email', async () => {
+    stub.identityRow = null;    // T1 miss; IAS token carries no canonical sapId so T2 is skipped
     stub.usersRows = [
-      { ID: 'u-scim', sapId: 'fbf099e2-f1b5-4cda-b590-866fed970a2a', email: 'thomas.jung@sap.com' },
       { ID: 'u-real', sapId: 'I809764', email: 'thomas.jung@sap.com' },
     ];
     const row = await resolveUser(iasUser({ email: 'thomas.jung@sap.com' }));
-    expect(row.ID).toBe('u-real');                 // non-SCIM-UUID preferred
-    expect(captured.insertEntity).toMatch(/UserIdentities$/);
-    expect(captured.insertVals.user_ID).toBe('u-real');
-    expect(captured.insertVals.emailVerified).toBe(true);
-  });
-
-  it('skips a stored noreply.github.com row as a match target', async () => {
-    stub.identityRow = null;
-    stub.usersRows = [{ ID: 'u-gh', sapId: null, email: 'jung-thomas@users.noreply.github.com' }];
-    // token email differs from the synthetic stored one → no match → null
-    const row = await resolveUser(iasUser({ email: 'thomas.jung@sap.com' }));
-    // Our stub returns the row regardless of WHERE, so Tier 3 must FILTER it out:
-    expect(row).toBeNull();
+    expect(row).toBeNull();                          // caller provisions its own row
+    expect(captured.insertEntity).toBeUndefined();   // and no UserIdentities link is written
   });
 
   it('returns null when the token carries no usable email', async () => {

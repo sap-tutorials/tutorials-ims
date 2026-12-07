@@ -30,9 +30,30 @@ async function sumAwards(CatGameAwards, userIds) {
   return rows.reduce((n, r) => n + (r.points ?? 0), 0);
 }
 
+// #3306: an email string match alone is not proof of one person across login
+// providers. Only rows that share the SAME sapId (or both have none) AND the
+// SAME provider binding set (UserIdentities.provider) may be merged here;
+// cross-provider / cross-sapId duplicates need the verified /me/merge flow
+// (srv/lib/account-merge-request.js).
+async function partitionMergeable(UserIdentities, rows) {
+  const ids = await SELECT.from(UserIdentities).columns('user_ID', 'provider').where({ user_ID: { in: rows.map((r) => r.ID) } });
+  const providers = new Map();
+  for (const i of ids) {
+    if (!providers.has(i.user_ID)) providers.set(i.user_ID, new Set());
+    providers.get(i.user_ID).add(i.provider || 'unknown');
+  }
+  const groups = new Map();
+  for (const r of rows) {
+    const sig = JSON.stringify([r.sapId || null, [...(providers.get(r.ID) ?? [])].sort()]);
+    if (!groups.has(sig)) groups.set(sig, []);
+    groups.get(sig).push(r);
+  }
+  return { groups: [...groups.values()] };
+}
+
 export async function reconcileDuplicateEmails({ dryRun = true, limit } = {}) {
   const LOG = cds.log('identity-dedup');
-  const { Users, EventRegistrations, CatGameAwards } = cds.entities('com.sap.developers.ims');
+  const { Users, UserIdentities, EventRegistrations, CatGameAwards } = cds.entities('com.sap.developers.ims');
   const pickCanonicalRow = await loadPick();
 
   // Clusters: emails shared by >1 Users row. lower() so case variants cluster.
@@ -40,48 +61,59 @@ export async function reconcileDuplicateEmails({ dryRun = true, limit } = {}) {
     .where`email is not null`.groupBy('email').having`count(*) > 1`;
   const slice = limit ? dupEmails.slice(0, limit) : dupEmails;
 
-  let merges = 0, pointsBefore = 0, pointsAfter = 0, capTrims = 0;
+  let merges = 0, skippedCrossProvider = 0, pointsBefore = 0, pointsAfter = 0, capTrims = 0;
 
   for (const { email } of slice) {
-    const rows = await SELECT.from(Users).where`lower(email) = ${String(email).toLowerCase()}`;
-    if (rows.length < 2) continue;
+    const allRows = await SELECT.from(Users).where`lower(email) = ${String(email).toLowerCase()}`;
+    if (allRows.length < 2) continue;
+    const { groups } = await partitionMergeable(UserIdentities, allRows);
+    const mergeable = groups.filter((g) => g.length > 1);
+    skippedCrossProvider += allRows.length - mergeable.reduce((n, g) => n + g.length, 0);
+    for (const rows of mergeable) {
+      // Tag registration-bearing rows so pickCanonicalRow prefers them.
+      for (const r of rows) {
+        const reg = await SELECT.one.from(EventRegistrations).where({ user_ID: r.ID });
+        r.__hasRegistration = !!reg;
+      }
+      const primary = pickCanonicalRow(rows);
+      const secondaries = rows.filter((r) => r.ID !== primary.ID);
 
-    // Tag registration-bearing rows so pickCanonicalRow prefers them.
-    for (const r of rows) {
-      const reg = await SELECT.one.from(EventRegistrations).where({ user_ID: r.ID });
-      r.__hasRegistration = !!reg;
+      // Points before = sum across ALL rows in the cluster (primary + secondaries).
+      const clusterIds = rows.map((r) => r.ID);
+      const before = await sumAwards(CatGameAwards, clusterIds);
+      pointsBefore += before;
+
+      if (dryRun) {
+        // Dry run: report what WOULD merge, and the capped after-total we WOULD
+        // land on (sum, but no event can exceed 100). Approximate the cap by
+        // clamping per-event; good enough for review-grade numbers.
+        merges += secondaries.length;
+        const afterCapped = await projectCappedTotal(CatGameAwards, clusterIds);
+        pointsAfter += afterCapped.total;
+        capTrims += afterCapped.trimmed;
+        continue;
+      }
+
+      for (const s of secondaries) {
+        try {
+          await mergeAccounts(primary.uuid, s.uuid);
+          merges++;
+        } catch (err) {
+          // Already merged by a prior run, or bound to a verified principal —
+          // neither is an auto-merge candidate; keep reconciling the rest.
+          if (!['ALREADY_MERGED', 'IDENTITY_MERGE_BLOCKED'].includes(err?.code)) throw err;
+          skippedCrossProvider++;
+        }
+      }
+      // Points after = sum on the surviving primary row only.
+      const after = await sumAwards(CatGameAwards, [primary.ID]);
+      pointsAfter += after;
+      capTrims += Math.max(0, before - after);
     }
-    const primary = pickCanonicalRow(rows);
-    const secondaries = rows.filter((r) => r.ID !== primary.ID);
-
-    // Points before = sum across ALL rows in the cluster (primary + secondaries).
-    const clusterIds = rows.map((r) => r.ID);
-    const before = await sumAwards(CatGameAwards, clusterIds);
-    pointsBefore += before;
-
-    if (dryRun) {
-      // Dry run: report what WOULD merge, and the capped after-total we WOULD
-      // land on (sum, but no event can exceed 100). Approximate the cap by
-      // clamping per-event; good enough for review-grade numbers.
-      merges += secondaries.length;
-      const afterCapped = await projectCappedTotal(CatGameAwards, clusterIds);
-      pointsAfter += afterCapped.total;
-      capTrims += afterCapped.trimmed;
-      continue;
-    }
-
-    for (const s of secondaries) {
-      await mergeAccounts(primary.uuid, s.uuid);
-      merges++;
-    }
-    // Points after = sum on the surviving primary row only.
-    const after = await sumAwards(CatGameAwards, [primary.ID]);
-    pointsAfter += after;
-    capTrims += Math.max(0, before - after);
   }
 
-  LOG.info(`reconcile dryRun=${dryRun} clusters=${slice.length} merges=${merges} pointsBefore=${pointsBefore} pointsAfter=${pointsAfter} capTrims=${capTrims}`);
-  return { clusters: slice.length, merges, pointsBefore, pointsAfter, capTrims, executed: !dryRun };
+  LOG.info(`reconcile dryRun=${dryRun} clusters=${slice.length} merges=${merges} pointsBefore=${pointsBefore} pointsAfter=${pointsAfter} capTrims=${capTrims} skippedCrossProvider=${skippedCrossProvider}`);
+  return { clusters: slice.length, merges, skippedCrossProvider, pointsBefore, pointsAfter, capTrims, executed: !dryRun };
 }
 
 // Dry-run helper: project the post-merge per-event total under the 100-cap,

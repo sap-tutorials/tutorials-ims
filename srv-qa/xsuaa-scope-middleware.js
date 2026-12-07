@@ -110,6 +110,16 @@ export function requireXsuaaScope(requiredScope) {
           next();
         });
       }
+      // legacy mode: no DB grants, but a privileged scope still requires a
+      // verified sap.default principal (#3306).
+      let core;
+      try { core = await import('@tutorials/core/provider-principal.js'); }
+      catch { core = await import('./lib/_shared/core.bundle.mjs'); }
+      const payload = secContext.token.getPayload();
+      const user = new cds.User({ id: payload.user_name || secContext.token.userId,
+        roles: [requiredScope], authInfo: secContext, attr: {} });
+      core.enforceSapDefaultPrivilegedRoles(user);
+      if (!user.is(requiredScope)) return res.status(403).json({ error: 'forbidden' });
       return next();
     } catch (err) {
       // Validation errors (expired, wrong audience, malformed) → 401.

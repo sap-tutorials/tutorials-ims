@@ -5,6 +5,7 @@
 // Reads the cross-container planner facades (external.devtoberfest.*). Fails
 // soft (503 / empty) when the facades are unavailable (e.g. unit SQLite).
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import { assembleFeed, completedActivityPoints, totalPossiblePoints, normalizeSlugSet, filterCompletionsWithinWindow } from '../lib/devtoberfest-feed.js';
 import { computeRelatedTechEdByDtfSession } from '../lib/teched-devtoberfest-crosslink.js';
 import { buildICS, buildEventICS, addToCalendarLinks } from '../lib/devtoberfest-ical.js';
@@ -399,7 +400,7 @@ async function speakerPhotoHandler(req, res) {
 
 export function register(app) {
   const _contextMw = cds.middlewares?.context?.() || ((req, _res, next) => next());
-  const _authMw = cds.middlewares?.auth?.() || ((req, _res, next) => next());
+  const _authMw = cds.middlewares?.auth ? principalAuthMiddleware() : ((req, _res, next) => next()); // #3306: pin identity + privileged-role policy
   app.get('/api/devtoberfest/schedule', _contextMw, _authMw, scheduleHandler);
   app.get('/api/devtoberfest/feed.ics', _contextMw, icalHandler);
   app.get('/api/devtoberfest/feed.xml', _contextMw, rssHandler);

@@ -13,6 +13,7 @@
 // drift) and calls out to external APIs, so it is not public. Fails soft: an
 // external time we cannot read is reported 'unknown', never a spurious mismatch.
 import cds from '@sap/cds';
+import { principalAuthMiddleware } from '../lib/principal-policy.js';
 import { resolveUser } from '../lib/resolve-user.js';
 import { resolveSecret } from '../lib/secret-resolver.js';
 import { buildScheduleCheckReport } from '../lib/devtoberfest-schedule-check.js';
@@ -85,7 +86,7 @@ async function scheduleCheckHandler(req, res) {
 
 export function register(app) {
   const _contextMw = cds.middlewares?.context?.() || ((req, _res, next) => next());
-  const _authMw = cds.middlewares?.auth?.() || ((req, _res, next) => next());
+  const _authMw = cds.middlewares?.auth ? principalAuthMiddleware() : ((req, _res, next) => next()); // #3306: pin identity + privileged-role policy
   app.get('/api/devtoberfest/schedule-check', _contextMw, _authMw, scheduleCheckHandler);
 }
 
