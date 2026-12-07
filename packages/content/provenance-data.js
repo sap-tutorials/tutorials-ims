@@ -8,7 +8,7 @@ import cds from '@sap/cds';
  *
  * report shape: { status, openHighCount, openMediumCount, runAt, model } | null
  */
-export async function loadProvenanceInputs(rawSlug) {
+export async function loadProvenanceInputs(rawSlug, { gated = false } = {}) {
   const slug = String(rawSlug || '').toLowerCase();
   const { ContentCurrent, Tutorials, FreshnessReport, FreshnessFinding } = cds.entities('com.sap.developers.ims');
   try {
@@ -17,7 +17,10 @@ export async function loadProvenanceInputs(rawSlug) {
     if (!content) return null;
 
     // slug-canonical: pre-canonicalized (lowercased at line 12)
-    const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug });
+    const tut = await SELECT.one.from(Tutorials).columns('ID', 'status', 'visibility').where({ slug });
+    if (tut && (tut.status === 'INACTIVE' || (tut.visibility === 'ROLE_GATED' && !gated))) {
+      return null;
+    }
     let report = null;
     if (tut) {
       const rep = await SELECT.one.from(FreshnessReport)

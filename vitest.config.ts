@@ -105,11 +105,15 @@ export default defineConfig({
             // @shared/ProgressRing.vue, etc. The unit project doesn't load
             // hugo-apps/vite.config.ts so the alias is redeclared here.
             '@shared': fileURLToPath(new URL('./hugo-apps/src/shared', import.meta.url)),
-            // Worktree isolation (#2990): force @tutorials/content to resolve from
-            // this worktree's packages/content directory rather than the parent
-            // repo's npm-workspace symlink, which still points to the parent's
+            // Worktree isolation (#2990): force @tutorials/* workspace packages to
+            // resolve from this worktree's packages/* directories rather than the
+            // parent repo's npm-workspace symlinks, which still point to the parent's
             // unmodified source when running tests from a git worktree.
             '@tutorials/content': fileURLToPath(new URL('./packages/content', import.meta.url)),
+            '@tutorials/core': fileURLToPath(new URL('./packages/core', import.meta.url)),
+            '@tutorials/mcp': fileURLToPath(new URL('./packages/mcp', import.meta.url)),
+            '@tutorials/kg': fileURLToPath(new URL('./packages/kg', import.meta.url)),
+            '@tutorials/channels': fileURLToPath(new URL('./packages/channels', import.meta.url)),
           },
         },
       },

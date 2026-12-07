@@ -73,7 +73,7 @@ export async function getUserProgress(user, opts = {}) {
 
   const [tutorials, missions, groups] = await Promise.all([
     tutorialIds.length
-      ? SELECT.from(Tutorials).columns('legacyId', 'slug', 'title').where({ legacyId: { in: tutorialIds } })
+      ? SELECT.from(Tutorials).columns('legacyId', 'slug', 'title', 'visibility').where({ legacyId: { in: tutorialIds } })
       : [],
     missionIds.length
       ? SELECT.from(Missions).columns('legacyId', 'slug', 'title').where({ legacyId: { in: missionIds } })
@@ -85,7 +85,11 @@ export async function getUserProgress(user, opts = {}) {
       : []
   ]);
 
-  const tutorialMeta = new Map(tutorials.map(t => [t.legacyId, t]));
+  const canSeePreRelease = Boolean(user?.is?.('Tutorial.PreRelease'));
+  const visibleTutorials = canSeePreRelease
+    ? tutorials
+    : tutorials.filter(t => (t.visibility ?? t.VISIBILITY) !== 'ROLE_GATED');
+  const tutorialMeta = new Map(visibleTutorials.map(t => [t.legacyId, t]));
   const missionMeta  = new Map(missions.map(m => [m.legacyId, m]));
   const groupMeta    = new Map(groups.map(g => [g.legacyId, g]));
 
@@ -208,7 +212,7 @@ export async function getMyCompletedTutorials(user) {
   const [tutorials, puzzles, petoberfests, kttLessons] = await Promise.all([
     tutorialIds.length
       ? SELECT.from(Tutorials)
-          .columns('legacyId', 'slug', 'title', 'primaryTag', 'experienceTag', 'averageTimeToComplete')
+          .columns('legacyId', 'slug', 'title', 'primaryTag', 'experienceTag', 'averageTimeToComplete', 'visibility')
           .where({ legacyId: { in: tutorialIds } })
       : [],
     puzzleIds.length
@@ -228,7 +232,11 @@ export async function getMyCompletedTutorials(user) {
       : []
   ]);
 
-  const tutorialMeta = new Map(tutorials.map(t => [t.legacyId, t]));
+  const canSeePreRelease = Boolean(user?.is?.('Tutorial.PreRelease'));
+  const visibleTutorials = canSeePreRelease
+    ? tutorials
+    : tutorials.filter(t => (t.visibility ?? t.VISIBILITY) !== 'ROLE_GATED');
+  const tutorialMeta = new Map(visibleTutorials.map(t => [t.legacyId, t]));
   const puzzleMeta = new Map(puzzles.map(p => [p.legacyId, p]));
   const petoberfestMeta = new Map(petoberfests.map(p => [p.legacyId, p]));
   const kttMeta = new Map(kttLessons.map(k => [k.legacyId, k]));
@@ -390,9 +398,13 @@ export async function getMyInProgressTutorials(user) {
 
   const tutorialIds = records.map(r => r.taskLegacyId);
   const tutorials = await SELECT.from(Tutorials)
-    .columns('legacyId', 'slug', 'title', 'primaryTag', 'experienceTag', 'averageTimeToComplete')
+    .columns('legacyId', 'slug', 'title', 'primaryTag', 'experienceTag', 'averageTimeToComplete', 'visibility')
     .where({ legacyId: { in: tutorialIds } });
-  const tutorialMeta = new Map(tutorials.map(t => [t.legacyId, t]));
+  const canSeePreRelease = Boolean(user?.is?.('Tutorial.PreRelease'));
+  const visibleTutorials = canSeePreRelease
+    ? tutorials
+    : tutorials.filter(t => (t.visibility ?? t.VISIBILITY) !== 'ROLE_GATED');
+  const tutorialMeta = new Map(visibleTutorials.map(t => [t.legacyId, t]));
 
   const rows = [];
   for (const r of records) {
@@ -455,7 +467,7 @@ export async function getProgressLookup(user) {
 
   const [tutorials, missions, groups] = await Promise.all([
     byType.TUTORIAL.length
-      ? SELECT.from(Tutorials).columns('legacyId', 'slug').where({ legacyId: { in: byType.TUTORIAL } })
+      ? SELECT.from(Tutorials).columns('legacyId', 'slug', 'visibility').where({ legacyId: { in: byType.TUTORIAL } })
       : [],
     byType.MISSION.length
       ? SELECT.from(Missions).columns('legacyId', 'slug').where({ legacyId: { in: byType.MISSION } })
@@ -465,8 +477,13 @@ export async function getProgressLookup(user) {
       : []
   ]);
 
+  const canSeePreRelease = Boolean(user?.is?.('Tutorial.PreRelease'));
+  const visibleTutorials = canSeePreRelease
+    ? tutorials
+    : tutorials.filter(t => (t.visibility ?? t.VISIBILITY) !== 'ROLE_GATED');
+
   const slugByType = {
-    TUTORIAL: new Map(tutorials.map(t => [t.legacyId, t.slug])),
+    TUTORIAL: new Map(visibleTutorials.map(t => [t.legacyId, t.slug])),
     MISSION:  new Map(missions.map(m => [m.legacyId, m.slug])),
     GROUP:    new Map(groups.map(g => [g.legacyId, g.slug]))
   };
