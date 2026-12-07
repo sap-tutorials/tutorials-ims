@@ -239,13 +239,15 @@ export function filterPublicNavEntries<T extends { slug: string }>(
  * Visibility predicate for channel-based filtering.
  *
  * - prerelease: only ROLE_GATED tutorials are included (they are not publicly
- *   listed and are exclusively for the prerelease gated surface).
- * - prod: ROLE_GATED tutorials are excluded (they must not appear on the public
- *   site — mirrors the semantic search exclusion from Task 1 of #3168).
+ *   listed and are exclusively for the prerelease gated navigator shell).
+ * - prod: all tutorials pass so Hugo renders HTML pages for LISTED, UNLISTED,
+ *   and ROLE_GATED tutorials into hugo/public/tutorials/<slug>/index.html for
+ *   single-pass atomic publication to ContentCurrent (#3168 Phase 3).
+ *   Public discovery surfaces (_nav.json, browse.json, author_index.json,
+ *   sitemaps, RSS, llms-full.txt) independently filter out UNLISTED and
+ *   ROLE_GATED via filterPublicNavEntries / .Params.private; serveHandler
+ *   hard-gates ROLE_GATED on the public route (404).
  * - qa: all tutorials pass (QA filters by repo, not by visibility).
- *
- * `undefined`/`null` visibility is treated as LISTED (the default for openly
- * published tutorials) — it passes the prod filter and fails the prerelease one.
  *
  * @param visibility — the tutorial's CAP catalog `visibility` field value
  * @param channel — the active build channel
@@ -253,9 +255,8 @@ export function filterPublicNavEntries<T extends { slug: string }>(
 export function keepForChannel(visibility: string | undefined, channel: Channel): boolean {
   const v = visibility ?? ''
   if (channel === 'prerelease') return v === 'ROLE_GATED'
-  if (channel === 'prod') return v !== 'ROLE_GATED'
-  // qa: no visibility-based filter — QA scope is determined by the -Contribution
-  // repo discovery (ONLY_CONTRIBUTION_REPOS), not by visibility flags.
+  // prod + qa: keep all tutorials for page generation; public discovery
+  // surfaces filter via filterPublicNavEntries / isPrivateVisibility.
   return true
 }
 
@@ -2178,7 +2179,11 @@ async function main() {
     }
   }
 
-  const recommendations = computeRecommendations(navEntries, { coCompletions })
+  const listedNavEntries = filterPublicNavEntries(navEntries, visibilityBySlug, channel)
+  const recommendations = computeRecommendations(
+    channel === 'prod' ? listedNavEntries : navEntries,
+    { coCompletions },
+  )
   for (const nav of navEntries) {
     const recs = recommendations.get(nav.slug) ?? []
     if (recs.length > 0) nav.recommendations = recs
@@ -2200,7 +2205,6 @@ async function main() {
   // degrades gracefully if browse.json is missing, and we don't want to
   // ship an empty rail file from a deliberately-degraded build.
   // [#3168 Phase 2] On prod, exclude UNLISTED/ROLE_GATED from browse.json and _nav.json.
-  const listedNavEntries = filterPublicNavEntries(navEntries, visibilityBySlug, channel)
   if (missions.length > 0) {
     try {
       writeBrowseData(listedNavEntries, missions, hierarchies, standaloneGroups, categories, tutorialMetas, featured, channel)
