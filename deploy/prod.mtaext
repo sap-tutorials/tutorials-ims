@@ -85,6 +85,8 @@ modules:
       # Staged production broker; activation follows independent DEV recovery
       # and full client verification. Shared IAS settings are unchanged.
       SAP_DEFAULT_OAUTH_ENABLED: "false"
+      # SAGE broker activation must not switch existing MCP consent/DCR clients.
+      SAP_DEFAULT_MCP_OAUTH_ENABLED: "false"
       SAP_DEFAULT_OAUTH_BASE_URL: https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com
       SAP_DEFAULT_OAUTH_XSUAA_SERVICE_NAME: xsuaa-imsprod
       SAP_DEFAULT_OAUTH_CLIENTS: >-
