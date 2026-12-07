@@ -80,6 +80,16 @@
                     "route": "GroupsObjectPage"
                   }
                 }
+              },
+              "controlConfiguration": {
+                "@com.sap.vocabularies.UI.v1.LineItem": {
+                  "tableSettings": {
+                    "selectionMode": "Multi",
+                    "enableMassEdit": {
+                      "visibleFields": "status,experienceTag,published"
+                    }
+                  }
+                }
               }
             }
           }
