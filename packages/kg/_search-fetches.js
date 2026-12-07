@@ -92,7 +92,9 @@ export async function fetchLinks(db, conceptIds) {
               t.SLUG as "tutorial_slug", t.TITLE as "title"
        FROM COM_SAP_DEVELOPERS_IMS_TUTORIALCONCEPTLINKS l
        JOIN COM_SAP_DEVELOPERS_IMS_TUTORIALS t ON t.ID = l.TUTORIAL_ID
-       WHERE l.PREDICATE = 'teaches' AND l.CONCEPT_ID IN (${placeholders})`,
+       WHERE l.PREDICATE = 'teaches' AND l.CONCEPT_ID IN (${placeholders})
+         AND (t.STATUS IS NULL OR t.STATUS = 'ACTIVE')
+         AND (t.VISIBILITY IS NULL OR t.VISIBILITY = 'LISTED')`,
       conceptIds,
     ) || []
   }
@@ -101,7 +103,9 @@ export async function fetchLinks(db, conceptIds) {
             t.slug as tutorial_slug, t.title
      FROM com_sap_developers_ims_TutorialConceptLinks l
      JOIN com_sap_developers_ims_Tutorials t ON t.ID = l.tutorial_ID
-     WHERE l.predicate = 'teaches' AND l.concept_ID IN (${placeholders})`,
+     WHERE l.predicate = 'teaches' AND l.concept_ID IN (${placeholders})
+       AND (t.status IS NULL OR t.status = 'ACTIVE')
+       AND (t.visibility IS NULL OR t.visibility = 'LISTED')`,
     conceptIds,
   ) || []
 }
@@ -124,14 +128,16 @@ export async function fetchTutorialsByIds(db, ids) {
     return await db.run(
       `SELECT ID as "id", SLUG as "slug", TITLE as "title"
        FROM COM_SAP_DEVELOPERS_IMS_TUTORIALS
-       WHERE ID IN (${placeholders})`,
+       WHERE ID IN (${placeholders})
+         AND (VISIBILITY IS NULL OR VISIBILITY = 'LISTED')`,
       ids,
     ) || []
   }
   return await db.run(
     `SELECT ID as id, slug, title
      FROM com_sap_developers_ims_Tutorials
-     WHERE ID IN (${placeholders})`,
+     WHERE ID IN (${placeholders})
+       AND (visibility IS NULL OR visibility = 'LISTED')`,
     ids,
   ) || []
 }

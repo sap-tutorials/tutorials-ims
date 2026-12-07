@@ -67,8 +67,12 @@ export async function fetchBuildCatalog(baseUrl: string): Promise<{
   featured: BrowseFeaturedEntry[]
 }> {
   const url = `${baseUrl}/build/catalog`
+  const apiKey = process.env.CONTENT_API_KEY
   const res = await fetch(url, {
-    headers: { 'Accept': 'application/json' },
+    headers: {
+      'Accept': 'application/json',
+      ...(apiKey ? { 'x-api-key': apiKey } : {}),
+    },
   })
 
   if (!res.ok) {

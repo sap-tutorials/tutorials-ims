@@ -360,6 +360,23 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // any throw inside the try block becomes `next(err)` so Express's
   // error-handling chain (or the default handler) surfaces a 500 rather than
   // hanging the connection.
+  async function hasValidContentKey(req) {
+    try {
+      const token = await resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` });
+      if (!token) return false;
+      const auth = req.headers?.authorization || '';
+      const candidate = auth.startsWith('Bearer ')
+        ? auth.slice(7).trim()
+        : String(req.headers?.['x-api-key'] || '').trim();
+      if (!candidate) return false;
+      const provided = Buffer.from(candidate);
+      const expected = Buffer.from(token);
+      return provided.length === expected.length && timingSafeEqual(expected, provided);
+    } catch {
+      return false;
+    }
+  }
+
   async function contentAuthMiddleware(req, res, next) {
     try {
       const token = await resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` });
@@ -1414,9 +1431,16 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
   // --- GET /content/hashes ---
 
   async function hashesHandler(req, res) {
-    const { ContentFiles, ContentCurrent, ContentManifest } = cds.entities(namespace);
+    const { ContentFiles, ContentCurrent, ContentManifest, Tutorials } = cds.entities(namespace);
 
     try {
+      const includeRoleGated = await hasValidContentKey(req);
+      let gatedSlugs = new Set();
+      if (!includeRoleGated && Tutorials) {
+        const gatedRows = await SELECT.from(Tutorials).columns('slug').where({ visibility: 'ROLE_GATED' });
+        gatedSlugs = new Set(gatedRows.map(r => String(r.slug || '').toLowerCase()));
+      }
+
       // Option B: enumerate ContentCurrent (no version) when the read flag is on
       // — correct once ContentCurrent is fully seeded (task 4.3). Metadata-only,
       // so plain CQL is fine on HANA + SQLite (no LOB). Else legacy active snapshot.
@@ -1436,6 +1460,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       const map = {};
       for (const row of rows) {
         if (row.slug === '__nav__' || row.slug === '__404__' || row.slug === '__shell__') continue;
+        if (gatedSlugs.has(String(row.slug || '').toLowerCase())) continue;
         map[row.slug] = row.contentHash;
       }
 
@@ -1477,6 +1502,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
   async function sourceHashesHandler(req, res) {
     try {
+      const includeRoleGated = await hasValidContentKey(req);
       const useCurrent = isDeltaRead();
       const db = await cds.connect.to('db');
       const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
@@ -1490,6 +1516,9 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
           return res.json({});
         }
       }
+
+      const hanaVisClause = includeRoleGated ? '' : ` AND (t."VISIBILITY" IS NULL OR t."VISIBILITY" != 'ROLE_GATED')`;
+      const sqliteVisClause = includeRoleGated ? '' : ` AND (t.visibility IS NULL OR t.visibility != 'ROLE_GATED')`;
 
       // Exclude soft-deleted tutorials so the daily drift workflow stops re-
       // reporting them as "missing locally" forever. Carry-forward keeps
@@ -1510,14 +1539,14 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  FROM "${hanaCurrentTableName()}" AS cc
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc."SLUG") = LOWER(t."SLUG")
-                WHERE (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`
+                WHERE (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')${hanaVisClause}`
             ))
           : (await db.run(
               `SELECT cc.slug AS slug, cc.sourceHash AS sourceHash
                  FROM "${sqlitePrefix}_ContentCurrent" AS cc
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cc.slug) = LOWER(t.slug)
-                WHERE (t.status IS NULL OR t.status != 'INACTIVE')`
+                WHERE (t.status IS NULL OR t.status != 'INACTIVE')${sqliteVisClause}`
             ));
       } else {
         rows = isHana
@@ -1527,7 +1556,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf."SLUG") = LOWER(t."SLUG")
                 WHERE cf."VERSION" = ?
-                  AND (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')`,
+                  AND (t."STATUS" IS NULL OR t."STATUS" != 'INACTIVE')${hanaVisClause}`,
               [activeVersion]
             ))
           : (await db.run(
@@ -1536,7 +1565,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
                  LEFT JOIN ${tutorialsTable} AS t
                    ON LOWER(cf.slug) = LOWER(t.slug)
                 WHERE cf.version = ?
-                  AND (t.status IS NULL OR t.status != 'INACTIVE')`,
+                  AND (t.status IS NULL OR t.status != 'INACTIVE')${sqliteVisClause}`,
               [activeVersion]
             ));
       }
@@ -1820,11 +1849,11 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         // Gated feed: keep only ROLE_GATED tutorials.
         return t.visibility === 'ROLE_GATED';
       } else {
-        // Public feed: keep LISTED-or-null, exclude ROLE_GATED.
+        // Public feed: keep LISTED-or-null, exclude UNLISTED and ROLE_GATED.
         // Defense-in-depth: hardens the cold-start fallback which previously had
         // no visibility filter. The hot path (baked __nav__ blob) already excludes
-        // ROLE_GATED at build time — this change is a safety net for the fallback only.
-        return t.visibility !== 'ROLE_GATED';
+        // non-LISTED at build time — this change is a safety net for the fallback only.
+        return !t.visibility || t.visibility === 'LISTED';
       }
     });
 
@@ -1832,13 +1861,14 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       allTutRows.filter(t => slugSet.has(t.slug) && t.status === 'INACTIVE').map(t => t.slug)
     );
 
-    // Public-feed exclusion set: slugs whose Tutorials row is ROLE_GATED. Used to
-    // drop gated tutorials from the public feed WITHOUT dropping content slugs that
-    // simply have no Tutorials row yet (e.g. published-but-not-yet-indexed, or the
-    // metadata-light fallback path). Pre-#3168 the fallback required no Tutorials
-    // join at all; requiring tutMap[r.slug] here regressed those slugs to invisible.
-    const gatedSlugs = new Set(
-      allTutRows.filter(t => slugSet.has(t.slug) && t.visibility === 'ROLE_GATED').map(t => t.slug)
+    // Public-feed exclusion set: slugs whose Tutorials row is non-LISTED (UNLISTED or
+    // ROLE_GATED). Used to drop hidden/gated tutorials from the public feed WITHOUT
+    // dropping content slugs that simply have no Tutorials row yet (e.g.
+    // published-but-not-yet-indexed, or the metadata-light fallback path).
+    const nonListedSlugs = new Set(
+      allTutRows
+        .filter(t => slugSet.has(t.slug) && t.visibility && t.visibility !== 'LISTED')
+        .map(t => t.slug)
     );
 
     const tutMap = Object.fromEntries(tutRows.map(t => [t.slug, t]));
@@ -1906,9 +1936,10 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
           return Boolean(tutMap[r.slug]);
         }
         // Public feed: keep every content slug EXCEPT those whose Tutorials row is
-        // ROLE_GATED. Slugs with no Tutorials row fall through as public (metadata
-        // defaults below) — restores the pre-#3168 fallback behavior.
-        return !gatedSlugs.has(r.slug);
+        // non-LISTED (UNLISTED or ROLE_GATED). Slugs with no Tutorials row fall
+        // through as public (metadata defaults below) — restores the pre-#3168
+        // fallback behavior.
+        return !nonListedSlugs.has(r.slug);
       })
       .map(r => {
         const meta = tutMap[r.slug];

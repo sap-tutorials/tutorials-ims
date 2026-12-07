@@ -150,7 +150,10 @@ export async function navigatorCatalogHandler(req, res) {
 
     const tutorialIds = [...new Set(gpiRows.map(r => r.tutorial_ID))];
     const tuts = tutorialIds.length
-      ? await SELECT.from(Tutorials).columns('ID', 'legacyId', 'slug', 'title').where({ ID: { in: tutorialIds } })
+      ? await SELECT.from(Tutorials)
+          .columns('ID', 'legacyId', 'slug', 'title')
+          .where({ ID: { in: tutorialIds } })
+          .and(`(status = 'ACTIVE' or status is null) and (visibility = 'LISTED' or visibility is null)`)
       : [];
     const tutById = new Map(tuts.map(t => [t.ID, t]));
 
