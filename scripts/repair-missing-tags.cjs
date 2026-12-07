@@ -19,6 +19,8 @@
  * Usage (target = current `cf target` space; PROD only via the approved path):
  *   node scripts/repair-missing-tags.cjs                       # audit + dry-run
  *   node scripts/repair-missing-tags.cjs --audit-only          # skip the IMS source
+ *   node scripts/repair-missing-tags.cjs --prune [--commit]    # no source: export dangling refs to CSV (--out=<file>),
+ *                                                              # then DELETE dangling link rows / NULL dangling primaryTagRef_ID
  *   node scripts/repair-missing-tags.cjs --commit              # restore
  *   --source-instance=<svc> --source-key=<key>                 # IMS source (defaults as migrate-from-hana)
  *   --source-json=<file>   rows exported from another env/backup (array of Tags rows, UPPERCASE columns:
@@ -40,6 +42,7 @@ const argv = process.argv.slice(2);
 const opt = (name, dflt) => argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1] ?? dflt;
 const COMMIT = argv.includes('--commit');
 const AUDIT_ONLY = argv.includes('--audit-only');
+const PRUNE = argv.includes('--prune');
 const SOURCE_JSON = opt('source-json', null);
 const T_INSTANCE = opt('target-instance', 'tutorials-hana');
 const T_KEY = opt('target-key', 'tutorials-hana-key');
@@ -110,6 +113,44 @@ async function main() {
   console.table(perRef);
   console.log(`Distinct missing Tags.ID: ${missing.size}`);
   if (missing.size === 0 || AUDIT_ONLY) { target.disconnect(); return; }
+
+  // 2b. PRUNE — tags can't be restored; the tag importer re-creates tags with NEW random IDs, so the
+  // old IDs never come back. Export every dangling reference to CSV (so nothing is lost), then
+  // DELETE dangling link rows and NULL dangling primaryTagRef_ID. Never touches Tags.
+  if (PRUNE) {
+    const fs = require('node:fs');
+    const out = opt('out', `.migration-data/dangling-tag-refs-${tc.schema.slice(0, 6)}-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`);
+    const lines = ['table,column,row_json'];
+    for (const [table, col] of REFS) {
+      let rows;
+      try {
+        rows = await exec(target,
+          `SELECT r.* FROM ${schema}."${P}${table}" r
+            WHERE r."${col}" IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM ${schema}."${P}TAGS" t WHERE t."ID" = r."${col}")`);
+      } catch (e) { continue; }
+      for (const r of rows) {
+        const json = JSON.stringify(r, (k, v) => (typeof v === 'string' && v.length > 200 ? v.slice(0, 200) : v));
+        lines.push(`${table},${col},"${json.replace(/"/g, '""')}"`);
+      }
+    }
+    fs.mkdirSync(require('node:path').dirname(out), { recursive: true });
+    fs.writeFileSync(out, lines.join('\n') + '\n');
+    console.log(`\nExported ${lines.length - 1} dangling reference row(s) to ${out}`);
+    if (!COMMIT) { console.log('Dry-run complete. Re-run with --prune --commit to delete link rows / null primaryTagRef_ID.'); target.disconnect(); return; }
+    for (const [table, col] of REFS) {
+      const dangling = `${col}" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${schema}."${P}TAGS" t WHERE t."ID" = ${schema}."${P}${table}"."${col}")`;
+      const sql = col === 'TAG_ID'
+        ? `DELETE FROM ${schema}."${P}${table}" WHERE "${dangling}`
+        : `UPDATE ${schema}."${P}${table}" SET "${col}" = NULL WHERE "${dangling}`;
+      try {
+        const n = await exec(target, sql);
+        console.log(`  ${col === 'TAG_ID' ? 'deleted' : 'nulled '} ${n} row(s) in ${table}`);
+      } catch (e) { console.log(`  ⊘ ${table}: ${e.message.split('\n')[0]}`); }
+    }
+    target.disconnect();
+    return;
+  }
 
   // 2. RESOLVE — derive UUIDs from the legacy IMS_TAG source
   const restore = [];
