@@ -285,10 +285,15 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
   // <table> (a common QR-code pattern) rendered as literal text. Run the same
   // rewrite + an HTML-block-aware transform so those images and adjacent links
   // render. Single feed point — both emit paths consume compose's output.
-  const resolvedPrerequisites = prepPrerequisitesMarkup(prerequisites, {
-    repo: opts.repo, branch: opts.branch, slug: opts.slug,
-    rewriteImages: opts.rewriteImages,
-  })
+  // Bare-slug tutorial links (`[x](some-slug)`, #2752) are rewritten for the body
+  // above; prerequisites and youWillLearn are separate sections that bypassed
+  // that pass, leaving their tutorial links dead (collapsed to `#`).
+  const resolvedPrerequisites = resolveTutorialSlugLinks(
+    prepPrerequisitesMarkup(prerequisites, {
+      repo: opts.repo, branch: opts.branch, slug: opts.slug,
+      rewriteImages: opts.rewriteImages,
+    })
+  )
 
   // [#1637-followup] youWillLearn had the SAME defect prerequisites did: its
   // bullets are markdownified as-is by the Hugo `you-will-learn` partial, but
@@ -299,10 +304,10 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
   // /img-cdn/). Resolve each bullet's image URLs so those images serve, exactly
   // as the body and prerequisites do.
   const resolvedYouWillLearn = youWillLearn.map(item =>
-    resolveImageURLs(item, {
+    resolveTutorialSlugLinks(resolveImageURLs(item, {
       repo: opts.repo, branch: opts.branch, slug: opts.slug,
       rewriteImages: opts.rewriteImages,
-    })
+    }))
   )
 
   const hasOsOptionsFlag = { value: false }
