@@ -98,10 +98,44 @@ export async function cleanupContentVersions(keepCount = 3, olderThanDays = 7) {
 }
 
 export async function cleanupUnusedTags() {
-  const { Tags, TutorialTags } = cds.entities('com.sap.developers.ims');
+  const {
+    Tags,
+    TutorialTags,
+    GroupTags,
+    MissionTags,
+    AdvocateTopics,
+    Tutorials,
+    Missions,
+    Groups,
+    Steps,
+    Checkpoints,
+    Puzzles,
+    Petoberfests,
+  } = cds.entities('com.sap.developers.ims');
   const LOG = cds.log('jobs/cleanup');
-  const usedTagIds = await SELECT.from(TutorialTags).columns('tag_ID');
-  const usedSet = new Set(usedTagIds.map(r => r.tag_ID));
+
+  const tagLinkEntities = [TutorialTags, GroupTags, MissionTags, AdvocateTopics]
+    .filter(e => e?.elements?.tag_ID);
+  const primaryRefEntities = [Tutorials, Missions, Groups, Steps, Checkpoints, Puzzles, Petoberfests]
+    .filter(e => e?.elements?.primaryTagRef_ID);
+
+  const [linkRows, primaryRows] = await Promise.all([
+    Promise.all(tagLinkEntities.map(e =>
+      SELECT.from(e).columns('tag_ID').where({ tag_ID: { '!=': null } })
+    )),
+    Promise.all(primaryRefEntities.map(e =>
+      SELECT.from(e).columns('primaryTagRef_ID').where({ primaryTagRef_ID: { '!=': null } })
+    )),
+  ]);
+
+  const usedSet = new Set();
+  for (const rows of linkRows) {
+    for (const r of rows) if (r.tag_ID) usedSet.add(r.tag_ID);
+  }
+  for (const rows of primaryRows) {
+    for (const r of rows) if (r.primaryTagRef_ID) usedSet.add(r.primaryTagRef_ID);
+  }
+
   const allTags = await SELECT.from(Tags).columns('ID');
   const unusedIds = allTags.filter(t => !usedSet.has(t.ID)).map(t => t.ID);
   if (unusedIds.length === 0) return 0;
