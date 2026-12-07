@@ -38,6 +38,8 @@ Both systems bind to the **same XSUAA service instance** (`xsuaa-imsdev` / `xsua
 |-------|---------|-----------|
 | `Admin` | Full admin access (CRUD, GDPR, notifications) | Internal team |
 | `ContentAuthor` | Create/edit content | Tutorial authors |
+| `Tutorial.Author` | QA channel preview (`/tutorials-qa/*`, `/media-qa/*`) and author service | Tutorial authors |
+| `Tutorial.PreRelease` | Pre-release channel navigator & `ROLE_GATED` tutorials (`/tutorials-prerelease/*`, `/media-prerelease/*`) | Pre-release reviewers / early-access participants |
 | `DeveloperApp` | Tutorial progress, step completion | End users (developers.sap.com) |
 | `MobileApp` | Mobile app features | SAP Events mobile app |
 | `DisplayApp` | Read-only UI access (leaderboards) | Event display monitors |
@@ -50,6 +52,8 @@ Roles bundle scopes. Assignment happens in BTP cockpit via role collections:
 
 - **Admin** = `Admin` + `Everyone`
 - **ContentAuthor** = `ContentAuthor` + `DisplayApp` + `Everyone`
+- **TutorialAuthor** = `Tutorial.Author` + `Everyone`
+- **TutorialPreRelease** = `Tutorial.PreRelease` + `Everyone`
 - **DeveloperApp** = `DeveloperApp` + `Everyone`
 - **MobileApp** = `MobileApp` + `DisplayApp` + `Everyone`
 - **DisplayApp** = `DisplayApp` + `Everyone`

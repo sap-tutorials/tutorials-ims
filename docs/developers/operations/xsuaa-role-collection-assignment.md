@@ -6,7 +6,7 @@ This runbook covers **assigning users** to role collections, **auditing current 
 
 ## Role collection catalog
 
-Defined in [xs-security.json](../../../xs-security.json). Six collections:
+Defined in [xs-security.json](../../../xs-security.json) (and `xs-security-prod.json`). Seven collections:
 
 | Role collection | Grants scope | Gates |
 |---|---|---|
@@ -14,7 +14,8 @@ Defined in [xs-security.json](../../../xs-security.json). Six collections:
 | `Tutorials SuperAdmin` | `SuperAdmin` + everything Admin grants | KG concept publish/unpublish; anything gated on `SuperAdmin` in Phase C |
 | `Tutorials Developer` | `DeveloperApp`, `Everyone` | authenticated `/api/*` progress endpoints |
 | `Tutorials Display` | `DisplayApp`, `Everyone` | `/display/*` (event-monitor dashboards) |
-| `Tutorials Author` | `Tutorial.Author`, `Everyone` | `/tutorials-qa/*`, `/qa-search/*`, `/author/*`, srv-qa `/content/*` |
+| `Tutorials Author` | `Tutorial.Author`, `Everyone` | `/tutorials-qa/*`, `/qa-search/*`, `/author/*`, `/media-qa/*`, srv-qa `/content/*` |
+| `Tutorials PreRelease` | `Tutorial.PreRelease`, `Everyone` | `/tutorials-prerelease/*` (pre-release navigator & `ROLE_GATED` tutorials), `/media-prerelease/*` |
 | `Tutorials Scanner` | `MobileApp`, `Everyone` | `/scanner-ui/`, `/scanner-vue/`, `/scanner/*` |
 
 ## Assignment via BTP Cockpit

@@ -6,6 +6,38 @@ Evaluates how to add **Private Tutorials** to developers.sap.com: tutorials auth
 
 ---
 
+## Shipped Implementation (#3099 & #3168)
+
+The platform ships a three-tier per-tutorial `visibility` model (`db/schema.cds` on `Tutorials`, default `'LISTED'`) that drives both **Event-hidden (`UNLISTED`)** and **Pre-release (`ROLE_GATED`)** behavior on top of the standard authoring and rendering pipeline:
+
+| `Tutorials.visibility` | Public Discovery (Navigator, Browse, Search, KG, Sitemaps, RSS, `llms-full.txt`) | Public Serve (`/tutorials/:slug`, `.md`, `/skill`, `.model.json`) | Gated Pre-release Navigator & Serve (`/tutorials-prerelease/*`) |
+|---|---|---|---|
+| **`LISTED`** (default) | Included | Served (`200`) | Excluded from gated navigator |
+| **`UNLISTED`** (event-hidden) | **Excluded** across all discovery views & feeds | Served (`200`) via direct link (e.g., from App Space / CodeJam) | Excluded from gated navigator |
+| **`ROLE_GATED`** (pre-release) | **Excluded** across all public discovery, search, MCP, and API feeds | **Hard `404`** (fail-closed, never cached in shared LRU) | **Listed & Served (`200`)** to holders of `Tutorial.PreRelease` (`Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`) |
+
+### Key Architecture Seams
+
+1. **Single-pass HTML BLOB publish (`scripts/fetch-tutorials.ts`, `scripts/publish-content.ts`):**
+   - During the standard `prod` content build, Hugo renders HTML pages for `LISTED`, `UNLISTED`, and `ROLE_GATED` tutorials (`UNLISTED` and `ROLE_GATED` receive `private: true` frontmatter and `<meta name="robots" content="noindex, nofollow">`), and `publish-content.ts` uploads all HTML BLOBs to `ContentCurrent` in one atomic session without orphan-purge conflicts.
+   - `filterPublicNavEntries()` in `fetch-tutorials.ts` strips `UNLISTED` and `ROLE_GATED` before writing `_nav.json`, `browse.json` (`#browse-data`), `author_index.json`, and build-time recommendations.
+2. **Scope-gated Pre-release Navigator (`/tutorials-prerelease/`):**
+   - Built via the `prerelease` Hugo channel (`hugo.prerelease.toml`, `npm run fetch-tutorials:prerelease && npm run build:prerelease`) into the approuter static shell (`static/prerelease/index.html`).
+   - Protected at the approuter by `authenticationType: "xsuaa"` + `scope: "$XSAPPNAME.Tutorial.PreRelease"`.
+   - Fetches its live card list from `/tutorials-prerelease/_nav.json` → CAP `GET /content/tutorials-prerelease/_nav` (`preReleaseNavHandler`, mounted with `{ gated: true }`), which queries active `ROLE_GATED` tutorials in `ContentCurrent` (including standalone, mission-less tutorials) and supports client-side search and filtering.
+3. **Defense-in-depth Serve, Media, and API Gates:**
+   - **HTML & Markdown Serve (`packages/content/content-store.js`):** Public `/content/tutorials/*` checks `Tutorials.visibility` before the in-process LRU cache lookup and returns `404` on `ROLE_GATED`. Gated `/content/tutorials-prerelease/*` enforces `Tutorial.PreRelease` in CAP (`srv/server.js`), bypasses the shared cache, sets `Cache-Control: private, no-store` + `X-Robots-Tag: noindex, nofollow`, and rewrites internal `/tutorial-navigator/` and `/tutorials/*` links to `/tutorials-prerelease/*`.
+   - **Media (`/media-prerelease/*`):** `approuter/lib/img-cdn-handler.js` and `packages/content/media-access.js` redirect and gate `ROLE_GATED` tutorial images and attachments behind `Tutorial.PreRelease`.
+   - **Derivatives, MCP, and OData/GraphQL:** `/tutorials/:slug/skill`, `/tutorials/:slug.model.json`, `/tutorials/:slug/provenance`, MCP tools/resources (`get_tutorial_step`, `get_tutorial`, `get_mission`, `tutorial://`, `mission://`), `DeveloperService.Tutorials` (OData + GraphQL), and progress actions (`completeStep`, `getProgress`, `resetTutorialProgress`) all enforce `Tutorial.PreRelease` for `ROLE_GATED` rows.
+4. **Admin UI & Rebuild Trigger (`app/admin-annotations.cds`, `srv/lib/_classify-rebuild-mode.js`):**
+   - Admins set **Visibility** (`LISTED`, `UNLISTED`, `ROLE_GATED`) on the Tutorials Object Page (`Lifecycle` facet) or filter by it in the Tutorials List Report. Saving a `Tutorials` edit dispatches a `slug-targeted` rebuild with `force-cap-refetch: true` (`--force-cap`) so the 24-hour CAP catalog cache is bypassed immediately.
+
+---
+
+## Original Research Spike (2026-11-21)
+
+The sections below preserve the original pre-implementation scoping analysis for #3099 (including deferred options such as per-account allowlists and geo/IP fencing).
+
 ## TL;DR
 
 - **Reuse is high.** Authoring and rendering are unchanged — the gap is entirely at the **serve/access** layer. We already ship two working templates for "same pipeline, restricted audience": the **QA channel** (`srv-qa`) and the **SAGE preview backend** (`srv-sage`).

@@ -164,6 +164,39 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
 
 ---
 
+### Task: Set tutorial visibility (Unlisted / Pre-release)
+
+- **Interval:** On demand
+- **Status:** Active
+- **Purpose and Objective:** Control whether a published tutorial is publicly discoverable (`LISTED`, default), hidden from discovery for App Space / CodeJam direct-link use (`UNLISTED`), or hard-gated behind the `Tutorial.PreRelease` scope for unreleased product features (`ROLE_GATED`).
+
+**Prerequisites:**
+- `Tutorials Admin` role collection (scope: `Admin`)
+- Access to `/admin-ui/` — **Tutorials** tile
+
+**Visibility tiers:**
+
+| Tier | Public Navigator / Search / Sitemaps / RSS | Public URL (`/tutorials/<slug>`) | Pre-release Surface (`/tutorials-prerelease/*`) |
+|---|---|---|---|
+| `LISTED` (default) | Visible | Served (`200`) | Not listed |
+| `UNLISTED` | Hidden | Served (`200`) via direct link | Not listed |
+| `ROLE_GATED` | Hidden | Returns `404` | Listed in `/tutorials-prerelease/` and served at `/tutorials-prerelease/<slug>` (requires `Tutorials PreRelease` role collection) |
+
+**Steps:**
+
+1. Navigate to `/admin-ui/` → **Tutorials** tile.
+2. Search for the tutorial by **Title**, **Slug**, or filter by **Visibility**, then open the tutorial Object Page.
+3. Click **Edit** and go to the **Lifecycle** section.
+4. Set **Visibility** to `LISTED`, `UNLISTED`, or `ROLE_GATED`, then click **Save**.
+5. Saving automatically triggers a debounced `slug-targeted` content rebuild with `force-cap-refetch=true` (`--force-cap`), which refreshes the CAP catalog cache and updates the published frontmatter (`private: true`), navigator feeds, and sitemaps.
+6. If setting `ROLE_GATED`, ensure intended reviewers are assigned to the **`Tutorials PreRelease`** (DEV) or **`Tutorials PreRelease (Prod)`** (PROD) role collection in the BTP Cockpit (see [xsuaa-role-collection-assignment.md](../developers/operations/xsuaa-role-collection-assignment.md)) and share the gated URL: `<approuter-url>/tutorials-prerelease/` (browse navigator) or `<approuter-url>/tutorials-prerelease/<slug>` (direct link).
+
+**Related:**
+- [private-tutorials-research.md](../developers/reference/private-tutorials-research.md)
+- [xsuaa-role-collection-assignment.md](../developers/operations/xsuaa-role-collection-assignment.md)
+
+---
+
 ### Task: Retire a tutorial (admin side)
 
 - **Interval:** On demand
