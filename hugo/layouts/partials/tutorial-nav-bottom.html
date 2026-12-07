@@ -1,9 +1,10 @@
+{{ $tutBase := cond (eq site.Params.prerelease true) "/tutorials-prerelease" (cond (eq site.Params.qa true) "/tutorials-qa" "/tutorials") }}
 <div class="tutorial-nav-bottom">
   {{ with .Params.prev }}
-  <a href="/tutorials/{{ . }}" class="nav-pill">&larr; Previous</a>
+  <a href="{{ $tutBase }}/{{ . }}" class="nav-pill">&larr; Previous</a>
   {{ end }}
   <div class="nav-spacer"></div>
   {{ with .Params.next }}
-  <a href="/tutorials/{{ . }}" class="nav-pill nav-pill--primary">Next &rarr;</a>
+  <a href="{{ $tutBase }}/{{ . }}" class="nav-pill nav-pill--primary">Next &rarr;</a>
   {{ end }}
 </div>

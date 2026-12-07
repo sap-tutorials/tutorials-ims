@@ -186,6 +186,16 @@ describe.skipIf(!hasBaseUrl() || !hasCredentials())('e2e: prerelease navigator (
         await page.locator('h1').count(),
         'tutorial page should render an <h1> heading',
       ).toBeGreaterThan(0);
+
+      // Verify gated response carries X-Robots-Tag: noindex, nofollow and
+      // breadcrumb navigator link stays within /tutorials-prerelease/.
+      const robotsHeader = tutorialResponse!.headers()['x-robots-tag'] ?? '';
+      expect(robotsHeader).toContain('noindex');
+
+      const navCrumb = page.locator('nav.tutorial-breadcrumbs a.fd-breadcrumb__link').first();
+      if (await navCrumb.count() > 0) {
+        expect(await navCrumb.getAttribute('href')).toBe('/tutorials-prerelease/');
+      }
     } finally {
       await context.close();
     }

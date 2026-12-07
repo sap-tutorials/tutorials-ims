@@ -52,10 +52,11 @@ render `mission-slug-text` as a link instead of the human title (#kg-widget-ux).
     {{ $missionTitle = $.Params.missionTitle | default .Params.missionTitle | default .Title | default $missionSlug }}
     {{ $groups = .Params.groups }}
   {{ end }}
+  {{ $tutBase := cond (eq site.Params.prerelease true) "/tutorials-prerelease" (cond (eq site.Params.qa true) "/tutorials-qa" "/tutorials") }}
   <aside class="mission-side-nav-wrap" aria-labelledby="msn-section-label">
     <h2 id="msn-section-label" class="msn-section-label">In this mission</h2>
     <div class="msn-header">
-      <a href="/tutorials/mission-{{ $missionSlug }}/">{{ $missionTitle }}</a>
+      <a href="{{ $tutBase }}/mission-{{ $missionSlug }}/">{{ $missionTitle }}</a>
     </div>
     <ui5-side-navigation
       data-mission-nav
@@ -73,7 +74,7 @@ render `mission-slug-text` as a link instead of the human title (#kg-widget-ux).
             {{ range .tutorials }}
               <ui5-side-navigation-sub-item
                 text="{{ .title }}"
-                href="/tutorials/{{ .slug }}/"
+                href="{{ $tutBase }}/{{ .slug }}/"
                 data-tutorial-slug="{{ .slug }}"
                 data-progress="0"
                 {{ if eq .slug $current }}selected{{ end }}>
@@ -95,7 +96,7 @@ render `mission-slug-text` as a link instead of the human title (#kg-widget-ux).
             {{ range .branches }}
               <ui5-side-navigation-sub-item
                 text="{{ .label }}"
-                href="/tutorials/{{ .tutorialSlug }}/"
+                href="{{ $tutBase }}/{{ .tutorialSlug }}/"
                 data-tutorial-slug="{{ .tutorialSlug }}"
                 data-altgroup-key="{{ $groupKey }}"
                 data-altgroup-branch-key="{{ .key }}"

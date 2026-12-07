@@ -9,7 +9,7 @@
 {{- /* Markdown alternate for agent/LLM consumers — served by CAP at /tutorials/<slug>.md. */}}
 <link rel="alternate" type="text/markdown" href="{{ (printf "%s.md" (strings.TrimSuffix "/" .RelPermalink)) | absURL }}" title="Markdown version">
 {{- end }}
-{{- if .Params.robotsNoIndex }}
+{{- if or .Params.robotsNoIndex .Params.private }}
 <meta name="robots" content="noindex, nofollow">
 {{- else }}
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
