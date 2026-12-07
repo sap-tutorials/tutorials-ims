@@ -135,11 +135,12 @@ describe('preRelease nav feed', () => {
     }
   });
 
-  it('public navHandler fallback excludes ROLE_GATED tutorials', async () => {
-    // Seed the same set so we can confirm the public fallback excludes ROLE_GATED.
+  it('public navHandler fallback excludes UNLISTED and ROLE_GATED tutorials', async () => {
+    // Seed the same set so we can confirm the public fallback excludes non-LISTED.
     // The public navHandler serves the baked __nav__ blob when present; with no
     // blob seeded it falls back to navHandlerFallback which must also exclude.
     await seedTutorial('listed-a', { visibility: 'LISTED' });
+    await seedTutorial('unlisted-a', { visibility: 'UNLISTED' });
     await seedTutorial('gated-standalone', { visibility: 'ROLE_GATED' });
     await seedTutorial('gated-b', { visibility: 'ROLE_GATED' });
 
@@ -151,7 +152,8 @@ describe('preRelease nav feed', () => {
 
     // LISTED must appear.
     expect(slugs).toContain('listed-a');
-    // ROLE_GATED must NOT appear in the public feed.
+    // UNLISTED and ROLE_GATED must NOT appear in the public feed.
+    expect(slugs).not.toContain('unlisted-a');
     expect(slugs).not.toContain('gated-standalone');
     expect(slugs).not.toContain('gated-b');
   });

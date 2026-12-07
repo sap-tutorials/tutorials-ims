@@ -489,6 +489,8 @@ export function buildLiveTitleMap(titleRows) {
   const out = new Map();
   for (const r of titleRows) {
     if (r.status && r.status !== 'ACTIVE') continue;
+    const vis = r.visibility ?? r.VISIBILITY ?? null;
+    if (vis && vis !== 'LISTED') continue;
     out.set(r.slug, r.title ?? r.slug);
   }
   return out;
@@ -1153,7 +1155,7 @@ export default cds.service.impl(async function () {
     const [titleRows, publishedRows] = await Promise.all([
       candidateSlugs.size > 0
         ? SELECT.from(Tutorials)
-            .columns('slug', 'title', 'status')
+            .columns('slug', 'title', 'status', 'visibility')
             .where({ slug: { in: [...candidateSlugs] } })
         : Promise.resolve([]),
       teachesSlugs.length > 0

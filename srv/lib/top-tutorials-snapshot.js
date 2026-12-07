@@ -26,10 +26,14 @@ export function computeTopTutorialsEtag({ computedAt, rows }) {
   return `W/"${createHash('sha1').update(canonical).digest('hex')}"`;
 }
 
-// Active tutorial legacyId → lowercased slug (excludes INACTIVE/DELETED).
+// Active, publicly listed tutorial legacyId → lowercased slug (excludes INACTIVE/DELETED/UNLISTED/ROLE_GATED).
 async function loadActiveSlugMap(tx) {
   const { Tutorials } = cds.entities(NS);
-  const rows = await tx.run(SELECT.from(Tutorials).columns('legacyId', 'slug').where(`status = 'ACTIVE' or status is null`));
+  const rows = await tx.run(
+    SELECT.from(Tutorials)
+      .columns('legacyId', 'slug')
+      .where(`(status = 'ACTIVE' or status is null) and (visibility = 'LISTED' or visibility is null)`)
+  );
   const map = new Map();
   for (const r of rows) if (r.legacyId != null && r.slug) map.set(r.legacyId, lower(r.slug));
   return map;
@@ -109,7 +113,7 @@ async function hydrateTutorialCards(tx, slugList) {
   const tRows = await tx.run(SELECT.from(Tutorials)
     .columns('slug', 'title', 'experienceTag', 'averageTimeToComplete', 'primaryTag')
     .where({ slug: { in: slugList } })
-    .and(`status = 'ACTIVE' or status is null`));
+    .and(`(status = 'ACTIVE' or status is null) and (visibility = 'LISTED' or visibility is null)`));
 
   const db = await cds.connect.to('db');
   const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
