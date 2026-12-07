@@ -42,13 +42,13 @@ const SEED: SeedEntry[] = [
     kasimirWrong: 'SAP = Systems, Applications, Products in Data Processing. It\'s literally on the letterhead!',
   },
   {
-    tla: 'BTP', expansion: 'SAP Business Technology Platform (retired — now SAP Business AI Platform)',
-    blurb: 'The former name of SAP\'s unified cloud platform. "SAP Business Technology Platform" and its BTP acronym are now retired — the platform is called SAP Business AI Platform (see BAIP).',
+    tla: 'BTP', expansion: 'SAP Business Technology Platform',
+    blurb: 'BTP stands for SAP Business Technology Platform. Current naming guidance uses SAP Business AI Platform as the parent name, while some product and tool names retain BTP.',
     category: 'platform',
     unitId: 'unit-1-platform', lessonIdx: 0,
     distractors: ['SAP Big-data Transaction Platform', 'SAP Business Transaction Processing'],
-    kasimirRight: 'Correct — and these days that platform is called SAP Business AI Platform. ☁️',
-    kasimirWrong: 'BTP stood for SAP Business Technology Platform, now retired in favour of SAP Business AI Platform.',
+    kasimirRight: 'Correct! Current naming guidance also uses SAP Business AI Platform as the parent name. ☁️',
+    kasimirWrong: 'BTP stands for SAP Business Technology Platform. Some product and tool names still use BTP.',
   },
   {
     tla: 'SCP', expansion: 'SAP Cloud Platform',
