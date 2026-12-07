@@ -1324,13 +1324,32 @@ export default class AdminService extends cds.ApplicationService {
       }
     });
 
-    // Require at least one tag on Missions and Groups
-    this.before('SAVE', 'Missions', async (req) => {
+    // Require at least one tag on Missions and Groups.
+    //
+    // `before('SAVE')` also fires on direct UPDATEs of the ACTIVE row
+    // (cds.fiori.bypass_draft — used by Fiori Elements Mass Edit, #3297).
+    // Those carry a partial payload without `tags`, so when the composition
+    // is absent from an UPDATE we check the persisted tags instead of
+    // rejecting. Draft activation always sends `tags` (possibly []), so it
+    // keeps the original strict check.
+    const requireTags = (tagEntityName, parentFk) => async (req) => {
       const tags = req.data.tags;
-      if (!tags || tags.length === 0) {
-        req.reject(400, 'At least one Tag is required');
+      if (Array.isArray(tags)) {
+        if (tags.length === 0) req.reject(400, 'At least one Tag is required');
+        return;
       }
-    });
+      if (req.event === 'UPDATE') {
+        const ID = req.data.ID
+          || (Array.isArray(req.params) && req.params[0] && req.params[0].ID);
+        if (ID) {
+          const tagEntity = cds.entities('com.sap.developers.ims')[tagEntityName];
+          const existing = await SELECT.one.from(tagEntity).columns('ID').where({ [parentFk]: ID });
+          if (existing) return;
+        }
+      }
+      req.reject(400, 'At least one Tag is required');
+    };
+    this.before('SAVE', 'Missions', requireTags('MissionTags', 'mission_ID'));
 
     // [#436] Publish-time integrity guard: refuse a published=true transition
     // when any CompletionPathItems row is unresolvable. Drafts and unpublished
@@ -1381,12 +1400,7 @@ export default class AdminService extends cds.ApplicationService {
       }
     });
 
-    this.before('SAVE', 'Groups', async (req) => {
-      const tags = req.data.tags;
-      if (!tags || tags.length === 0) {
-        req.reject(400, 'At least one Tag is required');
-      }
-    });
+    this.before('SAVE', 'Groups', requireTags('GroupTags', 'group_ID'));
 
     // Auto-derive slug from title for Missions and Groups so admin-created
     // records have stable URL fragments (/tutorials/group-<slug>,

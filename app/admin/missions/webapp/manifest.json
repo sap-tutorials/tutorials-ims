@@ -120,6 +120,12 @@
                       "text": "Copy Mission",
                       "requiresSelection": true
                     }
+                  },
+                  "tableSettings": {
+                    "selectionMode": "Multi",
+                    "enableMassEdit": {
+                      "visibleFields": "status,experienceTag,published"
+                    }
                   }
                 }
               }
