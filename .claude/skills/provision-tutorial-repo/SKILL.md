@@ -85,6 +85,12 @@ contribution admin teams; likewise for the maintain teams.
    - Install `sap-tutorials-builder` on both new repos (Contents:write on
      `tutorials-ims`).
    - Confirm the org `TUTORIALS_APP_*` secrets reach the new repos.
+   - **Do NOT add the new `-Contribution` repo to the org ruleset** "Protect default
+     branch (org-wide)" (id 23601554, targets an explicit repo-ID list). That ruleset
+     requires a second-person review; private `-Contribution` repos are deliberately
+     exempt so authors can self-merge. Add only the new **public** source repo, and only
+     if an org owner wants review enforced there. Check with
+     `gh api repos/<org>/<name>-Contribution/rulesets` — it should list no org-wide ruleset.
    - (Optional) mark `tutorial-pr-checks` Required in branch protection to make
      the structural checks blocking.
 6. **Verify**: `gh repo view <org>/<name>`, list `.github/workflows` on both
@@ -98,5 +104,7 @@ contribution admin teams; likewise for the maintain teams.
   `[master, main]` so `main` is correct and `master`-default repos still work.
 - `-Contribution` MUST be **private**; source MUST be **public** (fork PRs get no
   secrets, and the public `tutorial-ci` must be checkout-able by every consumer).
+- Org ruleset 23601554 is applied by repo **ID list**, not by pattern — a new repo is
+  unprotected until an owner adds it. Never add `-Contribution` repos (see step 5).
 - Team **slug == name** (all lowercase here), so membership/grant API calls use
   the name directly.
