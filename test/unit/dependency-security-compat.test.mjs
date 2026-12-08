@@ -97,6 +97,41 @@ describe('patched runtime dependency compatibility', () => {
     expect(restored.getWorksheet('Security').getCell('A1').value).toBe('patched');
     expect(restored.getWorksheet('Security').getCell('B1').value).toBe(42);
   });
+  it('blocks sibling-prefix path traversal in unzipper (CVE-2026-59972)', async () => {
+    const require = createRequire(import.meta.url);
+    expect(require('unzipper/package.json').version).toBe('0.12.5');
+    const unzipper = require('unzipper');
+    const JSZip = require('jszip');
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'granite-unzipper-'));
+    try {
+      const zipFile = path.join(parent, 'evil.zip');
+      const dest = path.join(parent, 'dest');
+      const openDest = path.join(parent, 'open-dest');
+      const sibling = path.join(parent, 'dest-evil');
+      const openSibling = path.join(parent, 'open-dest-evil');
+      fs.mkdirSync(dest);
+      fs.mkdirSync(openDest);
+      fs.mkdirSync(sibling);
+      fs.mkdirSync(openSibling);
+      const zip = new JSZip();
+      zip.file('safe.txt', 'inside');
+      zip.file('../dest-evil/escaped.txt', 'outside');
+      zip.file('../open-dest-evil/escaped.txt', 'outside');
+      const archive = await zip.generateAsync({ type: 'nodebuffer' });
+      fs.writeFileSync(zipFile, archive);
+
+      await fs.createReadStream(zipFile).pipe(unzipper.Extract({ path: dest })).promise();
+      expect(fs.readFileSync(path.join(dest, 'safe.txt'), 'utf8')).toBe('inside');
+      expect(fs.existsSync(path.join(sibling, 'escaped.txt'))).toBe(false);
+
+      const directory = await unzipper.Open.buffer(archive);
+      await directory.extract({ path: openDest });
+      expect(fs.readFileSync(path.join(openDest, 'safe.txt'), 'utf8')).toBe('inside');
+      expect(fs.existsSync(path.join(openSibling, 'escaped.txt'))).toBe(false);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
   it('executes native Sharp image processing', async () => {
     const { default: sharp } = await import('sharp');
     const image = await sharp({ create: { width: 20, height: 10, channels: 3, background: '#123456' } }).resize(4, 2).png().toBuffer();
