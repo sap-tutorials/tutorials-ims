@@ -131,9 +131,9 @@ groups:
         label: API
         href: /api-docs/
         icon: command-line-interfaces
-        paletteLabel: API — HTTP services, sap-devs CLI, MCP server, and feeds
+        paletteLabel: API — HTTP services, SAGE authoring extension, sap-devs CLI, MCP server, and feeds
         paletteIcon: command-line
-        keywords: [api, apis, graphql, odata, rest, cli, sap-devs, mcp, feed, rss, edmx, openapi, schema, developer, programmatic]
+        keywords: [api, apis, graphql, odata, rest, cli, sap-devs, mcp, feed, rss, edmx, openapi, schema, developer, programmatic, sage, vsix, authoring extension]
   - id: community
     label: Community
     items:

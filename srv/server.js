@@ -105,6 +105,12 @@ import { provisionDbUser, resolveDbUser, resolveUserSapId, emailFromUser, pinRes
 import { registerMigrationModeHandler } from './lib/migration-mode.js';
 import { decodeBase64Upload } from './lib/decode-base64-upload.js';
 import { uploadAndUpsertAdvocatePhoto } from './lib/advocate-photo-upsert.js';
+import {
+  decodeVsixBase64Upload,
+  uploadSageReleaseAsset,
+  getSageReleaseStream,
+  normalizeSageVersion,
+} from './lib/sage-release-store.js';
 import { uploadPetSubmission, decodePhotoUpload } from './lib/petoberfest-upload.js';
 import { fetchPetPhoto } from './lib/petoberfest-photo-store.js';
 import { installDbWrap } from './lib/metrics-db-wrap.js';
@@ -1531,6 +1537,134 @@ cds.on('bootstrap', (app) => {
                    : 'UPLOAD_FAILED';
         const status = code === 'NOT_FOUND' ? 404 : 400;
         return res.status(status).json({ error: code, message: e.message });
+      }
+    });
+
+  // ── Issue #3344: SAGE VS Code extension upload (Admin) + download (Tutorial.Author / Admin) ──
+  // Reserved BEFORE CAP mounts AdminService at /admin and DeveloperService at /api.
+  app.post('/admin/sage-releases/:id/upload',
+    _photoContextMw, _photoAuthMw,
+    captureUserMiddleware(cds),
+    express.json({ limit: '50mb' }),
+    async (req, res) => {
+      try {
+        const user = resolveUser(req, cds);
+        if (!user) {
+          return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'Authentication required' });
+        }
+        if (typeof user.is === 'function' && !user.is('Admin')) {
+          return res.status(403).json({ error: 'FORBIDDEN', message: 'Admin scope required' });
+        }
+        const { id } = req.params;
+        if (!id || typeof id !== 'string') {
+          return res.status(400).json({ error: 'MISSING_ID', message: 'Release ID required' });
+        }
+        const { buffer, filename } = decodeVsixBase64Upload(req.body);
+        const result = await uploadSageReleaseAsset({
+          releaseId: id,
+          buffer,
+          filename,
+        });
+        return res.json(result);
+      } catch (e) {
+        const code = e.code || 'UPLOAD_FAILED';
+        const status = code === 'NOT_FOUND' ? 404 : 400;
+        return res.status(status).json({ error: code, message: e.message });
+      }
+    });
+
+  const requireAuthorOrAdmin = (req, res) => {
+    const user = resolveUser(req, cds);
+    if (!user) {
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: 'Sign in required' });
+      return null;
+    }
+    if (!(user.is?.('Tutorial.Author') || user.is?.('Admin'))) {
+      res.status(403).json({ error: 'FORBIDDEN', message: 'Tutorial.Author role required to download SAGE' });
+      return null;
+    }
+    return user;
+  };
+
+  app.get('/api/sage/releases',
+    _photoContextMw, _photoAuthMw,
+    captureUserMiddleware(cds),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (!requireAuthorOrAdmin(req, res)) return;
+      try {
+        const db = await cds.connect.to('db');
+        const { SageReleases } = cds.entities('com.sap.developers.ims');
+        const rows = await db.run(
+          SELECT.from(SageReleases)
+            .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+            .where({ hasAsset: true })
+            .orderBy({ isLatest: 'desc', publishedAt: 'desc', version: 'desc' }),
+        );
+        return res.json({
+          releases: (rows || []).map((r) => ({
+            id: r.ID,
+            version: r.version,
+            title: r.title || `SAGE ${r.version}`,
+            releaseNotes: r.releaseNotes || '',
+            isLatest: Boolean(r.isLatest),
+            publishedAt: r.publishedAt,
+            filename: r.filename || `sage-tutorial-extension-${r.version}.vsix`,
+            byteSize: r.byteSize ?? null,
+            contentHash: r.contentHash || null,
+            downloadUrl: `/api/sage/releases/${encodeURIComponent(r.version)}/download`,
+          })),
+        });
+      } catch (err) {
+        return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+      }
+    });
+
+  app.get('/api/sage/releases/:version/download',
+    _photoContextMw, _photoAuthMw,
+    captureUserMiddleware(cds),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (!requireAuthorOrAdmin(req, res)) return;
+      try {
+        const db = await cds.connect.to('db');
+        const { SageReleases } = cds.entities('com.sap.developers.ims');
+        const rawVersion = String(req.params.version || '').trim();
+        let row = null;
+        if (rawVersion.toLowerCase() === 'latest') {
+          row = await db.run(
+            SELECT.one.from(SageReleases)
+              .where({ hasAsset: true })
+              .orderBy({ isLatest: 'desc', publishedAt: 'desc', version: 'desc' }),
+          );
+        } else {
+          let norm = rawVersion;
+          try { norm = normalizeSageVersion(rawVersion); } catch { /* allow direct lookup */ }
+          row = await db.run(
+            SELECT.one.from(SageReleases)
+              .where({ version: norm, hasAsset: true }),
+          );
+        }
+        if (!row) {
+          return res.status(404).json({ error: 'NOT_FOUND', message: 'Requested SAGE release not found' });
+        }
+        const got = await getSageReleaseStream(row);
+        if (!got || !got.stream) {
+          return res.status(404).json({ error: 'ASSET_MISSING', message: 'SAGE release binary not found in object store' });
+        }
+        const safeName = String(got.filename || row.filename || `sage-tutorial-extension-${row.version}.vsix`).replace(/["\r\n]/g, '');
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (row.byteSize) {
+          res.setHeader('Content-Length', String(row.byteSize));
+        }
+        got.stream.on('error', (err) => {
+          if (!res.headersSent) res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+        });
+        got.stream.pipe(res);
+      } catch (err) {
+        return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
       }
     });
 

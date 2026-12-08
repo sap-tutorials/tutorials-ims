@@ -26,6 +26,7 @@
         { "key": "channelCollections", "title": "Channel Collections" },
         { "key": "channelTopicMap", "title": "Channel Topic Map" },
         { "key": "channelSubmissions", "title": "Channel Submissions" },
+        { "key": "sageReleases", "title": "SAGE Releases" },
         { "key": "operations", "title": "Featured Tasks" }
       ]
     },

@@ -1,0 +1,441 @@
+/* /api-docs/, /api-docs/graphql/, and /api-docs/sage/ (#3344).
+   Uses SAP Horizon / Fundamental design tokens from sap-theme-vars.css. */
+
+.api-docs-page {
+  max-width: 74rem;
+  margin: 0 auto;
+  padding: 2rem 1.75rem 4.5rem;
+  color: var(--sapTextColor, #1d2d3e);
+}
+
+/* ── Hero Header ─────────────────────────────────────────────────────── */
+.api-docs-hero {
+  background: linear-gradient(135deg, var(--sapTile_Background, #ffffff) 0%, var(--sapGroup_ContentBackground, #f5f7fa) 100%);
+  border: 1px solid var(--sapTile_BorderColor, #dde3ea);
+  border-radius: 0.75rem;
+  padding: 1.75rem 2rem;
+  margin-bottom: 2rem;
+  box-shadow: 0 2px 8px rgba(15, 32, 55, 0.04);
+}
+
+.api-docs-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin-bottom: 0.65rem;
+}
+
+.api-docs-breadcrumb a {
+  color: var(--sapLinkColor, #0064d9);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.api-docs-breadcrumb a:hover {
+  text-decoration: underline;
+}
+
+.api-docs-hero__title {
+  font-size: 2.15rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--sapTextColor, #1d2d3e);
+  margin: 0 0 0.5rem;
+}
+
+.api-docs-hero__subtitle {
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin: 0;
+  max-width: 56rem;
+}
+
+.api-docs-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--sapTile_BorderColor, #e5e9f0);
+}
+
+.api-docs-subnav__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--sapTextColor, #1d2d3e);
+  background: var(--sapButton_Background, #ffffff);
+  border: 1px solid var(--sapButton_BorderColor, #bcc6d2);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.api-docs-subnav__pill:hover {
+  border-color: var(--sapBrandColor, #0064d9);
+  color: var(--sapBrandColor, #0064d9);
+}
+
+.api-docs-subnav__pill--active {
+  background: var(--sapBrandColor, #0064d9);
+  border-color: var(--sapBrandColor, #0064d9);
+  color: #ffffff;
+}
+
+.api-docs-subnav__pill--active:hover {
+  color: #ffffff;
+}
+
+/* ── Main 2-column grid (Content + Sticky TOC) ───────────────────────── */
+.api-docs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 2rem;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .api-docs-page {
+    padding: 1.25rem 1rem 3rem;
+  }
+  .api-docs-grid {
+    grid-template-columns: 1fr;
+  }
+  .api-docs-toc {
+    position: static !important;
+    order: -1;
+  }
+}
+
+/* ── Sticky Table of Contents Sidebar ────────────────────────────────── */
+.api-docs-toc {
+  position: sticky;
+  top: 5.5rem;
+  background: var(--sapTile_Background, #ffffff);
+  border: 1px solid var(--sapTile_BorderColor, #dde3ea);
+  border-radius: 0.65rem;
+  padding: 1rem 1.15rem;
+}
+
+.api-docs-toc__title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin: 0 0 0.65rem;
+}
+
+.api-docs-toc nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.api-docs-toc nav li {
+  margin: 0.25rem 0;
+}
+
+.api-docs-toc nav ul ul {
+  padding-left: 0.85rem;
+  border-left: 1px solid var(--sapTile_BorderColor, #e5e9f0);
+  margin: 0.25rem 0 0.4rem 0.25rem;
+}
+
+.api-docs-toc nav a {
+  display: block;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  padding: 0.2rem 0.35rem;
+  border-radius: 0.3rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  text-decoration: none;
+}
+
+.api-docs-toc nav a:hover {
+  color: var(--sapLinkColor, #0064d9);
+  background: var(--sapList_Hover_Background, #f0f4f8);
+}
+
+/* ── Section Cards & Content Typography ──────────────────────────────── */
+.api-docs-content {
+  min-width: 0;
+}
+
+.api-docs-section-card {
+  background: var(--sapTile_Background, #ffffff);
+  border: 1px solid var(--sapTile_BorderColor, #dde3ea);
+  border-radius: 0.75rem;
+  padding: 1.5rem 1.75rem;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 1px 4px rgba(15, 32, 55, 0.03);
+}
+
+.api-docs-section-card > h2:first-child,
+.api-docs-content h2 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+  margin: 0 0 0.85rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 2px solid var(--sapBrandColor, #0064d9);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.api-docs-content h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--sapTextColor, #1d2d3e);
+  margin: 1.5rem 0 0.6rem;
+}
+
+.api-docs-content p,
+.api-docs-content li {
+  line-height: 1.6;
+  font-size: 0.965rem;
+}
+
+.api-docs-content ul,
+.api-docs-content ol {
+  padding-left: 1.4rem;
+  margin: 0.6rem 0 1rem;
+}
+
+.api-docs-content li + li {
+  margin-top: 0.3rem;
+}
+
+.api-docs-content blockquote {
+  border-left: 4px solid var(--sapWarning_BorderColor, #e9730c);
+  background: var(--sapWarning_Background, #fef7e6);
+  color: var(--sapTextColor, #1d2d3e);
+  padding: 0.85rem 1.15rem;
+  margin: 1rem 0;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.api-docs-content blockquote p {
+  margin: 0;
+}
+
+/* ── Tables ──────────────────────────────────────────────────────────── */
+.api-docs-content table,
+.api-endpoint-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  margin: 1rem 0 1.25rem;
+  font-size: 0.92rem;
+  border: 1px solid var(--sapList_BorderColor, #dde3ea);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.api-docs-content th,
+.api-docs-content td,
+.api-endpoint-table th,
+.api-endpoint-table td {
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--sapList_BorderColor, #eaeef3);
+  text-align: left;
+  vertical-align: top;
+}
+
+.api-docs-content tr:last-child td,
+.api-endpoint-table tr:last-child td {
+  border-bottom: none;
+}
+
+.api-docs-content th,
+.api-endpoint-table th {
+  background: var(--sapList_HeaderBackground, #f3f6f9);
+  font-weight: 600;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+
+.api-docs-content tbody tr:hover td,
+.api-endpoint-table tbody tr:hover td {
+  background: var(--sapList_Hover_Background, #f8fafc);
+}
+
+/* ── SAGE Callout Banner on /api-docs/ and /api-docs/sage/ ───────────── */
+.sage-promo-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, rgba(0, 100, 217, 0.06) 0%, rgba(0, 100, 217, 0.02) 100%);
+  border: 1px solid rgba(0, 100, 217, 0.25);
+  border-radius: 0.65rem;
+  padding: 1.15rem 1.35rem;
+  margin: 1rem 0;
+}
+
+.sage-promo-box__body {
+  flex: 1 1 20rem;
+}
+
+.sage-promo-box__title {
+  font-weight: 700;
+  font-size: 1.05rem;
+  margin: 0 0 0.25rem;
+  color: var(--sapTextColor, #1d2d3e);
+}
+
+.sage-promo-box__desc {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+
+.sage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1.15rem;
+  border-radius: 0.45rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.sage-btn--primary {
+  background: var(--sapBrandColor, #0064d9);
+  color: #ffffff !important;
+}
+
+.sage-btn--primary:hover {
+  background: var(--sapButton_Emphasized_Hover_Background, #0052b0);
+  text-decoration: none;
+}
+
+.sage-btn--secondary {
+  background: var(--sapButton_Background, #ffffff);
+  color: var(--sapTextColor, #1d2d3e) !important;
+  border-color: var(--sapButton_BorderColor, #bcc6d2);
+}
+
+.sage-btn--secondary:hover {
+  border-color: var(--sapBrandColor, #0064d9);
+  color: var(--sapBrandColor, #0064d9) !important;
+  text-decoration: none;
+}
+
+/* ── SAGE Download Widget (/api-docs/sage/) ──────────────────────────── */
+.sage-download-card {
+  background: var(--sapTile_Background, #ffffff);
+  border: 2px solid var(--sapBrandColor, #0064d9);
+  border-radius: 0.75rem;
+  padding: 1.5rem 1.75rem;
+  margin-bottom: 1.75rem;
+  box-shadow: 0 4px 14px rgba(0, 100, 217, 0.08);
+}
+
+.sage-download-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.sage-download-card__heading {
+  font-size: 1.3rem;
+  font-weight: 700;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.sage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.sage-badge--latest {
+  background: var(--sapPositiveElementColor, #188918);
+  color: #ffffff;
+}
+
+.sage-badge--version {
+  background: var(--sapInformationBackground, #e8f3ff);
+  color: var(--sapBrandColor, #0064d9);
+}
+
+.sage-release-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  font-size: 0.85rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin: 0.65rem 0 1rem;
+}
+
+.sage-release-notes {
+  background: var(--sapGroup_ContentBackground, #f7f9fb);
+  border: 1px solid var(--sapTile_BorderColor, #e5e9f0);
+  border-radius: 0.5rem;
+  padding: 0.85rem 1rem;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+  margin: 0.85rem 0 1.15rem;
+}
+
+.sage-auth-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}
+
+.sage-auth-gate__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 0.25rem;
+}
+
+.sage-versions-details {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--sapTile_BorderColor, #e5e9f0);
+}
+
+.sage-versions-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--sapLinkColor, #0064d9);
+}
+
+[data-theme="dark"] .api-docs-hero,
+[data-theme="dark"] .api-docs-toc,
+[data-theme="dark"] .api-docs-section-card,
+[data-theme="dark"] .sage-download-card {
+  background: var(--sapTile_Background, #1d232a);
+  border-color: var(--sapTile_BorderColor, #2b333b);
+}

@@ -1,0 +1,32 @@
+{{ define "main" }}
+{{- $css := resources.Get "css/api-docs.css" | fingerprint -}}
+{{ if $css }}<link rel="stylesheet" href="{{ $css.RelPermalink }}">{{ end }}
+
+<div class="api-docs-page" data-page-kind="api-docs">
+  <header class="api-docs-hero">
+    <nav class="api-docs-breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Home</a>
+      <span aria-hidden="true">/</span>
+      <a href="/api-docs/">API &amp; Developer Tools</a>
+      <span aria-hidden="true">/</span>
+      <span>{{ .Title }}</span>
+    </nav>
+    <h1 class="api-docs-hero__title">{{ .Title }}</h1>
+    {{ with .Description }}<p class="api-docs-hero__subtitle">{{ . }}</p>{{ end }}
+  </header>
+
+  <div class="api-docs-grid">
+    <article class="api-docs-content">
+      <section class="api-docs-section-card">
+        {{ .Content }}
+      </section>
+    </article>
+    {{- if .TableOfContents -}}
+    <aside class="api-docs-toc" aria-label="On this page">
+      <p class="api-docs-toc__title">On this page</p>
+      {{ .TableOfContents }}
+    </aside>
+    {{- end -}}
+  </div>
+</div>
+{{ end }}
