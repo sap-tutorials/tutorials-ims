@@ -731,6 +731,7 @@ export function writeHugoPage(
   testedWith?: import('./parsers/types.js').TutorialFrontmatter['testedWith'],
   requires?: import('./parsers/types.js').TutorialFrontmatter['requires'],
   visibility?: string,
+  communityThreadUrl?: string,
 ): void {
   const content = renderHugoFrontmatter({
     slug,
@@ -762,6 +763,7 @@ export function writeHugoPage(
     testedWith,
     requires,
     private: isPrivateVisibility(visibility),
+    communityThreadUrl,
   })
 
   mkdirSync(outputDir, { recursive: true })
@@ -1938,6 +1940,7 @@ async function main() {
           // [#3099] Pass visibility so writeHugoPage emits `private: true` for
           // UNLISTED / ROLE_GATED tutorials (sitemap suppression).
           visibilityBySlug.get(t.slug.toLowerCase()),
+          composed.communityThreadUrl,
         )
         authorRows.push({
           authorProfile: frontmatter.author_profile ?? '',

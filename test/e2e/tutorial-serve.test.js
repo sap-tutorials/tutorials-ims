@@ -79,6 +79,11 @@ describe.skipIf(!hasBaseUrl())('e2e: tutorial serve (unauthenticated)', () => {
         await page.locator('#tutorial-feedback-popup [data-testid="allow-author-reply"]').count(),
         'anonymous visitor should not see allow-author-reply checkbox'
       ).toBe(0);
+      // #3149 Phase 3: verify the community threads mount is present inside #op-discussion
+      expect(
+        await page.locator('#op-discussion #tutorial-community-threads-mount').count(),
+        'expected #tutorial-community-threads-mount in #op-discussion'
+      ).toBe(1);
     } finally {
       await context.close();
     }

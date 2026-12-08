@@ -527,6 +527,8 @@
               </div>
             </div>
           </div>
+
+          {{ if and (not site.Params.qa) (not site.Params.previewMode) }}<div id="tutorial-community-threads-mount" data-kind="tutorial" data-slug="{{ .Params.slug }}"{{ with .Params.communityThreadUrl }} data-canonical-url="{{ . }}"{{ end }}></div>{{ end }}
         </section>
 
         {{/* Knowledge-graph "Related concepts" — mobile mount.

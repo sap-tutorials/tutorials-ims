@@ -1,0 +1,12 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_CommunityThreadLinks (
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  targetKind NVARCHAR(20) NOT NULL,
+  targetSlug NVARCHAR(200) NOT NULL,
+  communityThreadUrl NVARCHAR(500),
+  title NVARCHAR(255),
+  PRIMARY KEY(targetKind, targetSlug)
+)

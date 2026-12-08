@@ -2008,6 +2008,38 @@ export default class AdminService extends cds.ApplicationService {
       return handleFeedbackReply(req, { requireOwnership: false });
     });
 
+    // #3149 Phase 3: validate and canonicalize CommunityThreadLinks writes
+    this.before(['CREATE', 'UPDATE'], 'CommunityThreadLinks', (req) => {
+      if (req.data.targetKind != null) {
+        const kind = String(req.data.targetKind).trim().toLowerCase();
+        if (!['tutorial', 'mission', 'group'].includes(kind)) {
+          return req.reject(400, "targetKind must be 'tutorial', 'mission', or 'group'");
+        }
+        req.data.targetKind = kind;
+      }
+      if (req.data.targetSlug != null) {
+        const slug = String(req.data.targetSlug).trim().toLowerCase();
+        if (!slug) return req.reject(400, 'targetSlug is required');
+        req.data.targetSlug = slug;
+      }
+      if (req.data.communityThreadUrl != null) {
+        const raw = String(req.data.communityThreadUrl).trim();
+        let parsed;
+        try {
+          parsed = new URL(raw);
+        } catch {
+          return req.reject(400, 'communityThreadUrl must be a valid https://community.sap.com URL');
+        }
+        if (
+          parsed.protocol !== 'https:' ||
+          !['community.sap.com', 'pages.community.sap.com'].includes(parsed.hostname.toLowerCase())
+        ) {
+          return req.reject(400, 'communityThreadUrl must be hosted on community.sap.com');
+        }
+        req.data.communityThreadUrl = parsed.toString();
+      }
+    });
+
     // clearChangeLog — bulk-purge sap.changelog.Changes rows. Designed for
     // admins to clear migration-trigger noise (74k+ rows on DEV today from
     // migrate-from-hana.js DB triggers) without waiting for the weekly cron.
