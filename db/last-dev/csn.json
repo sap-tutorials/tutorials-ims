@@ -4302,6 +4302,53 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CHECKPOINTS"
     },
+    "com.sap.developers.ims.CommunityThreadLinks": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "targetKind": {
+          "key": true,
+          "type": "cds.String",
+          "length": 20,
+          "@cds.persistence.name": "TARGETKIND"
+        },
+        "targetSlug": {
+          "key": true,
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "TARGETSLUG"
+        },
+        "communityThreadUrl": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "COMMUNITYTHREADURL"
+        },
+        "title": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "TITLE"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_COMMUNITYTHREADLINKS"
+    },
     "com.sap.developers.ims.SageReleases": {
       "kind": "entity",
       "@assert.unique.version": [

@@ -1188,6 +1188,44 @@ cds.on('bootstrap', (app) => {
     });
   });
 
+  // #3149 Phase 3 — Public SAP Community thread discovery + mission-level
+  // discussion rollup. Covered by the existing `^/feedback/(.*)$` anonymous
+  // route in approuter/xs-app.json. Fail-open: returns an empty threads list
+  // if Khoros is unreachable.
+  app.get('/feedback/community-threads', async (req, res) => {
+    const kind = String(req.query.kind || 'tutorial').trim().toLowerCase();
+    const slug = String(req.query.slug || '').trim().toLowerCase();
+    const title = String(req.query.title || '').trim();
+    if (!slug || slug.length > 200) {
+      return res.status(400).json({ error: 'slug query parameter is required' });
+    }
+    if (!['tutorial', 'mission'].includes(kind)) {
+      return res.status(400).json({ error: "kind must be 'tutorial' or 'mission'" });
+    }
+    try {
+      const { getTutorialCommunityDiscussions, getMissionCommunityDiscussions } =
+        await import('./lib/khoros-discussions.js');
+      const payload =
+        kind === 'mission'
+          ? await getMissionCommunityDiscussions({ slug, title })
+          : await getTutorialCommunityDiscussions({ slug, title });
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+      return res.status(200).json(payload);
+    } catch (err) {
+      cds.log('feedback').warn('community-threads lookup failed (fail-open):', err.message);
+      return res.status(200).json({
+        kind,
+        slug,
+        title: title || slug,
+        canonicalThreadUrl: null,
+        tutorialCanonicalThreads: [],
+        searchUrl: `https://community.sap.com/t5/forums/searchpage/tab/message?q=${encodeURIComponent(title || slug)}`,
+        askUrl: 'https://community.sap.com/t5/technology-q-a/qa-p/technology-questions',
+        threads: [],
+      });
+    }
+  });
+
   // Reserve POST /chat/stream BEFORE CAP mounts ChatService at /chat. The
   // OData router on /chat would otherwise interpret 'stream' as a resource
   // and return 404. Body parser runs here; auth + business logic are bound

@@ -882,6 +882,7 @@ service AdminService {
     ) returns {};
   };
   @readonly entity TutorialFeedbackAggregate as projection on ims.TutorialFeedbackAggregate;
+  entity CommunityThreadLinks as projection on ims.CommunityThreadLinks;
 
   // --- Admin actions ---
 

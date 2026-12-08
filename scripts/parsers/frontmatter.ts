@@ -110,6 +110,26 @@ export function extractFrontmatter(md: string): FrontmatterResult {
     if (filtered.length > 0) fm.requires = filtered
   }
 
+  // [#3149 Phase 3] Parse community_thread_url / communityThreadUrl: must be an https:// URL on community.sap.com
+  const rawCommunityUrl =
+    (data as Record<string, unknown>).community_thread_url ??
+    (data as Record<string, unknown>).communityThreadUrl
+  delete (fm as Record<string, unknown>).community_thread_url
+  delete (fm as { communityThreadUrl?: unknown }).communityThreadUrl
+  if (typeof rawCommunityUrl === 'string' && rawCommunityUrl.trim() !== '') {
+    try {
+      const parsed = new URL(rawCommunityUrl.trim())
+      if (
+        parsed.protocol === 'https:' &&
+        ['community.sap.com', 'pages.community.sap.com'].includes(parsed.hostname.toLowerCase())
+      ) {
+        fm.communityThreadUrl = parsed.toString()
+      }
+    } catch {
+      /* ignore invalid URL */
+    }
+  }
+
   return { frontmatter: fm, title, description, youWillLearn, prerequisites, level, body: content }
 }
 

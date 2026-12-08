@@ -85,6 +85,14 @@ window.openTutorialGithubIssue = function(slug, commentText) {
 };
 
 window.buildTutorialCommunitySearchUrl = function(slug) {
+  if (window.__tutorialCanonicalCommunityUrl) {
+    return window.__tutorialCanonicalCommunityUrl;
+  }
+  const mount = document.getElementById('tutorial-community-threads-mount');
+  const canonicalAttr = mount && mount.dataset && mount.dataset.canonicalUrl ? mount.dataset.canonicalUrl.trim() : '';
+  if (canonicalAttr.indexOf('https://community.sap.com/') === 0 || canonicalAttr.indexOf('https://pages.community.sap.com/') === 0) {
+    return canonicalAttr;
+  }
   const html = document.documentElement;
   const rawTitle = (html && html.dataset && html.dataset.pageTitle) || '';
   const fallback = (slug || (html && html.dataset && html.dataset.pageSlug) || '').replace(/-/g, ' ').trim();

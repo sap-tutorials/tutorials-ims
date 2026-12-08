@@ -969,6 +969,16 @@ entity TutorialFeedbackRelay : managed {
   repliedBy         : String(255);
 }
 
+// #3149 Phase 3 — Canonical SAP Community discussion thread links for tutorials,
+// missions, and groups. Keyed by (targetKind, targetSlug) so any learning object
+// can link directly to a dedicated Khoros thread on community.sap.com.
+entity CommunityThreadLinks : managed {
+  key targetKind         : String(20);
+  key targetSlug         : String(200);
+  communityThreadUrl     : String(500) @mandatory;
+  title                  : String(255);
+}
+
 // Author-supplied code-check material per (tutorial, step). Server-only:
 // the referenceSolution column NEVER reaches the client. Populated by
 // the publish-content pipeline; read by srv/lib/code-check-tool.js.

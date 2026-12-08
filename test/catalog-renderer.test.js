@@ -185,6 +185,13 @@ describe('renderMissionBody', () => {
     // markdown-it with html:false escapes the literal HTML.
     expect(html).toContain('&lt;img');
   });
+
+  it('renders the mission-level community discussions & Q&A rollup section (#3149 Phase 3)', () => {
+    const html = renderMissionBody(fxMission);
+    expect(html).toContain('data-testid="mission-community-section"');
+    expect(html).toContain('Mission Discussions &amp; Community Q&amp;A');
+    expect(html).toContain('id="tutorial-community-threads-mount" data-kind="mission" data-slug="bar"');
+  });
 });
 
 // #382 phase F1 — synthetic-group rendering for direct-TUTORIAL paths
