@@ -136,8 +136,20 @@ export const PALETTE_ACTIONS: PaletteAction[] = [
     run: (close) => {
       const slug = document.documentElement.dataset.pageSlug || ''
       const title = document.documentElement.dataset.pageTitle || document.title
+      const pageUrl = window.location.href
+      const pip = document.getElementById('tutorial-pip-launcher')
+      const step = pip?.dataset?.activeStep || ''
       close()
-      const url = `https://github.com/sap-tutorials/Tutorials/issues/new?title=${encodeURIComponent(title)}${slug ? `&body=Slug:%20${encodeURIComponent(slug)}` : ''}`
+      const bodyLines = [
+        slug ? `**Tutorial:** [${title}](${pageUrl}) (\`${slug}\`)` : `**Page:** ${pageUrl}`,
+        ...(step ? [`**Step:** Step ${step}`] : []),
+        '',
+        '### What needs fixing or clarifying?',
+        '_Describe the broken step, outdated screenshot, or typo here._',
+      ]
+      const issueTitle = slug && !title.startsWith('[Tutorial]:') ? `[Tutorial]: ${title}` : title
+      const params = new URLSearchParams({ title: issueTitle, body: bodyLines.join('\n') })
+      const url = `https://github.com/sap-tutorials/Tutorials/issues/new?${params.toString()}`
       window.open(url, '_blank', 'noopener,noreferrer')
     },
   },

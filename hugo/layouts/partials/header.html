@@ -72,11 +72,11 @@
 
     {{ if eq .Type "tutorials" }}
     <div class="share-popover__section">
-      <div class="share-popover__heading">Feedback</div>
+      <div class="share-popover__heading">Feedback, Issues &amp; Q&amp;A</div>
       <ui5-list separators="None" class="share-popover__list">
-        <ui5-li icon="discussion-2" data-href="https://answers.sap.com/questions/ask.html?topics=tutorial-navigator&topics=tutorials-{{ .Params.slug }}" data-external>Ask the community</ui5-li>
-        <ui5-li icon="write-new-document" data-href="https://github.com/sap-tutorials/Tutorials/issues/new?title={{ .Title }}" data-external>Contribute suggestion</ui5-li>
-        <ui5-li icon="email" data-action="tutorial-feedback" data-slug="{{ .Params.slug }}">Give feedback</ui5-li>
+        <ui5-li icon="email" data-action="tutorial-feedback" data-slug="{{ .Params.slug }}">Give feedback (anonymous)</ui5-li>
+        <ui5-li icon="write-new-document" data-action="tutorial-github-issue" data-slug="{{ .Params.slug }}" data-href="https://github.com/sap-tutorials/Tutorials/issues/new?title={{ printf "[Tutorial]: %s" .Title | urlquery }}" data-external>Report issue on GitHub</ui5-li>
+        <ui5-li icon="discussion-2" data-action="tutorial-community-search" data-slug="{{ .Params.slug }}" data-href="https://community.sap.com/t5/forums/searchpage/tab/message?q={{ .Title | urlquery }}" data-external>Discuss in Community</ui5-li>
       </ui5-list>
     </div>
 
@@ -281,12 +281,22 @@
   document.querySelectorAll('#sb-share-popover ui5-li').forEach(li => {
     li.addEventListener('click', () => {
       const action = li.getAttribute('data-action');
+      const slug = li.getAttribute('data-slug') || '';
       if (action === 'tutorial-feedback') {
-        const slug = li.getAttribute('data-slug') || '';
         sharePopover.open = false;
         if (typeof window.openTutorialFeedbackPopup === 'function') {
           window.openTutorialFeedbackPopup(slug);
         }
+        return;
+      }
+      if (action === 'tutorial-github-issue' && typeof window.openTutorialGithubIssue === 'function') {
+        sharePopover.open = false;
+        window.openTutorialGithubIssue(slug);
+        return;
+      }
+      if (action === 'tutorial-community-search' && typeof window.openTutorialCommunitySearch === 'function') {
+        sharePopover.open = false;
+        window.openTutorialCommunitySearch(slug);
         return;
       }
       navigate(li);
