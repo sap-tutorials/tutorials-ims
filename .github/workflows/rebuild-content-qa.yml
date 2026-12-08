@@ -104,16 +104,36 @@ jobs:
       - name: Determine content-cache mode
         id: cc
         env:
+          EVENT: ${{ github.event_name }}
           INPUT_CONTENT_CACHE: ${{ inputs.content-cache }}
           EFFECTIVE_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
+          EFFECTIVE_SLUGS: ${{ github.event.client_payload.slugs }}
+          PAYLOAD_DELETED_SLUGS: ${{ github.event.client_payload.deleted_slugs }}
         run: |
           CC_ENABLED=true
           if [ "$INPUT_CONTENT_CACHE" = "false" ]; then CC_ENABLED=false; fi
           echo "content_cache_enabled=$CC_ENABLED" >> "$GITHUB_OUTPUT"
 
-          # slug-targeted iff a non-empty slug was supplied; else full QA rebuild.
+          # #2349 / #3348 — validate deleted_slugs (strict lowercase slug charset).
+          DELETED_OK=""
+          case "$PAYLOAD_DELETED_SLUGS" in
+            *[!a-z0-9,-]* | *,,* | ,* | *, ) : ;;            # bad charset / malformed commas → drop
+            "" ) : ;;                                        # none → drop
+            * ) DELETED_OK="$PAYLOAD_DELETED_SLUGS" ;;
+          esac
+          echo "deleted_slugs=$DELETED_OK" >> "$GITHUB_OUTPUT"
+
+          # A repository_dispatch that ONLY removed tutorial directories (no
+          # surviving changed slug/slugs) has nothing to fetch or publish on QA.
+          DELETE_ONLY=false
+          if [ "$EVENT" = "repository_dispatch" ] && [ -z "$EFFECTIVE_SLUG" ] && [ -z "$EFFECTIVE_SLUGS" ] && [ -n "$DELETED_OK" ]; then
+            DELETE_ONLY=true
+          fi
+          echo "delete_only=$DELETE_ONLY" >> "$GITHUB_OUTPUT"
+
+          # slug-targeted iff a non-empty slug/slugs was supplied; else full QA rebuild.
           FAST_PATH=false
-          if [ -n "$EFFECTIVE_SLUG" ] && [ "$CC_ENABLED" = "true" ]; then FAST_PATH=true; fi
+          if { [ -n "$EFFECTIVE_SLUG" ] || [ -n "$EFFECTIVE_SLUGS" ]; } && [ "$CC_ENABLED" = "true" ]; then FAST_PATH=true; fi
           echo "fast_path=$FAST_PATH" >> "$GITHUB_OUTPUT"
 
       # Workstream C: RESTORE the previously-generated QA content tree so a
@@ -166,6 +186,7 @@ jobs:
           echo "VCAP_SERVICES=${VCAP}" >> "$GITHUB_ENV"
 
       - name: Fetch QA tutorials (-Contribution repos)
+        if: ${{ steps.cc.outputs.delete_only != 'true' }}
         run: npm run fetch-tutorials:qa
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIAL_FETCH_TOKEN || secrets.TUTORIALS_GITHUB_TOKEN }}
@@ -190,6 +211,10 @@ jobs:
           # TUTORIAL_SLUGS together. Passed via env (never the command line) so
           # the payload value can't be re-parsed by the shell.
           TUTORIAL_SLUGS: ${{ github.event.client_payload.slugs }}
+          # (#3348) Distinguish automated repository_dispatch runs from human
+          # workflow_dispatch runs so fetch-tutorials exits 0 (instead of 1)
+          # when a dispatched slug was deleted/retired from QA discovery.
+          TRIGGER_SOURCE: ${{ github.event_name == 'repository_dispatch' && 'repository-dispatch' || 'manual' }}
           # [#208/#275/#312] AI-quiz authoring on the QA channel. Always-on
           # post-#312 (2026-06-27). The QA channel is gated by Tutorial.Author
           # XSUAA scope so AI questions land somewhere safe to preview before
@@ -218,26 +243,36 @@ jobs:
           YOUTUBE_OAUTH_CLIENT_SECRET: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET }}
           YOUTUBE_OAUTH_REFRESH_TOKEN: ${{ secrets.YOUTUBE_OAUTH_REFRESH_TOKEN }}
 
-      # Author content-error routing (#2384, #2951). A slug-targeted QA run whose
-      # source markdown could not be fetched (missing/misnamed file, e.g.
-      # `tutorials/<slug>/architecture.md` instead of `<slug>.md`) is an AUTHOR
-      # error, not an infra failure — fetch-tutorials records it in
-      # `.tutorial-cache-qa/errors.json`, SKIPS the slug, and exits 0. Detect
-      # that here so the downstream guard and publish steps only process slugs
-      # that actually rendered. Handles both single-slug (client_payload.slug)
-      # and multi-slug (client_payload.slugs) dispatches.
+      # Author content-error routing (#2384, #2951) + retired/deleted tutorial
+      # handling (#3348). A slug-targeted QA run whose source markdown could not
+      # be fetched (missing/misnamed file, e.g. `tutorials/<slug>/architecture.md`
+      # instead of `<slug>.md`) is an AUTHOR error, not an infra failure —
+      # fetch-tutorials records it in `.tutorial-cache-qa/errors.json`, SKIPS
+      # the slug, and exits 0. Similarly, a slug deleted/retired from discovery
+      # (absent from `.tutorial-cache-qa/discovery.json`, or a delete-only
+      # dispatch) is not an error and must not file a false author issue or
+      # reach the downstream guard/publish steps.
       - name: Detect author source errors
         id: source_errors
         env:
           EFFECTIVE_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
           EFFECTIVE_SLUGS: ${{ github.event.client_payload.slugs }}
+          DELETED_SLUGS: ${{ steps.cc.outputs.deleted_slugs }}
+          DELETE_ONLY: ${{ steps.cc.outputs.delete_only }}
           SOURCE_REPO: ${{ github.event.client_payload.repo }}
         run: |
           set -uo pipefail
           ERRORS_FILE=".tutorial-cache-qa/errors.json"
+          DISCOVERY_FILE=".tutorial-cache-qa/discovery.json"
           BAD_SLUG=""
+          RETIRED_SLUG=""
 
-          # --- Single-slug path (original #2384 logic) ---
+          if [ "${DELETE_ONLY:-false}" = "true" ] && [ -n "${DELETED_SLUGS:-}" ]; then
+            RETIRED_SLUG="$DELETED_SLUGS"
+            echo "::notice title=Tutorial deletions (QA)::Push only removed tutorial(s) ($RETIRED_SLUG) — nothing to fetch or publish on QA."
+          fi
+
+          # --- Single-slug path (original #2384 logic + #3348 retired/deleted check) ---
           if [ -n "$EFFECTIVE_SLUG" ] && [ -f "$ERRORS_FILE" ]; then
             # Was the requested slug among the fetch errors?
             if jq -e --arg s "$EFFECTIVE_SLUG" 'any(.[]; .slug == $s)' "$ERRORS_FILE" >/dev/null 2>&1; then
@@ -268,28 +303,41 @@ jobs:
             echo "bad_slug=" >> "$GITHUB_OUTPUT"
           fi
 
-          # --- Multi-slug path (#2951): filter client_payload.slugs against errors.json ---
-          # When a push touches N tutorials and some fail to fetch, only the
-          # successfully-rendered slugs should reach the guard and publish steps.
+          # (#3348) Single-slug targeted run where the tutorial was deleted/retired
+          # from source discovery (not an author fetch error in errors.json, so do
+          # NOT file a source-error issue; skip downstream guard/publish instead).
+          if [ -z "$BAD_SLUG" ] && [ -z "$RETIRED_SLUG" ] && [ -n "$EFFECTIVE_SLUG" ] && [ -f "$DISCOVERY_FILE" ]; then
+            if ! jq -e --arg s "$EFFECTIVE_SLUG" 'has($s)' "$DISCOVERY_FILE" >/dev/null 2>&1; then
+              case "$EFFECTIVE_SLUG" in
+                *[!a-z0-9-]* | -* ) : ;;
+                *) RETIRED_SLUG="$EFFECTIVE_SLUG"
+                   echo "::notice title=Retired/deleted tutorial (QA)::Tutorial '$RETIRED_SLUG' is not in QA discovery (deleted or retired). Skipping publish for this slug." ;;
+              esac
+            fi
+          fi
+          echo "retired_slug=$RETIRED_SLUG" >> "$GITHUB_OUTPUT"
+
+          # --- Multi-slug path (#2951 + #3348): filter client_payload.slugs against errors.json and discovery.json ---
+          # When a push touches N tutorials and some fail to fetch or were retired/deleted,
+          # only the successfully-rendered slugs should reach the guard and publish steps.
           # bad_slugs  = comma-separated list of slugs that failed fetch
           # good_slugs = comma-separated list of slugs that rendered successfully
           GOOD_SLUGS=""
           BAD_SLUGS=""
-          if [ -n "$EFFECTIVE_SLUGS" ] && [ -f "$ERRORS_FILE" ]; then
+          if [ -n "$EFFECTIVE_SLUGS" ]; then
             IFS=',' read -ra SLUG_ARRAY <<< "$EFFECTIVE_SLUGS"
             for s in "${SLUG_ARRAY[@]}"; do
               s="${s// /}"  # trim whitespace
               [ -z "$s" ] && continue
-              if jq -e --arg slug "$s" 'any(.[]; .slug == $slug)' "$ERRORS_FILE" >/dev/null 2>&1; then
+              if [ -f "$ERRORS_FILE" ] && jq -e --arg slug "$s" 'any(.[]; .slug == $slug)' "$ERRORS_FILE" >/dev/null 2>&1; then
                 BAD_SLUGS="${BAD_SLUGS:+$BAD_SLUGS,}$s"
                 echo "::warning title=Author source error (multi)::Tutorial '$s' could not be fetched — skipping from multi-slug publish."
+              elif [ -f "$DISCOVERY_FILE" ] && ! jq -e --arg slug "$s" 'has($slug)' "$DISCOVERY_FILE" >/dev/null 2>&1; then
+                echo "::notice title=Retired/deleted tutorial (multi)::Tutorial '$s' is not in QA discovery (deleted or retired) — skipping from multi-slug publish."
               else
                 GOOD_SLUGS="${GOOD_SLUGS:+$GOOD_SLUGS,}$s"
               fi
             done
-          else
-            # No multi-slug payload, or no errors file — pass through unchanged.
-            GOOD_SLUGS="$EFFECTIVE_SLUGS"
           fi
           echo "bad_slugs=$BAD_SLUGS" >> "$GITHUB_OUTPUT"
           echo "good_slugs=$GOOD_SLUGS" >> "$GITHUB_OUTPUT"
@@ -357,9 +405,11 @@ jobs:
       # Workstream C: SAVE the generated QA content tree + sidecar so the next
       # slug-targeted QA hotfix can restore and reuse it. Runs on full (PRIME a
       # clean tree) AND slug-targeted (persist the tree with the target's new
-      # bytes). Split from restore so full saves without restoring.
+      # bytes). Split from restore so full saves without restoring. Skipped when
+      # fetch exited early on a retired/deleted slug (#3348) so an un-rendered
+      # tree never overwrites the cache.
       - name: Save generated-content cache (QA)
-        if: ${{ steps.cc.outputs.content_cache_enabled == 'true' }}
+        if: ${{ steps.cc.outputs.content_cache_enabled == 'true' && steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -372,6 +422,7 @@ jobs:
       # Runs against the QA cache (-Contribution repos) where author-side
       # smells originate before they're merged to the public sources.
       - name: Lint tutorial markdown (QA channel)
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         env:
           TUTORIAL_AUTHOR_TOKEN: ${{ secrets.TUTORIAL_AUTHOR_TOKEN }}
           ANALYTICS_BASE_URL: ${{ vars.ANALYTICS_BASE_URL_QA || 'https://tutorial-system-dev-tutorials-srv-qa.cfapps.eu10-005.hana.ondemand.com/author' }}
@@ -397,6 +448,7 @@ jobs:
       # Layouts are shared between prod and QA channels, so the guard needs
       # to fire on the QA build path too.
       - name: Check Hugo security annotations
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         run: npm run check:security-annotations
 
       # [#1629] Build the Vite islands + fingerprint manifest BEFORE the QA Hugo
@@ -410,8 +462,10 @@ jobs:
       # build:qa then copies the manifest into hugo/data-qa/ (dataDir override) so
       # QA bakes the same hashed paths as prod.
       - name: Build hugo-apps islands
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         run: npm --prefix hugo-apps run build
       - name: Build island fingerprint manifest
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         run: npm run build:island-manifest
 
       # [#2920] CSS on the REBUILD path must FOLLOW the deployed approuter (mirrors
@@ -426,6 +480,7 @@ jobs:
       # fundamental-styles-icon.css stays a source build: Hugo `| minify`s it so it
       # self-heals. Fail-open to build:css from source if the approuter is unreachable.
       - name: Sync sap-fundamental CSS from deployed approuter (+ icon subset)
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         run: |
           npm run build:icon-subset
           node scripts/sync-approuter-css.cjs --approuter-url "$APPROUTER_URL"
@@ -433,6 +488,7 @@ jobs:
           APPROUTER_URL: ${{ secrets.APPROUTER_URL_PROD }}
 
       - name: Build QA Hugo site
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         # Hugo was downloaded to /tmp/hugo (line 44). The build:qa npm script
         # invokes 'hugo' (bare binary name) — works locally where hugo is
         # system-installed, but in CI the binary lives at /tmp/hugo and isn't
@@ -446,6 +502,7 @@ jobs:
       # also reads), so point the Shiki pass there via --dir. Without it, QA
       # author-preview serves the Chroma-SQL fallback with red-braced CDS blocks.
       - name: Highlight CDS code blocks (Shiki)
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         run: npm run build:highlight -- --dir hugo/public-qa
 
       # [#2885] Pre-flight asset gate — the same guard rebuild-content.yml
@@ -459,11 +516,12 @@ jobs:
       # fingerprint-skewed deploy and unstyled /tutorials-qa/* pages.
       - name: Guard - approuter serves referenced CSS + islands (QA)
         # Skip when the only targeted slug failed to fetch (#2384 single-slug),
-        # OR when all multi-slug targets failed to fetch (#2951 multi-slug):
+        # was deleted/retired from discovery (#3348), OR when all multi-slug
+        # targets failed/retired (#2951 multi-slug):
         # check-approuter-assets.cjs die()s on any slug with no rendered page.
         # For partial multi-slug failures, good_slugs is non-empty and the guard
         # runs against only the slugs that actually rendered.
-        if: ${{ steps.source_errors.outputs.bad_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
+        if: ${{ steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         env:
           # QA is a feature of PRODUCTION, not a separate environment: /tutorials-qa/*
           # is routed by the MAIN (prod) approuter (approuter/xs-app.json → srv-qa-api
@@ -491,12 +549,13 @@ jobs:
 
       - name: Publish QA content to HANA
         # Skip when the ONLY targeted slug failed to fetch (author source error,
-        # #2384): nothing rendered for it, so a slug-scoped publish would throw
-        # the "--slug not found" exit 2 and fail the whole job. A full rebuild
-        # (empty bad_slug) and a healthy slug-targeted run both publish normally.
-        # For multi-slug with partial failures, bad_slug is empty and good_slugs
+        # #2384) or was deleted/retired (#3348): nothing rendered for it, so a
+        # slug-scoped publish would throw the "--slug not found" exit 2 and fail
+        # the whole job. A full rebuild (empty bad_slug/retired_slug) and a
+        # healthy slug-targeted run both publish normally. For multi-slug with
+        # partial failures, bad_slug/retired_slug are empty and good_slugs
         # contains only the slugs that rendered — publish proceeds on those.
-        if: ${{ steps.source_errors.outputs.bad_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
+        if: ${{ steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         # allow-revert path (per-slug #672 override): the server-side guard is only
         # reached at COMMIT, but publish-content.ts's client-side #672 short-circuit
         # (source+html hash match) drops the slug BEFORE commit — and --allow-revert
@@ -531,9 +590,9 @@ jobs:
       # run that the failure notifier below emails on.
       - name: Verify QA publish landed rows
         # Skipped when the publish step was skipped for an author source error
-        # (#2384/#2951) — there was no publish to verify, and the channel's
-        # existing rows are unchanged.
-        if: ${{ steps.source_errors.outputs.bad_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
+        # (#2384/#2951) or retired/deleted tutorial (#3348) — there was no
+        # publish to verify, and the channel's existing rows are unchanged.
+        if: ${{ steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         uses: ./.github/actions/verify-publish-landed
         with:
           base-url: ${{ secrets.CAP_SRV_URL_QA }}
@@ -551,7 +610,7 @@ jobs:
       # force-publish exclusion removed (#2346): that is exactly the
       # "push my stubborn change through" case where re-warming is needed.
       - name: Refresh QA tutorial images (slug-targeted)
-        if: ${{ (github.event.client_payload.slug || inputs.slug) && steps.source_errors.outputs.bad_slug == '' }}
+        if: ${{ (github.event.client_payload.slug || inputs.slug) && steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' }}
         continue-on-error: true
         run: npx tsx scripts/backfill-images.ts --channel qa --slug "$BACKFILL_SLUG"
         env:
@@ -567,7 +626,8 @@ jobs:
           S_EVENT: ${{ github.event_name }}
           S_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
           S_BAD_SLUG: ${{ steps.source_errors.outputs.bad_slug }}
-          S_SOURCE_REPO: ${{ github.event.client_payload.repository }}
+          S_RETIRED_SLUG: ${{ steps.source_errors.outputs.retired_slug }}
+          S_SOURCE_REPO: ${{ github.event.client_payload.repository || github.event.client_payload.repo }}
           S_AI_CAP: ${{ inputs.ai-author-build-cap }}
         run: |
           echo "### QA Content Rebuild Complete" >> "$GITHUB_STEP_SUMMARY"
@@ -581,6 +641,10 @@ jobs:
           BAD_SLUG="$S_BAD_SLUG"
           if [ -n "$BAD_SLUG" ]; then
             echo "- **⚠️ Skipped (author source error):** \`$BAD_SLUG\` — source markdown missing/misnamed; per-tutorial issue filed on the source repo. Publish was skipped for this slug; the rest of the channel is unaffected." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          RETIRED_SLUG="$S_RETIRED_SLUG"
+          if [ -n "$RETIRED_SLUG" ]; then
+            echo "- **ℹ️ Skipped (retired/deleted tutorial):** \`$RETIRED_SLUG\` — not present in QA discovery; publish was skipped for this slug." >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$S_EVENT" = "repository_dispatch" ]; then
             echo "- **Source repo:** $S_SOURCE_REPO" >> "$GITHUB_STEP_SUMMARY"
