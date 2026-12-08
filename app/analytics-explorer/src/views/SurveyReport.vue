@@ -43,7 +43,16 @@ const tutorials = computed(() =>
 
 // The slug set the current filter resolves to (independent filters; the data
 // itself narrows results — see spec §8, no cascading value-help in v1).
-const selectedSlugs = computed(() => {
+// When all three dropdowns are at their default ("All missions", "All groups",
+// "All tutorials"), pass `null` so the API fetches unfiltered instead of
+// inlining ~1,100 slugs into a 60 KB query string (which triggers HTTP 431 on
+// Gorouter/Node and also excludes standalone tutorials).
+const hasActiveFilter = computed(() =>
+  Boolean(selMission.value || selGroup.value || selTutorial.value)
+)
+
+const selectedSlugs = computed<string[] | null>(() => {
+  if (!hasActiveFilter.value) return null
   const rows = parents.value.filter(p =>
     (!selMission.value || p.missionTitle === selMission.value) &&
     (!selGroup.value || p.groupTitle === selGroup.value) &&
