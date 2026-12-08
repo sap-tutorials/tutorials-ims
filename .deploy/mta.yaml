@@ -185,6 +185,8 @@ modules:
       - name: tutorials-alert-notification
       - name: tutorials-objectstore   # @cap-js/attachments S3 store for durable tutorial images (#1869/#1870)
       - name: tutorials-redis-websocket   # Socket.IO Redis adapter (#2524)
+      - name: tutorials-information   # BTP Data Privacy Integration — /dpp/information (#977)
+      - name: tutorials-retention     # BTP Data Privacy Integration — /dpp/retention (#977)
 
   - name: tutorials-srv-qa
     type: nodejs
@@ -646,3 +648,83 @@ resources:
       service: redis-cache
       service-plan: standard
       service-name: tutorials-redis-websocket
+
+  # SAP BTP Data Privacy Integration (DPI) — Personal Data Manager (#977).
+  # Consumes sap.dpp.InformationService at /dpp/information (OData V4).
+  # Marked optional: true (like tutorials-audit-log / tutorials-aicore) so
+  # spaces without the data-privacy-integration-service entitlement can still
+  # deploy cleanly while entitled spaces auto-provision and bind.
+  - name: tutorials-information
+    type: org.cloudfoundry.managed-service
+    optional: true
+    requires:
+      - name: srv-api
+    parameters:
+      service-name: tutorials-information
+      service: data-privacy-integration-service
+      service-plan: data-privacy-internal
+      config:
+        xs-security:
+          xsappname: tutorials-information-${org}-${space}
+          authorities:
+            - $ACCEPT_GRANTED_AUTHORITIES
+        dataPrivacyConfiguration:
+          configType: information
+          applicationConfiguration:
+            applicationName: tutorials-information
+            applicationTitle: SAP Developer Tutorials
+            enableAutoSubscription: true
+          informationConfiguration:
+            applicationConfiguration:
+              dataSubjectDeletionAgent: retention-manager
+              retentionApplicationName: tutorials
+              disableDataSubjectCorrection: true
+              cacheControl: no-cache
+            components:
+              - componentName: tutorials-srv
+                componentBaseURL: ~{srv-api/srv-url}
+                serviceEndPoints:
+                  - serviceName: tutorials-srv
+                    serviceFormat: odata-v4
+                    annotationFormat: v4
+                    serviceEndPoint: /dpp/information
+                    appPaginationEnabled: true
+                    cacheControl: no-cache
+
+  # SAP BTP Data Privacy Integration (DPI) — Data Retention Manager (#977).
+  # Consumes sap.ilm.RetentionService at /dpp/retention (REST discovery + callbacks).
+  - name: tutorials-retention
+    type: org.cloudfoundry.managed-service
+    optional: true
+    requires:
+      - name: srv-api
+    parameters:
+      service-name: tutorials-retention
+      service: data-privacy-integration-service
+      service-plan: data-privacy-internal
+      config:
+        xs-security:
+          xsappname: tutorials-retention-${org}-${space}
+          authorities:
+            - $ACCEPT_GRANTED_AUTHORITIES
+        dataPrivacyConfiguration:
+          configType: retention
+          applicationConfiguration:
+            applicationName: tutorials
+            applicationTitle: SAP Developer Tutorials
+            applicationDescription: SAP Developer Tutorials Platform
+            applicationBaseURL: ~{srv-api/srv-url}
+            enableAutoSubscription: true
+          translationConfiguration:
+            textBundleBaseURL: ~{srv-api/srv-url}
+            textBundleEndPoint: /dpp/retention/i18n-files/i18n.properties
+            defaultLanguage: en
+            supportedLanguages:
+              - de
+              - fr
+              - es
+              - en
+          retentionConfiguration:
+            applicationConfiguration:
+              applicationType: TransactionMaster
+              iLMObjectDiscoveryEndPoint: /dpp/retention/iLMObjects

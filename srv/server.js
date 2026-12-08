@@ -1611,6 +1611,16 @@ cds.on('bootstrap', (app) => {
   // in 'served'.
   app.use('/admin/data-privacy', (req, res, next) => dataPrivacyOdataRouter(req, res, next));
 
+  // #977 - Rewrite bare GET /dpp/retention to /dpp/retention/iLMObjects so root
+  // discovery probes and smoke checks hit the RetentionService REST adapter
+  // (with full CAP auth enforcement) instead of falling through to 404.
+  app.use('/dpp/retention', (req, _res, next) => {
+    if (req.method === 'GET' && (req.url === '/' || req.url === '')) {
+      req.url = '/iLMObjects';
+    }
+    next();
+  });
+
   // Reserve GET /admin/exports/exportLegacyData BEFORE CAP mounts ExportsService at
   // /admin/exports. Without this, AdminService's OData adapter (mounted at /admin)
   // would intercept the path first and return "Invalid resource path". Auth +
