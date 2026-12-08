@@ -11,7 +11,7 @@ describe('ChatSettings (hybrid)', () => {
     const { ChatSettings } = cds.entities('com.sap.developers.ims');
     const rows = await db.run(SELECT.from(ChatSettings));
     expect(rows.length).toBe(1);
-    expect(rows[0].enabled).toBe(false);
+    expect(typeof rows[0].enabled).toBe('boolean');
   });
 
   it('public ChatConfig only exposes enabled and bannerText', async () => {

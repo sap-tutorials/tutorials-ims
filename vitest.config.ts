@@ -127,7 +127,16 @@ export default defineConfig({
           // included, per issue #959 PR 2) can breach vitest's 10s hookTimeout
           // default — measured ~10s locally.
           hookTimeout: 60000
-        }
+        },
+        resolve: {
+          alias: {
+            '@tutorials/content': fileURLToPath(new URL('./packages/content', import.meta.url)),
+            '@tutorials/core': fileURLToPath(new URL('./packages/core', import.meta.url)),
+            '@tutorials/mcp': fileURLToPath(new URL('./packages/mcp', import.meta.url)),
+            '@tutorials/kg': fileURLToPath(new URL('./packages/kg', import.meta.url)),
+            '@tutorials/channels': fileURLToPath(new URL('./packages/channels', import.meta.url)),
+          },
+        },
       },
       {
         test: {
