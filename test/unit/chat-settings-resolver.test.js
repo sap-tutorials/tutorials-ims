@@ -9,7 +9,11 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import path from 'node:path';
 import cds from '@sap/cds';
-import { resolveChatLlmSettings } from '../../srv/lib/chat-settings-resolver.js';
+import {
+  resolveChatLlmSettings,
+  modelSupportsTemperature,
+  buildModelParams,
+} from '../../srv/lib/chat-settings-resolver.js';
 
 beforeAll(async () => {
   await cds.deploy(path.join(process.cwd(), 'db', 'schema.cds')).to('sqlite::memory:');
@@ -20,6 +24,8 @@ beforeEach(async () => {
   await DELETE.from(ChatSettings);
   delete process.env.CHAT_DEPLOYMENT_ID;
   delete process.env.CHAT_MODEL_NAME;
+  delete process.env.CHAT_REASONING_MODEL_NAME;
+  delete process.env.CHAT_BATCH_MODEL_NAME;
 });
 
 describe('resolveChatLlmSettings (#318)', () => {
@@ -71,7 +77,7 @@ describe('resolveChatLlmSettings (#318)', () => {
     // CHAT_MODEL_NAME not set
 
     const result = await resolveChatLlmSettings();
-    expect(result.modelName).toBe('anthropic--claude-4.6-sonnet');
+    expect(result.modelName).toBe('gpt-6.1-terra');
     expect(result.deploymentId).toBe('env-only');
   });
 
@@ -115,5 +121,47 @@ describe('resolveChatLlmSettings (#318)', () => {
 
     const result = await resolveChatLlmSettings();
     expect(result.modelName).toBe('from-settings-model');
+  });
+
+  it('resolves reasoningModelName and batchModelName overrides by useCase, falling back to primary modelName (#3349)', async () => {
+    const { ChatSettings } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(ChatSettings).entries({
+      ID: '10000000-0000-0000-0000-000000000005',
+      modelName: 'gpt-6.1-terra',
+      reasoningModelName: 'gpt-6.1-sol',
+      batchModelName: 'gpt-6-luna',
+      deploymentId: 'dep',
+      enabled: true,
+    });
+
+    expect((await resolveChatLlmSettings()).modelName).toBe('gpt-6.1-terra');
+    expect((await resolveChatLlmSettings({ useCase: 'chat' })).modelName).toBe('gpt-6.1-terra');
+    expect((await resolveChatLlmSettings({ useCase: 'reasoning' })).modelName).toBe('gpt-6.1-sol');
+    expect((await resolveChatLlmSettings({ useCase: 'batch' })).modelName).toBe('gpt-6-luna');
+  });
+
+  it('falls back to primary modelName when reasoningModelName / batchModelName are null (#3349)', async () => {
+    const { ChatSettings } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(ChatSettings).entries({
+      ID: '10000000-0000-0000-0000-000000000006',
+      modelName: 'gemini-4-hydrogen',
+      deploymentId: 'dep',
+      enabled: true,
+    });
+
+    expect((await resolveChatLlmSettings({ useCase: 'reasoning' })).modelName).toBe('gemini-4-hydrogen');
+    expect((await resolveChatLlmSettings({ useCase: 'batch' })).modelName).toBe('gemini-4-hydrogen');
+  });
+
+  it('omits temperature for OpenAI 5.x/6.x/o-series models via modelSupportsTemperature & buildModelParams (#3349)', () => {
+    expect(modelSupportsTemperature('gpt-6.1-terra')).toBe(false);
+    expect(modelSupportsTemperature('gpt-6.1-sol')).toBe(false);
+    expect(modelSupportsTemperature('gpt-5.4')).toBe(false);
+    expect(modelSupportsTemperature('o3')).toBe(false);
+    expect(modelSupportsTemperature('gemini-4-hydrogen')).toBe(true);
+    expect(modelSupportsTemperature('anthropic--claude-4.6-sonnet')).toBe(true);
+
+    expect(buildModelParams('gpt-6.1-terra', { max_tokens: 500, temperature: 0.2 })).toEqual({ max_tokens: 500 });
+    expect(buildModelParams('gemini-4-hydrogen', { max_tokens: 500, temperature: 0.2 })).toEqual({ max_tokens: 500, temperature: 0.2 });
   });
 });

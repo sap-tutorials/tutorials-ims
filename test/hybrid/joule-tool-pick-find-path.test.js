@@ -46,7 +46,7 @@ async function resolveSettings() {
     settings?.modelName ||
     settings?.MODELNAME ||
     process.env.CHAT_MODEL_NAME ||
-    'anthropic--claude-4.6-sonnet'
+    'gpt-6.1-terra'
   const deploymentId =
     settings?.deploymentId ||
     settings?.DEPLOYMENTID ||
@@ -106,12 +106,13 @@ const PASS_THRESHOLD = 11 // >=90% of 12
       return
     }
 
+    const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim())
     const client = new OrchestrationClient(
       {
         promptTemplating: {
           model: {
             name: modelName,
-            params: { max_tokens: 200, temperature: 0 },
+            params: { max_tokens: 200, ...(supportsTemp ? { temperature: 0 } : {}) },
           },
           prompt: {
             template: [{ role: 'system', content: SYSTEM_PROMPT }],

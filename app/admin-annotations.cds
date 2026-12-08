@@ -2205,6 +2205,8 @@ annotate AdminService.ChatSettings with @(
         { Value: enabled },
         { Value: deploymentId },
         { Value: modelName },
+        { Value: reasoningModelName },
+        { Value: batchModelName },
         { Value: temperature },
         { Value: maxTokens },
         { Value: maxRequestsPerUser },
@@ -2217,7 +2219,9 @@ annotate AdminService.ChatSettings with @(
 ) {
   enabled            @Common.Label: 'Enabled' @description: 'Master kill-switch. When off, the Joule button is hidden and /chat/stream returns 503.';
   deploymentId       @Common.Label: 'AI Core Deployment ID' @description: 'Orchestration deployment from SAP AI Core Generative AI Hub.';
-  modelName          @Common.Label: 'Model Name' @description: 'Foundation model name routed by the orchestration deployment (e.g. anthropic--claude-4.6-sonnet, gpt-4.1). Leave blank for server default.';
+  modelName          @Common.Label: 'Primary / Chat Model' @description: 'Foundation model name routed by the orchestration deployment (e.g. gpt-6.1-terra, gemini-4-hydrogen). Leave blank for server default (gpt-6.1-terra).';
+  reasoningModelName @Common.Label: 'Reasoning / Grading Model' @description: 'Optional model override for Code Check, Free-Text Grading, Challenge Grading, Freshness Detector, AI Quiz/Challenge Authoring, Explainer, and OS-Variant Generation. Leave blank to inherit Primary / Chat Model.';
+  batchModelName     @Common.Label: 'Batch / Classification Model' @description: 'Optional model override for high-volume background jobs (KG Concept Extraction, Community Blog/News Classifiers, Category Classifier, Community Labels). Leave blank to inherit Primary / Chat Model.';
   temperature        @Common.Label: 'Temperature' @description: 'Sampling temperature 0.00 (deterministic) to 1.00 (creative). Leave blank for server default (0.51).' @assert.range: [0.00, 1.00];
   maxTokens          @Common.Label: 'Max Tokens' @description: 'Cap on tokens in a single assistant response. Leave blank for server default (10025).' @assert.range: [1, 100000];
   maxRequestsPerUser @Common.Label: 'Max Requests / User / Day' @description: 'In-memory rolling 24h limit, per service instance. Effective ceiling = this × instance count.';

@@ -18,7 +18,7 @@ classifyAndPersist(kind, id)
      If top.score >= HIGH_THRESHOLD (0.32) AND top1−top2 >= AMBIGUITY_GAP (0.05) → use it
 2. Else LLM fallback:
      classifyViaLlm() — forced tool call (submit_categories) via SAP AI SDK
-     Default model: anthropic--claude-4.6-sonnet (overridable via ChatSettings.modelName)
+     Default model: gpt-6.1-terra (overridable via ChatSettings.batchModelName / ChatSettings.modelName)
 3. Else skip (item stays uncategorized)
     ↓
 Persist (delete-then-insert in cds.tx):

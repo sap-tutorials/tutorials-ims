@@ -34,8 +34,9 @@ const CODE_CHECK_MAX_TOKENS = 800;
  * with a forced tool-call so the model MUST return a structured verdict that
  * validates against CHECK_CODE_OUTPUT_SCHEMA.
  *
- * Fallback chain (delegated to resolveChatLlmSettings):
- *   modelName:    ChatSettings.modelName → CHAT_MODEL_NAME env → 'anthropic--claude-4.6-sonnet'
+ * Fallback chain (delegated to resolveChatLlmSettings({ useCase: 'reasoning' })):
+ *   modelName:    ChatSettings.reasoningModelName → CHAT_REASONING_MODEL_NAME env →
+ *                 ChatSettings.modelName → CHAT_MODEL_NAME env → 'gpt-6.1-terra'
  *   deploymentId: ChatSettings.deploymentId → CHAT_DEPLOYMENT_ID env → throws
  *
  * @param {object} opts
@@ -54,7 +55,7 @@ export async function defaultCallModel({ system, user, schema }) {
   // 1. Resolve modelName + deploymentId. See srv/lib/chat-settings-resolver.js.
   //    Throws (rather than passing null deploymentId to the SDK) when both
   //    ChatSettings AND env var resolve to null — see issue #318.
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'reasoning' });
 
   // 2. Build the single forced-verdict tool
   const verdictTool = {
@@ -73,6 +74,7 @@ export async function defaultCallModel({ system, user, schema }) {
   //    This is the only available escape hatch in this SDK version. Note: this
   //    is the FIRST forced-tool-call usage in the codebase — chat-orchestrator.js
   //    offers tools without forcing one.
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   const client = new OrchestrationClient(
     {
       promptTemplating: {
@@ -80,7 +82,7 @@ export async function defaultCallModel({ system, user, schema }) {
           name: modelName,
           params: {
             max_tokens: CODE_CHECK_MAX_TOKENS,
-            temperature: CODE_CHECK_TEMPERATURE,
+            ...(supportsTemp ? { temperature: CODE_CHECK_TEMPERATURE } : {}),
             tool_choice: {
               type: 'function',
               function: { name: VERDICT_TOOL_NAME },

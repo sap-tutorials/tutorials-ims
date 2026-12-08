@@ -50,7 +50,7 @@ const __dir = path.dirname(fileURLToPath(import.meta.url));
 
 // Default model name mirrors srv/lib/chat-settings-resolver.js. The actual
 // model in use is recorded into baseline.json and drives baseline re-seed.
-const DEFAULT_MODEL_NAME = 'anthropic--claude-4.6-sonnet';
+const DEFAULT_MODEL_NAME = 'gpt-6.1-terra';
 const MODEL = process.env.CHAT_MODEL_NAME || DEFAULT_MODEL_NAME;
 
 // Deterministic — tool routing is a classification task, not creative.
@@ -170,6 +170,7 @@ async function run() {
 
   // One client for the whole run. Auto tool_choice (unset) — the model picks
   // freely among all tools, which is the routing behaviour we measure.
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(MODEL).trim());
   const client = new OrchestrationClient(
     {
       promptTemplating: {
@@ -177,7 +178,7 @@ async function run() {
           name: MODEL,
           params: {
             max_tokens:  MAX_TOKENS,
-            temperature: TEMPERATURE,
+            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
           },
         },
         prompt: { tools },

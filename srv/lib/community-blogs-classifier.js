@@ -84,7 +84,7 @@ export async function classifyOne(row, opts = {}) {
   let deploymentId = null;
   if (!opts.clientOverride) {
     try {
-      ({ modelName, deploymentId } = await resolveChatLlmSettings());
+      ({ modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' }));
     } catch (err) {
       return {
         aiVerdict:      'ERROR',
@@ -97,6 +97,7 @@ export async function classifyOne(row, opts = {}) {
     }
   }
 
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName || '').trim());
   const client = opts.clientOverride ?? new OrchestrationClient(
     {
       promptTemplating: {
@@ -104,7 +105,7 @@ export async function classifyOne(row, opts = {}) {
           name: modelName,
           params: {
             max_tokens: MAX_TOKENS,
-            temperature: TEMPERATURE,
+            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
             tool_choice: {
               type: 'function',
               function: { name: TOOL_NAME },

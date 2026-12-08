@@ -108,7 +108,8 @@ export async function generateExplainer({ kind, row, context }) {
   // steer the explainer model via /admin-ui/#joule-settings (parity with
   // every other LLM call site in the app). Throws if deploymentId is
   // unresolvable.
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'reasoning' });
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
 
   const client = new OrchestrationClient(
     {
@@ -117,7 +118,7 @@ export async function generateExplainer({ kind, row, context }) {
           name: modelName,
           params: {
             max_tokens: MAX_TOKENS,
-            temperature: TEMPERATURE,
+            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
             tool_choice: { type: 'function', function: { name: TOOL_NAME } },
           },
         },

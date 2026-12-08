@@ -232,7 +232,7 @@ describe('defaultCallModel', () => {
     }
   });
 
-  it("falls back to 'anthropic--claude-4.6-sonnet' when neither DB nor env var provides a model", async () => {
+  it("falls back to 'gpt-6.1-terra' when neither DB nor env var provides a model", async () => {
     const original = process.env.CHAT_MODEL_NAME;
     delete process.env.CHAT_MODEL_NAME;
     try {
@@ -246,12 +246,30 @@ describe('defaultCallModel', () => {
       chatCompletionMock.mockResolvedValue(makeToolCallResponse(SAMPLE_VERDICT));
 
       const result = await defaultCallModel({ system: 'sys', user: 'usr' });
-      expect(result.modelName).toBe('anthropic--claude-4.6-sonnet');
+      expect(result.modelName).toBe('gpt-6.1-terra');
+      // OpenAI 6.x omits unsupported temperature parameter (#3349)
+      const [config] = OrchestrationClientMock.mock.calls[0];
+      expect(config.promptTemplating.model.params.temperature).toBeUndefined();
     } finally {
       if (original !== undefined) {
         process.env.CHAT_MODEL_NAME = original;
       }
     }
+  });
+
+  it('prefers ChatSettings.reasoningModelName over ChatSettings.modelName for code-check (#3349)', async () => {
+    const { ChatSettings } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(ChatSettings).entries({
+      ID: '10000000-0000-0000-0000-000000000015',
+      deploymentId: 'test-dep',
+      modelName: 'gpt-6.1-terra',
+      reasoningModelName: 'gpt-6.1-sol',
+    });
+
+    chatCompletionMock.mockResolvedValue(makeToolCallResponse(SAMPLE_VERDICT));
+
+    const result = await defaultCallModel({ system: 'sys', user: 'usr' });
+    expect(result.modelName).toBe('gpt-6.1-sol');
   });
 
   it('extracts promptTokens and completionTokens from usage when present', async () => {

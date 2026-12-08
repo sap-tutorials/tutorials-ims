@@ -58,6 +58,15 @@ import { VERB_DEFAULTS, SHELF_DEFAULTS } from './lib/homepage/verb-shelf-default
 import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js';
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
+import {
+  DEFAULT_MODEL_NAME,
+  DEFAULT_EMBEDDING_MODEL,
+  AI_CORE_CHAT_MODELS,
+  AI_CORE_EMBEDDING_MODELS,
+  isValidChatModel,
+  isValidEmbeddingModel,
+  modelSupportsTemperature,
+} from './lib/_token-cost.js'; // #3349
 import { resolveFeatureFlags } from './lib/feature-flags/resolve.js'; // #feature-flags
 import { FEATURE_FLAGS } from './lib/feature-flags/registry.js'; // #2060 bound enable/disable
 // #2477 — semaphore.sync.* tuning-key panel. Shared descriptor is the single
@@ -823,6 +832,130 @@ export default class AdminService extends cds.ApplicationService {
           enabled: false,
           maxRequestsPerUser: 100
         });
+      }
+    });
+
+    // #3349: 10-minute in-memory cache of live-discovered SAP AI Core models
+    // (merged with the curated catalog in @tutorials/core/ai-model-catalog.js).
+    // Fail-open to the curated catalog when no aicore VCAP binding is present.
+    let _aiModelsCache = null;
+    let _aiModelsCacheExpiresAt = 0;
+    const AI_MODELS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+    async function resolveValidAiCoreModels() {
+      const now = Date.now();
+      if (_aiModelsCache && now < _aiModelsCacheExpiresAt && !globalThis.__TEST_listAiCoreModels) {
+        return _aiModelsCache;
+      }
+      const chatById = new Map(AI_CORE_CHAT_MODELS.map(m => [m.id, {
+        id: m.id,
+        label: m.label,
+        provider: m.provider,
+        tier: m.tier || 'balanced',
+        supportsTemperature: Boolean(m.supportsTemperature),
+      }]));
+      const embeddingById = new Map(AI_CORE_EMBEDDING_MODELS.map(m => [m.id, {
+        id: m.id,
+        label: m.label,
+        provider: m.provider,
+      }]));
+
+      try {
+        const listFn = globalThis.__TEST_listAiCoreModels ?? (async () => {
+          if (!process.env.VCAP_SERVICES && !process.env.AICORE_SERVICE_KEY) return [];
+          const { listModels, filterFoundationModelsNonDeprecated } = await import('@sap-ai-sdk/ai-api');
+          const raw = await listModels();
+          return filterFoundationModelsNonDeprecated(raw);
+        });
+        const liveModels = await listFn();
+        if (Array.isArray(liveModels)) {
+          for (const item of liveModels) {
+            const id = item?.model;
+            if (!id || typeof id !== 'string') continue;
+            const latest = item.versions?.find(v => v.isLatest) ?? item.versions?.[0];
+            const caps = Array.isArray(latest?.capabilities) ? latest.capabilities : [];
+            const provider = item.provider || 'SAP AI Core';
+            const display = item.displayName || id;
+            if (caps.includes('embedding')) {
+              if (!embeddingById.has(id)) {
+                embeddingById.set(id, { id, label: `${ provider } ${ display } (${ id })`, provider });
+              }
+            } else if (caps.includes('text-generation') || latest?.streamingSupported) {
+              if (!chatById.has(id)) {
+                chatById.set(id, {
+                  id,
+                  label: `${ provider } ${ display } (${ id })`,
+                  provider,
+                  tier: caps.includes('reasoning') ? 'reasoning' : 'balanced',
+                  supportsTemperature: modelSupportsTemperature(id),
+                });
+              }
+            }
+          }
+        }
+      } catch (err) {
+        cds.log('admin-service').debug?.(`AI Core live model discovery skipped: ${ err?.message ?? err }`);
+      }
+
+      const payload = {
+        defaultModel: DEFAULT_MODEL_NAME,
+        defaultEmbeddingModel: DEFAULT_EMBEDDING_MODEL,
+        chatModels: [...chatById.values()],
+        embeddingModels: [...embeddingById.values()],
+        chatModelIds: new Set(chatById.keys()),
+        embeddingModelIds: new Set(embeddingById.keys()),
+      };
+      if (!globalThis.__TEST_listAiCoreModels) {
+        _aiModelsCache = payload;
+        _aiModelsCacheExpiresAt = now + AI_MODELS_CACHE_TTL_MS;
+      }
+      return payload;
+    }
+
+    // #3349: Validate ChatSettings model fields against the valid SAP AI Core
+    // model catalog (plus any live-discovered models). Normalizes blank strings
+    // to null so "server default / inherit primary" is stored cleanly.
+    this.before(['CREATE', 'UPDATE', 'NEW', 'PATCH'], 'ChatSettings', async (req) => {
+      if (!req.data) return;
+      const CHAT_MODEL_FIELDS = ['modelName', 'reasoningModelName', 'batchModelName'];
+      let discovered = null;
+      for (const field of CHAT_MODEL_FIELDS) {
+        if (!(field in req.data)) continue;
+        const raw = req.data[field];
+        if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+          req.data[field] = null;
+          continue;
+        }
+        const trimmed = typeof raw === 'string' ? raw.trim() : String(raw);
+        req.data[field] = trimmed;
+        if (!isValidChatModel(trimmed)) {
+          discovered = discovered ?? await resolveValidAiCoreModels();
+          if (!isValidChatModel(trimmed, discovered.chatModelIds)) {
+            return req.reject(
+              400,
+              `Invalid ${ field } '${ trimmed }'. Choose a valid SAP AI Core chat model (e.g. ${ DEFAULT_MODEL_NAME }, gpt-6.1-sol, gemini-4-hydrogen, anthropic--claude-4.6-sonnet).`
+            );
+          }
+        }
+      }
+
+      if ('embeddingModel' in req.data) {
+        const raw = req.data.embeddingModel;
+        if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+          req.data.embeddingModel = null;
+        } else {
+          const trimmed = typeof raw === 'string' ? raw.trim() : String(raw);
+          req.data.embeddingModel = trimmed;
+          if (!isValidEmbeddingModel(trimmed)) {
+            discovered = discovered ?? await resolveValidAiCoreModels();
+            if (!isValidEmbeddingModel(trimmed, discovered.embeddingModelIds)) {
+              return req.reject(
+                400,
+                `Invalid embeddingModel '${ trimmed }'. Choose a valid SAP AI Core embedding model (e.g. ${ DEFAULT_EMBEDDING_MODEL }, text-embedding-3-large, gemini-embedding).`
+              );
+            }
+          }
+        }
       }
     });
 
@@ -3415,6 +3548,19 @@ export default class AdminService extends cds.ApplicationService {
       });
 
       return { outcome: result.outcome, reason: result.reason ?? null, eventType: 'AlertingTest', severity };
+    });
+
+    // #3349: Bound function returning the validated SAP AI Core model options
+    // for the Joule Settings dropdowns (Primary Chat, Reasoning/Grading,
+    // Batch/Classification, and Embedding models).
+    this.on('availableModels', 'ChatSettings', async () => {
+      const resolved = await resolveValidAiCoreModels();
+      return {
+        defaultModel: resolved.defaultModel,
+        defaultEmbeddingModel: resolved.defaultEmbeddingModel,
+        chatModels: resolved.chatModels,
+        embeddingModels: resolved.embeddingModels,
+      };
     });
 
     // Phase 4.6 (#747): operator-grade SAP-samples corpus bootstrap.

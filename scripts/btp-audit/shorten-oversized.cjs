@@ -20,10 +20,11 @@ const LIM = {
 async function makeRealCallLlm() {
   const { OrchestrationClient } = await import('@sap-ai-sdk/orchestration');
   const { resolveChatLlmSettings } = await import('../../srv/lib/chat-settings-resolver.js');
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   return async (system, user) => {
     const client = new OrchestrationClient(
-      { promptTemplating: { model: { name: modelName, params: { max_tokens: 1200, temperature: 0 } },
+      { promptTemplating: { model: { name: modelName, params: { max_tokens: 1200, ...(supportsTemp ? { temperature: 0 } : {}) } },
           prompt: { template: [{ role: 'system', content: system }] } } }, { deploymentId });
     const resp = await client.chatCompletion({ messagesHistory: [{ role: 'user', content: user }] });
     return (typeof resp.getContent === 'function') ? (resp.getContent() ?? '') : '';

@@ -3742,6 +3742,16 @@
           "length": 100,
           "@cds.persistence.name": "MODELNAME"
         },
+        "reasoningModelName": {
+          "type": "cds.String",
+          "length": 100,
+          "@cds.persistence.name": "REASONINGMODELNAME"
+        },
+        "batchModelName": {
+          "type": "cds.String",
+          "length": 100,
+          "@cds.persistence.name": "BATCHMODELNAME"
+        },
         "temperature": {
           "type": "cds.Decimal",
           "precision": 3,

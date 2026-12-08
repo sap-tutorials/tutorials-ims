@@ -62,12 +62,12 @@ flowchart LR
 
     subgraph aicore[SAP AI Core - managed service]
         Orchestration["Orchestration Service<br/>scenario=orchestration<br/>v2/completion endpoint"]
-        Model["Foundation model<br/>(CHAT_MODEL_NAME or<br/>ChatSettings.modelName)<br/>default: claude-4.6-sonnet"]
+        Model["Foundation model<br/>(CHAT_MODEL_NAME or<br/>ChatSettings.modelName)<br/>default: gpt-6.1-terra"]
         EmbedModel["text-embedding-3-small<br/>(indexing + query)"]
     end
 
     subgraph admin[Admin shell]
-        AdminUi["Joule Settings page<br/>deploymentId, modelName,<br/>temperature, maxTokens,<br/>ragEnabled, bannerText"]
+        AdminUi["Joule Settings page<br/>deploymentId, modelName,<br/>reasoningModelName, batchModelName,<br/>temperature, maxTokens,<br/>ragEnabled, bannerText"]
     end
 
     Trigger -->|"GET /api/ChatConfig<br/>(60s sessionStorage cache)"| ConfigRoute
@@ -212,8 +212,10 @@ LLM chat backed by SAP AI Core's **Orchestration Service** via
 entity ChatSettings : cuid, managed {
   enabled              : Boolean default false;       // master kill-switch
   deploymentId         : String(100);                 // AI Core orchestration deployment ID
-  modelName            : String(100);                 // foundation model (e.g. anthropic--claude-4.6-sonnet); blank = server default
-  temperature          : Decimal(3, 2);               // sampling temperature 0.00–1.00; blank = server default
+  modelName            : String(100);                 // primary/chat model (e.g. gpt-6.1-terra); blank = server default
+  reasoningModelName   : String(100);                 // optional reasoning/grading model override (e.g. gpt-6.1-sol); blank = inherit modelName
+  batchModelName       : String(100);                 // optional batch/classifier model override (e.g. gpt-6-luna); blank = inherit modelName
+  temperature          : Decimal(3, 2);               // sampling temperature 0.00–1.00; blank = server default (omitted for OpenAI 5.x/6.x)
   maxTokens            : Integer;                     // assistant response token cap; blank = server default
   maxRequestsPerUser   : Integer default 100;         // per-user, 24h rolling
   bannerText           : String(500);                 // shown above transcript
@@ -482,10 +484,7 @@ service.
 
 #### Switching models
 
-Set `CHAT_MODEL_NAME` env var on `tutorials-srv` (e.g. `gpt-4.1`,
-`anthropic--claude-4.5-haiku`). The orchestration deployment routes to whatever
-model name we pass — no redeploy of AI Core needed. Default is
-`anthropic--claude-4.6-sonnet` (matches Joule Studio).
+Select the model in `/admin-ui/#joule` from the validated SAP AI Core dropdowns (**Primary / Chat Model**, **Reasoning / Grading Model**, and **Batch / Classification Model**), or set `CHAT_MODEL_NAME` (and optionally `CHAT_REASONING_MODEL_NAME` / `CHAT_BATCH_MODEL_NAME`) on `tutorials-srv` (e.g. `gpt-6.1-terra`, `gpt-6.1-sol`, `gemini-4-hydrogen`). The orchestration deployment routes to whatever model name we pass — no redeploy of AI Core needed. Default is `gpt-6.1-terra`.
 
 ```
 cf set-env tutorials-srv CHAT_MODEL_NAME gpt-4.1

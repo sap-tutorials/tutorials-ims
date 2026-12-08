@@ -49,7 +49,8 @@ async function draftChannelTopicMap(channels, topicTags, { llm }) {
 async function buildLlm() {
   const { OrchestrationClient } = await import('@sap-ai-sdk/orchestration');
   const { resolveChatLlmSettings } = await import('@tutorials/core/chat-settings-resolver.js');
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   return async (channels, topicTags) => {
     const catalog = channels.map((c) => ({ sourceId: c.sourceId, name: c.name, purpose: c.purpose, focusAreas: c.focusAreas, tags: c.tags, category: c.category }));
     const tool = {
@@ -79,7 +80,7 @@ async function buildLlm() {
     };
     const client = new OrchestrationClient({
       promptTemplating: {
-        model: { name: modelName, params: { max_tokens: 4000, temperature: 0.2, tool_choice: { type: 'function', function: { name: 'submit_topic_map' } } } },
+        model: { name: modelName, params: { max_tokens: 4000, ...(supportsTemp ? { temperature: 0.2 } : {}), tool_choice: { type: 'function', function: { name: 'submit_topic_map' } } } },
         prompt: {
           template: [{ role: 'system', content: 'You map SAP developer channels to site topic tags. For each channel, propose 1-3 of the MOST relevant topicTags from the provided vocabulary (never invent tags), each with a relevance 0-100. Prefer precision over recall.' }],
           tools: [tool],

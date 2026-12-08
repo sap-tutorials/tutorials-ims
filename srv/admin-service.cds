@@ -546,6 +546,25 @@ service AdminService {
       eventType: String;
       severity : String;
     };
+    // #3349: returns the validated list of SAP AI Core foundation models
+    // (chat/text-generation and embedding) merged from the curated catalog
+    // and live @sap-ai-sdk/ai-api model discovery.
+    function availableModels() returns {
+      defaultModel          : String;
+      defaultEmbeddingModel : String;
+      chatModels : array of {
+        id                  : String;
+        label               : String;
+        provider            : String;
+        tier                : String;
+        supportsTemperature : Boolean;
+      };
+      embeddingModels : array of {
+        id       : String;
+        label    : String;
+        provider : String;
+      };
+    };
   };
 
   @odata.singleton

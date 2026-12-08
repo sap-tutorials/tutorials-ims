@@ -164,16 +164,18 @@ function buildLlmPrompt({ title, description, sourceType }) {
 }
 
 async function llmClassify({ title, description, sourceType }) {
-  const settings = await resolveChatLlmSettings();
+  const settings = await resolveChatLlmSettings({ useCase: 'batch' });
   if (!settings?.deploymentId) throw new Error('no chat deployment configured');
 
+  const resolvedModel = settings.modelName ?? 'gpt-6.1-terra';
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(resolvedModel).trim());
   // Mirror the pattern from category-classifier-llm.js: promptTemplating config
   // in the constructor, deploymentId as second arg.
   const client = new OrchestrationClient(
     {
       llm: {
-        model_name: settings.modelName ?? 'gpt-4o-mini',
-        model_params: { max_tokens: 200, temperature: 0 },
+        model_name: resolvedModel,
+        model_params: { max_tokens: 200, ...(supportsTemp ? { temperature: 0 } : {}) },
       },
     },
     { deploymentId: settings.deploymentId },
