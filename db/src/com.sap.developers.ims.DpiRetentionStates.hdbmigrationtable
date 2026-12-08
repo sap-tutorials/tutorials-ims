@@ -1,0 +1,12 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_DpiRetentionStates (
+  iLMObjectName NVARCHAR(120) NOT NULL,
+  dataSubjectId NVARCHAR(255) NOT NULL,
+  dataSubjectRoleName NVARCHAR(80) DEFAULT 'Developer',
+  dppBlockingDate DATE,
+  ilmEarliestDestructionDate DATE,
+  ilmLatestDestructionDate DATE,
+  blockedRecordCount INTEGER DEFAULT 0,
+  updatedAt TIMESTAMP,
+  PRIMARY KEY(iLMObjectName, dataSubjectId)
+)

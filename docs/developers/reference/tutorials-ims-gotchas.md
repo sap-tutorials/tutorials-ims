@@ -96,7 +96,7 @@ If the gate fires, the approuter hasn't shipped the new hashes yet — redeploy 
 
 ## Data privacy
 
-- **`@cap-js/data-privacy` deferred, annotations shipped (#960)** — Plugin install rolled back at 0.6.2 due to two `cds build --production` crashes. Annotation cleanups landed anyway. When retrying plugin adoption: verify `cds build --production` succeeds against schema FIRST; pick up Tasks 7/8/9 blueprints; do NOT re-annotate BranchDecisions as `DataSubjectDetails`. Spec: [2026-07-04-960-data-privacy-plugin-design.md](../../superpowers/specs/2026-07-04-960-data-privacy-plugin-design.md).
+- **Custom BTP DPI services (`/dpp/information` & `/dpp/retention`) replace `@cap-js/data-privacy` (#960 / #977)** — Instead of adopting `@cap-js/data-privacy` (which auto-exposes all 20 `@PersonalData` entities into a shared CSN and breaks hub associations + aggregate views), `srv/dpp-information-service.{cds,js}` and `srv/dpp-retention-service.{cds,js}` implement `sap.dpp.InformationService` and `sap.ilm.RetentionService` directly over the 12 genuine personal-data entities, persisting blocking/destruction dates in `com.sap.developers.ims.DpiRetentionStates` (`db/dpi.cds`) and routing data-subject destruction through `executeAnonymizationCascade`. Do NOT install `@cap-js/data-privacy`.
 
 ## Migration
 

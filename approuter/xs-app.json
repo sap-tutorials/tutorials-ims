@@ -383,6 +383,24 @@
       "scope": "$XSAPPNAME.Admin"
     },
     {
+      "source": "^/dpp/information(.*)$",
+      "target": "/dpp/information$1",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Admin"
+    },
+    {
+      "source": "^/dpp/retention(.*)$",
+      "target": "/dpp/retention$1",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Admin"
+    },
+    {
       "source": "^/author/(.*)$",
       "target": "/author/$1",
       "destination": "srv-api",

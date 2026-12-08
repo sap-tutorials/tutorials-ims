@@ -5513,6 +5513,56 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CATGAMEAWARDS"
     },
+    "com.sap.developers.ims.DpiRetentionStates": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "iLMObjectName": {
+          "key": true,
+          "type": "cds.String",
+          "length": 120,
+          "@cds.persistence.name": "ILMOBJECTNAME"
+        },
+        "dataSubjectId": {
+          "key": true,
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "DATASUBJECTID"
+        },
+        "dataSubjectRoleName": {
+          "type": "cds.String",
+          "length": 80,
+          "default": {
+            "val": "Developer"
+          },
+          "@cds.persistence.name": "DATASUBJECTROLENAME"
+        },
+        "dppBlockingDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "DPPBLOCKINGDATE"
+        },
+        "ilmEarliestDestructionDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "ILMEARLIESTDESTRUCTIONDATE"
+        },
+        "ilmLatestDestructionDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "ILMLATESTDESTRUCTIONDATE"
+        },
+        "blockedRecordCount": {
+          "type": "cds.Integer",
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "BLOCKEDRECORDCOUNT"
+        },
+        "updatedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "UPDATEDAT"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_DPIRETENTIONSTATES"
+    },
     "com.sap.developers.ims.external.LearningJourneys": {
       "kind": "entity",
       "doc": "Phase 4 per-content-type entities. Sub-phases 4.1-4.6 each add their own\nentity to this file. Chassis-level columns (slug, title, description, url,\nsourceId, contentHash, firstSeenAt, lastSeenAt, pinUntil) are uniform.\nContent-specific columns vary per type.",

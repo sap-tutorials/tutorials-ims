@@ -130,6 +130,8 @@
           "roles": [
             "Admin",
             "KnowledgeGraph.Admin",
+            "PersonalDataManagerUser",
+            "DataRetentionManagerUser",
             "DeveloperApp",
             "DisplayApp",
             "ContentAuthor",
@@ -143,6 +145,8 @@
           "roles": [
             "SuperAdmin",
             "Admin",
+            "PersonalDataManagerUser",
+            "DataRetentionManagerUser",
             "DeveloperApp",
             "DisplayApp",
             "authenticated-user"

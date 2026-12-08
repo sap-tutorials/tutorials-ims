@@ -710,26 +710,14 @@ A User record is created lazily on first meaningful interaction (e.g., completin
 
 ---
 
-### Data Privacy Integration (DPI) readiness
+### Data Privacy Integration (`/dpp/*` & `/admin/data-privacy`, #960 / #977)
 
-Issue [#960](https://github.com/sap-tutorials/tutorials-ims/issues/960) landed the `@PersonalData` annotation cleanups that make the schema ready for the SAP Data Privacy Integration (DPI) service, but the plugin adoption (`@cap-js/data-privacy`) is **deferred** to plugin 1.x GA due to an upstream bug in 0.6.2 (see the spec at `docs/superpowers/specs/2026-07-04-960-data-privacy-plugin-design.md`, "Scope revision" section).
+Rather than adopting the `@cap-js/data-privacy` plugin (whose `cds.on("loaded")` enhancer auto-exposes all 20 `@PersonalData` entities into a shared CSN and conflicts with audit-only `Other` entities and aggregate views), we implement the BTP Data Privacy Integration (DPI) wire contracts directly:
 
-**What is in place today**:
-
-- 13 entities annotated with `@PersonalData.EntitySemantics` covering the full DataSubject / DataSubjectDetails / Other spectrum
-- `cascade: 'delete'` on 7 user-owned detail entities (PrizeRecords, AccomplishmentRecords, DeveloperEnvironmentTabs, DeveloperEnvironmentLinks, CodeCheckSubmissions, ValidateAnswerSubmissions, AuthorAiRequests); driven by `srv/lib/anonymization-cascade.js`. Hybrid test coverage: `test/hybrid/anonymization-cascade-compositions.test.js`.
-- `cascade: 'identity-replace'` on Users, `cascade: 'audit-only'` on TaskRecords, `cascade: 'null-personal'` on Advocates
-- `DataSubjectRole: 'Developer'` on the three admin-authored audit entities (AnalyticsQueryHistory, AnalyticsSavedQuery, BranchDecisions) that stay `EntitySemantics: 'Other'`
-- Concepts moved from `@PersonalData: {Other}` (which existed only to register with audit-logging) to `@cds.changelog` — the semantically correct home for admin merge/veto/rename curation trail
-
-**What is NOT in place today** (planned for a follow-up issue):
-
-- `/dpp/information` and `/dpp/retention` endpoints — require `@cap-js/data-privacy` install, which is blocked on plugin 1.x GA
-- xs-security scopes `$XSAPPNAME.PersonalDataManagerUser` and `$XSAPPNAME.DataRetentionManagerUser` — pending plugin install
-- Approuter routes for `/dpp/*` — pending plugin install
-- Retention *windows* — those live in DPI's own admin UI (organizational attribute + condition set → rule). CDS annotations declare which entities carry personal data; DPI decides how long
-
-**When plugin 1.x ships**, the follow-up issue can pick up cleanly: the annotations are already correct, and the ready blueprints for xs-security wiring, approuter routes, and smoke tests live in the original plan at `docs/superpowers/plans/2026-07-04-960-data-privacy-plugin.md` (Tasks 7, 8, 9).
+- **`sap.dpp.InformationService` (`/dpp/information`, OData V4)** — `srv/dpp-information-service.cds` + `srv/dpp-information-service.js`. Requires `PersonalDataManagerUser` or `Admin`. Exposes `@readonly` projections of `Users` (`DataSubject`, `DataSubjectRole: 'Developer'`) and the 11 genuine user-owned `DataSubjectDetails` entities (`UserMetaData`, `UserLearningPreferences`, `TaskRecords`, `CodeCheckSubmissions`, `ValidateAnswerSubmissions`, `AuthorAiRequests`, `PrizeRecords`, `AccomplishmentRecords`, `DeveloperEnvironmentTabs`, `DeveloperEnvironmentLinks`, `SessionFavorites`), enriched with `dppBlockingDate` and `ilmEarliestDestructionDate` from `DpiRetentionStates`.
+- **`sap.ilm.RetentionService` (`/dpp/retention`, REST)** — `srv/dpp-retention-service.cds` + `srv/dpp-retention-service.js`. Requires `DataRetentionManagerUser` or `Admin`. Exposes `iLMObjects` discovery (12 ILM objects including `TaskRecords`, `AuthorAiRequests`, and `AnalyticsQueryHistory`), `i18n-files`, and the 10 BTP DPI NextGen Retention Management blocking/residence/destruction actions. Blocking states are persisted in `com.sap.developers.ims.DpiRetentionStates`; data-subject destruction routes through `executeAnonymizationCascade` (`srv/lib/anonymization-cascade.js`) so `TaskRecords` completion analytics are preserved in anonymized form.
+- **`DataPrivacyService` (`/admin/data-privacy`, OData V4)** — `srv/data-privacy-service.cds` + `srv/data-privacy-service.js`. Requires `Admin`. Exposes `exportDataSubject(userId)` for direct admin/DPO JSON export.
+- **XSUAA & Approuter wiring** — `$XSAPPNAME.PersonalDataManagerUser` and `$XSAPPNAME.DataRetentionManagerUser` declared in `xs-security*.json` and granted to `Admin` and `SuperAdmin` role-templates; `/dpp/information` and `/dpp/retention` routed in `approuter/xs-app.json`; optional `tutorials-information` and `tutorials-retention` (`data-privacy-integration-service`, plan `data-privacy-internal`) declared in `.deploy/mta.yaml`.
 
 ---
 
