@@ -9,6 +9,7 @@ import { PROFILE_VOCAB } from './lib/branch/profile-fields.js';
 import { resolveUserSapId, provisionDbUser, resolveUser, resolveDbUserScoped, getOrProvisionDbUser } from './lib/resolve-db-user.js';
 import { resolveUser as khorosResolveUser } from './lib/khoros-client.js';
 import * as khorosCache from './lib/khoros-cache.js';
+import { recordFeedbackReplyOptIn } from './lib/feedback-reply.js';
 import { checkRateLimit } from './lib/per-user-rate-limit.js';
 import * as metrics from './lib/metrics.js';
 import * as mcpDev from './lib/mcp-developer-tools.js';
@@ -972,6 +973,7 @@ export default class DeveloperService extends cds.ApplicationService {
 
       // 5. Persist
       const id = cds.utils.uuid();
+      const cleanComment = sanitizeComment(d.comment);
       await INSERT.into(TutorialFeedback).entries({
         ID: id,
         tutorialSlug:      tutorialSlug,
@@ -984,10 +986,35 @@ export default class DeveloperService extends cds.ApplicationService {
         ratingInteresting: d.ratingInteresting ?? null,
         ratingVisuals:     d.ratingVisuals     ?? null,
         npsScore:          d.npsScore          ?? null,
-        comment:           sanitizeComment(d.comment)
+        comment:           cleanComment
       });
 
+      // #3149 Phase 2: if the caller is authenticated and opted in to receive an
+      // author reply, record the relay mapping immediately.
+      if (d.allowAuthorReply && cleanComment && req.user?.id && req.user.id !== 'anonymous') {
+        try {
+          await recordFeedbackReplyOptIn({ feedbackId: id, user: req.user });
+        } catch (err) {
+          FLOG.warn(`submitTutorialFeedback: opt-in relay failed id=${id}: ${err.message}`);
+        }
+      }
+
       return { submissionId: id };
+    });
+
+    this.on('optInFeedbackReply', async (req) => {
+      const submissionId = req.data?.submissionId;
+      if (!submissionId || typeof submissionId !== 'string') {
+        return req.error(400, 'submissionId required');
+      }
+      try {
+        return await recordFeedbackReplyOptIn({ feedbackId: submissionId, user: req.user });
+      } catch (err) {
+        if (err.code === 404 || err.code === 403 || err.code === 400) {
+          return req.error(err.code, err.message);
+        }
+        throw err;
+      }
     });
 
     // #3168 Phase 1 — Visibility filter on DeveloperService.Tutorials:

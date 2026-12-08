@@ -951,6 +951,22 @@ entity TutorialFeedback : managed {
   comment           : String(2000);
   isIrrelevant      : Boolean default false;
   irrelevantReason  : String(500);
+  relay             : Association to one TutorialFeedbackRelay on relay.feedback = $self;
+}
+
+// #3149 Phase 2 — Privacy-preserving blind author reply relay.
+// Keeps the learner's Users FK in a dedicated table that is NEVER exposed on
+// AuthorService/AdminService/AnalyticsService projections. Projections only
+// surface replyEligible + the author's reply metadata; GDPR erasure deletes
+// this row while leaving the anonymous TutorialFeedback rating/comment intact.
+entity TutorialFeedbackRelay : managed {
+  key feedback      : Association to TutorialFeedback;
+  user              : Association to Users;
+  allowAuthorReply  : Boolean default false;
+  replyEligible     : Boolean default false;
+  authorReply       : String(2000);
+  repliedAt         : Timestamp;
+  repliedBy         : String(255);
 }
 
 // Author-supplied code-check material per (tutorial, step). Server-only:

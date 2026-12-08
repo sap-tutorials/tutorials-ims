@@ -2247,6 +2247,10 @@ annotate AdminService.TutorialFeedback with {
                };
   isIrrelevant     @Common.Label: 'Irrelevant';
   irrelevantReason @Common.Label: 'Reason';
+  replyEligible    @Common.Label: 'Reply Available';
+  authorReply      @Common.Label: 'Author Reply' @UI.MultiLineText;
+  repliedAt        @Common.Label: 'Replied At';
+  repliedBy        @Common.Label: 'Replied By';
 };
 
 annotate AdminService.TutorialFeedback with @(
@@ -2258,11 +2262,17 @@ annotate AdminService.TutorialFeedback with @(
     TypeNamePlural: 'Submissions',
     Title: { Value: tutorialSlug }
   },
-  UI.SelectionFields: [tutorialSlug, wasAuthenticated, submittedAt, isIrrelevant],
+  UI.Identification: [
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.replyToFeedback',          Label: 'Send Reply' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.markFeedbackIrrelevant',   Label: 'Mark Irrelevant' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.unmarkFeedbackIrrelevant', Label: 'Unmark Irrelevant' }
+  ],
+  UI.SelectionFields: [tutorialSlug, wasAuthenticated, replyEligible, submittedAt, isIrrelevant],
   UI.LineItem: [
     { Value: tutorialSlug },
     { Value: submittedAt },
     { Value: wasAuthenticated },
+    { Value: replyEligible,    Label: 'Reply Available' },
     { Value: npsScore },
     { Value: ratingUseCase },
     { Value: ratingRelevance },
@@ -2271,8 +2281,11 @@ annotate AdminService.TutorialFeedback with @(
     { Value: ratingInteresting },
     { Value: ratingVisuals },
     { Value: comment },
+    { Value: authorReply,      Label: 'Author Reply' },
+    { Value: repliedAt,        Label: 'Replied At' },
     { Value: isIrrelevant,     Label: 'Irrelevant' },
     { Value: irrelevantReason, Label: 'Reason' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.replyToFeedback',          Label: 'Send Reply' },
     { $Type: 'UI.DataFieldForAction', Action: 'AdminService.markFeedbackIrrelevant',   Label: 'Mark Irrelevant' },
     { $Type: 'UI.DataFieldForAction', Action: 'AdminService.unmarkFeedbackIrrelevant', Label: 'Unmark Irrelevant' }
   ],
@@ -2286,6 +2299,12 @@ annotate AdminService.TutorialFeedback with @(
     { Value: npsScore }
   ]},
   UI.FieldGroup #CommentGroup: { Data: [{ Value: comment }] },
+  UI.FieldGroup #ReplyGroup: { Data: [
+    { Value: replyEligible },
+    { Value: authorReply },
+    { Value: repliedAt },
+    { Value: repliedBy }
+  ]},
   UI.FieldGroup #FlagGroup: { Data: [
     { Value: isIrrelevant },
     { Value: irrelevantReason }
@@ -2293,6 +2312,7 @@ annotate AdminService.TutorialFeedback with @(
   UI.Facets: [
     { $Type: 'UI.ReferenceFacet', Label: 'Ratings', Target: '@UI.FieldGroup#Ratings' },
     { $Type: 'UI.ReferenceFacet', Label: 'Comment', Target: '@UI.FieldGroup#CommentGroup' },
+    { $Type: 'UI.ReferenceFacet', Label: 'Author Reply', Target: '@UI.FieldGroup#ReplyGroup' },
     { $Type: 'UI.ReferenceFacet', Label: 'Relevance Flag', Target: '@UI.FieldGroup#FlagGroup' }
   ]
 );
@@ -2318,7 +2338,10 @@ annotate AdminService.TutorialFeedback with @UI: {
     { Value: submittedAt,      Label: 'Submitted' },
     { Value: npsScore,         Label: 'NPS' },
     { Value: wasAuthenticated, Label: 'Authenticated' },
+    { Value: replyEligible,    Label: 'Reply Available' },
     { Value: comment,          Label: 'Comment' },
+    { Value: authorReply,      Label: 'Author Reply' },
+    { Value: repliedAt,        Label: 'Replied At' },
     { Value: ratingUseCase,    Label: 'Use Case' },
     { Value: ratingRelevance,  Label: 'Relevance' },
     { Value: ratingDuration,   Label: 'Duration' },
@@ -2327,6 +2350,7 @@ annotate AdminService.TutorialFeedback with @UI: {
     { Value: ratingVisuals,    Label: 'Visuals' },
     { Value: isIrrelevant,     Label: 'Irrelevant' },
     { Value: irrelevantReason, Label: 'Reason' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.replyToFeedback',          Label: 'Send Reply' },
     { $Type: 'UI.DataFieldForAction', Action: 'AdminService.markFeedbackIrrelevant',   Label: 'Mark Irrelevant' },
     { $Type: 'UI.DataFieldForAction', Action: 'AdminService.unmarkFeedbackIrrelevant', Label: 'Unmark Irrelevant' }
   ]

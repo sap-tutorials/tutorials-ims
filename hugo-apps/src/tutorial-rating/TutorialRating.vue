@@ -28,6 +28,14 @@
         placeholder="What worked well or could be clearer? (Optional, anonymous — authors cannot reply here)"
         aria-label="Optional comment"
       ></textarea>
+      <label
+        v-if="isAuthenticated && comment.trim().length > 0"
+        class="tr__reply-optin"
+        data-testid="allow-author-reply"
+      >
+        <input v-model="allowAuthorReply" type="checkbox">
+        <span>Allow the tutorial author to send me a reply via email (your name and email stay hidden from the author)</span>
+      </label>
       <div
         v-if="showQuestionNudge"
         class="tr__nudge"
@@ -70,6 +78,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { csrfFetch } from '../shared/csrf-fetch'
 import {
   buildCommunitySearchUrl,
   buildGithubIssueUrl,
@@ -91,6 +100,7 @@ interface FeedbackSubmission {
   npsScore: RatingScale
   comment: string
   wasAuthenticated: boolean
+  allowAuthorReply: boolean
   honeypot: string
 }
 
@@ -103,7 +113,8 @@ const honeypot = ref('')
 const state = ref<'idle' | 'submitting' | 'success' | 'error' | 'dismissed'>('idle')
 const error = ref('')
 const ratingRef = ref<HTMLElement | null>(null)
-let wasAuthenticated = false
+const isAuthenticated = ref(false)
+const allowAuthorReply = ref(true)
 
 const showQuestionNudge = computed(() => looksLikeQuestion(comment.value))
 const githubIssueHref = computed(() => {
@@ -124,7 +135,7 @@ onMounted(async () => {
   } catch { /* private mode — fall through and show */ }
   try {
     const r = await fetch('/auth/user', { credentials: 'include' })
-    wasAuthenticated = r.ok
+    isAuthenticated.value = r.ok
   } catch { /* anonymous */ }
 })
 
@@ -136,6 +147,8 @@ function onChange(e: CustomEvent<{ value: number }>) {
 async function onSubmit() {
   if (rating.value < 1) return
   state.value = 'submitting'
+  const cleanComment = comment.value.trim()
+  const optIn = isAuthenticated.value && allowAuthorReply.value && cleanComment.length > 0
   const payload: FeedbackSubmission = {
     tutorialSlug: props.slug,
     ratingUseCase: null,
@@ -145,8 +158,9 @@ async function onSubmit() {
     ratingInteresting: null,
     ratingVisuals: null,
     npsScore: STAR_TO_NPS[rating.value] ?? null,
-    comment: comment.value.trim(),
-    wasAuthenticated,
+    comment: cleanComment,
+    wasAuthenticated: isAuthenticated.value,
+    allowAuthorReply: optIn,
     honeypot: honeypot.value,
   }
   try {
@@ -158,6 +172,16 @@ async function onSubmit() {
     if (!r.ok) {
       const body = await r.json().catch(() => ({}))
       throw new Error(body.error || `HTTP ${r.status}`)
+    }
+    const resBody = await r.json().catch(() => ({}))
+    if (optIn && resBody?.submissionId) {
+      try {
+        await csrfFetch('/api/optInFeedbackReply', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ submissionId: resBody.submissionId }),
+        })
+      } catch { /* non-fatal: feedback is still saved */ }
     }
     state.value = 'success'
     try { localStorage.setItem(STORAGE_KEY, 'submitted') } catch { /* private mode */ }
@@ -205,6 +229,18 @@ async function onSubmit() {
   outline: none;
   border-color: var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
   box-shadow: 0 0 0 1px var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
+}
+.tr__reply-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--sapContent_LabelColor, var(--sapTextColor));
+  cursor: pointer;
+}
+.tr__reply-optin input {
+  margin-top: 0.15rem;
 }
 .tr__nudge {
   margin-top: 0.625rem;

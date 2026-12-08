@@ -21,6 +21,14 @@
           placeholder="What worked well or could be clearer? If you need an answer or found a broken step, use GitHub or SAP Community."
         ></textarea>
       </label>
+      <label
+        v-if="form.wasAuthenticated && form.comment.trim().length > 0"
+        class="feedback-reply-optin"
+        data-testid="allow-author-reply"
+      >
+        <input v-model="form.allowAuthorReply" type="checkbox" />
+        <span>Allow the tutorial author to send me a reply via email (your name and email stay hidden from the author)</span>
+      </label>
       <div
         v-if="showQuestionNudge"
         class="feedback-nudge"
@@ -79,7 +87,7 @@ const form = reactive<FeedbackSubmission>({
   tutorialSlug: props.slug,
   ratingUseCase: null, ratingRelevance: null, ratingDuration: null,
   ratingStructure: null, ratingInteresting: null, ratingVisuals: null,
-  npsScore: null, comment: '', wasAuthenticated: false, honeypot: ''
+  npsScore: null, comment: '', wasAuthenticated: false, allowAuthorReply: true, honeypot: ''
 });
 
 const showQuestionNudge = computed(() => looksLikeQuestion(form.comment));
@@ -112,6 +120,8 @@ async function onSubmit() {
 .feedback-scale { display: flex; gap: 0.25rem; flex-wrap: wrap; }
 .feedback-scale button { min-width: 2rem; padding: 0.25rem; border: 1px solid var(--sapButton_BorderColor, #ccc); background: var(--sapButton_Background, #fff); cursor: pointer; }
 .feedback-scale button.selected { background: var(--sapButton_Selected_Background, #0070f2); color: var(--sapButton_Selected_TextColor, #fff); }
+.feedback-reply-optin { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0 0 0.75rem; font-size: 0.8125rem; cursor: pointer; }
+.feedback-reply-optin input { margin-top: 0.15rem; }
 .feedback-nudge { margin: 0 0 0.875rem; padding: 0.625rem 0.75rem; background: var(--sapInformationBackground, #e8f3ff); border: 1px solid var(--sapInformationBorderColor, #0070f2); border-radius: 0.375rem; font-size: 0.8125rem; }
 .feedback-nudge__text { margin: 0 0 0.375rem; line-height: 1.4; }
 .feedback-nudge__links { display: flex; flex-wrap: wrap; gap: 0.75rem; }

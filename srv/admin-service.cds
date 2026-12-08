@@ -866,9 +866,20 @@ service AdminService {
   @readonly entity PipelineLogItems as projection on ims.PipelineLogItems;
   @readonly entity JobLogItems      as projection on ims.JobLogItems;
 
-  @readonly entity TutorialFeedback as projection on ims.TutorialFeedback actions {
+  @readonly entity TutorialFeedback as projection on ims.TutorialFeedback {
+    *,
+    relay.replyEligible as replyEligible : Boolean,
+    relay.authorReply   as authorReply   : String(2000),
+    relay.repliedAt     as repliedAt     : Timestamp,
+    relay.repliedBy     as repliedBy     : String(255)
+  } excluding { relay } actions {
     action markFeedbackIrrelevant(reason : String(500)) returns {};
     action unmarkFeedbackIrrelevant() returns {};
+    action replyToFeedback(
+      @Common.Label: 'Reply to Learner (sent via email; learner identity remains hidden)'
+      @UI.MultiLineText
+      replyText : String(2000)
+    ) returns {};
   };
   @readonly entity TutorialFeedbackAggregate as projection on ims.TutorialFeedbackAggregate;
 

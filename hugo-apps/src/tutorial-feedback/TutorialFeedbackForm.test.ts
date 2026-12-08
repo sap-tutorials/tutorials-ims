@@ -26,4 +26,17 @@ describe('TutorialFeedbackForm (#3149)', () => {
     const body = new URL(ghLink.attributes('href')!).searchParams.get('body') || ''
     expect(body).toContain('I am stuck on step 3 and getting an error connecting to ADT')
   })
+
+  it('shows the blind-reply opt-in checkbox when authenticated and comment is non-empty (#3149 Phase 2)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+    const wrapper = mount(TutorialFeedbackForm, {
+      props: { slug: 'abap-create-project', onClose: () => {} },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(wrapper.find('[data-testid="allow-author-reply"]').exists()).toBe(false)
+    await wrapper.find('textarea').setValue('Helpful walkthrough!')
+    expect(wrapper.find('[data-testid="allow-author-reply"]').exists()).toBe(true)
+  })
 })
