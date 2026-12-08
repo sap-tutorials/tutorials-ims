@@ -1,0 +1,37 @@
+<core:FragmentDefinition
+  xmlns="sap.m"
+  xmlns:core="sap.ui.core"
+  xmlns:f="sap.ui.layout.form">
+  <Dialog
+    id="sageReleaseDialog"
+    title="{dialog>/dialogTitle}"
+    contentWidth="560px"
+    contentHeight="auto">
+    <f:SimpleForm editable="true" layout="ResponsiveGridLayout">
+      <Label text="{i18n>fieldVsixFile}" />
+      <VBox>
+        <HBox alignItems="Center">
+          <Button
+            text="{i18n>buttonChooseFile}"
+            icon="sap-icon://upload"
+            press=".onDialogChooseFile" />
+          <Text
+            text="{dialog>/selectedFileLabel}"
+            class="sapUiSmallMarginBegin" />
+        </HBox>
+      </VBox>
+      <Label text="{i18n>fieldVersion}" required="true" />
+      <Input value="{dialog>/version}" placeholder="2.0.8" />
+      <Label text="{i18n>fieldTitle}" />
+      <Input value="{dialog>/title}" placeholder="SAGE 2.0.8: SAP-default author sign-in" />
+      <Label text="{i18n>fieldReleaseNotes}" />
+      <TextArea value="{dialog>/releaseNotes}" rows="6" placeholder="Release notes / changelog highlights..." />
+      <Label text="{i18n>fieldIsLatest}" />
+      <CheckBox selected="{dialog>/isLatest}" />
+    </f:SimpleForm>
+    <buttons>
+      <Button text="{i18n>buttonSave}" type="Emphasized" press=".onDialogSave" enabled="{= !${dialog>/busy}}" />
+      <Button text="{i18n>buttonCancel}" press=".onDialogCancel" enabled="{= !${dialog>/busy}}" />
+    </buttons>
+  </Dialog>
+</core:FragmentDefinition>

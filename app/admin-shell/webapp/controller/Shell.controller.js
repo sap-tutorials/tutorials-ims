@@ -70,7 +70,8 @@ sap.ui.define([
     channelSubmissions: "channelSubmissions",
     semaphoreConfig: "semaphoreConfig",
     health: "health",
-    quarantineEvents: "quarantineEvents"
+    quarantineEvents: "quarantineEvents",
+    sageReleases: "sageReleases"
   };
 
   var NAV_KEY_TO_TITLE = {
@@ -135,7 +136,8 @@ sap.ui.define([
     channelTopicMap: "Channel Topic Map",
     channelSubmissions: "Channel Submissions",
     semaphoreConfig: "Semaphore Config",
-    quarantineEvents: "Quarantined Tutorials"
+    quarantineEvents: "Quarantined Tutorials",
+    sageReleases: "SAGE Releases"
   };
 
   return Controller.extend("sap.tutorials.admin.shell.controller.Shell", {

@@ -4236,6 +4236,116 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CHECKPOINTS"
     },
+    "com.sap.developers.ims.SageReleases": {
+      "kind": "entity",
+      "@assert.unique.version": [
+        {
+          "=": "version"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "version": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "VERSION"
+        },
+        "title": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "TITLE"
+        },
+        "releaseNotes": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "RELEASENOTES"
+        },
+        "isLatest": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISLATEST"
+        },
+        "publishedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "PUBLISHEDAT"
+        },
+        "filename": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "FILENAME"
+        },
+        "mimeType": {
+          "type": "cds.String",
+          "length": 128,
+          "default": {
+            "val": "application/octet-stream"
+          },
+          "@cds.persistence.name": "MIMETYPE"
+        },
+        "byteSize": {
+          "type": "cds.Integer64",
+          "@cds.persistence.name": "BYTESIZE"
+        },
+        "contentHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "CONTENTHASH"
+        },
+        "sourceUrl": {
+          "type": "cds.String",
+          "length": 1024,
+          "@cds.persistence.name": "SOURCEURL"
+        },
+        "hasAsset": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "HASASSET"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "version": {
+            "paths": [
+              {
+                "ref": [
+                  "version"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.SageReleases"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_SAGERELEASES"
+    },
     "com.sap.developers.ims.HomepageFeaturedTopics": {
       "kind": "entity",
       "@assert.unique.concept": [

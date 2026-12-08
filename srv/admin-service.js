@@ -58,6 +58,7 @@ import { VERB_DEFAULTS, SHELF_DEFAULTS } from './lib/homepage/verb-shelf-default
 import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js';
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
+import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
 import {
   DEFAULT_MODEL_NAME,
   DEFAULT_EMBEDDING_MODEL,
@@ -3446,6 +3447,72 @@ export default class AdminService extends cds.ApplicationService {
         value,
         expiresAt: new Date(Date.now() + REVEAL_WINDOW_MS),
       };
+    });
+
+    // ── Issue #3344: SAGE VS Code extension releases ──────────────────────
+    this.before('CREATE', 'SageReleases', async (req) => {
+      try {
+        req.data.version = normalizeSageVersion(req.data.version);
+      } catch (err) {
+        return req.reject(400, err.message);
+      }
+      const { SageReleases } = cds.entities('com.sap.developers.ims');
+      const dup = await SELECT.one.from(SageReleases).columns('ID').where({ version: req.data.version });
+      if (dup) {
+        return req.reject(409, `SAGE release version '${req.data.version}' already exists`);
+      }
+      if (!req.data.publishedAt) {
+        req.data.publishedAt = new Date().toISOString();
+      }
+      if (req.data.isLatest == null) {
+        const anyExisting = await SELECT.one.from(SageReleases).columns('ID');
+        req.data.isLatest = !anyExisting;
+      }
+    });
+
+    this.before('UPDATE', 'SageReleases', async (req) => {
+      if ('version' in req.data && req.data.version != null) {
+        try {
+          req.data.version = normalizeSageVersion(req.data.version);
+        } catch (err) {
+          return req.reject(400, err.message);
+        }
+      }
+    });
+
+    this.after(['CREATE', 'UPDATE'], 'SageReleases', async (data, req) => {
+      const id = data?.ID || req.data?.ID || req.params?.[0]?.ID || req.params?.[0];
+      const isLatest = data?.isLatest ?? req.data?.isLatest;
+      if (isLatest === true && id) {
+        const { SageReleases } = cds.entities('com.sap.developers.ims');
+        await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
+      }
+    });
+
+    this.before('DELETE', 'SageReleases', async (req) => {
+      const id = req.data?.ID || req.params?.[0]?.ID || req.params?.[0];
+      if (!id) return;
+      const { SageReleases } = cds.entities('com.sap.developers.ims');
+      const row = await SELECT.one.from(SageReleases).columns('ID', 'sourceUrl').where({ ID: id });
+      if (row?.sourceUrl) {
+        try {
+          await removeSageReleaseAsset(row.sourceUrl);
+        } catch (err) {
+          LOG.warn(`admin-service: failed to remove SAGE asset for ${id}: ${err.message ?? err}`);
+        }
+      }
+    });
+
+    this.on('setAsLatest', 'SageReleases', async (req) => {
+      const param = req.params?.[0];
+      const id = typeof param === 'object' ? param?.ID : param;
+      if (!id) return req.reject(400, 'SAGE release ID required');
+      const { SageReleases } = cds.entities('com.sap.developers.ims');
+      const row = await SELECT.one.from(SageReleases).where({ ID: id });
+      if (!row) return req.reject(404, 'SAGE release not found');
+      await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
+      await UPDATE(SageReleases).set({ isLatest: true }).where({ ID: id });
+      return SELECT.one.from(SageReleases).where({ ID: id });
     });
 
     // Task 17 (#600) — audit listener for the TutorialProgressReset event

@@ -1,0 +1,92 @@
+<mvc:View
+  controllerName="sap.tutorials.admin.sageReleases.controller.SageReleases"
+  xmlns:mvc="sap.ui.core.mvc"
+  xmlns="sap.m"
+  xmlns:core="sap.ui.core"
+  height="100%">
+  <Page showHeader="false">
+    <VBox class="sapUiMediumMargin">
+      <Title text="{i18n>pageTitle}" level="H2" class="sapUiSmallMarginBottom" />
+      <MessageStrip
+        text="{i18n>infoStrip}"
+        type="Information"
+        showIcon="true"
+        class="sapUiSmallMarginBottom" />
+
+      <Table
+        id="sageReleasesTable"
+        items="{releases>/items}"
+        growing="true"
+        growingThreshold="50"
+        noDataText="{i18n>noReleases}"
+        mode="None">
+        <headerToolbar>
+          <OverflowToolbar>
+            <Title text="{i18n>tableTitle}" level="H3" />
+            <ToolbarSpacer />
+            <SearchField id="releaseSearch" width="20rem" placeholder="{i18n>searchPlaceholder}" liveChange=".onSearch" />
+            <Button text="{i18n>buttonAdd}" icon="sap-icon://add" type="Emphasized" press=".onAdd" />
+            <Button icon="sap-icon://refresh" tooltip="{i18n>buttonRefresh}" press=".onRefresh" />
+          </OverflowToolbar>
+        </headerToolbar>
+        <columns>
+          <Column width="14rem"><Text text="{i18n>colVersion}" /></Column>
+          <Column width="9rem"><Text text="{i18n>colStatus}" /></Column>
+          <Column width="20rem"><Text text="{i18n>colPackage}" /></Column>
+          <Column><Text text="{i18n>colReleaseNotes}" /></Column>
+          <Column width="11rem"><Text text="{i18n>colPublishedAt}" /></Column>
+          <Column width="12rem" hAlign="End"><Text text="{i18n>colActions}" /></Column>
+        </columns>
+        <items>
+          <ColumnListItem>
+            <cells>
+              <ObjectIdentifier title="v{releases>version}" text="{releases>title}" />
+              <ObjectStatus
+                text="{releases>statusText}"
+                state="{releases>statusState}"
+                icon="{releases>statusIcon}" />
+              <VBox>
+                <ObjectStatus
+                  text="{releases>assetBadgeText}"
+                  state="{releases>assetBadgeState}"
+                  icon="{releases>assetBadgeIcon}" />
+                <Text text="{releases>hashSummary}" visible="{= !!${releases>hashSummary}}" />
+              </VBox>
+              <Text text="{releases>releaseNotes}" maxLines="3" />
+              <Text text="{releases>publishedAtFormatted}" />
+              <HBox justifyContent="End">
+                <Button
+                  icon="sap-icon://upload"
+                  press=".onUploadRow"
+                  tooltip="{i18n>buttonUpload}"
+                  type="Transparent" />
+                <Button
+                  icon="sap-icon://download"
+                  press=".onDownloadRow"
+                  tooltip="{i18n>buttonDownload}"
+                  enabled="{releases>hasAsset}"
+                  type="Transparent" />
+                <Button
+                  icon="sap-icon://favorite"
+                  press=".onSetLatest"
+                  tooltip="{i18n>buttonSetLatest}"
+                  enabled="{= !${releases>isLatest}}"
+                  type="Transparent" />
+                <Button
+                  icon="sap-icon://edit"
+                  press=".onEdit"
+                  tooltip="{i18n>buttonEdit}"
+                  type="Transparent" />
+                <Button
+                  icon="sap-icon://delete"
+                  press=".onDelete"
+                  tooltip="{i18n>buttonDelete}"
+                  type="Transparent" />
+              </HBox>
+            </cells>
+          </ColumnListItem>
+        </items>
+      </Table>
+    </VBox>
+  </Page>
+</mvc:View>
