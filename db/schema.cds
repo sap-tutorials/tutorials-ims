@@ -774,6 +774,8 @@ entity ChatSettings : cuid, managed {
   enabled              : Boolean default false;
   deploymentId         : String(100);
   modelName            : String(100);
+  reasoningModelName   : String(100);
+  batchModelName       : String(100);
   temperature          : Decimal(3, 2);
   maxTokens            : Integer;
   maxRequestsPerUser   : Integer default 100;

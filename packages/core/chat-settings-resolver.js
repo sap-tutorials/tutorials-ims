@@ -1,15 +1,26 @@
-// srv/lib/chat-settings-resolver.js
+// packages/core/chat-settings-resolver.js
 // Resolves modelName + deploymentId (for orchestration) and model (for
 // embeddings) from ChatSettings, env vars, and hardcoded defaults. Every
 // AI-call site in the app resolves configuration through this file — no
 // inline duplication. See docs/superpowers/plans/2026-07-04-959-pr1-consolidate-ai-resolution.md.
 //
-// resolveChatLlmSettings() resolution order:
-//   1. ChatSettings.modelName / deploymentId (CAP entity, lowercase keys)
-//   2. ChatSettings raw-SQL UPPERCASE column shape (HANA build-pipeline path)
-//   3. process.env.CHAT_MODEL_NAME / CHAT_DEPLOYMENT_ID
-//   4. modelName: hardcoded 'anthropic--claude-4.6-sonnet'
-//      deploymentId: NO fallback — throws with a diagnostic message.
+// resolveChatLlmSettings({ useCase }) resolution order:
+//   - useCase === 'reasoning' (Code Check, Free-Text Grading, Challenge Grading,
+//     Freshness Detector, AI Quiz/Challenge Authoring, Explainer, OS-Variant):
+//       1. ChatSettings.reasoningModelName / REASONINGMODELNAME
+//       2. process.env.CHAT_REASONING_MODEL_NAME
+//       3. Falls through to primary chat model resolution below.
+//   - useCase === 'batch' (KG Concept Extraction, Community Blog Classifier,
+//     News Relevance Classifier, Category Classifier, Community Labels, Channels):
+//       1. ChatSettings.batchModelName / BATCHMODELNAME
+//       2. process.env.CHAT_BATCH_MODEL_NAME
+//       3. Falls through to primary chat model resolution below.
+//   - Primary chat model ('chat' / default):
+//       1. ChatSettings.modelName / deploymentId (CAP entity, lowercase keys)
+//       2. ChatSettings raw-SQL UPPERCASE column shape (HANA build-pipeline path)
+//       3. process.env.CHAT_MODEL_NAME / CHAT_DEPLOYMENT_ID
+//       4. modelName: hardcoded DEFAULT_MODEL_NAME ('gpt-6.1-terra')
+//          deploymentId: NO fallback — throws with a diagnostic message.
 //
 // resolveEmbeddingSettings() resolution order:
 //   1. ChatSettings.embeddingModel (CAP entity, lowercase keys)
@@ -24,11 +35,33 @@
 // SDK and got an opaque "upstream error" 3 seconds later).
 
 import cds from '@sap/cds';
+import {
+  DEFAULT_MODEL_NAME,
+  DEFAULT_EMBEDDING_MODEL,
+  AI_CORE_CHAT_MODELS,
+  AI_CORE_EMBEDDING_MODELS,
+  VALID_CHAT_MODEL_IDS,
+  VALID_EMBEDDING_MODEL_IDS,
+  isValidChatModel,
+  isValidEmbeddingModel,
+  modelSupportsTemperature,
+  buildModelParams,
+} from './ai-model-catalog.js';
+
+export {
+  DEFAULT_MODEL_NAME,
+  DEFAULT_EMBEDDING_MODEL,
+  AI_CORE_CHAT_MODELS,
+  AI_CORE_EMBEDDING_MODELS,
+  VALID_CHAT_MODEL_IDS,
+  VALID_EMBEDDING_MODEL_IDS,
+  isValidChatModel,
+  isValidEmbeddingModel,
+  modelSupportsTemperature,
+  buildModelParams,
+};
 
 const LOG = cds.log('chat-settings-resolver');
-
-const DEFAULT_MODEL_NAME = 'anthropic--claude-4.6-sonnet';
-const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small';
 
 /**
  * Read the singleton ChatSettings row. Tolerant of build-pipeline contexts
@@ -46,7 +79,7 @@ async function readChatSettings() {
     // Build-pipeline path: cds.entities not initialized, try raw SQL.
     const db = await cds.connect.to('db');
     const rows = await db.run(
-      'SELECT modelName, deploymentId, embeddingModel FROM COM_SAP_DEVELOPERS_IMS_CHATSETTINGS LIMIT 1'
+      'SELECT modelName, reasoningModelName, batchModelName, deploymentId, embeddingModel FROM COM_SAP_DEVELOPERS_IMS_CHATSETTINGS LIMIT 1'
     );
     return rows?.[0] ?? null;
   } catch (err) {
@@ -58,18 +91,34 @@ async function readChatSettings() {
 /**
  * Resolve modelName + deploymentId for an OrchestrationClient call.
  *
+ * @param {object} [opts]
+ * @param {'chat'|'reasoning'|'batch'} [opts.useCase='chat']
  * @returns {Promise<{ modelName: string, deploymentId: string }>}
  * @throws if deploymentId resolves to null/empty after the full fallback chain.
  *   Error message names the env var and the ChatSettings column so the
  *   operator can fix it without spelunking through srv/lib.
  */
-export async function resolveChatLlmSettings() {
+export async function resolveChatLlmSettings(opts = {}) {
+  const useCase = opts?.useCase || 'chat';
   const settings = await readChatSettings();
 
-  const modelName = settings?.modelName
+  const baseModelName = settings?.modelName
     || settings?.MODELNAME
     || process.env.CHAT_MODEL_NAME
     || DEFAULT_MODEL_NAME;
+
+  let modelName = baseModelName;
+  if (useCase === 'reasoning') {
+    modelName = settings?.reasoningModelName
+      || settings?.REASONINGMODELNAME
+      || process.env.CHAT_REASONING_MODEL_NAME
+      || baseModelName;
+  } else if (useCase === 'batch') {
+    modelName = settings?.batchModelName
+      || settings?.BATCHMODELNAME
+      || process.env.CHAT_BATCH_MODEL_NAME
+      || baseModelName;
+  }
 
   const deploymentId = settings?.deploymentId
     || settings?.DEPLOYMENTID

@@ -806,9 +806,13 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
   // mocked. The env-var + hardcoded literal below duplicate the resolver's own
   // fallback chain as an in-place safety net for the edge case where a caller
   // passes `modelName: undefined` (unreachable in production).
-  const effectiveModel = modelName || process.env.CHAT_MODEL_NAME || 'anthropic--claude-4.6-sonnet';
+  const effectiveModel = modelName || process.env.CHAT_MODEL_NAME || 'gpt-6.1-terra';
   const effectiveTemperature = temperature != null ? Number(temperature) : 0.51;
   const effectiveMaxTokens = maxTokens != null ? Number(maxTokens) : 10025;
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(effectiveModel).trim());
+  const modelParams = supportsTemp
+    ? { max_tokens: effectiveMaxTokens, temperature: effectiveTemperature }
+    : { max_tokens: effectiveMaxTokens };
   const effectiveTools = Array.isArray(tools) ? tools : [SEARCH_TUTORIALS_TOOL];
   const allowedToolNames = new Set(effectiveTools.map(tool => tool.function?.name));
   let client;
@@ -818,7 +822,7 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
         promptTemplating: {
           model: {
             name: effectiveModel,
-            params: { max_tokens: effectiveMaxTokens, temperature: effectiveTemperature }
+            params: modelParams
           },
           prompt: {
             template: [{ role: 'system', content: system }],

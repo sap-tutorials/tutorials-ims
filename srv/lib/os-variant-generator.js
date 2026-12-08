@@ -76,14 +76,15 @@ export async function generateOsVariants({
   }
 
   try {
-    const { modelName, deploymentId } = await resolveChatLlmSettings();
+    const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'reasoning' });
     resolvedModel = modelName;
+    const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
     const client = new OrchestrationClient(
       {
         promptTemplating: {
           model: {
             name: modelName,
-            params: { max_tokens: 2000, temperature: 0.2 },
+            params: { max_tokens: 2000, ...(supportsTemp ? { temperature: 0.2 } : {}) },
           },
           prompt: {
             template: [{ role: 'system', content: SYSTEM_PROMPT }],

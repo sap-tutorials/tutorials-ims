@@ -61,11 +61,12 @@ async function makeRealCallLlm() {
   // orchestration SDK the same way for ESM-interop consistency.
   const { OrchestrationClient } = await import('@sap-ai-sdk/orchestration');
   const { resolveChatLlmSettings } = await import('../../srv/lib/chat-settings-resolver.js');
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   return async (system, user) => {
     const client = new OrchestrationClient(
       { promptTemplating: {
-          model: { name: modelName, params: { max_tokens: 1024, temperature: 0 } },
+          model: { name: modelName, params: { max_tokens: 1024, ...(supportsTemp ? { temperature: 0 } : {}) } },
           prompt: { template: [{ role: 'system', content: system }] },
       } },
       { deploymentId });

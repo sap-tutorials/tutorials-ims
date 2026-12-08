@@ -60,7 +60,7 @@ export async function classifyViaLlm({ title, description, tagSlugs, taxonomy })
 
   // Resolve modelName + deploymentId. See srv/lib/chat-settings-resolver.js.
   // Throws when both ChatSettings.deploymentId and the env-var fallback are unresolvable.
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
 
   // 2. Build the taxonomy slug enum from the supplied taxonomy.
   const knownSlugs = taxonomy.map(c => c.slug);
@@ -133,6 +133,7 @@ export async function classifyViaLlm({ title, description, tagSlugs, taxonomy })
   // 5. Construct OrchestrationClient.
   //    LlmModelDetails.params accepts arbitrary extra keys — tool_choice is
   //    passed here, identical to the pattern in code-check-llm.js.
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   const client = new OrchestrationClient(
     {
       promptTemplating: {
@@ -140,7 +141,7 @@ export async function classifyViaLlm({ title, description, tagSlugs, taxonomy })
           name: modelName,
           params: {
             max_tokens: MAX_TOKENS,
-            temperature: TEMPERATURE,
+            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
             tool_choice: {
               type: 'function',
               function: { name: TOOL_NAME },
