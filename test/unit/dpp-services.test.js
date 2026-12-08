@@ -2,7 +2,7 @@
 //   - sap.dpp.InformationService (/dpp/information)
 //   - sap.ilm.RetentionService   (/dpp/retention)
 
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import cds from '@sap/cds';
 import { _resetPlanForTest } from '../../srv/lib/anonymization-cascade.js';
 import DppInformationService from '../../srv/dpp-information-service.js';
@@ -36,6 +36,13 @@ beforeAll(async () => {
     cds.env.requires?.['sap.ilm.RetentionService'] ?? {}
   );
   await retSrv.init();
+});
+
+afterAll(async () => {
+  // Stop CAP queue/scheduling work before SQLite closes, so no background
+  // console RPC reaches a Vitest worker after its environment is torn down.
+  await cds.emit('shutdown');
+  await cds.db?.disconnect();
 });
 
 beforeEach(async () => {
