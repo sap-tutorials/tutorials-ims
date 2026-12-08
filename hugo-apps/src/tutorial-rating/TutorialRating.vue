@@ -12,8 +12,8 @@
       <span>Thanks — feedback recorded.</span>
     </div>
     <template v-else>
-      <h3 class="tr__title">How was this tutorial?</h3>
-      <p class="tr__hint">Your rating helps the author improve this content.</p>
+      <h3 class="tr__title">Rate this tutorial</h3>
+      <p class="tr__hint">Private feedback for the author (your identity stays hidden). For public Q&amp;A or broken steps, use SAP Community or GitHub below.</p>
       <ui5-rating-indicator
         ref="ratingRef"
         :value="rating"
@@ -25,9 +25,39 @@
         class="tr__comment"
         rows="3"
         maxlength="2000"
-        placeholder="What worked? What didn't? (optional)"
+        placeholder="What worked well or could be clearer? (Optional — your name and email are never shown to the author)"
         aria-label="Optional comment"
       ></textarea>
+      <label
+        v-if="isAuthenticated"
+        class="tr__reply-optin"
+        data-testid="allow-author-reply"
+      >
+        <input v-model="allowAuthorReply" type="checkbox">
+        <span>Allow the tutorial author to send me a blind reply via email (your name and email stay hidden from the author)</span>
+      </label>
+      <p v-else class="tr__signin-hint" data-testid="signin-reply-hint">
+        Sign in if you would like the option to receive a blind email reply from the author.
+      </p>
+      <div
+        v-if="showQuestionNudge"
+        class="tr__nudge"
+        data-testid="question-nudge"
+        role="status"
+        aria-live="polite"
+      >
+        <p class="tr__nudge-text">
+          <strong>Asking a troubleshooting question or reporting a bug?</strong> For public 2-way Q&amp;A or issue tracking, you can also carry your text straight into a GitHub issue or SAP Community:
+        </p>
+        <div class="tr__nudge-links">
+          <a :href="githubIssueHref" target="_blank" rel="noopener noreferrer" class="tr__nudge-link">
+            Report issue on GitHub (pre-filled) &#x2197;
+          </a>
+          <a :href="communitySearchHref" target="_blank" rel="noopener noreferrer" class="tr__nudge-link">
+            Search / Ask in SAP Community &#x2197;
+          </a>
+        </div>
+      </div>
       <input
         v-model="honeypot"
         type="text"
@@ -50,7 +80,14 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { csrfFetch } from '../shared/csrf-fetch'
+import {
+  buildCommunitySearchUrl,
+  buildGithubIssueUrl,
+  looksLikeQuestion,
+  readPageFeedbackContext,
+} from '../shared/feedback-links'
 
 const props = defineProps<{ slug: string }>()
 
@@ -66,6 +103,7 @@ interface FeedbackSubmission {
   npsScore: RatingScale
   comment: string
   wasAuthenticated: boolean
+  allowAuthorReply: boolean
   honeypot: string
 }
 
@@ -78,7 +116,18 @@ const honeypot = ref('')
 const state = ref<'idle' | 'submitting' | 'success' | 'error' | 'dismissed'>('idle')
 const error = ref('')
 const ratingRef = ref<HTMLElement | null>(null)
-let wasAuthenticated = false
+const isAuthenticated = ref(false)
+const allowAuthorReply = ref(true)
+
+const showQuestionNudge = computed(() => looksLikeQuestion(comment.value))
+const githubIssueHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug)
+  return buildGithubIssueUrl({ ...ctx, comment: comment.value })
+})
+const communitySearchHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug)
+  return buildCommunitySearchUrl(ctx)
+})
 
 onMounted(async () => {
   try {
@@ -87,9 +136,24 @@ onMounted(async () => {
       return
     }
   } catch { /* private mode — fall through and show */ }
+  if (typeof document !== 'undefined') {
+    if (document.documentElement.dataset.authenticated === 'true') {
+      isAuthenticated.value = true
+    }
+    document.addEventListener('auth-resolved', ((e: CustomEvent<{ authenticated?: boolean }>) => {
+      if (typeof e.detail?.authenticated === 'boolean') {
+        isAuthenticated.value = e.detail.authenticated
+      }
+    }) as EventListener)
+  }
   try {
     const r = await fetch('/auth/user', { credentials: 'include' })
-    wasAuthenticated = r.ok
+    if (r.ok && !r.redirected) {
+      const ct = r.headers?.get?.('content-type')
+      if (!ct || ct.includes('application/json')) {
+        isAuthenticated.value = true
+      }
+    }
   } catch { /* anonymous */ }
 })
 
@@ -101,6 +165,8 @@ function onChange(e: CustomEvent<{ value: number }>) {
 async function onSubmit() {
   if (rating.value < 1) return
   state.value = 'submitting'
+  const cleanComment = comment.value.trim()
+  const optIn = isAuthenticated.value && allowAuthorReply.value && cleanComment.length > 0
   const payload: FeedbackSubmission = {
     tutorialSlug: props.slug,
     ratingUseCase: null,
@@ -110,8 +176,9 @@ async function onSubmit() {
     ratingInteresting: null,
     ratingVisuals: null,
     npsScore: STAR_TO_NPS[rating.value] ?? null,
-    comment: comment.value.trim(),
-    wasAuthenticated,
+    comment: cleanComment,
+    wasAuthenticated: isAuthenticated.value,
+    allowAuthorReply: optIn,
     honeypot: honeypot.value,
   }
   try {
@@ -123,6 +190,16 @@ async function onSubmit() {
     if (!r.ok) {
       const body = await r.json().catch(() => ({}))
       throw new Error(body.error || `HTTP ${r.status}`)
+    }
+    const resBody = await r.json().catch(() => ({}))
+    if (optIn && resBody?.submissionId) {
+      try {
+        await csrfFetch('/api/optInFeedbackReply', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ submissionId: resBody.submissionId }),
+        })
+      } catch { /* non-fatal: feedback is still saved */ }
     }
     state.value = 'success'
     try { localStorage.setItem(STORAGE_KEY, 'submitted') } catch { /* private mode */ }
@@ -170,6 +247,46 @@ async function onSubmit() {
   outline: none;
   border-color: var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
   box-shadow: 0 0 0 1px var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
+}
+.tr__reply-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--sapContent_LabelColor, var(--sapTextColor));
+  cursor: pointer;
+}
+.tr__reply-optin input {
+  margin-top: 0.15rem;
+}
+.tr__signin-hint {
+  margin: 0.45rem 0 0;
+  font-size: 0.78rem;
+  color: var(--sapContent_LabelColor);
+}
+.tr__nudge {
+  margin-top: 0.625rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--sapInformationBackground, #e8f3ff);
+  border: 1px solid var(--sapInformationBorderColor, #0070f2);
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  color: var(--sapTextColor);
+}
+.tr__nudge-text {
+  margin: 0 0 0.375rem;
+  line-height: 1.4;
+}
+.tr__nudge-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.tr__nudge-link {
+  font-weight: 600;
+  color: var(--sapLinkColor, #0070f2);
+  text-decoration: underline;
 }
 .tr__hp {
   position: absolute;

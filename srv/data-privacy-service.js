@@ -21,8 +21,10 @@ import cds from '@sap/cds';
 import { getCascadePlan }     from './lib/anonymization-cascade.js';
 import { resolveSubjectKeys } from './lib/data-subject-resolver.js';
 import { createAuditEmitter } from './lib/audit-event.js';
+import { ILM_OBJECTS }        from './dpp-retention-service.js';
 
 const LOG = cds.log('data-privacy-service');
+const DPI_LAUNCHPAD_URL_KEY = 'dpi.launchpad.url';
 
 // The 9 @PersonalData.IsPotentiallyPersonal fields on ims.Users.
 // Kept as an explicit list so the subject block is stable even if the model
@@ -39,13 +41,74 @@ const SECTION_META_COLS = ['createdAt', 'modifiedAt'];
 export default class DataPrivacyService extends cds.ApplicationService {
   async init() {
     this.on('exportDataSubject', this._handleExport.bind(this));
+    this.on('getDpiConfig', this._handleGetDpiConfig.bind(this));
+    this.on('setDpiLaunchpadUrl', this._handleSetDpiLaunchpadUrl.bind(this));
     return super.init();
+  }
+
+  async _findUser(userId) {
+    if (!userId) return null;
+    const { Users } = cds.entities('com.sap.developers.ims');
+    let user = await SELECT.one.from(Users).where({ ID: userId });
+    if (!user) {
+      user = await SELECT.one.from(Users).where({ uuid: userId });
+    }
+    if (!user) {
+      user = await SELECT.one.from(Users).where({ sapId: userId });
+    }
+    return user ?? null;
+  }
+
+  async _handleGetDpiConfig() {
+    let launchpadUrl = process.env.DPI_LAUNCHPAD_URL ?? '';
+    try {
+      const { ImsConfig } = cds.entities('com.sap.developers.ims');
+      if (ImsConfig) {
+        const row = await SELECT.one.from(ImsConfig).where({ key: DPI_LAUNCHPAD_URL_KEY });
+        if (row?.value != null) {
+          launchpadUrl = row.value;
+        }
+      }
+    } catch (err) {
+      LOG.warn('getDpiConfig: ImsConfig read failed (using fallback):', err?.message ?? err);
+    }
+
+    return {
+      launchpadUrl,
+      informationEndpoint: '/dpp/information',
+      retentionEndpoint: '/dpp/retention/iLMObjects',
+      exportEndpoint: '/admin/data-privacy/exportDataSubject',
+      ilmObjectCount: Object.keys(ILM_OBJECTS).length,
+    };
+  }
+
+  async _handleSetDpiLaunchpadUrl(req) {
+    const raw = (req.data?.launchpadUrl ?? '').trim();
+    if (raw && !/^https:\/\/\S+$/i.test(raw)) {
+      return req.reject(400, 'launchpadUrl must be a valid https:// URL or empty string');
+    }
+
+    const { ImsConfig } = cds.entities('com.sap.developers.ims');
+    if (ImsConfig) {
+      const existing = await SELECT.one.from(ImsConfig).where({ key: DPI_LAUNCHPAD_URL_KEY });
+      if (existing) {
+        await UPDATE(ImsConfig, existing.ID).set({ value: raw });
+      } else {
+        await INSERT.into(ImsConfig).entries({
+          ID: cds.utils.uuid(),
+          key: DPI_LAUNCHPAD_URL_KEY,
+          value: raw,
+        });
+      }
+    }
+
+    return { launchpadUrl: raw };
   }
 
   async _handleExport(req) {
     const { userId } = req.data;
 
-    // -- 1. Look up Users row -----------------------------------------------
+    // -- 1. Look up Users row (by ID, uuid, or sapId) -----------------------
     // cds.model can be null in vitest+CDS on Windows; fall back to cds.db.model.
     // Resolved once here and passed into helpers to avoid repeated lookups.
     const definitions = (cds.model ?? cds.db?.model)?.definitions;
@@ -53,8 +116,7 @@ export default class DataPrivacyService extends cds.ApplicationService {
       return req.reject(500, 'CDS model not available');
     }
 
-    const { Users } = cds.entities('com.sap.developers.ims');
-    const user = await SELECT.one.from(Users).where({ ID: userId });
+    const user = await this._findUser(userId);
     if (!user) {
       return req.reject(404, `User not found: ${userId}`);
     }
@@ -133,18 +195,35 @@ export default class DataPrivacyService extends cds.ApplicationService {
     sections.push({ entity: VerifiedPrincipals.name, count: bindings.length, rows: bindings });
     sections.push({ entity: PrincipalRoleGrants.name, count: grants.length, rows: grants });
 
-    // -- 4. Emit audit event (fail-open) ------------------------------------
+    // -- 4. Emit audit event + PrivacyProtectionActions record (fail-open) ---
+    const exportedAt = new Date().toISOString();
+    try {
+      const { PrivacyProtectionActions } = cds.entities('com.sap.developers.ims');
+      if (PrivacyProtectionActions) {
+        await INSERT.into(PrivacyProtectionActions).entries({
+          userUuid: user.uuid ?? user.sapId ?? user.ID,
+          actionType: 'DOWNLOAD',
+          requestedAt: exportedAt,
+          completedAt: exportedAt,
+          status: 'COMPLETED',
+          createdBy: req.user?.id ?? 'unknown',
+        });
+      }
+    } catch (err) {
+      LOG.warn('exportDataSubject: PrivacyProtectionActions insert failed (fail-open):', err?.message ?? err);
+    }
+
     // createAuditEmitter is already fail-open; binding may be null in unit tests.
     const auditBinding = await cds.connect.to('audit-log').catch(() => null);
     const audit = createAuditEmitter(auditBinding, LOG);
     await audit('DataSubjectExport', {
-      subjectId: userId,
+      subjectId: user.ID,
       by: req.user?.id ?? 'unknown',
     });
 
     // -- 5. Assemble and return the envelope --------------------------------
     const doc = {
-      exportedAt: new Date().toISOString(),
+      exportedAt,
       exportedBy: req.user?.id ?? 'unknown',
       subject,
       sections,

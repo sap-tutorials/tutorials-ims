@@ -38,11 +38,12 @@ flowchart TB
     end
 
     subgraph apps[App bundles]
-        AdminShell["app/admin-shell<br/>(UI5 + 11 Fiori Elements)"]
+        AdminShell["app/admin-shell<br/>(UI5 + 50+ Fiori Elements)"]
         Analytics["app/analytics-explorer<br/>(Vue 3 + Vite + Monaco)"]
         Scanner["app/scanner<br/>(UI5)"]
         Display["app/display-app<br/>(Vue 3 + Vite)"]
-        HugoApps["hugo-apps/<br/>(9 Vue 3 islands)"]
+        Drawings["app/display-app-drawings<br/>(Vue 3 + Vite)"]
+        HugoApps["hugo-apps/<br/>(~50 Vue 3 islands)"]
     end
 
     subgraph mta[MTA assembly]
@@ -519,8 +520,17 @@ Content-Type: application/json
 | Flag | Effect |
 |------|--------|
 | `--dry-run` | Show what would change without uploading |
-| `--force` | Skip delta detection, republish all files |
+| `--force` | Skip `/content/hashes` round-trip and upload all local files (note: default delta mode is already correctness-equivalent to `--force` because the server carries forward unchanged slugs on commit) |
+| `--verify-only` | Verify live `/content/hashes` against local build without publishing (exits 2 on mismatch) |
+| `--heal` | Re-upload only slugs that failed hash verification |
+| `--purge-orphans` | Soft-delete tutorials whose source markdown is no longer in upstream discovery (full mode only, capped) |
 | `--verbose` | Extra logging of hash comparisons |
+
+> **Chunked publish & post-publish verification:** `publish-content.ts` uses the chunked session protocol (`POST /content/publish/begin` → `/content/publish/append` batches → `/content/publish/commit`) so large payloads never fail on a single HTTP request, and automatically verifies `/content/hashes` after commit (**exits 2 on hash mismatch**). Every publish records `ContentManifest.initiator` (`ci/<run_id>` or `<user>@<hostname>`).
+>
+> **Content Pages from HANA (`page-<name>`):** In addition to `/tutorials/:slug`, non-homepage content pages (`/browse/`, `/topics/`, `/channels/`, `/teched/`, verb pages, sitemaps, etc.) are published as gzip BLOBs under the `page-<name>` key namespace and served by CAP at `/content/pages/*`.
+>
+> **Mutable `ContentCurrent` (Option B, #2017):** Content serving supports the mutable `ContentCurrent` table alongside `ContentHistory` / `ContentFiles` (gated by 3 env flags, emitting `X-Content-Source: db-current` vs `db`), with rollback replaying `ContentHistory`. See [tutorials-ims-gotchas.md](../reference/tutorials-ims-gotchas.md).
 
 ### Exception Handling
 

@@ -19,7 +19,8 @@ async function draftCollections(channels, { llm }) {
 async function buildLlm() {
   const { OrchestrationClient } = await import('@sap-ai-sdk/orchestration');
   const { resolveChatLlmSettings } = await import('@tutorials/core/chat-settings-resolver.js');
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   return async (channels) => {
     const catalog = channels.map((c) => ({ sourceId: c.sourceId, name: c.name, purpose: c.purpose, focusAreas: c.focusAreas, tags: c.tags, category: c.category }));
     const tool = {
@@ -51,7 +52,7 @@ async function buildLlm() {
     };
     const client = new OrchestrationClient({
       promptTemplating: {
-        model: { name: modelName, params: { max_tokens: 4000, temperature: 0.3, tool_choice: { type: 'function', function: { name: 'submit_collections' } } } },
+        model: { name: modelName, params: { max_tokens: 4000, ...(supportsTemp ? { temperature: 0.3 } : {}), tool_choice: { type: 'function', function: { name: 'submit_collections' } } } },
         prompt: {
           template: [{ role: 'system', content: 'You are a curator grouping SAP developer channels into a small set of named, explained collections. Each collection has a short slug, a title, a 2-3 sentence intro on how to navigate it, and an ordered list of member channels (by sourceId) each with a one-line blurb.' }],
           tools: [tool],

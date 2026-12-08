@@ -15,16 +15,32 @@ CDS `@requires` is the in-process gate; the AppRouter ([approuter/xs-app.json](.
 
 | Service | Path | `@requires` | Purpose |
 |---------|------|-------------|---------|
-| DeveloperService | `/api` | `any` | Tutorial progress, step completion, event progress, `ChatConfig` public projection, `getRelevantSteps` for non-RAG fallback |
-| AdminService | `/admin` | `Admin` | Full CRUD over admin entities, GDPR anonymization, Joule settings (singleton), audit-log + change-tracking surface |
+| DeveloperService | `/api` | `any` (actions require `authenticated-user`) | Tutorial progress, step completion, event/App Space progress, `ChatConfig` public projection, `getRelevantSteps` for non-RAG fallback |
+| AdminService | `/admin` | `Admin` | Full CRUD over admin entities, GDPR anonymization, Joule/KG/homepage settings, job controls, audit-log + change-tracking surface |
+| AuthorService | `/author` | `Tutorial.Author` | Author-scoped operations (`MyOwnedTutorials`, `generateOsVariants`, `rebuildContent`, metadata updates) — see [author-service.md](./author-service.md) |
 | AnalyticsService | `/admin/analytics` | `Admin` | Ad-hoc analytics — entity browser over `@analytics.exposed` views + `runSelectQuery` action (SELECT-only, allowlisted, `LIMIT 5001`) |
 | ExportsService | `/admin/exports` | `Admin` | Long-running export jobs (CSV / Excel) for missions, accounts, completions |
+| DataPrivacyService | `/admin/data-privacy` | `Admin` | Data-subject personal-data export (`exportDataSubject`) and GDPR compliance reporting |
+| ContentModerationService | `/admin/content-moderation` | `Admin` | Moderation queue and review actions for external blog, news, and channel feeds |
 | DisplayService | `/display` | `DisplayApp` | Event leaderboard, burnup charts, track stats — feeds the rotating event-monitor dashboard via Socket.IO events on the `/ws/display` namespace |
-| ConsolidationService | `/api/v1` | `ConsolidationScope` | Account merge + legacy IMS endpoint compatibility for cutover-era integrations |
-| ScannerService | `/scanner` | `authenticated-user` | UI5 barcode-scanner functions: `getContestant(accountNumber)`, `claimPrize(recordId)`. Approuter route additionally gates with scope `MobileApp` |
-| SearchService | `/search` | `any` | `SearchableItems` HANA full-text projection — backs the global search bar, navigator, and Joule's `searchTutorials` tool |
-| ChatService | `/chat` | `authenticated-user` | ORD-symmetric shell with no entities; the streaming work happens at `POST /chat/stream` (Express, registered in `bootstrap`) |
+| DrawingService | `/drawings` | `Admin` | Event prize drawing functions (`listEvents`, `pool`, `draw`) backing `/drawings-ui/` |
+| ConsolidationService | `/api/v1` | `ConsolidationScope` | Account merge + legacy IMS endpoint compatibility |
+| ScannerService | `/scanner` | `authenticated-user` | Badge-scanner functions: `getContestant`, `claimPrize`, `claimPrizeForContestant`, `getEventStats`. Approuter route additionally gates with scope `MobileApp` |
+| SearchService | `/search` | `any` | `SearchableItems` HANA full-text projection + MCP search tools — backs the global search bar, navigator, and Joule's `searchTutorials` tool |
+| HomepageService | `/homepage` | `any` (`/personalized` requires `authenticated-user`) | Homepage shelves, events, videos, news, community blogs, personalized envelope, and MCP homepage tools |
+| KnowledgeGraphService | `/graph` | `any` (mutations require `KnowledgeGraph.Admin`) | Concepts, neighborhood ranking, learning paths, `/explore/` graph data, and MCP graph tools |
+| PatService | `/pats` | `authenticated-user` | Self-service Personal Access Token (`MyPATs`) minting and revocation for `/mcp-pat/*`, `/admin-pat/*`, and `/graphql-pat` |
+| ChannelSubmissionService | `/channel-submissions` | `any` (rate-limited) | Public community channel submission intake |
+| DevtoberfestService | `/devtoberfest` | `any` (mutations require `authenticated-user`) | Devtoberfest signup, gameboard progress, and event activities |
+| PetoberfestService | `/petoberfest` | `any` (upload requires `authenticated-user`) | Petoberfest photo uploads and gallery |
+| PuzzleService | `/puzzle` | `authenticated-user` | Interactive event puzzle submissions and completion rollup |
+| KttService | `/ktt` | `any` | "Kasimir Teaches TLAs" acronym game service |
+| ChatService | `/chat` | `authenticated-user` | ORD-symmetric shell with no entities; streaming happens at `POST /chat/stream` (Express, registered in `bootstrap`) |
+| A2AService | `/a2a-meta` | `any` | ORD metadata surface for the Agent-to-Agent JSON-RPC endpoint at `POST /a2a` |
 | EventStreamService | `event-stream` | `any` | WebSocket + REST event-stream feed for live tutorial-completion broadcasts |
+| CronService | _(none — `@protocol: 'none'`)_ | internal | Internal CAP 10 scheduling bus (`srv/cron-service.js`) driving all scheduled jobs in `srv/jobs/scheduler.js` |
+
+> **HCQL protocol adapter (#2247):** `AdminService`, `AuthorService`, `AnalyticsService`, `ExportsService`, and `ConsolidationService` are also exposed over CAP 10.1's HCQL protocol at `POST /hcql/<svc>` (`srv/hcql-enablement.cds`). See [hcql-support.md](../reference/hcql-support.md).
 
 The QA channel runs a parallel `tutorials-srv-qa` app (separate HDI container, separate slug-bytes URL) with its own service set focused on author-preview workflows: `ContentService` (preview, publish-to-QA), `SearchService` (QA-scoped), and the `POST /preview/render` endpoint consumed by the VSCode extension. All QA services require XSUAA scope `Tutorial.Author`. See [docs/developers/operations/qa-channel-bootstrap.md](../operations/qa-channel-bootstrap.md).
 
@@ -100,22 +116,36 @@ Real-time event-floor dashboards subscribe to tutorial-completion events over a 
 
 ## Scheduled Jobs
 
-Registered via `cds.on('served')` in [srv/jobs/scheduler.js](../../../srv/jobs/scheduler.js). Every job is wrapped in `runWithLock(name, durationMs, fn)` ([srv/jobs/job-lock.js](../../../srv/jobs/job-lock.js)) — only one instance runs each tick across the CF app fleet. The pipeline log row created per run is queryable in the admin shell with a virtual `cfLogsUrl` jumping straight to the matching Cloud Logging window (±10s/+30s padding around the run).
+Scheduled jobs are registered in `JOB_REGISTRY` inside [srv/jobs/scheduler.js](../../../srv/jobs/scheduler.js) and scheduled via CAP 10's Scheduling API through the internal `CronService` ([srv/cron-service.js](../../../srv/cron-service.js)). At boot, `CronService.init()` calls `this.schedule('cron.<name>', {}).every(schedule).as(jobName)` for each of the ~32 registered jobs. CAP 10's `.as(jobName)` status-column singleton locking prevents duplicate scheduled ticks across CF instances (replacing the earlier `node-cron` + `JobLocks` scheme in #958).
 
-| Cron | Job | Description |
+Admins can also trigger any registered job on demand via `AdminService.JobControls.runJob(jobName)` (`/admin-ui/#operations`, #756). Every scheduled or manual execution runs through `runWithLock` in `srv/jobs/scheduler.js`, which:
+
+- Writes start/end rows to `PipelineLog` (with a virtual `cfLogsUrl` jumping straight to the matching Cloud Logging window)
+- Upserts per-job health state into `JobLastRun` (surfaced on the Cron health admin tile)
+- Emits an SAP Alert Notification event (`ScheduledJobFailed`) on thrown errors or `{ ok: false }` soft failures
+- Emits a `SecurityEvent` audit log entry on manual admin triggers
+
+Representative jobs (see `registerJobs()` in `srv/jobs/scheduler.js` for the full list of ~32 jobs, all scheduled on off-minutes to avoid `:00`/`:30` thundering herds):
+
+| Schedule | Job | Description |
 |------|-----|-------------|
-| `0 0 * * *` (00:00 daily) | `cleanup-step-failures` | Removes `StepFailure` rows older than 90 days |
-| `0 1 * * *` (01:00 daily) | `account-merge-batch` | Processes scheduled account merges queued by `ConsolidationService` |
-| `0 */2 * * *` (every 2h) | `ngds-retry` | Retries failed NGDS message deliveries |
-| `0 3 * * *` (03:00 daily) | `content-gc` | Prunes `ContentFiles` versions in `SUPERSEDED` / `ROLLED_BACK` state older than 7 days, keeping the last 3 for rollback. Never touches `ACTIVE` or `PUBLISHING` |
-| `15 3 * * *` (03:15 daily) | `pipeline-log-gc` | Prunes `PipelineLog` entries older than 30 days |
-| `30 3 * * *` (03:30 daily) | `embedding-orphan-prune` | Deletes `TutorialEmbedding` rows for slugs no longer in the active manifest |
-| `30 * * * *` (hourly :30) | `content-publishing-sweep` | Marks `PUBLISHING` manifests stuck > 60 min as `FAILED` (recovers crashed publishes) |
-| `17 * * * *` (hourly :17) | `embedding-reconciliation` | Re-embeds tutorial steps whose `contentHash` drifted; offset to `:17` to dodge the `:00` thundering herd |
-| `0 2 * * 0` (Sun 02:00 weekly) | `tutorial-metadata-review` | Self-healing backfill of any missing `TutorialMeta` rows (publish writes them inline; this catches drift) |
-| `0 9 * * 1` (Mon 09:00 weekly) | `contributor-notifications` | Computes stale-tutorial notifications, resolves recipients (author + admin CC), sends escalating emails (180-day threshold) |
-| `0 */4 * * *` (every 4h) | `email-retry` | Retries failed mail deliveries from the `MailQueue` |
-| `0 0 2 1,7 *` (Jan 2 / Jul 2 00:00) | `tag-cleanup` | Removes unused `Tags` rows |
+| Daily `00:07` | `cleanup-step-failures` | Removes `StepFailures` rows older than 90 days |
+| Daily `01:07` | `account-merge-batch` | Processes scheduled account merges queued by `ConsolidationService` |
+| Every 2h (`:13`) | `ngds-retry` | Retries failed NGDS message deliveries |
+| Daily `03:07` | `content-gc` | Prunes `ContentFiles` / `ContentHistory` versions in `SUPERSEDED` / `ROLLED_BACK` state older than 7 days, keeping the last 3 for rollback |
+| Daily `03:15` | `pipeline-log-gc` | Prunes `PipelineLog` entries older than 30 days |
+| Daily `03:30` | `embedding-orphan-prune` | Deletes `TutorialEmbedding` rows for slugs no longer in the active manifest |
+| Hourly `:30` | `content-publishing-sweep` | Marks `PUBLISHING` manifests stuck > 60 min as `FAILED` |
+| Hourly `:17` | `embedding-reconciliation` | Re-embeds tutorial steps whose `contentHash` drifted |
+| Nightly `03:53` / `04:07` / `04:23` / `04:37` | `kg-pagerank` / `kg-wcc` / `kg-communities` / `kg-retire-orphans` | Nightly Knowledge Graph compute jobs (PageRank, WCC isolation, Louvain communities, orphan concept retirement) |
+| Every 2 min | `kg-ondemand-drain` | Drains queued on-demand concept-extraction requests |
+| Daily / 6h | `fetch-learning-journeys` / `fetch-blog-posts` / `fetch-news` / `community-blogs-fetch` | Ingests external SAP learning journeys, blogs, news, and RSS feeds |
+| Weekly Sun `02:00` | `tutorial-metadata-review` | Self-healing backfill of any missing `TutorialMeta` rows |
+| Weekly Mon `09:00` | `contributor-notifications` | Computes stale-tutorial notifications and sends escalating digest emails (180-day threshold) |
+| Every 4h | `email-retry` | Retries failed mail deliveries from `FailedEmails` |
+| Jan 2 / Jul 2 `00:00` | `tag-cleanup` | Removes unused `Tags` rows |
+
+For outbox-wedge recovery and scheduler diagnostics, see [scheduler-troubleshooting.md](../operations/scheduler-troubleshooting.md).
 
 ## Key Libraries (srv/lib/)
 

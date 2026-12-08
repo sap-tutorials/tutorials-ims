@@ -64,8 +64,21 @@ export { acquireLock, releaseLock } from './jobs/job-lock.js';
 export { MAX_CHUNK_CHARS, extractStepText } from './step-text-extractor.js';
 // embedding-client.js
 export { embed } from './embedding-client.js';
-// chat-settings-resolver.js
-export { resolveChatLlmSettings, resolveEmbeddingSettings } from './chat-settings-resolver.js';
+// chat-settings-resolver.js & ai-model-catalog.js
+export {
+  resolveChatLlmSettings,
+  resolveEmbeddingSettings,
+  DEFAULT_MODEL_NAME,
+  DEFAULT_EMBEDDING_MODEL,
+  AI_CORE_CHAT_MODELS,
+  AI_CORE_EMBEDDING_MODELS,
+  VALID_CHAT_MODEL_IDS,
+  VALID_EMBEDDING_MODEL_IDS,
+  isValidChatModel,
+  isValidEmbeddingModel,
+  modelSupportsTemperature,
+  buildModelParams,
+} from './chat-settings-resolver.js';
 // branch/slug-key.js
 export { slugifyKey } from './branch/slug-key.js';
 // resolve-tutorial-author.js

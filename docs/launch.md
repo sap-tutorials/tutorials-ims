@@ -1,17 +1,17 @@
 ---
 title: What's launching — the new tutorials platform
-description: Authors' guide to what's changing when developers.sap.com cuts over from AEM + IMS to the new tutorial system. Before/after deltas, screenshots, deep-links to detailed docs.
+description: Authors' guide to what launched when developers.sap.com moved from AEM + IMS to the new tutorial platform. Before/after deltas, screenshots, deep-links to detailed docs.
 sidebar: false
 outline: deep
 ---
 
-# 🚀 The new tutorials platform — what's launching
+# 🚀 The new tutorials platform — what's live
 
 > **Send this URL to authors:** [https://sap-tutorials.github.io/tutorials-ims/launch](https://sap-tutorials.github.io/tutorials-ims/launch)
 >
-> **Cutover target:** developers.sap.com is moving off **AEM + Java IMS** onto a **CAP + HANA + Hugo** stack on SAP BTP. Same tutorials, same authoring repos, **dramatically** more capability around them.
+> **Platform overview:** developers.sap.com runs on a **CAP + HANA + Hugo** stack on SAP BTP (replacing legacy **AEM + Java IMS**). Same tutorials, same authoring repos, **dramatically** more capability around them.
 
-This page is for **tutorial authors** first, end users second. If you've been writing tutorials in GitHub for the `sap-tutorials` org for the last year and a half, almost nothing about *how you write* changes. Almost everything about *what your tutorial can do* changes.
+This page is for **tutorial authors** first, end users second. If you've been writing tutorials in GitHub for the `sap-tutorials` org, almost nothing about *how you write* changes. Almost everything about *what your tutorial can do* changes.
 
 Read time: ~10 minutes. Skip to the section that matters to you:
 
@@ -20,7 +20,7 @@ Read time: ~10 minutes. Skip to the section that matters to you:
 - [What changes for you, the author](#what-changes-for-you-the-author)
 - [What changes for operators and admins](#what-changes-for-operators-and-admins)
 - [What's NOT changing](#whats-not-changing)
-- [Try it before cutover](#try-it-before-cutover)
+- [Try it live](#try-it-live)
 
 ---
 
@@ -36,7 +36,7 @@ Read time: ~10 minutes. Skip to the section that matters to you:
 | Progress: completion checkbox per step, that's it. | Step-level progress, profile timeline of "Recent Activity," personalized "what's next" rail driven by embeddings, rotating event-display dashboards. |
 | Joule chat: not integrated. | Joule chat with **step-context FAB** on every tutorial page, RAG over tutorial content, and admin tools that generate analytics queries from natural language. |
 | Author preview: deploy and pray, or ask an admin. | **Dedicated QA channel** at `/tutorials-qa/*` sourced from `*-Contribution` repos. PR opens → preview lands. |
-| Admin tools: scattered AEM dialogs + IMS Java UI + spreadsheets. | **Unified Admin Shell** — 14 Fiori Elements apps, theme-switchable, plus a Vue **Analytics Explorer** with ad-hoc SQL over curated views. |
+| Admin tools: scattered AEM dialogs + IMS Java UI + spreadsheets. | **Unified Admin Shell** — 50+ Fiori Elements and admin feature apps, theme-switchable, plus a Vue **Analytics Explorer** with ad-hoc SQL over curated views. |
 | Authoring tutorial-side branches: copy/paste two tutorials and pick one in the mission. | **Branched missions** + **step-level branches** with telemetry, freshness lint, and per-user override. |
 | GDPR right-to-be-forgotten: manual SQL across tables. | **`@PersonalData` cascade** with a single anonymize action, audit-logged. |
 
@@ -306,7 +306,7 @@ Even if you're "just" an author, this section explains the tools your support te
 
 ### A unified admin shell
 
-`/admin-ui/` is one application — `sap.tnt.ToolPage` shell with collapsible side nav, theme switching, Router-managed content area. It loads **14 Fiori Elements apps** as headless components: Accomplishments, Accounts, Analytics, Categories, Changelog, Events, Feedback, Groups, Joule, Missions, Operations, Prizes, Tags, Tutorials.
+`/admin-ui/` is one application — `sap.tnt.ToolPage` shell with collapsible side nav, theme switching, Router-managed content area. It loads **50+ Fiori Elements and admin feature apps** as headless components (auto-discovered from `app/admin/` at build time): Accomplishments, Accounts, Advocates, Alerts, Analytics, Categories, Changelog, Channels, Concepts, Content Moderation, Devtoberfest, Events, Feature Flags, Feedback, For-You, Groups, Health, Homepage, Joule, Knowledge Graph, Missions, Navigator, NGDS, Operations, PATs, Prizes, Puzzles, Search, Secrets, Tags, Tutorials, Videos, and more.
 
 ![Admin Console — left sidebar tree (Dashboard / Content / Rewards / Feedback / Reporting / Operations) with Content expanded showing Events, Missions, Groups, Tutorials, Tags, Categories; main pane shows Tutorial Health table with columns Tutorial / Primary Tag / Owner / Status / Last Reviewed / Notifications](/launch/10-admin-shell.png)
 
@@ -392,19 +392,20 @@ Reassurance section. None of the things below changed:
 - **`[ACCORDION-BEGIN]` legacy syntax** — still parsed (V1 parser); new tutorials use the V2 parser via `parser: v2` in frontmatter.
 - **Image hosting** — still `raw.githubusercontent.com`. The platform CDN-fronts and lightboxes them; you don't host them anywhere new.
 - **Validation quiz `rules.vr` files** — still in `*-Contribution` repos, still parsed at build time.
-- **The public URL shape** — `https://developers.sap.com/tutorials/<slug>` is preserved at cutover.
+- **The public URL shape** — `https://developers.sap.com/tutorials/<slug>` is preserved.
 
 ---
 
-## Try it before cutover
+## Try it live
 
-The new platform is running on the DEV space right now:
+The platform runs in production at `https://developers.sap.com` and on the DEV space:
 
 | What | URL |
 | --- | --- |
-| **Browse landing** | [tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/) |
-| **A tutorial** | [/tutorials/hana-cloud-trial-qgis-1/](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials/hana-cloud-trial-qgis-1/) |
-| **Your profile** | [/me/](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/me/) (sign in with your SAP IDP account) |
+| **Production site** | [developers.sap.com](https://developers.sap.com/) |
+| **DEV landing** | [tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/) |
+| **A tutorial** | [/tutorials/hana-cloud-trial-qgis-1/](https://developers.sap.com/tutorials/hana-cloud-trial-qgis-1/) |
+| **Your profile** | [/me/](https://developers.sap.com/me/) (sign in with your SAP ID or social account) |
 | **Admin shell** (auth + `Admin` scope) | `/admin-ui/` |
 | **Analytics explorer** (auth + `Admin` scope) | `/analytics-ui/` |
 | **QA channel** (auth + `Tutorial.Author` scope) | `/tutorials-qa/<your-slug>/` |
@@ -426,6 +427,6 @@ Things to try first:
 - **Engineer-flow question:** [/developers/](/developers/) covers architecture, ops, reference.
 - **What got retired and why:** [/historic/](/historic/) — including the AEM gap analysis and the IMS uncovered-features audit.
 
-We're shipping this *because* the AEM stack made the things in this page either impossible or a nightmare to operate. If you spot something that *was* great about AEM and isn't here yet — please tell us. We'd rather find it before cutover than after.
+We shipped this *because* the legacy AEM + Java IMS stack made the capabilities on this page either impossible or a nightmare to operate. If you spot something that *was* great about AEM and isn't here yet — please tell us.
 
 — The tutorials platform team

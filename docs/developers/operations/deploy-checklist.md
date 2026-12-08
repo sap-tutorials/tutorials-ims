@@ -19,7 +19,7 @@ the human-followable mirror of that script — the steps, guards, and their
 ## TL;DR — the automated path
 
 ```bash
-# From the PRIMARY checkout on main (never a worktree):
+# From a clean checkout on the environment's target branch (DEV for dev/qa, main for prod):
 cf login -a https://api.cf.eu10-005.hana.ondemand.com   # if not already
 cf target -s dev                                         # match the env
 npm run deploy -- --env dev
@@ -30,8 +30,8 @@ guard trips. Flags:
 
 | Flag | Effect |
 | --- | --- |
-| `--dry-run` | Print the plan, run read-only guards (cf target, branch), touch nothing. |
-| `--skip-build` | Deploy an already-built mtar. Guards still run. Use only when you *just* built. |
+| `--dry-run` | Print the plan, run read-only guards (cf target, branch, dirty-tree), touch nothing. |
+| `--skip-build` | Deploy an already-built mtar. Guards (including Step 3.5 admin-bundle parity) still run. Use only when you *just* built. |
 | `--skip-smoke` | **Discouraged.** Skips post-deploy verification — this is exactly how `/explore` shipped broken. Prints the manual command to run instead. |
 
 Exit codes: `0` success · `1` guard/build/deploy failure · `2` **smoke gate failed** (deploy landed but a check regressed — treat env as broken).
@@ -44,17 +44,16 @@ Environment coordinates — the single source of truth (mirrored in
 `scripts/deploy-mta.cjs` `ENVS` and in
 [mta-deployment.md](mta-deployment.md#canonical-app-names-per-environment)):
 
-| Env | Region | Space | Approuter URL | Srv URL |
-| --- | --- | --- | --- | --- |
-| dev | `eu10-005` | `dev` | `…-dev-tutorials-approuter.cfapps.eu10-005.…` | `…-dev-tutorials-srv.cfapps.eu10-005.…` |
-| qa | `eu10-005` | `dev` | `…-qa-tutorials-approuter.cfapps.eu10-005.…` | `…-dev-tutorials-srv-qa.cfapps.eu10-005.…` |
-| prod | `eu10-005` | `prod` | `…-prod-tutorials-approuter.cfapps.eu10-005.…` | `…-prod-tutorials-srv.cfapps.eu10-005.…` |
+| Env | Region | Space | Required Branch | Approuter URL | Srv URL |
+| --- | --- | --- | --- | --- | --- |
+| dev | `eu10-005` | `dev` | `DEV` | `…-dev-tutorials-approuter.cfapps.eu10-005.…` | `…-dev-tutorials-srv.cfapps.eu10-005.…` |
+| qa | `eu10-005` | `dev` | `DEV` | `…-qa-tutorials-approuter.cfapps.eu10-005.…` | `…-dev-tutorials-srv-qa.cfapps.eu10-005.…` |
+| prod | `eu10-005` | `prod` | `main` | `…-prod-tutorials-approuter.cfapps.eu10-005.…` | `…-prod-tutorials-srv.cfapps.eu10-005.…` |
 
-### ☐ Step 0 — Preconditions
+### ☐ Step 0 — Preconditions & dirty-tree gate (Step 0.5)
 
-- [ ] You are in the **primary checkout**, not a `.claude/worktrees/` tree.
-      *(mbt only `cp`s `hugo/public/`; a worktree base can bake stale/ahead content.)*
-- [ ] `git branch --show-current` → `main`.
+- [ ] You are in a clean checkout on the environment's target branch (`DEV` for `dev`/`qa`, `main` for `prod` — see [branching-strategy.md](branching-strategy.md)).
+- [ ] **Dirty-tree gate (Step 0.5, #2886):** No uncommitted modifications under tracked Hugo/frontend build inputs (`hugo/assets/**`, `hugo/layouts/**`, `hugo-apps/**`, `app/**`). Uncommitted edits cause Hugo to fingerprint dirty CSS/JS hashes that the committed-source content pipeline never bakes, causing 404s on tutorial pages.
 - [ ] Deploy scope confirmed with the maintainer (backend-only / +content / +QA).
 
 ### ☐ Step 1 — cf target guard
@@ -79,7 +78,7 @@ export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.h
 npm run build:deploy
 ```
 
-### ☐ Step 3 — Package (mbt build)
+### ☐ Step 3 — Package (mbt build) & Admin bundle gate (Step 3.5)
 
 - [ ] **Bump `version:` in `.deploy/mta.yaml`** if this deploy is a new release.
       This is the version `cf mtas` reports and the `tutorials-ims_<version>.mtar`
@@ -91,6 +90,7 @@ npm run build:deploy
       "could not remove Makefile" + EXIT=1 AFTER "the MTA archive generated at:".
       Trust the mtar mtime, not the exit code.)*
       If stale: `(cd node_modules/mbt && node install cloud-mta-build-tool)` then retry.
+- [ ] **Admin bundle parity gate (Step 3.5):** `node scripts/check-shipped-admin-bundle.cjs` cracks the `.mtar` and diffs the shipped admin component files against `app/admin/` + `app/admin-shell/` source so a stale archive never silently ships an outdated Admin UI.
 
 ### ☐ Step 4 — Deploy
 

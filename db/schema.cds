@@ -9,6 +9,7 @@ using from './homepage';
 using from './channels';
 using from './ktt';
 using from './credential-rotation';
+using from './sage-releases';
 
 // Sequence-backed business ID for backward compatibility with legacy integer IDs
 aspect LegacyKeyed {
@@ -773,6 +774,8 @@ entity ChatSettings : cuid, managed {
   enabled              : Boolean default false;
   deploymentId         : String(100);
   modelName            : String(100);
+  reasoningModelName   : String(100);
+  batchModelName       : String(100);
   temperature          : Decimal(3, 2);
   maxTokens            : Integer;
   maxRequestsPerUser   : Integer default 100;
@@ -948,6 +951,32 @@ entity TutorialFeedback : managed {
   comment           : String(2000);
   isIrrelevant      : Boolean default false;
   irrelevantReason  : String(500);
+  relay             : Association to one TutorialFeedbackRelay on relay.feedback = $self;
+}
+
+// #3149 Phase 2 — Privacy-preserving blind author reply relay.
+// Keeps the learner's Users FK in a dedicated table that is NEVER exposed on
+// AuthorService/AdminService/AnalyticsService projections. Projections only
+// surface replyEligible + the author's reply metadata; GDPR erasure deletes
+// this row while leaving the anonymous TutorialFeedback rating/comment intact.
+entity TutorialFeedbackRelay : managed {
+  key feedback      : Association to TutorialFeedback;
+  user              : Association to Users;
+  allowAuthorReply  : Boolean default false;
+  replyEligible     : Boolean default false;
+  authorReply       : String(2000);
+  repliedAt         : Timestamp;
+  repliedBy         : String(255);
+}
+
+// #3149 Phase 3 — Canonical SAP Community discussion thread links for tutorials,
+// missions, and groups. Keyed by (targetKind, targetSlug) so any learning object
+// can link directly to a dedicated Khoros thread on community.sap.com.
+entity CommunityThreadLinks : managed {
+  key targetKind         : String(20);
+  key targetSlug         : String(200);
+  communityThreadUrl     : String(500) @mandatory;
+  title                  : String(255);
 }
 
 // Author-supplied code-check material per (tutorial, step). Server-only:

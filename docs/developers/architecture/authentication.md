@@ -396,35 +396,22 @@ This issues real JWTs through the SAP IDP login flow, matching production behavi
 
 ## Architecture Reference
 
-### Identity Provider
+### Identity Providers (SAP ID Service + IAS)
 
-The platform uses the **default SAP ID Service** (`accounts.sap.com`) as its Identity Provider. This is the shared SAP-managed IDP that supports SAP Universal ID — any user who has registered at account.sap.com can authenticate.
+The platform combines **two** SAP identity layers behind XSUAA and IAS bindings:
 
-#### Why Default IDP (Not Custom IAS)
+1. **SAP ID Service (`sap.default` — `accounts.sap.com`)** via direct XSUAA trust. Supports SAP Universal ID and is the **only** origin permitted for privileged BTP Role Collections (`Admin`, `SuperAdmin`, `ContentAuthor`, `Tutorial.Author`, `KnowledgeGraph.Admin`) under `PROVIDER_PRINCIPAL_MODE=legacy`.
+2. **SAP Cloud Identity Services — Identity Authentication (`sap.custom` — IAS tenant `atxgsg7zi`)** for:
+   - **End-user social sign-in** (GitHub via the in-approuter OIDC shim, Google, Hugging Face, LinkedIn) — see [Social Sign-In Page and IdP Pinning](#social-sign-in-page-and-idp-pinning) below.
+   - **OIDC public PKCE clients** for the authenticated MCP surface (`tutorials-identity` on `tutorials-srv-mcp`) and the SAGE VS Code extension (`tutorials-sage-identity` on `tutorials-srv-sage`).
+   - **OAuth2 client-credentials** for machine-to-machine A2A calls (`POST /a2a`).
 
-| Concern | Default SAP ID Service | Custom IAS Tenant |
-|---------|----------------------|-------------------|
+| Concern | `sap.default` (SAP ID Service) | `sap.custom` / IAS (`atxgsg7zi`) |
+|---------|--------------------------------|----------------------------------|
 | Universal ID login | Supported natively | Also supported |
-| User provisioning | None needed — open registration | None needed (can federate) |
-| Technical users for automation | Not possible (humans only) | Yes — admin-managed |
-| Custom branding | No | Yes |
-| MFA policies | SAP-managed | Fully configurable |
-| Cost/complexity | Zero | Requires tenant setup |
-
-**Decision:** Default IDP is sufficient because:
-- The app is public-facing — anyone with a Universal ID should be able to use it
-- No need for custom login pages or MFA policies
-- Automation uses service keys with `client_credentials` (no IDP involved)
-- Technical user needs are minimal and handled via XSUAA directly
-
-#### When to Reconsider
-
-Switch to a custom IAS tenant if you later need:
-- Corporate SSO federation (customer IDPs via SAML/OIDC)
-- Named technical users with audit identity (beyond service keys)
-- Certificate-based automation auth with rotation policies
-- Social login (Google, GitHub, etc.)
-- Fine-grained conditional access rules
+| Social login (GitHub, Google, HF, LinkedIn) | No | Yes (federated Corporate IdPs) |
+| Privileged BTP Role Collections (`Admin`, `Tutorial.Author`, …) | **Yes — required** (`PROVIDER_PRINCIPAL_MODE=legacy` strips privileged roles from non-`sap.default` human tokens) | No (end-user access only) |
+| Public PKCE / OIDC clients (MCP, SAGE) & M2M client-credentials (A2A) | Via `/sap-oauth` broker where configured | Yes (`tutorials-identity`, `tutorials-sage-identity`) |
 
 ---
 
@@ -723,26 +710,14 @@ A User record is created lazily on first meaningful interaction (e.g., completin
 
 ---
 
-### Data Privacy Integration (DPI) readiness
+### Data Privacy Integration (`/dpp/*` & `/admin/data-privacy`, #960 / #977)
 
-Issue [#960](https://github.com/sap-tutorials/tutorials-ims/issues/960) landed the `@PersonalData` annotation cleanups that make the schema ready for the SAP Data Privacy Integration (DPI) service, but the plugin adoption (`@cap-js/data-privacy`) is **deferred** to plugin 1.x GA due to an upstream bug in 0.6.2 (see the spec at `docs/superpowers/specs/2026-07-04-960-data-privacy-plugin-design.md`, "Scope revision" section).
+Rather than adopting the `@cap-js/data-privacy` plugin (whose `cds.on("loaded")` enhancer auto-exposes all 20 `@PersonalData` entities into a shared CSN and conflicts with audit-only `Other` entities and aggregate views), we implement the BTP Data Privacy Integration (DPI) wire contracts directly:
 
-**What is in place today**:
-
-- 13 entities annotated with `@PersonalData.EntitySemantics` covering the full DataSubject / DataSubjectDetails / Other spectrum
-- `cascade: 'delete'` on 7 user-owned detail entities (PrizeRecords, AccomplishmentRecords, DeveloperEnvironmentTabs, DeveloperEnvironmentLinks, CodeCheckSubmissions, ValidateAnswerSubmissions, AuthorAiRequests); driven by `srv/lib/anonymization-cascade.js`. Hybrid test coverage: `test/hybrid/anonymization-cascade-compositions.test.js`.
-- `cascade: 'identity-replace'` on Users, `cascade: 'audit-only'` on TaskRecords, `cascade: 'null-personal'` on Advocates
-- `DataSubjectRole: 'Developer'` on the three admin-authored audit entities (AnalyticsQueryHistory, AnalyticsSavedQuery, BranchDecisions) that stay `EntitySemantics: 'Other'`
-- Concepts moved from `@PersonalData: {Other}` (which existed only to register with audit-logging) to `@cds.changelog` — the semantically correct home for admin merge/veto/rename curation trail
-
-**What is NOT in place today** (planned for a follow-up issue):
-
-- `/dpp/information` and `/dpp/retention` endpoints — require `@cap-js/data-privacy` install, which is blocked on plugin 1.x GA
-- xs-security scopes `$XSAPPNAME.PersonalDataManagerUser` and `$XSAPPNAME.DataRetentionManagerUser` — pending plugin install
-- Approuter routes for `/dpp/*` — pending plugin install
-- Retention *windows* — those live in DPI's own admin UI (organizational attribute + condition set → rule). CDS annotations declare which entities carry personal data; DPI decides how long
-
-**When plugin 1.x ships**, the follow-up issue can pick up cleanly: the annotations are already correct, and the ready blueprints for xs-security wiring, approuter routes, and smoke tests live in the original plan at `docs/superpowers/plans/2026-07-04-960-data-privacy-plugin.md` (Tasks 7, 8, 9).
+- **`sap.dpp.InformationService` (`/dpp/information`, OData V4)** — `srv/dpp-information-service.cds` + `srv/dpp-information-service.js`. Requires `PersonalDataManagerUser` or `Admin`. Exposes `@readonly` projections of `Users` (`DataSubject`, `DataSubjectRole: 'Developer'`) and the 11 genuine user-owned `DataSubjectDetails` entities (`UserMetaData`, `UserLearningPreferences`, `TaskRecords`, `CodeCheckSubmissions`, `ValidateAnswerSubmissions`, `AuthorAiRequests`, `PrizeRecords`, `AccomplishmentRecords`, `DeveloperEnvironmentTabs`, `DeveloperEnvironmentLinks`, `SessionFavorites`), enriched with `dppBlockingDate` and `ilmEarliestDestructionDate` from `DpiRetentionStates`.
+- **`sap.ilm.RetentionService` (`/dpp/retention`, REST)** — `srv/dpp-retention-service.cds` + `srv/dpp-retention-service.js`. Requires `DataRetentionManagerUser` or `Admin`. Exposes `iLMObjects` discovery (12 ILM objects including `TaskRecords`, `AuthorAiRequests`, and `AnalyticsQueryHistory`), `i18n-files`, and the 10 BTP DPI NextGen Retention Management blocking/residence/destruction actions. Blocking states are persisted in `com.sap.developers.ims.DpiRetentionStates`; data-subject destruction routes through `executeAnonymizationCascade` (`srv/lib/anonymization-cascade.js`) so `TaskRecords` completion analytics are preserved in anonymized form.
+- **`DataPrivacyService` (`/admin/data-privacy`, OData V4)** — `srv/data-privacy-service.cds` + `srv/data-privacy-service.js`. Requires `Admin`. Exposes `exportDataSubject(userId)` (resolving `Users` by `ID`, `uuid`, or `sapId` and recording a `DOWNLOAD` row in `PrivacyProtectionActions`), plus `getDpiConfig()` and `setDpiLaunchpadUrl(launchpadUrl)` (backed by `ImsConfig` key `dpi.launchpad.url`). Surfaced in `/admin-ui/#privacy` (`app/admin-shell/webapp/view/Privacy.view.xml`) via the **Download Full GDPR Export (JSON)** button, the **SAP BTP Data Privacy Integration (DPI)** launchpad panel (**Open BTP DPI UI**, **Save URL**), and one-click `/dpp/information` + `/dpp/retention` verification buttons.
+- **XSUAA & Approuter wiring** — `$XSAPPNAME.PersonalDataManagerUser` and `$XSAPPNAME.DataRetentionManagerUser` declared in `xs-security*.json` and granted to `Admin` and `SuperAdmin` role-templates; `/dpp/information` and `/dpp/retention` routed in `approuter/xs-app.json`; optional `tutorials-information` and `tutorials-retention` (`data-privacy-integration-service`, plan `data-privacy-internal`) declared in `.deploy/mta.yaml`.
 
 ---
 

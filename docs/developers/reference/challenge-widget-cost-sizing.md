@@ -13,8 +13,8 @@ bulk PROD rebuild** — see "How to get the live number" at the end.
   `scripts/lib/expand-ai-authored.ts` — ≥ MIN_SUBSTANTIVE_WORDS).
 - Forced single tool call `submitChallenge` constrained to
   `CHALLENGE_OUTPUT_SCHEMA` (`srv/lib/ai-challenge-spec.js`), non-streaming.
-- Model: the resolved chat LLM (`anthropic--claude-4.6-sonnet` default via
-  `resolveChatLlmSettings`), same deployment the AI-quiz grader uses.
+- Model: the resolved reasoning/chat LLM (`gpt-6.1-terra` default via
+  `resolveChatLlmSettings({ useCase: 'reasoning' })`), same deployment the AI-quiz grader uses.
 
 ## Per-call token profile (measured statically + estimated)
 

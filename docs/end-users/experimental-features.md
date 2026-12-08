@@ -1,3 +1,8 @@
+---
+title: Experimental Features
+description: Opt-in in-browser webcam eye-tracking auto-scroll and hand-gesture step navigation on tutorial pages.
+---
+
 # Experimental features
 
 Two opt-in webcam features live under the **Tutorial preferences** gear in the header:

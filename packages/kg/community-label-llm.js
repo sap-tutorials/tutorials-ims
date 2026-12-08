@@ -36,7 +36,7 @@ const LABEL_TOOL = {
  * @throws {Error} matching /no tool call/i if the model returns no tool call.
  */
 export async function labelCommunityViaLlm({ tutorialTitles, conceptNames }) {
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' });
 
   const systemPrompt = [
     'You name clusters of related SAP developer tutorials for learners.',
@@ -56,6 +56,7 @@ export async function labelCommunityViaLlm({ tutorialTitles, conceptNames }) {
     (conceptNames && conceptNames.length) ? conceptNames.join(', ') : '(none)',
   ].join('\n');
 
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   const client = new OrchestrationClient(
     {
       promptTemplating: {
@@ -63,7 +64,7 @@ export async function labelCommunityViaLlm({ tutorialTitles, conceptNames }) {
           name: modelName,
           params: {
             max_tokens: MAX_TOKENS,
-            temperature: TEMPERATURE,
+            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
             tool_choice: { type: 'function', function: { name: TOOL_NAME } },
           },
         },

@@ -1,0 +1,316 @@
+{{ define "main" }}
+{{- $css := resources.Get "css/api-docs.css" | fingerprint -}}
+{{ if $css }}<link rel="stylesheet" href="{{ $css.RelPermalink }}">{{ end }}
+{{- $rel := .RelPermalink -}}
+
+<div class="api-docs-page" data-page-kind="api-docs">
+  <header class="api-docs-hero">
+    <nav class="api-docs-breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Home</a>
+      <span aria-hidden="true">/</span>
+      {{- if eq $rel "/api-docs/" -}}
+        <span>API &amp; Developer Tools</span>
+      {{- else -}}
+        <a href="/api-docs/">API &amp; Developer Tools</a>
+        <span aria-hidden="true">/</span>
+        <span>{{ .Title }}</span>
+      {{- end -}}
+    </nav>
+    <h1 class="api-docs-hero__title">{{ .Title }}</h1>
+    {{ with .Description }}<p class="api-docs-hero__subtitle">{{ . }}</p>{{ end }}
+
+    <nav class="api-docs-subnav" aria-label="API Documentation Sections">
+      <a href="/api-docs/" class="api-docs-subnav__pill{{ if eq $rel "/api-docs/" }} api-docs-subnav__pill--active{{ end }}">
+        Overview &amp; HTTP APIs
+      </a>
+      <a href="/api-docs/graphql/" class="api-docs-subnav__pill{{ if eq $rel "/api-docs/graphql/" }} api-docs-subnav__pill--active{{ end }}">
+        GraphQL API
+      </a>
+      <a href="/api-docs/sage/" class="api-docs-subnav__pill{{ if eq $rel "/api-docs/sage/" }} api-docs-subnav__pill--active{{ end }}">
+        SAGE Authoring Extension
+      </a>
+    </nav>
+  </header>
+
+  <div class="api-docs-grid">
+    <article class="api-docs-content" id="api-docs-article">
+      {{- if or (eq $rel "/api-docs/sage/") .Params.sageDownload -}}
+      <section class="sage-download-card" id="download" aria-labelledby="sage-download-heading">
+        <div class="sage-download-card__header">
+          <h2 id="sage-download-heading" class="sage-download-card__heading">
+            Download SAGE Extension (.vsix)
+          </h2>
+          <span class="sage-badge sage-badge--version" id="sage-version-pill" hidden></span>
+        </div>
+        <div id="sage-download-state" aria-live="polite">
+          <p class="sage-auth-loading">Checking author sign-in status&hellip;</p>
+        </div>
+      </section>
+      {{- end -}}
+
+      <div id="api-docs-markdown-body">
+        {{ .Content }}
+      </div>
+    </article>
+
+    {{- if .TableOfContents -}}
+    <aside class="api-docs-toc" aria-label="On this page">
+      <p class="api-docs-toc__title">On this page</p>
+      {{ .TableOfContents }}
+    </aside>
+    {{- end -}}
+  </div>
+</div>
+
+<script>
+(function () {
+  // Wrap each top-level <h2> and its following nodes into a distinct .api-docs-section-card
+  var body = document.getElementById('api-docs-markdown-body');
+  if (body) {
+    var children = Array.prototype.slice.call(body.childNodes);
+    var currentCard = null;
+    var introCard = null;
+    children.forEach(function (node) {
+      if (node.nodeType === 1 && node.tagName === 'H2') {
+        currentCard = document.createElement('section');
+        currentCard.className = 'api-docs-section-card';
+        body.insertBefore(currentCard, node);
+        currentCard.appendChild(node);
+      } else if (currentCard) {
+        currentCard.appendChild(node);
+      } else if (node.nodeType === 1 || (node.nodeType === 3 && node.textContent.trim())) {
+        if (!introCard) {
+          introCard = document.createElement('section');
+          introCard.className = 'api-docs-section-card';
+          body.insertBefore(introCard, node);
+        }
+        introCard.appendChild(node);
+      }
+    });
+  }
+
+  // SAGE download widget (active on /api-docs/sage/)
+  var stateEl = document.getElementById('sage-download-state');
+  var versionPill = document.getElementById('sage-version-pill');
+  if (!stateEl) return;
+
+  function formatBytes(bytes) {
+    var n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function clearEl(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function renderSignInRequired() {
+    clearEl(stateEl);
+    var wrap = document.createElement('div');
+    wrap.className = 'sage-auth-gate';
+    var p = document.createElement('p');
+    p.textContent = 'Sign in with your SAP Developer Tutorial author account to download the SAGE Visual Studio Code extension (.vsix).';
+    wrap.appendChild(p);
+    var actions = document.createElement('div');
+    actions.className = 'sage-auth-gate__actions';
+    var signInBtn = document.createElement('a');
+    signInBtn.className = 'sage-btn sage-btn--primary';
+    signInBtn.href = '/signin?returnTo=' + encodeURIComponent(window.location.pathname + window.location.search);
+    signInBtn.textContent = 'Sign In to Download';
+    actions.appendChild(signInBtn);
+    var tutBtn = document.createElement('a');
+    tutBtn.className = 'sage-btn sage-btn--secondary';
+    tutBtn.href = '/tutorials/sage-getting-started';
+    tutBtn.textContent = 'Open SAGE Getting Started Tutorial';
+    actions.appendChild(tutBtn);
+    wrap.appendChild(actions);
+    stateEl.appendChild(wrap);
+  }
+
+  function renderNotAuthor() {
+    clearEl(stateEl);
+    var wrap = document.createElement('div');
+    wrap.className = 'sage-auth-gate';
+    var p = document.createElement('p');
+    p.textContent = 'You are signed in, but downloading the SAGE extension requires the Tutorials Author role. See the onboarding instructions below or follow the Getting Started tutorial to request author permissions.';
+    wrap.appendChild(p);
+    var actions = document.createElement('div');
+    actions.className = 'sage-auth-gate__actions';
+    var tutBtn = document.createElement('a');
+    tutBtn.className = 'sage-btn sage-btn--secondary';
+    tutBtn.href = '/tutorials/sage-getting-started';
+    tutBtn.textContent = 'View Author Prerequisites & Setup Tutorial';
+    actions.appendChild(tutBtn);
+    wrap.appendChild(actions);
+    stateEl.appendChild(wrap);
+  }
+
+  function renderReleases(releases) {
+    clearEl(stateEl);
+    if (!Array.isArray(releases) || releases.length === 0) {
+      var empty = document.createElement('p');
+      empty.textContent = 'No SAGE extension packages are currently published. Administrators can upload a .vsix release in the Admin Console (/admin-ui/#sage-releases).';
+      stateEl.appendChild(empty);
+      return;
+    }
+    var latest = releases[0];
+    if (versionPill) {
+      versionPill.textContent = 'v' + latest.version + (latest.isLatest ? ' · Latest' : '');
+      versionPill.hidden = false;
+    }
+
+    var titleEl = document.createElement('p');
+    titleEl.style.fontWeight = '600';
+    titleEl.style.margin = '0 0 0.35rem';
+    titleEl.textContent = latest.title || ('SAGE ' + latest.version);
+    stateEl.appendChild(titleEl);
+
+    var meta = document.createElement('div');
+    meta.className = 'sage-release-meta';
+    var fileSpan = document.createElement('span');
+    fileSpan.textContent = 'File: ' + (latest.filename || ('sage-tutorial-extension-' + latest.version + '.vsix'));
+    meta.appendChild(fileSpan);
+    if (latest.byteSize) {
+      var sizeSpan = document.createElement('span');
+      sizeSpan.textContent = 'Size: ' + formatBytes(latest.byteSize);
+      meta.appendChild(sizeSpan);
+    }
+    if (latest.publishedAt) {
+      var dateSpan = document.createElement('span');
+      dateSpan.textContent = 'Released: ' + formatDate(latest.publishedAt);
+      meta.appendChild(dateSpan);
+    }
+    if (latest.contentHash) {
+      var hashSpan = document.createElement('span');
+      hashSpan.textContent = 'SHA-256: ' + latest.contentHash.slice(0, 16) + '…';
+      hashSpan.title = latest.contentHash;
+      meta.appendChild(hashSpan);
+    }
+    stateEl.appendChild(meta);
+
+    if (latest.releaseNotes) {
+      var notes = document.createElement('div');
+      notes.className = 'sage-release-notes';
+      notes.textContent = latest.releaseNotes;
+      stateEl.appendChild(notes);
+    }
+
+    var actions = document.createElement('div');
+    actions.className = 'sage-auth-gate__actions';
+    var dlBtn = document.createElement('a');
+    dlBtn.className = 'sage-btn sage-btn--primary';
+    dlBtn.href = latest.downloadUrl || ('/api/sage/releases/' + encodeURIComponent(latest.version) + '/download');
+    dlBtn.setAttribute('download', latest.filename || '');
+    dlBtn.textContent = 'Download v' + latest.version + ' (.vsix)';
+    actions.appendChild(dlBtn);
+
+    var tutLink = document.createElement('a');
+    tutLink.className = 'sage-btn sage-btn--secondary';
+    tutLink.href = '/tutorials/sage-getting-started';
+    tutLink.textContent = 'Step-by-Step Setup Tutorial';
+    actions.appendChild(tutLink);
+    stateEl.appendChild(actions);
+
+    if (releases.length > 1) {
+      var details = document.createElement('details');
+      details.className = 'sage-versions-details';
+      var summary = document.createElement('summary');
+      summary.textContent = 'All available versions (' + releases.length + ')';
+      details.appendChild(summary);
+
+      var table = document.createElement('table');
+      var thead = document.createElement('thead');
+      var headRow = document.createElement('tr');
+      ['Version', 'Title', 'Released', 'Size', 'Download'].forEach(function (h) {
+        var th = document.createElement('th');
+        th.textContent = h;
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      var tbody = document.createElement('tbody');
+      releases.forEach(function (rel) {
+        var tr = document.createElement('tr');
+        var tdVer = document.createElement('td');
+        var code = document.createElement('code');
+        code.textContent = 'v' + rel.version;
+        tdVer.appendChild(code);
+        if (rel.isLatest) {
+          var badge = document.createElement('span');
+          badge.className = 'sage-badge sage-badge--latest';
+          badge.style.marginLeft = '0.4rem';
+          badge.textContent = 'Latest';
+          tdVer.appendChild(badge);
+        }
+        tr.appendChild(tdVer);
+
+        var tdTitle = document.createElement('td');
+        tdTitle.textContent = rel.title || '';
+        tr.appendChild(tdTitle);
+
+        var tdDate = document.createElement('td');
+        tdDate.textContent = formatDate(rel.publishedAt) || '—';
+        tr.appendChild(tdDate);
+
+        var tdSize = document.createElement('td');
+        tdSize.textContent = formatBytes(rel.byteSize) || '—';
+        tr.appendChild(tdSize);
+
+        var tdDl = document.createElement('td');
+        var a = document.createElement('a');
+        a.href = rel.downloadUrl || ('/api/sage/releases/' + encodeURIComponent(rel.version) + '/download');
+        a.setAttribute('download', rel.filename || '');
+        a.textContent = rel.filename || ('Download v' + rel.version);
+        tdDl.appendChild(a);
+        tr.appendChild(tdDl);
+
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      details.appendChild(table);
+      stateEl.appendChild(details);
+    }
+  }
+
+  fetch('/auth/user', { credentials: 'include', headers: { 'Accept': 'application/json' } })
+    .then(function (r) {
+      var ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (!r.ok || ct.indexOf('application/json') === -1) return null;
+      return r.json();
+    })
+    .then(function (user) {
+      if (!user || user.authenticated !== true) {
+        renderSignInRequired();
+        return null;
+      }
+      if (!user.isAuthor && !user.isAdmin) {
+        renderNotAuthor();
+        return null;
+      }
+      return fetch('/api/sage/releases', { credentials: 'include', headers: { 'Accept': 'application/json' } })
+        .then(function (r) {
+          if (r.status === 401) { renderSignInRequired(); return null; }
+          if (r.status === 403) { renderNotAuthor(); return null; }
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(function (data) {
+          if (data) renderReleases(data.releases || []);
+        });
+    })
+    .catch(function () {
+      renderSignInRequired();
+    });
+})();
+</script>
+{{ end }}

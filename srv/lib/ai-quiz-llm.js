@@ -45,7 +45,8 @@ const QUIZ_MAX_TOKENS = 1200;
  * unchanged.
  *
  * Fallback chain for modelName:
- *   ChatSettings.modelName → process.env.CHAT_MODEL_NAME → 'anthropic--claude-4.6-sonnet'
+ *   ChatSettings.reasoningModelName → CHAT_REASONING_MODEL_NAME →
+ *   ChatSettings.modelName → process.env.CHAT_MODEL_NAME → 'gpt-6.1-terra'
  *
  * @param {object} opts
  * @param {Array<{role:string,content:string}>} opts.messages
@@ -69,7 +70,7 @@ export async function callQuizModel({ messages, tools, toolChoice, schema }) {
   // 1. Resolve modelName + deploymentId. See srv/lib/chat-settings-resolver.js.
   //    Throws (rather than passing null deploymentId to the SDK) when both
   //    ChatSettings AND env var resolve to null — see issue #318.
-  const { modelName, deploymentId } = await resolveChatLlmSettings();
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'reasoning' });
 
   // 2. Split messages into prompt template (system) + messagesHistory (rest).
   //    SDK convention from code-check-llm.js: system goes in template,
@@ -82,6 +83,7 @@ export async function callQuizModel({ messages, tools, toolChoice, schema }) {
   //    same SDK escape hatch documented in code-check-llm.js: the SDK's
   //    Template type doesn't expose tool_choice but model.params is typed
   //    as Record<string, any>.
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim());
   const client = new OrchestrationClient(
     {
       promptTemplating: {
@@ -89,7 +91,7 @@ export async function callQuizModel({ messages, tools, toolChoice, schema }) {
           name: modelName,
           params: {
             max_tokens: QUIZ_MAX_TOKENS,
-            temperature: QUIZ_TEMPERATURE,
+            ...(supportsTemp ? { temperature: QUIZ_TEMPERATURE } : {}),
             tool_choice: toolChoice,
           },
         },

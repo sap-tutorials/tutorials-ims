@@ -165,7 +165,7 @@ its own `ValidateAnswerSpecs` table.
 
 5 canonical SavedQueries are seeded into `AnalyticsSavedQuery` on boot
 (see `srv/lib/ai-grading-saved-queries.js`) and surface in the
-[Analytics Builder](./analytics-builder.md) under "shared-admins"
+[Analytics Explorer](../../authors/analytics-admin.md) under "shared-admins"
 visibility:
 
 - **AI grading — Daily token spend (validate-answer)** — sum prompt + completion

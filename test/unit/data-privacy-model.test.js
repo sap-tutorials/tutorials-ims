@@ -1,11 +1,7 @@
-// #960 — Guards the exact @PersonalData shape after annotation cleanup.
-// Failures here mean a future annotation edit slipped past reviewers. Run in
-// the unit workspace (in-memory SQLite, no external deps).
-//
-// NOTE: @cap-js/data-privacy plugin was deferred (Task 4b, commit efa79283)
-// — plugin service assertions (sap.dpp.InformationService, sap.ilm.RetentionService)
-// are intentionally absent; they would fail until the plugin reaches 1.x GA
-// and is re-adopted.
+// #960 / #977 — Guards the exact @PersonalData shape and custom BTP DPI
+// service definitions (sap.dpp.InformationService & sap.ilm.RetentionService).
+// Failures here mean a future annotation or DPI service edit slipped past
+// reviewers. Run in the unit workspace (in-memory SQLite, no external deps).
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import cds from '@sap/cds';
@@ -75,4 +71,41 @@ describe('#960 data-privacy model shape', () => {
     expect(entitySemantics).toBe('Other');
     expect(dataSubjectRole).toBe('Developer');
   });
+
+  it('defines sap.dpp.InformationService at /dpp/information and sap.ilm.RetentionService at /dpp/retention (#977)', () => {
+    const infoSrv = model.definitions['sap.dpp.InformationService'];
+    const retSrv = model.definitions['sap.ilm.RetentionService'];
+    expect(infoSrv).toBeTruthy();
+    expect(infoSrv.kind).toBe('service');
+    expect(infoSrv['@path']).toBe('/dpp/information');
+    expect(retSrv).toBeTruthy();
+    expect(retSrv.kind).toBe('service');
+    expect(retSrv['@path']).toBe('/dpp/retention');
+  });
+
+  const dpiInformationEntities = [
+    'Users',
+    'UserMetaData',
+    'UserLearningPreferences',
+    'TaskRecords',
+    'CodeCheckSubmissions',
+    'ValidateAnswerSubmissions',
+    'AuthorAiRequests',
+    'PrizeRecords',
+    'AccomplishmentRecords',
+    'DeveloperEnvironmentTabs',
+    'DeveloperEnvironmentLinks',
+    'SessionFavorites',
+  ];
+
+  it.each(dpiInformationEntities)(
+    'sap.dpp.InformationService.%s exposes blocking and destruction fields (#977)',
+    (name) => {
+      const def = model.definitions[`sap.dpp.InformationService.${name}`];
+      expect(def).toBeTruthy();
+      expect(def['@readonly']).toBe(true);
+      expect(def.elements.dppBlockingDate).toBeTruthy();
+      expect(def.elements.ilmEarliestDestructionDate).toBeTruthy();
+    }
+  );
 });

@@ -22,15 +22,17 @@ If you change role, update this file (Task: Designate or change a repository gro
 - **Interval:** Once per repo
 - **Status:** Active
 - **Purpose and Objective:** When a tutorial PR merges to `main`, trigger a rebuild of the published site so the change goes live within minutes.
-- **Prerequisites:** GitHub admin on the source repo; a `DISPATCH_TOKEN` repo secret obtained from a [Center Admin](center-admin.md).
+- **Prerequisites:** GitHub admin on the source repo; `sap-tutorials-builder` GitHub App installed (preferred) or `TUTORIALS_DISPATCH_TOKEN` secret obtained from a [Center Admin](center-admin.md).
 
-1. Copy [`docs/tutorial-repo-dispatch.yml`](tutorial-repo-dispatch.yml) from `tutorials-ims` into your repo at `.github/workflows/tutorial-repo-dispatch.yml`.
-2. In the source repo's Settings → Secrets and variables → Actions, add a secret named `DISPATCH_TOKEN` with the value supplied by the Center Admin.
-3. Commit the workflow file on `main`.
-4. Verify: push a small change (e.g., a typo fix) and watch the `tutorials-ims` repo's Actions tab for a triggered run within ~10 seconds.
-5. If the run does not appear, check the source repo's Actions log for the dispatch step. The most common failure is a stale or missing `DISPATCH_TOKEN`.
+1. Copy [`docs/authors/tutorial-repo-dispatch.yml`](tutorial-repo-dispatch.yml) from `tutorials-ims` into your repo at `.github/workflows/notify-tutorials-ims.yml` (or use the automated installer in [notify-workflow-install.md](../developers/operations/notify-workflow-install.md)).
+2. Configure authentication on the source repo (Settings → Secrets and variables → Actions):
+   - **Preferred (GitHub App):** set repository variable `USE_GITHUB_APP=true` and secrets `TUTORIALS_APP_ID` + `TUTORIALS_APP_PRIVATE_KEY` (see [github-app-setup.md](../developers/operations/github-app-setup.md)).
+   - **Legacy fallback (PAT):** add a secret named `TUTORIALS_DISPATCH_TOKEN`.
+3. Commit the workflow file via a PR to `main`.
+4. Verify: merge a small change and watch the `tutorials-ims` repo's Actions tab for a triggered `rebuild-content.yml` run within ~10 seconds.
+5. If the run does not appear, check the source repo's Actions log for the dispatch step.
 
-**Related:** [Center Admin: Force-rebuild content](center-admin.md), [build.md](../developers/architecture/build.md)
+**Related:** [Center Admin: Force-rebuild content](center-admin.md), [notify-workflow-install.md](../developers/operations/notify-workflow-install.md), [build.md](../developers/architecture/build.md)
 
 ---
 

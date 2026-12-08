@@ -49,5 +49,64 @@ function closePopups() {
   const el = document.getElementById('tutorial-feedback-popup');
   if (el) el.classList.add('popup-hidden');
 }
+
+window.buildTutorialGithubIssueUrl = function(slug, commentText) {
+  const html = document.documentElement;
+  const resolvedSlug = (slug || (html && html.dataset && html.dataset.pageSlug) || '').trim();
+  const rawTitle = (html && html.dataset && html.dataset.pageTitle) || document.title || resolvedSlug || 'Tutorial issue';
+  const title = rawTitle.startsWith('[Tutorial]:') ? rawTitle : '[Tutorial]: ' + rawTitle;
+  const pageUrl = window.location ? window.location.href : ('https://developers.sap.com/tutorials/' + resolvedSlug);
+  const pip = document.getElementById('tutorial-pip-launcher');
+  let step = pip && pip.dataset && pip.dataset.activeStep ? pip.dataset.activeStep : '';
+  if (!step) {
+    const openStep = document.querySelector('.tutorial-step[open], .tutorial-step.active');
+    if (openStep && openStep.id && openStep.id.indexOf('step-') === 0) {
+      step = openStep.id.slice(5);
+    }
+  }
+  const lines = [];
+  if (resolvedSlug) {
+    lines.push('**Tutorial:** [' + rawTitle + '](' + pageUrl + ') (`' + resolvedSlug + '`)');
+  } else {
+    lines.push('**Page:** ' + pageUrl);
+  }
+  if (step) {
+    lines.push('**Step:** Step ' + step);
+  }
+  lines.push('');
+  lines.push('### What needs fixing or clarifying?');
+  lines.push((commentText && commentText.trim()) || '_Describe the broken step, outdated screenshot, or typo here._');
+  const params = new URLSearchParams({ title: title, body: lines.join('\n') });
+  return 'https://github.com/sap-tutorials/Tutorials/issues/new?' + params.toString();
+};
+
+window.openTutorialGithubIssue = function(slug, commentText) {
+  window.open(window.buildTutorialGithubIssueUrl(slug, commentText), '_blank', 'noopener,noreferrer');
+};
+
+window.buildTutorialCommunitySearchUrl = function(slug) {
+  if (window.__tutorialCanonicalCommunityUrl) {
+    return window.__tutorialCanonicalCommunityUrl;
+  }
+  const mount = document.getElementById('tutorial-community-threads-mount');
+  const canonicalAttr = mount && mount.dataset && mount.dataset.canonicalUrl ? mount.dataset.canonicalUrl.trim() : '';
+  if (canonicalAttr.indexOf('https://community.sap.com/') === 0 || canonicalAttr.indexOf('https://pages.community.sap.com/') === 0) {
+    return canonicalAttr;
+  }
+  const html = document.documentElement;
+  const rawTitle = (html && html.dataset && html.dataset.pageTitle) || '';
+  const fallback = (slug || (html && html.dataset && html.dataset.pageSlug) || '').replace(/-/g, ' ').trim();
+  const query = rawTitle.trim() || fallback || 'SAP Tutorial';
+  const params = new URLSearchParams({ q: query });
+  return 'https://community.sap.com/t5/forums/searchpage/tab/message?' + params.toString();
+};
+
+window.openTutorialCommunitySearch = function(slug) {
+  window.open(window.buildTutorialCommunitySearchUrl(slug), '_blank', 'noopener,noreferrer');
+};
+
+window.openTutorialCommunityAsk = function() {
+  window.open('https://community.sap.com/t5/technology-q-a/qa-p/technology-questions', '_blank', 'noopener,noreferrer');
+};
 </script>
 {{ end }}

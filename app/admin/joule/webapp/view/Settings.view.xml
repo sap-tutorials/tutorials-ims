@@ -18,7 +18,28 @@
           <Input value="{settings>/deploymentId}" placeholder="{i18n>placeholderDeploymentId}" />
 
           <Label text="{i18n>fieldModelName}" />
-          <Input value="{settings>/modelName}" placeholder="{i18n>placeholderModelName}" />
+          <Select selectedKey="{settings>/modelName}" items="{models>/chatChoices}" width="100%" forceSelection="false">
+            <core:Item key="{models>id}" text="{models>label}" />
+          </Select>
+
+          <Label text="" />
+          <Text text="{i18n>modelNameHelp}" wrapping="true" class="sapUiTinyMarginBottom" />
+
+          <Label text="{i18n>fieldReasoningModelName}" />
+          <Select selectedKey="{settings>/reasoningModelName}" items="{models>/overrideChatChoices}" width="100%" forceSelection="false">
+            <core:Item key="{models>id}" text="{models>label}" />
+          </Select>
+
+          <Label text="" />
+          <Text text="{i18n>reasoningModelNameHelp}" wrapping="true" class="sapUiTinyMarginBottom" />
+
+          <Label text="{i18n>fieldBatchModelName}" />
+          <Select selectedKey="{settings>/batchModelName}" items="{models>/overrideChatChoices}" width="100%" forceSelection="false">
+            <core:Item key="{models>id}" text="{models>label}" />
+          </Select>
+
+          <Label text="" />
+          <Text text="{i18n>batchModelNameHelp}" wrapping="true" class="sapUiTinyMarginBottom" />
 
           <Label text="{i18n>fieldTemperature}" />
           <Input value="{settings>/temperature}" type="Number" placeholder="{i18n>placeholderTemperature}" />
@@ -40,7 +61,9 @@
           <Switch state="{settings>/ragEnabled}" />
 
           <Label text="{i18n>embeddingModel}" />
-          <Input value="{settings>/embeddingModel}" />
+          <Select selectedKey="{settings>/embeddingModel}" items="{models>/embeddingChoices}" width="100%" forceSelection="false">
+            <core:Item key="{models>id}" text="{models>label}" />
+          </Select>
 
           <Label text="{i18n>embeddingTopK}" />
           <StepInput value="{settings>/embeddingTopK}" min="1" max="10" />

@@ -12,7 +12,15 @@ service AuthorService {
     cast(legacyId as String) as legacyIdStr : String
   };
 
-  @readonly entity TutorialFeedback          as projection on ims.TutorialFeedback;
+  @readonly entity TutorialFeedback as projection on ims.TutorialFeedback {
+    *,
+    relay.replyEligible as replyEligible : Boolean,
+    relay.authorReply   as authorReply   : String(2000),
+    relay.repliedAt     as repliedAt     : Timestamp,
+    relay.repliedBy     as repliedBy     : String(255)
+  } excluding { relay } actions {
+    action replyToFeedback(replyText : String(2000)) returns {};
+  };
   @readonly entity TutorialFeedbackAggregate as projection on ims.TutorialFeedbackAggregate;
 
   @readonly entity TutorialChanges as projection on ims.AuthorTutorialChanges;

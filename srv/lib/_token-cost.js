@@ -1,18 +1,38 @@
 // srv/lib/_token-cost.js
 //
-// Token-count → USD-cent conversion for AI Core orchestration costs.
+// Token-count → USD-cent conversion for AI Core orchestration costs, plus
+// re-exports of the canonical AI Core model catalog from
+// `@tutorials/core/ai-model-catalog.js` (bundled in `./_shared/core.bundle.mjs`
+// on CF deploy).
 //
-// Rates as of 2026-06 for the project's default chat model
-// (anthropic--claude-4.6-sonnet via SAP Generative AI Hub):
-//   input:  $3 per 1M tokens
-//   output: $15 per 1M tokens
-// Rates ARE different per model; if a future PR runs explainer generation
-// on a different model, add it to the RATES map below. Single-model
-// today — no fallback indirection needed. Update when SAP pricing changes.
+// Default chat model is `gpt-6.1-terra` ($1/1M input, $5/1M output); all
+// supported OpenAI, Gemini, Anthropic, Mistral, Nova, Cohere, and Perplexity
+// models are registered in RATES so switching models in `/admin-ui/#joule`
+// never throws on cost calculation.
 
-const RATES = {
-  'anthropic--claude-4.6-sonnet': { inputPerMillion: 3.00, outputPerMillion: 15.00 },
-};
+let catalog;
+try { catalog = await import('../../packages/core/ai-model-catalog.js'); }
+catch {
+  try { catalog = await import('@tutorials/core/ai-model-catalog.js'); }
+  catch { catalog = await import('./_shared/core.bundle.mjs'); }
+}
+
+export const DEFAULT_MODEL_NAME = catalog.DEFAULT_MODEL_NAME;
+export const DEFAULT_EMBEDDING_MODEL = catalog.DEFAULT_EMBEDDING_MODEL;
+export const AI_CORE_CHAT_MODELS = catalog.AI_CORE_CHAT_MODELS;
+export const AI_CORE_EMBEDDING_MODELS = catalog.AI_CORE_EMBEDDING_MODELS;
+export const VALID_CHAT_MODEL_IDS = catalog.VALID_CHAT_MODEL_IDS;
+export const VALID_EMBEDDING_MODEL_IDS = catalog.VALID_EMBEDDING_MODEL_IDS;
+export const isValidChatModel = catalog.isValidChatModel;
+export const isValidEmbeddingModel = catalog.isValidEmbeddingModel;
+export const modelSupportsTemperature = catalog.modelSupportsTemperature;
+export const buildModelParams = catalog.buildModelParams;
+
+const RATES = Object.fromEntries(
+  (AI_CORE_CHAT_MODELS || [])
+    .filter(m => m.inputPerMillion != null && m.outputPerMillion != null)
+    .map(m => [m.id, { inputPerMillion: m.inputPerMillion, outputPerMillion: m.outputPerMillion }])
+);
 
 /**
  * @param {object} usage

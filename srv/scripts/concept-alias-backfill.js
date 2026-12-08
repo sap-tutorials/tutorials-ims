@@ -130,7 +130,8 @@ export async function runBackfill({ dryRun = false, force = false, onlySlug, lim
 
   // Resolve model + deploymentId — throws when ChatSettings and env-var
   // fallbacks are both absent (surfaces missing AI Core config immediately).
-  const { modelName, deploymentId } = await resolveChatLlmSettings()
+  const { modelName, deploymentId } = await resolveChatLlmSettings({ useCase: 'batch' })
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(modelName).trim())
 
   // Build the OrchestrationClient once for all concepts in this run.
   const client = new OrchestrationClient(
@@ -140,7 +141,7 @@ export async function runBackfill({ dryRun = false, force = false, onlySlug, lim
           name: modelName,
           params: {
             max_tokens: LLM_MAX_TOKENS,
-            temperature: LLM_TEMPERATURE,
+            ...(supportsTemp ? { temperature: LLM_TEMPERATURE } : {}),
           },
         },
         prompt: {

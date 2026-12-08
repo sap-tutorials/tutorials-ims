@@ -44,6 +44,14 @@
       "description": "Knowledge graph admin: merge/veto concepts, run raw SPARQL"
     },
     {
+      "name": "$XSAPPNAME.PersonalDataManagerUser",
+      "description": "Data Privacy Integration: gates /dpp/information (#977)"
+    },
+    {
+      "name": "$XSAPPNAME.DataRetentionManagerUser",
+      "description": "Data Privacy Integration: gates /dpp/retention (#977)"
+    },
+    {
       "name": "$XSAPPNAME.Everyone",
       "description": "Baseline access"
     },
@@ -67,6 +75,8 @@
       "scope-references": [
         "$XSAPPNAME.Admin",
         "$XSAPPNAME.KnowledgeGraph.Admin",
+        "$XSAPPNAME.PersonalDataManagerUser",
+        "$XSAPPNAME.DataRetentionManagerUser",
         "$XSAPPNAME.Everyone"
       ]
     },
@@ -77,6 +87,8 @@
         "$XSAPPNAME.SuperAdmin",
         "$XSAPPNAME.Admin",
         "$XSAPPNAME.KnowledgeGraph.Admin",
+        "$XSAPPNAME.PersonalDataManagerUser",
+        "$XSAPPNAME.DataRetentionManagerUser",
         "$XSAPPNAME.Everyone"
       ]
     },

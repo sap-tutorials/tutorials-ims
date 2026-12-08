@@ -124,6 +124,10 @@ export interface RenderHugoFrontmatterArgs {
    * Absent/false for LISTED and visibility-unset tutorials.
    */
   private?: boolean
+  /**
+   * [#3149 Phase 3] Canonical SAP Community discussion thread URL.
+   */
+  communityThreadUrl?: string
 }
 
 /**
@@ -176,6 +180,7 @@ export function renderHugoFrontmatter(args: RenderHugoFrontmatterArgs): string {
     testedWith,
     requires,
     private: isPrivate,
+    communityThreadUrl,
   } = args
 
   const cleanTags = tags.map(t => t.replace(/\\/g, ''))
@@ -292,6 +297,9 @@ export function renderHugoFrontmatter(args: RenderHugoFrontmatterArgs): string {
   }
   if (testedWith && Object.keys(testedWith).length > 0) fm.testedWith = testedWith
   if (requires && requires.length > 0) fm.requires = requires
+  if (typeof communityThreadUrl === 'string' && communityThreadUrl.length > 0) {
+    fm.communityThreadUrl = communityThreadUrl
+  }
   // [#3099] Sitemap suppression: private:true excludes this page from Hugo's
   // sitemap.xml (template gates on `not .Params.private`). Only emitted when
   // true; absent for LISTED / visibility-unset tutorials.

@@ -135,13 +135,13 @@ one-time setup steps, and keep its shared lease until retirement or rollback com
 
 ### 5. (Optional but recommended) Set the model name secret too
 
-When `ChatSettings.MODELNAME` is `null` (the current state on DEV),
-`srv/lib/ai-quiz-llm.js` falls back through `process.env.CHAT_MODEL_NAME`
-to a hardcoded `'anthropic--claude-4.6-sonnet'`. If you want CI to use
+When `ChatSettings.MODELNAME` (and `REASONINGMODELNAME`) is `null` (the current state on DEV),
+`srv/lib/ai-quiz-llm.js` falls back through `process.env.CHAT_REASONING_MODEL_NAME` / `process.env.CHAT_MODEL_NAME`
+to a hardcoded `'gpt-6.1-terra'`. If you want CI to use
 a specific model without touching the runtime DB, set:
 
 ```bash
-echo "anthropic--claude-4.6-sonnet" | gh secret set CHAT_MODEL_NAME
+echo "gpt-6.1-terra" | gh secret set CHAT_MODEL_NAME
 ```
 
 Then add `CHAT_MODEL_NAME: ${{ secrets.CHAT_MODEL_NAME }}` to the

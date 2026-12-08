@@ -140,6 +140,10 @@ export interface ComposeResult {
    * Passed through from `TutorialFrontmatter.requires`.
    */
   requires?: string[]
+  /**
+   * [#3149 Phase 3] Canonical SAP Community discussion thread URL.
+   */
+  communityThreadUrl?: string
 }
 
 export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult {
@@ -469,6 +473,9 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
       : {}),
     ...(frontmatter.requires && frontmatter.requires.length > 0
       ? { requires: frontmatter.requires }
+      : {}),
+    ...(frontmatter.communityThreadUrl
+      ? { communityThreadUrl: frontmatter.communityThreadUrl }
       : {}),
   }
 }

@@ -270,6 +270,11 @@ export default class AnalyticsService extends cds.ApplicationService {
       return SELECT.one.from(srv.entities.SavedQueries).where({ ID })
     })
 
+    this.on('replyToFeedback', 'TutorialFeedback', async (req) => {
+      const { handleFeedbackReply } = await import('./lib/feedback-reply.js')
+      return handleFeedbackReply(req, { requireOwnership: false })
+    })
+
     this.on('served', () => {
       const annotated = new Set(getExposedEntries().map(e => e.projectionName))
       for (const e of Object.values(srv.entities)) {

@@ -546,6 +546,25 @@ service AdminService {
       eventType: String;
       severity : String;
     };
+    // #3349: returns the validated list of SAP AI Core foundation models
+    // (chat/text-generation and embedding) merged from the curated catalog
+    // and live @sap-ai-sdk/ai-api model discovery.
+    function availableModels() returns {
+      defaultModel          : String;
+      defaultEmbeddingModel : String;
+      chatModels : array of {
+        id                  : String;
+        label               : String;
+        provider            : String;
+        tier                : String;
+        supportsTemperature : Boolean;
+      };
+      embeddingModels : array of {
+        id       : String;
+        label    : String;
+        provider : String;
+      };
+    };
   };
 
   @odata.singleton
@@ -847,11 +866,24 @@ service AdminService {
   @readonly entity PipelineLogItems as projection on ims.PipelineLogItems;
   @readonly entity JobLogItems      as projection on ims.JobLogItems;
 
-  @readonly entity TutorialFeedback as projection on ims.TutorialFeedback actions {
+  @readonly entity TutorialFeedback as projection on ims.TutorialFeedback {
+    *,
+    relay.replyEligible as replyEligible : Boolean,
+    relay.authorReply   as authorReply   : String(2000),
+    relay.repliedAt     as repliedAt     : Timestamp,
+    relay.repliedBy     as repliedBy     : String(255)
+  } excluding { relay } actions {
     action markFeedbackIrrelevant(reason : String(500)) returns {};
     action unmarkFeedbackIrrelevant() returns {};
+    @Core.OperationAvailable: in.replyEligible
+    action replyToFeedback(
+      @Common.Label: 'Reply to Learner (sent via email; learner identity remains hidden)'
+      @UI.MultiLineText
+      replyText : String(2000)
+    ) returns {};
   };
   @readonly entity TutorialFeedbackAggregate as projection on ims.TutorialFeedbackAggregate;
+  entity CommunityThreadLinks as projection on ims.CommunityThreadLinks;
 
   // --- Admin actions ---
 
@@ -1190,6 +1222,14 @@ service AdminService {
   @readonly
   @cds.autoexpose: false
   entity MyTutorials as projection on ims.MyTutorialsByUserId;
+
+  // Issue #3344: SAGE VS Code extension releases maintained via /admin-ui/#sageReleases.
+  // Binary .vsix files are uploaded via POST /admin/sage-releases/:id/upload into
+  // attachment-store (Object Store / S3).
+  @requires: 'Admin'
+  entity SageReleases as projection on ims.SageReleases actions {
+    action setAsLatest() returns SageReleases;
+  };
 
   // Phase 2-B (#464): Secrets-visibility metadata-only.
   // Full CRUD over tracked-secret rows. NOT @odata.singleton — this is a list,

@@ -5,11 +5,15 @@ description: Connect your MCP client to the SAP Developers hosted MCP server.
 
 # MCP Quickstart
 
-The SAP Developers site exposes a hosted **Model Context Protocol (MCP)** server so your AI client — Claude Desktop, Claude Code, or any MCP-compatible tool — can search tutorials, read missions, and query the knowledge graph directly. No SDK, no scraping.
+The SAP Developers site exposes a hosted **Model Context Protocol (MCP)** server so your AI client — Claude Desktop, Claude Code, Joule Work Desktop, or any MCP-compatible tool — can search tutorials, read missions, query the knowledge graph, and track your learning progress directly. No SDK, no scraping.
 
-Phase 1 is **anonymous and read-only**. There's no sign-in and no API key. The approuter's per-IP throttle still applies, so treat it as a shared resource.
+Three tiers are available:
 
-## Available services
+- **Anonymous (`/mcp/*`)** — read-only search, homepage feeds, and knowledge-graph tools. No sign-in and no API key required (subject to per-IP rate limiting).
+- **OAuth (`/mcp-auth/*`)** — personalized progress and step-completion tools via OAuth 2.0 Authorization Code + PKCE (supports RFC 7591 Dynamic Client Registration).
+- **Personal Access Token (`/mcp-pat/*`)** — headless / CI access using a self-service `pat_…` bearer token minted at `/me/tokens/`.
+
+## Available services (anonymous `/mcp/*` tier)
 
 Three CDS services are mounted under `/mcp/*` using `@cap-js/mcp@1.1.1` over the **Streamable HTTP** transport (MCP protocol version 2025-06). Each service exposes two auto-generated tools (`describe`, `query`) plus one tool per CDS action.
 
@@ -37,7 +41,7 @@ Full parameter reference: [docs/developers/reference/mcp-server.md](../developer
 
 ## Base URLs
 
-- **Production:** `https://developers.sap.com` (cutover end of July 2026)
+- **Production:** `https://developers.sap.com`
 - **Dev:** ask your admin for the current dev route
 
 Replace `<base>` in the examples below with the appropriate URL.
@@ -90,8 +94,7 @@ Add a `.mcp.json` at the root of your project:
 ## Joule Work Desktop
 
 > **Naming:** SAP ships no product literally called "Joule Studio Desktop." The desktop client
-> that connects to a remote MCP server by pasting a URL is **Joule Work Desktop** (GA expected
-> Q3–Q4 2026). If you meant the cloud low-code agent builder **Joule Studio, classic edition**,
+> that connects to a remote MCP server by pasting a URL is **Joule Work Desktop**. If you meant the cloud low-code agent builder **Joule Studio, classic edition**,
 > see [Joule Studio (classic edition)](#joule-studio-classic-edition) below — it connects via a
 > BTP destination, not a URL.
 

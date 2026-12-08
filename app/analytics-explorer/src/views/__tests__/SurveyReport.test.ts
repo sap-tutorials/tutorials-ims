@@ -17,8 +17,9 @@ vi.mock('../../api/survey', () => ({
     { tutorialSlug: 'a', dimension: 'structure', score: 8, responseCount: 2 }
   ]),
   fetchSurveyComments: vi.fn().mockResolvedValue([
-    { submittedAt: '2026-02-01T00:00:00Z', tutorialSlug: 'a', comment: 'Nice tutorial' }
+    { ID: 'fb-1', submittedAt: '2026-02-01T00:00:00Z', tutorialSlug: 'a', comment: 'Nice tutorial', replyEligible: true, authorReply: null }
   ]),
+  sendFeedbackReply: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../composables/useAuth', () => ({
@@ -59,5 +60,31 @@ describe('SurveyReport', () => {
     const w = mount(SurveyReport)
     await flushPromises()
     expect(w.text()).toContain('Nice tutorial')
+  })
+
+  it('allows an author to send a blind reply to a reply-eligible comment (#3149 Phase 2)', async () => {
+    const { sendFeedbackReply } = await import('../../api/survey')
+    const w = mount(SurveyReport)
+    await flushPromises()
+
+    const openBtn = w.find('[data-testid="open-reply-btn"]')
+    expect(openBtn.exists()).toBe(true)
+    await openBtn.trigger('click')
+
+    const textarea = w.find('textarea.reply-textarea')
+    expect(textarea.exists()).toBe(true)
+    await textarea.setValue('Thanks! We updated Step 2 with a clearer screenshot.')
+
+    const sendBtn = w.find('button.reply-btn--primary')
+    await sendBtn.trigger('click')
+    await flushPromises()
+
+    expect(sendFeedbackReply).toHaveBeenCalledWith(
+      'fb-1',
+      'Thanks! We updated Step 2 with a clearer screenshot.'
+    )
+    expect(w.find('[data-testid="reply-sent"]').text()).toContain(
+      'Thanks! We updated Step 2 with a clearer screenshot.'
+    )
   })
 })

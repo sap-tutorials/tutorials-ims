@@ -1,0 +1,20 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_SageReleases (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  version NVARCHAR(64),
+  title NVARCHAR(255),
+  releaseNotes NCLOB,
+  isLatest BOOLEAN DEFAULT FALSE,
+  publishedAt TIMESTAMP,
+  filename NVARCHAR(255),
+  "MIMETYPE" NVARCHAR(128) DEFAULT 'application/octet-stream',
+  byteSize BIGINT,
+  contentHash NVARCHAR(64),
+  sourceUrl NVARCHAR(1024),
+  hasAsset BOOLEAN DEFAULT FALSE,
+  PRIMARY KEY(ID)
+)

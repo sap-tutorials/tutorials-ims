@@ -24,7 +24,9 @@ flowchart LR
         XSUAA[("XSUAA<br/>SAP IDP")]
 
         subgraph prodLane[Production lane]
-            SRV["tutorials-srv<br/>CAP Node.js<br/>(9 services + jobs + Socket.IO)"]
+            SRV["tutorials-srv<br/>CAP Node.js<br/>(25 services + CronService + Socket.IO)"]
+            SRVMCP["tutorials-srv-mcp<br/>(/mcp-auth/* — separate MTA)"]
+            SRVSAGE["tutorials-srv-sage<br/>(/author/* + /preview/render — separate MTA)"]
             HANA[("tutorials-hana<br/>HDI container")]
         end
 
@@ -86,6 +88,6 @@ flowchart LR
 
 - **Approuter is the only XSUAA-protected entry point for browser traffic.** Each route declares its scope (`MobileApp`, `Admin`, `DisplayApp`, `ConsolidationScope`, `Tutorial.Author`) — see [approuter/xs-app.json](../../../approuter/xs-app.json). Public routes (`/build/*`, `/feedback/*`, `/health`, `/.well-known/*`, `/ord/*`, `/content/*`, `/tutorials/*`) bypass auth.
 - **Display monitors** connect via Socket.IO directly to `tutorials-srv` (`/ws/display` namespace, approuter route `^/socket\.io/` with `authenticationType: 'none'`); the `DisplayApp` scope check happens at the CAP WebSocket plugin layer when joining the namespace.
-- **VSCode Author Preview** posts raw markdown to `tutorials-srv-qa`'s `POST /preview/render` directly with its own JWT — no approuter route wired.
+- **VSCode Author Preview (Sage)** posts raw markdown to `tutorials-srv-sage` (`POST /preview/render`) or calls `/author/*` with an author-scoped token (deployed via the separate `tutorials-sage` MTA; `/mcp-auth/*` similarly runs in `tutorials-srv-mcp` from the `tutorials-mcp` MTA).
 - **Two HDI containers** isolate prod and QA author content. `db/` deploys to `tutorials-hana`; `db-qa/` deploys to `tutorials-hana-qa`. Schemas drift-checked by `.github/workflows/schema-drift-check.yml`.
-- **Tutorial HTML lives in HANA**, not static files — `tutorials-approuter` rewrites `/tutorials/*` to `/content/tutorials/*` on the CAP srv, which decompresses gzipped BLOBs from `ContentFiles`.
+- **Tutorial HTML and content pages live in HANA**, not static files — `tutorials-approuter` rewrites `/tutorials/*` to `/content/tutorials/*` (and non-homepage content routes such as `/browse/`, `/topics/`, `/channels/`, `/teched/` to `/content/pages/*`) on the CAP srv, which decompresses gzipped BLOBs from HANA.

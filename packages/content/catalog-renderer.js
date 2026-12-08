@@ -243,6 +243,10 @@ ${tuts}
       </div>`;
   }).join('\n');
 
+  const missionSearchQuery = encodeURIComponent(mission.title || mission.slug || 'SAP Mission');
+  const missionSearchUrl = `https://community.sap.com/t5/forums/searchpage/tab/message?q=${missionSearchQuery}`;
+  const missionAskUrl = 'https://community.sap.com/t5/technology-q-a/qa-p/technology-questions';
+
   return `<div class="mission-wrapper">
   <section class="mission-hero">
     <div class="hero-inner">
@@ -267,6 +271,15 @@ ${tuts}
       <h2>Groups in this Mission</h2>
 ${cards}
     </div>
+    <section class="mission-community-section" data-testid="mission-community-section">
+      <h2>Mission Discussions &amp; Community Q&amp;A</h2>
+      <p class="mission-community-hint">Discuss this mission or explore SAP Community threads across all tutorials in this learning path.</p>
+      <div class="mission-community-actions">
+        <ui5-button design="Default" icon="post" onclick="window.open(window.__tutorialCanonicalCommunityUrl || '${escapeHtml(missionSearchUrl)}', '_blank', 'noopener,noreferrer')">Discuss Mission in Community</ui5-button>
+        <ui5-button design="Transparent" icon="question-mark" onclick="window.open('${escapeHtml(missionAskUrl)}', '_blank', 'noopener,noreferrer')">Ask a question</ui5-button>
+      </div>
+      <div id="tutorial-community-threads-mount" data-kind="mission" data-slug="${escapeHtml(mission.slug || '')}" data-title="${escapeHtml(mission.title || '')}"></div>
+    </section>
   </div>
 </div>
 <script>
@@ -279,7 +292,8 @@ document.addEventListener('DOMContentLoaded', function() {
 <script type="module" src="${islandSrc('nav-dropdown')}"></script>
 ${goalCompletionIsland(groups.flatMap(g => g.tutorials.map(t => t.slug)))}
 <div data-vue-island="learning-path" data-goal-type="mission"></div>
-<script type="module" src="${islandSrc('learning-path')}"></script>`;
+<script type="module" src="${islandSrc('learning-path')}"></script>
+<script type="module" src="${islandSrc('tutorial-rating')}"></script>`;
 }
 
 // Composes a full page given a slug + chrome shell + already-loaded body data.

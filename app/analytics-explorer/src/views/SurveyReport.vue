@@ -5,7 +5,7 @@ import '@ui5/webcomponents/dist/Title.js'
 import { ref, computed, onMounted, watch } from 'vue'
 import {
   SURVEY_DIMENSIONS, aggregateDistribution,
-  fetchTutorialParents, fetchSurveyDistribution, fetchSurveyComments,
+  fetchTutorialParents, fetchSurveyDistribution, fetchSurveyComments, sendFeedbackReply,
   type ParentRow, type CommentRow
 } from '../api/survey'
 
@@ -43,7 +43,16 @@ const tutorials = computed(() =>
 
 // The slug set the current filter resolves to (independent filters; the data
 // itself narrows results — see spec §8, no cascading value-help in v1).
-const selectedSlugs = computed(() => {
+// When all three dropdowns are at their default ("All missions", "All groups",
+// "All tutorials"), pass `null` so the API fetches unfiltered instead of
+// inlining ~1,100 slugs into a 60 KB query string (which triggers HTTP 431 on
+// Gorouter/Node and also excludes standalone tutorials).
+const hasActiveFilter = computed(() =>
+  Boolean(selMission.value || selGroup.value || selTutorial.value)
+)
+
+const selectedSlugs = computed<string[] | null>(() => {
+  if (!hasActiveFilter.value) return null
   const rows = parents.value.filter(p =>
     (!selMission.value || p.missionTitle === selMission.value) &&
     (!selGroup.value || p.groupTitle === selGroup.value) &&
@@ -91,6 +100,41 @@ function onSel(target: 'mission' | 'group' | 'tutorial', e: any) {
   if (target === 'mission') selMission.value = v
   else if (target === 'group') selGroup.value = v
   else selTutorial.value = v
+}
+
+const activeReplyId = ref<string | null>(null)
+const replyDraft = ref<string>('')
+const replySending = ref(false)
+const replyError = ref<string>('')
+
+function openReplyBox(id: string) {
+  activeReplyId.value = id
+  replyDraft.value = ''
+  replyError.value = ''
+}
+
+function cancelReplyBox() {
+  activeReplyId.value = null
+  replyDraft.value = ''
+  replyError.value = ''
+}
+
+async function submitReply(row: CommentRow) {
+  if (!row.ID || !replyDraft.value.trim()) return
+  replySending.value = true
+  replyError.value = ''
+  try {
+    const clean = replyDraft.value.trim()
+    await sendFeedbackReply(row.ID, clean)
+    row.authorReply = clean
+    row.repliedAt = new Date().toISOString()
+    activeReplyId.value = null
+    replyDraft.value = ''
+  } catch (e: any) {
+    replyError.value = e?.message || 'Failed to send reply'
+  } finally {
+    replySending.value = false
+  }
 }
 </script>
 
@@ -157,15 +201,54 @@ function onSel(target: 'mission' | 'group' | 'tutorial', e: any) {
 
     <ui5-title level="H4">Comments</ui5-title>
     <table class="comments">
-      <thead><tr><th>Submitted</th><th>Tutorial</th><th>Comment</th></tr></thead>
+      <thead><tr><th>Submitted</th><th>Tutorial</th><th>Comment</th><th>Author Reply</th></tr></thead>
       <tbody>
-        <tr v-for="(c, i) in comments" :key="i">
+        <tr v-for="(c, i) in comments" :key="c.ID || i">
           <td>{{ new Date(c.submittedAt).toLocaleDateString() }}</td>
           <td>{{ c.tutorialSlug }}</td>
           <td>{{ c.comment }}</td>
+          <td class="reply-cell">
+            <div v-if="c.authorReply" class="reply-sent" data-testid="reply-sent">
+              <span class="reply-badge reply-badge--done">Replied</span>
+              <p class="reply-text">{{ c.authorReply }}</p>
+            </div>
+            <div v-else-if="c.replyEligible && c.ID" class="reply-eligible">
+              <template v-if="activeReplyId === c.ID">
+                <textarea
+                  v-model="replyDraft"
+                  class="reply-textarea"
+                  rows="2"
+                  maxlength="2000"
+                  placeholder="Write a blind reply (sent via email; learner identity stays hidden)…"
+                ></textarea>
+                <div class="reply-actions">
+                  <button
+                    type="button"
+                    class="reply-btn reply-btn--primary"
+                    :disabled="replySending || !replyDraft.trim()"
+                    @click="submitReply(c)"
+                  >{{ replySending ? 'Sending…' : 'Send blind reply' }}</button>
+                  <button type="button" class="reply-btn" :disabled="replySending" @click="cancelReplyBox">Cancel</button>
+                </div>
+                <div v-if="replyError" class="reply-error">{{ replyError }}</div>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="reply-btn"
+                data-testid="open-reply-btn"
+                @click="openReplyBox(c.ID)"
+              >Reply to learner</button>
+            </div>
+            <span
+              v-else
+              class="reply-anon"
+              title="Learner did not opt in to receive a reply (or feedback was submitted before reply opt-in was introduced)"
+            >No reply opt-in (anonymous)</span>
+          </td>
         </tr>
         <tr v-if="!loading && comments.length === 0">
-          <td colspan="3" class="empty-state">No comments for the current selection</td>
+          <td colspan="4" class="empty-state">No comments for the current selection</td>
         </tr>
       </tbody>
     </table>
@@ -201,4 +284,14 @@ function onSel(target: 'mission' | 'group' | 'tutorial', e: any) {
 .empty-state { color: var(--sapContent_LabelColor, #6a6d70); font-style: italic; padding: 1rem 0; text-align: center; }
 .comments { width: 100%; border-collapse: collapse; }
 .comments th, .comments td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--sapList_BorderColor, #eee); vertical-align: top; }
+.reply-cell { min-width: 220px; }
+.reply-badge--done { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 4px; background: var(--sapPositiveBackground, #e5f5e9); color: var(--sapPositiveTextColor, #107e3e); font-size: 0.75rem; font-weight: 600; }
+.reply-text { margin: 0.25rem 0 0; font-size: 0.8125rem; white-space: pre-wrap; }
+.reply-textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.8125rem; padding: 0.35rem 0.5rem; border: 1px solid var(--sapField_BorderColor, #ccc); border-radius: 4px; }
+.reply-actions { display: flex; gap: 0.5rem; margin-top: 0.35rem; }
+.reply-btn { padding: 0.25rem 0.6rem; font-size: 0.75rem; border: 1px solid var(--sapButton_BorderColor, #0070f2); border-radius: 4px; background: var(--sapButton_Background, #fff); color: var(--sapButton_TextColor, #0070f2); cursor: pointer; }
+.reply-btn--primary { background: var(--sapButton_Emphasized_Background, #0070f2); color: var(--sapButton_Emphasized_TextColor, #fff); }
+.reply-btn:disabled { opacity: 0.5; cursor: default; }
+.reply-error { margin-top: 0.25rem; font-size: 0.75rem; color: var(--sapNegativeColor, #b00); }
+.reply-anon { font-size: 0.75rem; color: var(--sapContent_LabelColor, #6a6d70); }
 </style>

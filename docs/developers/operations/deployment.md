@@ -7,37 +7,42 @@ description: SAP BTP Cloud Foundry deployment — MTA modules, BTP service bindi
 
 > Source: extracted from project README, 2026-05-25.
 
-Two MTAs deploy to SAP BTP Cloud Foundry: the **main** `tutorials-ims` MTA
-([.deploy/mta.yaml](../../../.deploy/mta.yaml)) and the **MCP** `tutorials-mcp` MTA
-([mta-mcp.yaml](../../../mta-mcp.yaml)). The main MTA owns the service instances; the MCP MTA
-adopts them. Main-MTA deploy:
+Three MTAs deploy to SAP BTP Cloud Foundry: the **main** `tutorials-ims` MTA
+([.deploy/mta.yaml](../../../.deploy/mta.yaml)), the **MCP** `tutorials-mcp` MTA
+([mta-mcp.yaml](../../../mta-mcp.yaml)), and the **SAGE** `tutorials-sage` MTA
+([mta-sage.yaml](../../../mta-sage.yaml)). The main MTA owns the service instances; the MCP and SAGE MTAs
+adopt them. Main-MTA deploy:
 
 ```bash
-mbt build
-cf deploy mta_archives/*.mtar
+export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"
+npm run deploy -- --env dev
 ```
 
-MCP-MTA deploy is separate and manual (`npm run deploy` does not cover it):
+MCP-MTA and SAGE-MTA deploys are separate and manual (`npm run deploy` does not cover them):
 
 ```bash
 mbt build -f mta-mcp.yaml -t mta_archives
 cf deploy mta_archives/*.mtar -e deploy/mcp-dev.mtaext -f
+
+mbt build -f mta-sage.yaml -t mta_archives
+cf deploy mta_archives/*.mtar -e deploy/mta-sage-dev.mtaext -f
 ```
 
 See [operations/mta-deployment.md](mta-deployment.md) for the full runbook.
 
 #### MTA Modules
 
-The main MTA ([.deploy/mta.yaml](../../../.deploy/mta.yaml)) defines five modules — the prod and QA channels share an AppRouter and XSUAA instance but each gets its own srv app and HDI container. The MCP MTA ([mta-mcp.yaml](../../../mta-mcp.yaml)) adds a sixth deploy unit, `tutorials-srv-mcp`.
+The main MTA ([.deploy/mta.yaml](../../../.deploy/mta.yaml)) defines five modules — the prod and QA channels share an AppRouter and XSUAA instance but each gets its own srv app and HDI container. The MCP MTA ([mta-mcp.yaml](../../../mta-mcp.yaml)) and SAGE MTA ([mta-sage.yaml](../../../mta-sage.yaml)) add two isolated backend modules.
 
 | Module | MTA | Type | Source | Requires | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `tutorials-db-deployer` | main | `hdb` | `gen/db` | `tutorials-hana`, `tutorials-cloud-logging` | Prod HANA schema + indexes (one-shot HDI deploy). Cloud Logging binding forwards deployer stdout for ~30-day forensic retention (#257). |
 | `tutorials-db-qa-deployer` | main | `hdb` | `gen/db-qa` | `tutorials-hana-qa`, `tutorials-cloud-logging` | QA HANA schema (peer of `db/`, namespace `com.sap.developers.ims.qa`). Cloud Logging binding mirrors prod for QA forensic parity. |
-| `tutorials-srv` | main | `nodejs` | `gen/srv` | hana, xsuaa, destination, mail, audit-log, cloud-logging, aicore | CAP backend (9 services + jobs + Socket.IO + content store + RAG); serves `/mcp/*`, `/mcp-pat/*`, `/mcp-admin/*` |
+| `tutorials-srv` | main | `nodejs` | `gen/srv` | hana, xsuaa, destination, credstore, mail, audit-log, cloud-logging, aicore, redis | CAP backend (25 services + CronService + Socket.IO + content store + RAG); serves `/mcp/*`, `/mcp-pat/*`, `/mcp-admin/*` |
 | `tutorials-srv-qa` | main | `nodejs` | `gen/srv-qa` | hana-qa, xsuaa | QA-channel CAP srv (re-renders author drafts via `srv-qa/lib/parsers.bundle.mjs`) |
-| `tutorials-approuter` | main | `approuter.nodejs` | `approuter/` | xsuaa, `srv-api` (destination), `srv-qa-api` (destination), `srv-mcp-api` (destination) | XSUAA login + static delivery + reverse proxy to both srv apps AND the MCP app |
+| `tutorials-approuter` | main | `approuter.nodejs` | `approuter/` | xsuaa, `srv-api`, `srv-qa-api`, `srv-mcp-api`, `srv-sage-api`, credstore, redis | XSUAA/IAS login + static delivery + reverse proxy to main srv, QA srv, MCP srv, and SAGE srv |
 | `tutorials-srv-mcp` | **mcp** | `nodejs` | `gen/srv-mcp` | hana, xsuaa, identity (IAS), credstore, destination | Authenticated MCP backend — serves ONLY `/mcp-auth/*`; adopts the main MTA's services as existing-service |
+| `tutorials-srv-sage` | **sage** | `nodejs` | `gen/srv-sage` | hana, xsuaa, sage-identity (IAS), principal-credstore | Isolated SAGE author backend — serves ONLY `/author/*` + `/preview/render`; adopts shared services as existing-service |
 
 The AppRouter routes `^/tutorials-qa/(.*)`, `^/qa-search/(.*)` to the `srv-qa-api` destination, `^/mcp-auth/(.*)` to the `srv-mcp-api` destination (the external MCP app), and everything else (`/api/*`, `/admin/*`, `/display/*`, `/content/*`, `/mcp/*`, `/mcp-pat/*`, `/mcp-admin/*`, etc.) to `srv-api`. WebSocket paths (`^/socket\.io/`, `^/ws/`) are `authenticationType: 'none'` because the scope check happens at namespace join.
 
@@ -68,8 +73,9 @@ The AppRouter (`approuter/xs-app.json`) evaluates routes top-to-bottom on first 
 
 | Pattern | Backed by | Auth |
 | --- | --- | --- |
-| `^/admin-ui/(.*)$` | `app/admin-shell/dist/` (TNT shell + 13 Fiori Elements components) | XSUAA + `Admin` |
+| `^/admin-ui/(.*)$` | `app/admin-shell/dist/` (TNT shell + 50+ Fiori Elements & admin components) | XSUAA + `Admin` |
 | `^/analytics-ui/(.*)$` | `app/analytics-explorer/dist/` (Vue 3 + Monaco) | XSUAA + `Admin` |
+| `^/drawings-ui/(.*)$` | `app/display-app-drawings/dist/` (Vue 3 prize drawing screen) | XSUAA + `Admin` |
 | `^/scanner-ui/(.*)$` | `app/scanner/webapp/` (UI5 BarcodeScanner) | XSUAA + `MobileApp` |
 | `^/scanner-vue/(.*)$` | `hugo-apps/src/scanner-vue/` island | XSUAA + `MobileApp` |
 

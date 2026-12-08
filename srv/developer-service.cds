@@ -277,8 +277,17 @@ service DeveloperService {
     npsScore          : Integer,
     comment           : String,
     wasAuthenticated  : Boolean,
+    allowAuthorReply  : Boolean,
     honeypot          : String
   ) returns { submissionId : UUID };
+
+  // #3149 Phase 2 — Bind an authenticated learner's account to a recently
+  // submitted feedback item so the tutorial author can send a blind email
+  // reply without ever seeing the learner's name or email.
+  @(requires: 'authenticated-user')
+  action optInFeedbackReply(
+    submissionId      : UUID
+  ) returns { replyEligible : Boolean };
 
   // PR 6 — Pilot enablement. The before-READ row filter (in srv/developer-service.js)
   // scopes every authenticated GET to the caller's own row only.

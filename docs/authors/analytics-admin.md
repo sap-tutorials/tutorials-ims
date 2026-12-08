@@ -70,8 +70,8 @@ Operational run-book for the analytics administrator — the role responsible fo
    - **Maximum length** — queries longer than 4 096 characters are rejected.
    - **Auto-wrapped LIMIT** — the server appends `LIMIT 5001` to your query (via a wrapping subquery). If 5 001 rows are returned, the result is truncated and the status bar shows "(truncated)".
 4. Press **Run**. The status bar shows row count and duration. Results render in a scrollable table below the editor (first 200 rows are displayed; all 5 000 are available for charting).
-5. To visualize results as a chart, press **Visualize** (appears after a successful run). The chart panel opens below; use the chart-type switcher to change the visualization.
-6. There is no Save or CSV-export button in the SQL tab. To persist results, copy the query and re-run it via `curl` with `Content-Type: application/json` against `POST /admin/analytics/runSelectQuery`, then process the JSON response locally.
+5. To visualize results as a chart, press **Visualize** (appears after a successful run). The chart panel opens below; use the chart-type switcher to change the visualization. You can also save queries to `AnalyticsSavedQuery` and arrange them on the **Dashboard** tab, or use the right-hand **Joule** analytics assistant to generate structured queries from natural-language questions.
+6. To export raw SQL query results from the command line, run `curl` with `Content-Type: application/json` against `POST /admin/analytics/runSelectQuery`, then process the JSON response locally.
 
    Example `curl` export:
    ```bash
@@ -187,9 +187,8 @@ Operational run-book for the analytics administrator — the role responsible fo
 
 | Gap | Status | Notes |
 |---|---|---|
-| Author-facing PowerBI / SAC views | Not available | No direct Power BI or SAP Analytics Cloud connector exists. Use `exportLegacyData` + local tooling as a workaround. |
-| Streaming dashboards beyond the display app | Not built | The display app (`EventStreamService` / `/ws/event-stream`) covers the event-monitor use case. General-purpose streaming analytics (e.g., Apache Kafka, live OData delta links) are not implemented. |
-| Saved / named queries in the SQL tab | Not built | Queries are not persisted between sessions. Keep a local notepad or a shared team repo of frequently used SQL snippets. |
+| Author-facing PowerBI / SAC views | Not available | No direct Power BI or SAP Analytics Cloud connector exists. Use `exportLegacyData` or headless `/admin-pat/*` / `/graphql-pat` queries (see [API Consumption](../end-users/api-consumption.md)) as a workaround. |
+| Streaming dashboards beyond the display app | Not built | The display app (`EventStreamService` / `/ws/event-stream` and `DisplayService` / `/ws/display`) covers the event-monitor use case. General-purpose streaming analytics (e.g., Apache Kafka, live OData delta links) are not implemented. |
 
 ---
 

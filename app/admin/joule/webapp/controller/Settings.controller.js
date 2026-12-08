@@ -12,6 +12,8 @@ sap.ui.define([
         enabled: false,
         deploymentId: "",
         modelName: "",
+        reasoningModelName: "",
+        batchModelName: "",
         temperature: null,
         maxTokens: null,
         maxRequestsPerUser: 100,
@@ -74,8 +76,104 @@ sap.ui.define([
         alertsEnabled: false
       });
       this.getView().setModel(oJSON, "settings");
+      this._initModelChoices();
+      this._loadAvailableModels();
       this._loadSettings();
       this._refreshStats();
+    },
+
+    _defaultChatModels: function () {
+      return [
+        { id: "gpt-6.1-terra", label: "OpenAI GPT-6.1 Terra ($1/$5 · Fast & Recommended)" },
+        { id: "gpt-6.1-sol", label: "OpenAI GPT-6.1 Sol ($2/$10 · High Reasoning)" },
+        { id: "gpt-6-luna", label: "OpenAI GPT-6 Luna ($0.10/$0.50 · Ultra-Fast Batch)" },
+        { id: "gpt-6-astra", label: "OpenAI GPT-6 Astra ($10/$50 · Deepest Reasoning)" },
+        { id: "gemini-4-hydrogen", label: "Google Gemini 4 Hydrogen ($1.50/$7.50 · Fast)" },
+        { id: "gemini-4-neon", label: "Google Gemini 4 Neon ($3/$15 · Balanced)" },
+        { id: "gemini-4-carbon", label: "Google Gemini 4 Carbon ($4/$20 · Heavy Reasoning)" },
+        { id: "gemini-4-argon", label: "Google Gemini 4 Argon ($3/$15 · Preview)" },
+        { id: "gemini-3.8-flash", label: "Google Gemini 3.8 Flash ($0.75/$3.75 · Fast)" },
+        { id: "anthropic--claude-4.6-sonnet", label: "Anthropic Claude 4.6 Sonnet ($3/$15)" },
+        { id: "anthropic--claude-4.5-haiku", label: "Anthropic Claude 4.5 Haiku ($1/$5 · Fast)" },
+        { id: "anthropic--claude-4.8-opus", label: "Anthropic Claude 4.8 Opus ($5/$25 · Heavy)" },
+        { id: "gpt-5.6-terra", label: "OpenAI GPT-5.6 Terra ($2/$12)" },
+        { id: "gpt-5.6-sol", label: "OpenAI GPT-5.6 Sol ($5/$30)" },
+        { id: "gpt-5.6-luna", label: "OpenAI GPT-5.6 Luna ($0.20/$1.20 · Batch)" },
+        { id: "gpt-5.5", label: "OpenAI GPT-5.5 ($5/$30)" },
+        { id: "gpt-5.4", label: "OpenAI GPT-5.4 ($2.50/$15)" },
+        { id: "gpt-5", label: "OpenAI GPT-5 ($1.25/$10)" },
+        { id: "gpt-5-mini", label: "OpenAI GPT-5 Mini ($0.25/$2 · Batch)" },
+        { id: "gpt-5-nano", label: "OpenAI GPT-5 Nano ($0.05/$0.40 · Batch)" },
+        { id: "gpt-4.1", label: "OpenAI GPT-4.1 ($2/$8)" },
+        { id: "gpt-4.1-mini", label: "OpenAI GPT-4.1 Mini ($0.40/$1.60 · Batch)" },
+        { id: "gpt-4o", label: "OpenAI GPT-4o ($2.50/$10)" },
+        { id: "mistralai--mistral-medium", label: "Mistral Medium 3.5 ($1/$5)" },
+        { id: "mistralai--mistral-small", label: "Mistral Small 4 ($0.15/$0.50 · Batch)" },
+        { id: "amazon--nova-pro", label: "Amazon Nova Pro ($0.80/$3.20)" },
+        { id: "amazon--nova-lite", label: "Amazon Nova Lite ($0.06/$0.24 · Batch)" },
+        { id: "cohere--command-a-reasoning", label: "Cohere Command A Reasoning ($1/$8)" },
+        { id: "sonar-pro", label: "Perplexity Sonar Pro ($3/$15)" },
+        { id: "sonar", label: "Perplexity Sonar ($1/$1)" }
+      ];
+    },
+
+    _defaultEmbeddingModels: function () {
+      return [
+        { id: "text-embedding-3-small", label: "OpenAI Text Embedding 3 Small (1536-dim · Default)" },
+        { id: "text-embedding-3-large", label: "OpenAI Text Embedding 3 Large" },
+        { id: "gemini-embedding", label: "Google Gemini Embedding" },
+        { id: "gemini-embedding-2", label: "Google Gemini Embedding 2" },
+        { id: "nvidia--llama-nemotron-embed-1b", label: "NVIDIA Llama Nemotron Embed 1b V2" },
+        { id: "nvidia--llama-3.2-nv-embedqa-1b", label: "NVIDIA Llama 3.2 EmbedQA 1b" },
+        { id: "amazon--titan-embed-text", label: "Amazon Titan Embed Text" }
+      ];
+    },
+
+    _buildModelPayload: function (chatModels, embeddingModels, defaultModel, defaultEmbeddingModel) {
+      var defChat = defaultModel || "gpt-6.1-terra";
+      var defEmbed = defaultEmbeddingModel || "text-embedding-3-small";
+      var chatList = Array.isArray(chatModels) && chatModels.length ? chatModels : this._defaultChatModels();
+      var embedList = Array.isArray(embeddingModels) && embeddingModels.length ? embeddingModels : this._defaultEmbeddingModels();
+      return {
+        defaultModel: defChat,
+        defaultEmbeddingModel: defEmbed,
+        chatChoices: [{ id: "", label: "Server Default (" + defChat + ")" }].concat(chatList),
+        overrideChatChoices: [{ id: "", label: "Inherit Primary Chat Model (default)" }].concat(chatList),
+        embeddingChoices: [{ id: "", label: "Server Default (" + defEmbed + ")" }].concat(embedList)
+      };
+    },
+
+    _initModelChoices: function () {
+      var oModels = new JSONModel(this._buildModelPayload(null, null, "gpt-6.1-terra", "text-embedding-3-small"));
+      this.getView().setModel(oModels, "models");
+    },
+
+    _loadAvailableModels: function () {
+      var self = this;
+      fetch("/admin/ChatSettings/AdminService.availableModels()", {
+        credentials: "include",
+        headers: { "Accept": "application/json" }
+      })
+        .then(function (res) {
+          if (!res.ok) { return null; }
+          return res.json();
+        })
+        .then(function (payload) {
+          if (!payload) { return; }
+          var data = payload && payload.value ? payload.value : payload;
+          var oModels = self.getView().getModel("models");
+          if (oModels && data) {
+            oModels.setData(self._buildModelPayload(
+              data.chatModels,
+              data.embeddingModels,
+              data.defaultModel,
+              data.defaultEmbeddingModel
+            ));
+          }
+        })
+        .catch(function () {
+          // non-critical — fallback list initialized in _initModelChoices remains active
+        });
     },
 
     onAfterRendering: function () {
@@ -104,6 +202,8 @@ sap.ui.define([
             enabled: !!data.enabled,
             deploymentId: data.deploymentId || "",
             modelName: data.modelName || "",
+            reasoningModelName: data.reasoningModelName || "",
+            batchModelName: data.batchModelName || "",
             temperature: data.temperature != null ? data.temperature : null,
             maxTokens: data.maxTokens != null ? data.maxTokens : null,
             maxRequestsPerUser: data.maxRequestsPerUser || 100,
@@ -151,6 +251,8 @@ sap.ui.define([
         enabled: !!data.enabled,
         deploymentId: data.deploymentId || "",
         modelName: data.modelName || null,
+        reasoningModelName: data.reasoningModelName || null,
+        batchModelName: data.batchModelName || null,
         temperature: temp,
         maxTokens: tokens,
         maxRequestsPerUser: parseInt(data.maxRequestsPerUser, 10) || 100,

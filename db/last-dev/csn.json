@@ -2405,6 +2405,72 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_PRINCIPALROLEGRANTS"
     },
+    "com.sap.developers.ims.TutorialFeedbackRelay": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "feedback_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "feedback",
+          "key": true,
+          "@cds.persistence.name": "FEEDBACK_ID"
+        },
+        "user_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "user",
+          "@cds.persistence.name": "USER_ID"
+        },
+        "allowAuthorReply": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ALLOWAUTHORREPLY"
+        },
+        "replyEligible": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "REPLYELIGIBLE"
+        },
+        "authorReply": {
+          "type": "cds.String",
+          "length": 2000,
+          "@cds.persistence.name": "AUTHORREPLY"
+        },
+        "repliedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "REPLIEDAT"
+        },
+        "repliedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "REPLIEDBY"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_TUTORIALFEEDBACKRELAY"
+    },
     "com.sap.developers.ims.TutorialValidationRules": {
       "kind": "entity",
       "@cds.persistence.journal": true,
@@ -3742,6 +3808,16 @@
           "length": 100,
           "@cds.persistence.name": "MODELNAME"
         },
+        "reasoningModelName": {
+          "type": "cds.String",
+          "length": 100,
+          "@cds.persistence.name": "REASONINGMODELNAME"
+        },
+        "batchModelName": {
+          "type": "cds.String",
+          "length": 100,
+          "@cds.persistence.name": "BATCHMODELNAME"
+        },
         "temperature": {
           "type": "cds.Decimal",
           "precision": 3,
@@ -4225,6 +4301,163 @@
         }
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CHECKPOINTS"
+    },
+    "com.sap.developers.ims.CommunityThreadLinks": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "targetKind": {
+          "key": true,
+          "type": "cds.String",
+          "length": 20,
+          "@cds.persistence.name": "TARGETKIND"
+        },
+        "targetSlug": {
+          "key": true,
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "TARGETSLUG"
+        },
+        "communityThreadUrl": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "COMMUNITYTHREADURL"
+        },
+        "title": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "TITLE"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_COMMUNITYTHREADLINKS"
+    },
+    "com.sap.developers.ims.SageReleases": {
+      "kind": "entity",
+      "@assert.unique.version": [
+        {
+          "=": "version"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "version": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "VERSION"
+        },
+        "title": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "TITLE"
+        },
+        "releaseNotes": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "RELEASENOTES"
+        },
+        "isLatest": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISLATEST"
+        },
+        "publishedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "PUBLISHEDAT"
+        },
+        "filename": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "FILENAME"
+        },
+        "mimeType": {
+          "type": "cds.String",
+          "length": 128,
+          "default": {
+            "val": "application/octet-stream"
+          },
+          "@cds.persistence.name": "MIMETYPE"
+        },
+        "byteSize": {
+          "type": "cds.Integer64",
+          "@cds.persistence.name": "BYTESIZE"
+        },
+        "contentHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "CONTENTHASH"
+        },
+        "sourceUrl": {
+          "type": "cds.String",
+          "length": 1024,
+          "@cds.persistence.name": "SOURCEURL"
+        },
+        "hasAsset": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "HASASSET"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "version": {
+            "paths": [
+              {
+                "ref": [
+                  "version"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.SageReleases"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_SAGERELEASES"
     },
     "com.sap.developers.ims.HomepageFeaturedTopics": {
       "kind": "entity",
@@ -5512,6 +5745,56 @@
         }
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CATGAMEAWARDS"
+    },
+    "com.sap.developers.ims.DpiRetentionStates": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "iLMObjectName": {
+          "key": true,
+          "type": "cds.String",
+          "length": 120,
+          "@cds.persistence.name": "ILMOBJECTNAME"
+        },
+        "dataSubjectId": {
+          "key": true,
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "DATASUBJECTID"
+        },
+        "dataSubjectRoleName": {
+          "type": "cds.String",
+          "length": 80,
+          "default": {
+            "val": "Developer"
+          },
+          "@cds.persistence.name": "DATASUBJECTROLENAME"
+        },
+        "dppBlockingDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "DPPBLOCKINGDATE"
+        },
+        "ilmEarliestDestructionDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "ILMEARLIESTDESTRUCTIONDATE"
+        },
+        "ilmLatestDestructionDate": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "ILMLATESTDESTRUCTIONDATE"
+        },
+        "blockedRecordCount": {
+          "type": "cds.Integer",
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "BLOCKEDRECORDCOUNT"
+        },
+        "updatedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "UPDATEDAT"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_DPIRETENTIONSTATES"
     },
     "com.sap.developers.ims.external.LearningJourneys": {
       "kind": "entity",

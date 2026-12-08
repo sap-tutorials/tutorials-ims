@@ -38,6 +38,10 @@
   --sapPositiveColor: #107e3e;
   --sapPositiveBackground: #f1fdf4;
   --sapPositiveTextColor: #107e3e;
+  --sapWarningBackground: #fff8d6;
+  --sapWarningBorderColor: #dd6100;
+  --sapWarning_Background: #fef7e6;
+  --sapWarning_BorderColor: #e9730c;
   --sapNegativeColor: #b00;
   --sapObjectHeader_Background: #fff;
   --sapList_Hover_Background: rgba(0, 112, 242, 0.06);
@@ -101,6 +105,10 @@ html.dark {
   --sapPositiveColor: #57b520;
   --sapPositiveBackground: #164120;
   --sapPositiveTextColor: #57b520;
+  --sapWarningBackground: #2b2108;
+  --sapWarningBorderColor: #f58b00;
+  --sapWarning_Background: #2b2108;
+  --sapWarning_BorderColor: #f58b00;
   --sapNegativeColor: #ff758c;
   --sapObjectHeader_Background: #1c2228;
   --sapList_Hover_Background: rgba(77, 177, 255, 0.08);

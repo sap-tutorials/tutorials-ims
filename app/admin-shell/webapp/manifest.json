@@ -102,6 +102,7 @@
       "sap.tutorials.admin.channelCollections": "./components/channel-collections",
       "sap.tutorials.admin.channelTopicMap": "./components/channel-topic-map",
       "sap.tutorials.admin.channelSubmissions": "./components/channel-submissions",
+      "sap.tutorials.admin.sageReleases": "./components/sage-releases",
       "sap.tutorials.admin.health": "./components/health"
     },
     "models": {
@@ -433,6 +434,12 @@
       },
       "channelSubmissionsComponent": {
         "name": "sap.tutorials.admin.channelSubmissions",
+        "settings": {},
+        "componentData": {},
+        "lazy": true
+      },
+      "sageReleasesComponent": {
+        "name": "sap.tutorials.admin.sageReleases",
         "settings": {},
         "componentData": {},
         "lazy": true
@@ -1033,6 +1040,16 @@
           ]
         },
         {
+          "name": "sageReleases",
+          "pattern": "sage-releases",
+          "target": [
+            {
+              "name": "sageReleasesTarget",
+              "prefix": "sgr"
+            }
+          ]
+        },
+        {
           "name": "health",
           "pattern": "health",
           "target": [
@@ -1440,6 +1457,13 @@
           "id": "channelSubmissionsTarget",
           "viewLevel": 1,
           "prefix": "csub"
+        },
+        "sageReleasesTarget": {
+          "type": "Component",
+          "usage": "sageReleasesComponent",
+          "id": "sageReleasesTarget",
+          "viewLevel": 1,
+          "prefix": "sgr"
         },
         "healthTarget": {
           "type": "Component",

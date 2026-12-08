@@ -91,7 +91,7 @@ It ships as a new sibling Vue 3 app, `app/display-app-drawings/`, served at `/dr
 
 ## Part 4 — A genuinely big Markdown upgrade for authors
 
-This is the part tutorial authors will feel every day. We shipped a new **directive grammar** — a generic, CommonMark-style syntax — and then landed a whole catalog of concrete directives on top of it. (Note for anyone reading the docs: the `writing-tutorials.md` §3.8 "foundation" page still says "ships with no concrete directives yet." That line is now stale — the foundation shipped first, the directives followed in their own PRs, documented across four new author pages.)
+This is the part tutorial authors will feel every day. We shipped a new **directive grammar** — a generic, CommonMark-style syntax — and then landed a whole catalog of concrete directives on top of it, documented across four author reference pages.
 
 Each feature below links its **author guide** (the reference doc) and a **live example tutorial** you can read on the author QA channel — every one is a real, published tutorial in the `sap-tutorials/meta-tutorials` repo that self-demonstrates the syntax it documents.
 
@@ -303,6 +303,6 @@ The **process** is worth calling out too, because it's how we build risky UI her
 
 Three weeks, and the throughline is "meet people where they are." At an event that means tracks that branch the way a real curriculum does, a barcode and scanner that make prize handover fast and private, a drawing screen for the stage, and — yes — a cat game to catch an eye from across the room. For authors it means a Markdown toolbox that finally covers callouts, tabs, reuse, rich media, and interactive code without dropping to raw HTML. And underneath, HANA quietly learned to embed its own text.
 
-As always: feature work lands on DEV first and bakes behind flags before it reaches PROD. PROD event cutover is end of July 2026 — all of the above is additive and flag-gated, so it can settle without pressure on that date.
+As always: feature work lands on DEV first and bakes behind flags before it reaches PROD — all of the above is additive and flag-gated, so each feature can be enabled and tuned independently per environment.
 
 See you at the booth. Kasimir will be the one in the tuxedo.

@@ -87,7 +87,7 @@ export async function runExtractConcepts(deps = {}) {
 
   // Resolve model identity once. modelVersion drives the cache key for
   // TutorialConceptLinks, so a model swap forces a re-extract.
-  const { modelName } = await resolveChatLlmSettings();
+  const { modelName } = await resolveChatLlmSettings({ useCase: 'batch' });
 
   const { model: embeddingModel } = await resolveEmbeddingSettings();
 

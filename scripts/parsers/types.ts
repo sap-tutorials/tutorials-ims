@@ -101,6 +101,12 @@ export interface TutorialFrontmatter {
    * Empty/non-string entries are filtered out. Parsed by frontmatter.ts.
    */
   requires?: string[]
+  /**
+   * [#3149 Phase 3] Optional canonical SAP Community discussion thread URL
+   * (authored as `community_thread_url` or `communityThreadUrl`). Must be an
+   * https:// URL on community.sap.com or pages.community.sap.com.
+   */
+  communityThreadUrl?: string
 }
 
 /**

@@ -39,7 +39,7 @@
 
         <section class="tut-prefs__row">
           <label class="tut-prefs__label">
-            <span>Show discussion section</span>
+            <span>Show feedback &amp; Q&amp;A section</span>
             <ui5-switch data-testid="tut-prefs-discussion-switch" :checked="feedbackOn || undefined" @change="$emit('toggle-feedback')"></ui5-switch>
           </label>
         </section>
