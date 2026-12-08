@@ -396,35 +396,22 @@ This issues real JWTs through the SAP IDP login flow, matching production behavi
 
 ## Architecture Reference
 
-### Identity Provider
+### Identity Providers (SAP ID Service + IAS)
 
-The platform uses the **default SAP ID Service** (`accounts.sap.com`) as its Identity Provider. This is the shared SAP-managed IDP that supports SAP Universal ID — any user who has registered at account.sap.com can authenticate.
+The platform combines **two** SAP identity layers behind XSUAA and IAS bindings:
 
-#### Why Default IDP (Not Custom IAS)
+1. **SAP ID Service (`sap.default` — `accounts.sap.com`)** via direct XSUAA trust. Supports SAP Universal ID and is the **only** origin permitted for privileged BTP Role Collections (`Admin`, `SuperAdmin`, `ContentAuthor`, `Tutorial.Author`, `KnowledgeGraph.Admin`) under `PROVIDER_PRINCIPAL_MODE=legacy`.
+2. **SAP Cloud Identity Services — Identity Authentication (`sap.custom` — IAS tenant `atxgsg7zi`)** for:
+   - **End-user social sign-in** (GitHub via the in-approuter OIDC shim, Google, Hugging Face, LinkedIn) — see [Social Sign-In Page and IdP Pinning](#social-sign-in-page-and-idp-pinning) below.
+   - **OIDC public PKCE clients** for the authenticated MCP surface (`tutorials-identity` on `tutorials-srv-mcp`) and the SAGE VS Code extension (`tutorials-sage-identity` on `tutorials-srv-sage`).
+   - **OAuth2 client-credentials** for machine-to-machine A2A calls (`POST /a2a`).
 
-| Concern | Default SAP ID Service | Custom IAS Tenant |
-|---------|----------------------|-------------------|
+| Concern | `sap.default` (SAP ID Service) | `sap.custom` / IAS (`atxgsg7zi`) |
+|---------|--------------------------------|----------------------------------|
 | Universal ID login | Supported natively | Also supported |
-| User provisioning | None needed — open registration | None needed (can federate) |
-| Technical users for automation | Not possible (humans only) | Yes — admin-managed |
-| Custom branding | No | Yes |
-| MFA policies | SAP-managed | Fully configurable |
-| Cost/complexity | Zero | Requires tenant setup |
-
-**Decision:** Default IDP is sufficient because:
-- The app is public-facing — anyone with a Universal ID should be able to use it
-- No need for custom login pages or MFA policies
-- Automation uses service keys with `client_credentials` (no IDP involved)
-- Technical user needs are minimal and handled via XSUAA directly
-
-#### When to Reconsider
-
-Switch to a custom IAS tenant if you later need:
-- Corporate SSO federation (customer IDPs via SAML/OIDC)
-- Named technical users with audit identity (beyond service keys)
-- Certificate-based automation auth with rotation policies
-- Social login (Google, GitHub, etc.)
-- Fine-grained conditional access rules
+| Social login (GitHub, Google, HF, LinkedIn) | No | Yes (federated Corporate IdPs) |
+| Privileged BTP Role Collections (`Admin`, `Tutorial.Author`, …) | **Yes — required** (`PROVIDER_PRINCIPAL_MODE=legacy` strips privileged roles from non-`sap.default` human tokens) | No (end-user access only) |
+| Public PKCE / OIDC clients (MCP, SAGE) & M2M client-credentials (A2A) | Via `/sap-oauth` broker where configured | Yes (`tutorials-identity`, `tutorials-sage-identity`) |
 
 ---
 

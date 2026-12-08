@@ -108,26 +108,27 @@ cf service-key tutorials-cloud-logging tutorials-cloud-logging-key
 
 ### Already Provisioned (Non-Optional)
 
-These services are **not** optional and should already exist in production:
+These services are **not** optional and exist in production:
 
 | MTA Resource Name | Service | Plan |
 |-------------------|---------|------|
 | `tutorials-hana` | SAP HANA Cloud (`hana`) | `hdi-shared` |
+| `tutorials-hana-qa` | SAP HANA Cloud (`hana`) | `hdi-shared` |
 | `tutorials-xsuaa` | SAP Authorization & Trust Mgmt (`xsuaa`) | `application` |
+| `tutorials-identity` | SAP Cloud Identity Services (`identity`) | `application` |
 | `tutorials-destination` | SAP Destination Service (`destination`) | `lite` |
-| `tutorials-html5-repo-host` | HTML5 Application Repository (`html5-apps-repo`) | `app-host` |
-| `tutorials-html5-repo-rt` | HTML5 Application Repository (`html5-apps-repo`) | `app-runtime` |
+| `tutorials-credstore` | SAP Credential Store (`credstore`) | `standard` |
+| `tutorials-redis-websocket` | SAP Redis Cache (`redis-cache`) | `standard` |
 
-### Environment Variables for Production
+### Secrets & Environment Configuration for Production
+
+Deploy-time secrets (`CONTENT_API_KEY`, `REBUILD_API_KEY`, `GITHUB_DISPATCH_TOKEN`, `YOUTUBE_API_KEY`, `PROVENANCE_SIGNING_KEY`, SMTP credentials) live in the **BTP Credential Store** (`tutorials-credstore`) and are managed via `/admin-ui/#secrets` — do not set them via `cf set-env`.
+
+Ensure `EXPOSE_CAP_UI` is **not** set in production (keeps `/_dev` and Swagger UI blocked):
 
 ```bash
-# Content publishing authentication
-cf set-env tutorials-srv CONTENT_API_KEY "<secure-random-key>"
-
-# Do NOT set EXPOSE_CAP_UI on production (keeps Swagger/index blocked)
-# cf unset-env tutorials-srv EXPOSE_CAP_UI  ← ensure this is NOT set
-
-cf restart tutorials-srv
+# Verify EXPOSE_CAP_UI is false/unset on production:
+cf env tutorials-srv | grep EXPOSE_CAP_UI
 ```
 
 ### XSUAA Configuration

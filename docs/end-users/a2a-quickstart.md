@@ -33,7 +33,7 @@ to use `tutorial-chat`.
 
 ## Base URLs
 
-- **Production:** `https://developers.sap.com` (cutover end of July 2026)
+- **Production:** `https://developers.sap.com`
 - **Dev:** ask your admin for the current dev route
 
 Replace `<base>` in the examples below with the appropriate URL.

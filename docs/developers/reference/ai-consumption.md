@@ -289,7 +289,7 @@ Distinct from the **public** AGENTS.md (#10). This one targets coding agents (Cl
 
 - Hugo content under `hugo/content/tutorials/` is generated — never hand-edit
 - Tutorial HTML is served from HANA BLOBs, not static files
-- Run `npm test` (in-memory SQLite) before committing
+- Run scoped unit tests locally (`npm test -- <file-or-pattern>`) before committing; the full suite runs in CI
 - Use `cds-mcp` to look up CDS definitions before editing CDS or CAP code
 
 ### 16. sitemap.md — navigable site map
@@ -381,17 +381,13 @@ If any of those three drift apart, the policy a bot picks up depends on which su
 
 The AppRouter strips `hugo/public/tutorials/` during build (`rm -rf approuter/static/tutorials` in [.deploy/mta.yaml](../../../.deploy/mta.yaml)). All `/tutorials/*` requests go to the CAP backend, which decompresses HTML from HANA BLOBs and serves them.
 
-**Implication**: any `<head>` change in this initiative requires a content republish to reach production tutorials. After `npm run build:all`:
+**Implication**: any `<head>` change in this initiative requires a content republish to reach production tutorials. Trigger a full content rebuild via CI:
 
 ```bash
-export CONTENT_API_KEY="<DEV-content-api-key — fetch from BTP credstore, do NOT commit>"
-CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com" \
-  npm run publish-content -- --force
+gh workflow run rebuild-content.yml --repo sap-tutorials/tutorials-ims --ref main -f mode=full
 ```
 
-Always use `--force`. The default delta-detection mode breaks production for full snapshot rewrites — a known issue tracked in memory.
-
-CI's [.github/workflows/rebuild-content.yml](../../../.github/workflows/rebuild-content.yml) does this automatically when triggered.
+(Or for local hybrid testing: `CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com" npm run publish-content`. Default mode is correctness-equivalent to `--force` and auto-verifies hashes after commit.)
 
 ### Content-Signal coverage requires the AppRouter
 
@@ -411,7 +407,7 @@ Search engines and AI crawlers cache `robots.txt`, `sitemap.xml`, `llms.txt`, an
 
 ```
 docs/
-  ai-consumption.md                            ← this document
+  developers/reference/ai-consumption.md       ← this document
   superpowers/specs/2026-05-19-ai-friendly-site-design.md
   superpowers/plans/2026-05-19-ai-friendly-site.md
 

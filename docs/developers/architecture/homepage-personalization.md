@@ -245,7 +245,7 @@ Two new metrics via `srv/lib/metrics.js`:
 
 ## Rollout
 
-Ships DEV-first with `HomepageConfig.personalizationEnabled = false`. Admin flips the flag on after DEV smoke. Promotes to STAGE then PROD (aligned with end-July 2026 cutover). Full on/off via the config flag; roll back by flipping to `false`. No percentage rollout — audience size doesn't warrant it.
+Shipped DEV-first with `HomepageConfig.personalizationEnabled = false`, then promoted to PROD. Full on/off control via the `HomepageConfig.personalizationEnabled` flag in `/admin-ui/#homepage` (Config tab); roll back by flipping to `false`. No percentage rollout — audience size doesn't warrant it.
 
 ---
 

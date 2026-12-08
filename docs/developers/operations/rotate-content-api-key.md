@@ -86,7 +86,7 @@ Prior to #887 the DEV value was a well-known ASCII string embedded in `CLAUDE.md
 
 The fix:
 
-- `deploy/dev.mtaext` now uses `${CONTENT_API_KEY}` placeholder (like `prod.mtaext` / `qa.mtaext`), resolved by `envsubst` in the deploy workflow.
+- `deploy/{dev,qa,prod}.mtaext` no longer contain literal keys or `${CONTENT_API_KEY}` `envsubst` placeholders (removed in #980) — the runtime reads `CONTENT_API_KEY` from the BTP Credential Store (`srv/lib/secret-resolver.js`).
 - All doc references have been replaced with `$CONTENT_API_KEY` (shell variable) or `<DEV-content-api-key — fetch from BTP credstore>` placeholders.
 - `docs/.vitepress/dist/` is regenerated at every `npm run docs:build`, so the scrub takes effect on the next docs deploy.
 - The srv-lib admin-docs index (`srv/data/admin-docs-index.json`) is generated at build time by `scripts/build-admin-docs-index.ts`, so it picks up the scrubbed source automatically.

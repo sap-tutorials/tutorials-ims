@@ -10,12 +10,14 @@ If you have never published through this platform, start with **New tutorial aut
 
 | If you are a... | Read | What you do |
 | --- | --- | --- |
-| **New tutorial author** learning the ropes | [meta-tutorials.md](meta-tutorials.md) | First time here: follow the platform's own "how to write a tutorial" tutorials (on the QA channel) to get set up end-to-end |
+| **New tutorial author** learning the ropes | [meta-tutorials.md](meta-tutorials.md) | First time here: follow the platform's own "how to write a tutorial" tutorials to get set up end-to-end |
 | **Tutorial author** writing markdown | [writing-tutorials.md](writing-tutorials.md) | Already onboarded: write, preview, and publish tutorials as part of your ongoing work |
+| **Any author** checking product naming | [product-and-service-name-changes.md](product-and-service-name-changes.md) | Approved product and service name changes (Tranches 1 and 2) and usage rules |
 | **Any author** getting a change merged | [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md) | Branches, forks, and PRs under the OSPO branch-protection rules (no more direct pushes to `main`) |
 | **Repo group owner** in `sap-tutorials` | [repo-group-owners.md](repo-group-owners.md) | Review PRs, plan tutorials, manage your repos |
 | **Center admin** running the platform | [center-admin.md](center-admin.md) | Catalog, taxonomy, pipeline, access, support |
 | **Analytics admin** exploring usage | [analytics-admin.md](analytics-admin.md) | Run queries, monitor events, export data |
+| **Author or admin** using Joule | [joule-commands.md](joule-commands.md) | Prompt catalog for admin docs search, analytics queries, and learner-facing Joule capabilities |
 
 ## Requesting QA channel access
 
@@ -32,12 +34,26 @@ After your access is granted you must **log out and log back in** to the platfor
 
 > **For operators:** the mechanics of assigning the `Tutorials Author` role collection (BTP Cockpit and `btp` CLI) are documented in [XSUAA Role Collection Assignment](../developers/operations/xsuaa-role-collection-assignment.md).
 
+## Authoring reference (Markdown directives)
+
+- [Authoring aids](./authoring-aids.md) — author notes (`%% … %%`), QA-only blocks (`:::qa-only`), and CLI freshness lint
+- [Content reuse and references](./content-reuse-and-references.md) — `::include` snippets, smart links (`:tutorial`, `:mission`, `:group`, `:note`, `:help`, `:api`, `:since`), `testedWith`, and `::requires` cards
+- [Rich media and tables](./rich-media-and-tables.md) — `:::figure`, `:image`, `::compare` sliders, hotspot images, `::cast` terminal recordings, `::diagram` SVGs, and interactive tables
+- [UI instruction directives](./ui-instruction-directives.md) — `:menu`, `:kbd` (OS-aware), `:icon`, `:ui`, and `:ask` (Ask Joule)
+
 ## Branching paths (issue #172)
 
 - [Authoring branched missions](./branched-missions.md) — pick-one alternatives within a mission
 - [Authoring branched tutorials](./branched-tutorials.md) — alternative step-runs and skip-runs within a single tutorial
 - [Branching cookbook](./branching-cookbook.md) — copy-paste examples for cloud/on-prem, IDE pick, and skip-ahead
-- [Reading branch telemetry](./reading-branch-telemetry.md) — how to interpret the Branch Performance section in the Missions admin app, and when the staleness lint suggests collapsing a branch.
+- [Reading branch telemetry](./reading-branch-telemetry.md) — how to interpret the Branch Performance section in the Missions admin app, and when the staleness lint suggests collapsing a branch
+- [Pilot runbook](./pilot-runbook.md) — four-phase rollout guide for mission curators piloting branching
+
+## Curator & site operations
+
+- [For-You row curator runbook](./homepage-for-you-runbook.md) — curating personalized homepage candidates in `/admin-ui/#for-you`
+- [Homepage personalization manual tests](./homepage-personalization-manual-tests.md) — manual verification plan for persona-driven homepage ordering and filtering
+- [Scheduling site-wide alerts](./operations/scheduling-alerts.md) — managing header notification-bell alerts in `/admin-ui/#alerts`
 
 ## System landmarks
 

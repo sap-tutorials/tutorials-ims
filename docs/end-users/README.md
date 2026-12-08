@@ -11,7 +11,10 @@ If you're here to learn SAP technologies through tutorials at developers.sap.com
 
 - **[Getting Started](getting-started.md)** — what the site is, how to find tutorials, how to sign in
 - **[Using Joule Chat](using-joule-chat.md)** — the in-page assistant on tutorial pages
-- **[Progress and Completions](progress-and-completions.md)** — what counts, how event prizes work
+- **[Talking to Joule](joule-commands.md)** — example prompts for search, learning paths, knowledge-graph exploration, step help, and code checking
+- **[Progress and Completions](progress-and-completions.md)** — what counts, how mission/group rollups and event prizes work
+- **[Your Profile Page](me-page.md)** — learning preferences, SAP Community profile link, recent activity, completions, and Personal Access Tokens
+- **[Experimental Features](experimental-features.md)** — opt-in in-browser webcam eye-tracking auto-scroll and hand-gesture step navigation
 - **[Privacy and Cookies](privacy-and-cookies.md)** — what we store and why
 - **[Accessibility](accessibility.md)** — accessibility statement and how to report issues
 

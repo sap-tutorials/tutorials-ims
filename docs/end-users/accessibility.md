@@ -11,9 +11,7 @@ The tutorial platform aims to be usable with assistive technologies — screen r
 
 ## Standards we target
 
-WCAG 2.1 AA.
-
-> **Note:** target standards are placeholder pending project owner confirmation.
+We target **WCAG 2.1 Level AA** conformance across the public tutorial experience, built on SAP Fundamental Styles and UI5 Web Components (`sap_horizon` / `sap_horizon_dark`). Automated axe-core checks (`npm run test:a11y`) run against key layouts alongside manual keyboard and screen-reader testing.
 
 ## Known issues
 
