@@ -39,9 +39,6 @@ export default defineConfig({
     /\.\.\/superpowers\//,
     // decisions/_template.md is srcExcluded (template, not a page).
     /\.\/_template/,
-    // TODO(#258 follow-up): docs/developers/architecture/analytics-builder.md
-    // is referenced from free-text-grader.md but doesn't exist yet.
-    /\.\/analytics-builder/,
     // /me/tokens/ is a live app runtime route (PAT self-service page), not a
     // VitePress doc page, so it's intentionally unresolvable at build time.
     /^\/me\/tokens/,

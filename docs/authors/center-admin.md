@@ -10,8 +10,8 @@ Operational manual for the developer center administrator — the operator role 
   - CF Space Developer in the prod space
   - GitHub admin in the `sap-tutorials` organization (granted via SAP OSPO)
   - "Tutorials Admin" role collection (scopes: `Admin`, `DisplayApp`, `DeveloperApp`, `Everyone`) — sufficient for day-to-day operations.
-  - "Tutorials SuperAdmin" role collection (adds `SuperAdmin` scope) — required for destructive operations such as DB schema changes.
-  - `CONTENT_API_KEY` env var value (held by the Center Admin team; required for `POST /content/publish` and `POST /content/rollback`)
+  - "Tutorials SuperAdmin" role collection (adds `SuperAdmin` scope) — required for destructive operations such as DB schema changes and publishing/unpublishing missions.
+  - `CONTENT_API_KEY` secret in BTP Credential Store (rotated via `/admin-ui/#secrets`; required for `POST /content/publish` and `POST /content/rollback`)
   - Local clone of `tutorials-ims` for emergency operations and rebuilds
 
 ## Layout of this guide
@@ -33,7 +33,7 @@ A short [decommissioned-tasks.md](../historic/decommissioned-tasks.md) appendix 
 
 - **Interval:** On demand
 - **Status:** Active
-- **Purpose and Objective:** Groups are thematic collections of tutorials that do not carry completion tracking. They appear as filtered views in the Tutorial Navigator. Every group needs a slug for the build pipeline to generate a page at `/group.<slug>`.
+- **Purpose and Objective:** Groups are thematic collections of tutorials (with automatic rollup completion tracking when all member tutorials are completed). They appear as filtered views in the Tutorial Navigator. Every group needs a slug for the build pipeline to generate a page at `/groups/<slug>/`.
 
 **Prerequisites:**
 - `Tutorials Admin` role collection in BTP cockpit (scope: `Admin`)
@@ -46,7 +46,7 @@ A short [decommissioned-tasks.md](../historic/decommissioned-tasks.md) appendix 
 3. Fill in or update:
    - **Title** — display name shown in the navigator.
    - **Description** — short paragraph surfaced on the group landing page.
-   - **Slug** — URL segment used at `/group.<slug>`. Use only lowercase letters, digits, and `-` as word separators. Choose a prefix based on the primary product topic:
+   - **Slug** — URL segment used at `/groups/<slug>/`. Use only lowercase letters, digits, and `-` as word separators. Choose a prefix based on the primary product topic:
 
      | Primary topic | Prefix |
      |---|---|
@@ -64,10 +64,10 @@ A short [decommissioned-tasks.md](../historic/decommissioned-tasks.md) appendix 
    - **Tags** — link to taxonomy tags that have been imported (see [Task: Import a new tag from the SAP taxonomy](#task-import-a-new-tag-from-the-sap-taxonomy)).
    - **Tutorials** — ordered list of tutorial slugs belonging to the group.
 
-4. Save. The change is now in HANA.
-5. Trigger a content rebuild so Hugo regenerates the group page and the navigator catalog picks up the change:
-   - GitHub → `tutorials-ims` → **Actions** → **Rebuild Content** → **Run workflow** → leave **slug** blank → choose environment → **Run workflow**.
-6. Verify: `GET /build/catalog` returns the group with the new slug. The navigator at `/tutorial-navigator.html` reflects the update after the rebuild completes.
+4. Save. The change is now in HANA, and the admin-write hook automatically dispatches a debounced `catalog-only` rebuild after 60 seconds (`srv/lib/rebuild-trigger.js`).
+5. (Optional) If you need to trigger a manual rebuild immediately:
+   - GitHub → `tutorials-ims` → **Actions** → **Rebuild Content** → **Run workflow** → choose `mode=catalog-only` (or `full`) → choose environment → **Run workflow**.
+6. Verify: `GET /build/catalog` returns the group with the new slug. The navigator at `/tutorials/` reflects the update after the rebuild completes.
 
 **Slug population check:** If after a fresh environment deploy group slugs are missing (the navigator shows numeric IDs), run:
 
@@ -86,7 +86,7 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
 
 - **Interval:** On demand
 - **Status:** Active
-- **Purpose and Objective:** Missions are structured learning paths with completion tracking and badge/prize awards. A mission contains one or more **Completion Paths** (ordered sequences of tutorials). The build pipeline generates a page at `/mission/<slug>`.
+- **Purpose and Objective:** Missions are structured learning paths with completion tracking and badge/prize awards. A mission contains one or more **Completion Paths** (ordered sequences of tutorials). The build pipeline generates a page at `/missions/<slug>/`.
 
 **Prerequisites:**
 - `Tutorials Admin` role collection (scope: `Admin`)
@@ -103,7 +103,7 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
    - **Tags** — taxonomy tags (same pool as groups).
    - **Accomplishments** — optional: link to an accomplishment record for badge awards on completion.
 
-4. Save. Trigger a full rebuild (leave **slug** blank) so the navigator catalog and mission page are regenerated.
+4. Save. Saving automatically triggers a debounced `catalog-only` rebuild after 60 seconds so the navigator catalog and mission page are regenerated (or trigger **Rebuild Content** manually if needed).
 5. Verify: `GET /build/catalog` returns the mission with the correct slug and all paths populated.
 
 > **Note — "Group" cards vs. real Groups.** A mission page shows its tutorials in cards under "Groups in this Mission". There are **two** ways a card appears, and they look identical to learners:
@@ -111,7 +111,7 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
 > 1. **Synthetic (path-as-group)** — a Completion Path whose Path Items are all **Tutorial**-type renders as a single card *titled with the path's name* (not a `Groups` record). This is the simplest way to bundle tutorials under one heading, and it's why a mission can look correct on the live page even though the admin shows only **Tutorial**-type Path Items. If you named the path like a group ("Use Joule Work to contextualize and reason"), that path name becomes the card title.
 > 2. **Real Group** — a Path Item of Type **Group** points to an existing `Groups` record (create it first under the **Groups** tile). The card uses the group's own title/slug and pulls in the group's tutorials.
 >
-> Choose **path-as-group** when you just want to bundle a few tutorials under a heading unique to this mission. Choose a **real Group** when the same curated collection is reused across missions or needs its own `/group.<slug>` page.
+> Choose **path-as-group** when you just want to bundle a few tutorials under a heading unique to this mission. Choose a **real Group** when the same curated collection is reused across missions or needs its own `/groups/<slug>/` page.
 
 
 **Slug population check:** Same as for groups — run `setup-dev-data.cjs` if slugs are blank after a fresh deploy.
@@ -240,12 +240,12 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
    - **Parent tag** — the parent in the taxonomy hierarchy (e.g., `software-product`).
    - **Taxonomy URL** — link to the tag definition in the SAP taxonomy system (for reference).
 
-2. Navigate to `/admin-ui/` → **Tags** tile → **+** (Create).
+2. Navigate to `/admin-ui/` → **Tags** tile → **+** (Create) — or use the **Import Tags** action for bulk CSV/JSON imports (two-step preview + commit flow with upsert / skip-duplicates / abort-on-duplicate strategies).
 3. Enter the ID, internal name, display label, parent, and taxonomy URL. Save.
-4. The tag is immediately available in the HANA catalog. On the next `npm run fetch-tutorials` (or full rebuild), the fetch script reads `/build/tag-labels` from CAP and resolves the slug against the registered Display Label — authors' tutorials referencing it will render with the correct label everywhere.
+4. The tag is immediately available in the HANA catalog. On the next `npm run fetch-tutorials` (or rebuild), the fetch script reads `/build/tag-labels` from CAP and resolves the slug against the registered Display Label — authors' tutorials referencing it will render with the correct label everywhere.
 5. Notify the requesting author that the tag is live.
 
-> **Bulk seeding from AEM:** at cutover, `npm run seed-tag-labels` harvests `(slug → label)` pairs from the legacy developers.sap.com AEM Solr endpoint and PATCHes them into `Tags.label` in HANA. Re-run only if AEM ships new tags before going dark; for tags AEM doesn't know about, edit the Display Label column manually here.
+> **Automated Semaphore sync (#2184):** The platform also syncs tags automatically from Semaphore via a scheduled job configured at `/admin-ui/#semaphoreConfig`. Manual creation or bulk CSV/JSON import in `/admin-ui/#tags` remains available for ad-hoc additions or label overrides.
 
 #### Legacy origin: Semaphore → IMS/AEM (Riley's documented process)
 

@@ -150,37 +150,48 @@ cd approuter && node server.js
 Publish tutorial HTML to the bound HANA:
 
 ```bash
-CONTENT_API_KEY=local-dev-key npm run publish-content -- --force
+CONTENT_API_KEY=local-dev-key npm run publish-content
 ```
 
 > **Windows note:** the `KEY=value cmd` inline-prefix syntax is bash/zsh only. In PowerShell use `$env:CONTENT_API_KEY="local-dev-key"; npx cds bind --exec -- npx cds-serve`, in cmd use `set CONTENT_API_KEY=local-dev-key && npx cds bind ...`, or run the command from Git Bash.
 
 ### Why content publishing is required
 
-Tutorial HTML is served exclusively from HANA BLOBs — there is no static fallback. Without a publish, every `/tutorials/*` request returns 404. Always pass `--force` to bypass delta detection; the default delta mode treats publishes as full snapshots and silently drops slugs not in the payload.
+Tutorial HTML (and non-homepage content pages) is served dynamically from HANA BLOBs — there is no static file fallback. Without a publish, `/tutorials/*` requests return 404. In deployed environments, always publish via the GitHub Actions workflow (`gh workflow run rebuild-content.yml`); workstation `publish-content` is for local hybrid testing or emergency recovery only. The default delta mode is correctness-equivalent to `--force` (the server's chunked commit carries forward unchanged slugs and auto-verifies hashes against `/content/hashes`, exiting 2 on mismatch).
 
 ## Local deploy process
 
-When CI is broken or you need a quick iterative deploy, build and push from `.deploy/` directly.
+Prefer the guarded deploy script (`npm run deploy -- --env dev`), which enforces target checks, dirty-tree guards, `build:deploy`, `mbt build`, admin-bundle parity, `cf deploy`, and post-deploy smoke tests.
 
 ### Steps
 
 ```bash
+# Automated guarded deploy (recommended):
+export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"
+npm run deploy -- --env dev
+
+# Manual equivalent:
 cf target -s <dev-space>
+export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"
+npm run build:deploy
 cd .deploy
 mbt build
 cf deploy mta_archives/*.mtar -e ../deploy/dev.mtaext -f
 ```
 
 > This deploys the **main** `tutorials-ims` MTA only. The authenticated MCP surface
-> (`/mcp-auth/*`) ships as a **separate** `tutorials-mcp` MTA that deploys by hand:
-> `mbt build -f mta-mcp.yaml -t mta_archives && cf deploy mta_archives/*.mtar -e deploy/mcp-dev.mtaext -f`
-> (from repo root). See [operations/mta-deployment.md § MCP MTA](operations/mta-deployment.md#mcp-mta-tutorials-mcp).
+> (`/mcp-auth/*`) ships as a **separate** `tutorials-mcp` MTA (`mta-mcp.yaml`), and the isolated SAGE
+> author backend (`/author/*` + `/preview/render`) ships as a **separate** `tutorials-sage` MTA
+> (`mta-sage.yaml`). Both are deployed manually from repo root. See
+> [operations/mta-deployment.md](operations/mta-deployment.md).
 
-### Optional env vars
+### Secrets and optional env vars
+
+Deploy-time secrets (`CONTENT_API_KEY`, `REBUILD_API_KEY`, `GITHUB_DISPATCH_TOKEN`, SMTP credentials, etc.) live in the **BTP Credential Store** and are managed via `/admin-ui/#secrets` — no `envsubst` or `cf set-env` is needed for secrets.
+
+To temporarily expose the CAP launchpad (`/_dev`) in DEV for debugging:
 
 ```bash
-cf set-env tutorials-srv CONTENT_API_KEY "<your-publish-key>"
 cf set-env tutorials-srv EXPOSE_CAP_UI "true"
 cf restart tutorials-srv
 ```
@@ -218,16 +229,18 @@ Flags: `--skip-cleanup` (skip autotest deletion), `--skip-slugs` (skip slug assi
 
 ## Testing
 
-- `npm test` — fast unit tests on in-memory SQLite
+- `npm test -- <file>` — fast scoped unit tests on in-memory SQLite (the full suite runs in CI; local hooks block unscoped full-suite runs to avoid pegging the workstation)
 - `npm run test:hybrid` — real HANA via `cds bind --exec` (set `ALLOW_HYBRID_WRITES=true` to permit writes)
 - `npm run test:smoke` — HTTP-based, set `SMOKE_BASE_URL` + `SMOKE_SRV_URL`
+- `npm run test:e2e` — post-deploy Playwright admin/UI smoke (`SMOKE_BASE_URL` + `SMOKE_TECH_USER`/`SMOKE_TECH_PASSWORD`)
 
 See [Testing Guide](operations/testing-guide.md) for the full setup, fixtures, and CI integration.
 
 ## Common pitfalls
 
+- **Fresh worktrees need `npm run setup` after `npm install`** — global npmrc `ignore-scripts=true` skips native rebuilds and `hugo-apps` dependency installation.
 - **Tutorials must be fetched before dev/build** — Hugo content is generated, not committed. Run `npm run fetch-tutorials` after a clean clone.
 - **`hugo/content/tutorials/` is generated** — never edit those files; they're overwritten on the next fetch. Edit parsers in `scripts/parsers/` instead.
-- **`publish-content` needs `--force` in production** — default delta mode breaks production publishes. The server treats publishes as full snapshots, so a partial payload silently drops slugs not in it.
+- **Publish via `rebuild-content.yml`, not from a workstation** — workstation `publish-content` skips CI lint/validation and is for local hybrid dev or emergency use only. Default delta mode carries forward unchanged slugs and auto-verifies hashes (exits 2 on mismatch).
 - **HANA LOB locator expiry** — never SELECT a BLOB column alongside metadata in a single CDS QL query on HANA. Use raw SQL via `db.run()` for BLOB retrieval (see `srv/lib/content-store.js`).
-- **Node 20+ required** — build scripts use native `fetch` with no polyfill.
+- **Node.js 22+ required** — CAP 10 baseline is Node.js 22 (deployed runtime uses 22.23.4).

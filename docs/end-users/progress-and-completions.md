@@ -16,15 +16,15 @@ A tutorial is marked complete when you do both of these:
 
 Tutorials without a quiz only need the last step reached — opening the final step counts. Tutorials with a quiz require a passing score; you can retake the quiz as many times as you need.
 
-Completions are recorded against your account the moment you pass. There's nothing extra to click.
+Completions are recorded against your account the moment you pass. There's nothing extra to click. When you complete all required tutorials in a **Group** or **Mission**, the parent Group or Mission completion is automatically rolled up and recorded for you.
 
-## My Completions page
+## Your profile page (`/me/`)
 
-Signed-in users have a personal **My Completions** page, reachable from the user menu in the top-right. It shows:
+Signed-in users have a personal [profile page](me-page.md) at `/me/`, reachable from the user menu in the top-right. It shows:
 
-- Every tutorial you've completed, with the date
+- **Learning Preferences** (role, deployment, cloud, and SAP Community link)
 - A **Recent Activity** timeline of your most recent completions
-- Filters so you can narrow by topic or time range
+- **All Completions** — every tutorial you've completed, with the date and filters so you can narrow by topic or time range
 
 This page is for you — it isn't shared publicly.
 

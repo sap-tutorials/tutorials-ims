@@ -13,10 +13,11 @@ developers.sap.com is the free SAP learning portal. It hosts hundreds of step-by
 
 ## Finding tutorials
 
-Two ways to find what you need:
+Three ways to find what you need:
 
 - **Browse by topic.** The tutorial navigator lists tutorials grouped by product area, role, and skill level. Use it when you're exploring a topic and want to see what's available.
 - **Search by keyword.** Type into the search bar to find tutorials, missions, and concepts by name. Searches match titles, descriptions, and tags.
+- **Command palette (<kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>).** Press <kbd>⌘K</kbd> (macOS) or <kbd>Ctrl+K</kbd> (Windows/Linux) on any page to search tutorials, jump directly to a step, toggle reader mode or theme, or open Joule chat.
 
 Missions are curated multi-tutorial paths around a goal — for example, "Build your first cloud application." They're a good starting point if you want a guided experience rather than picking individual tutorials.
 
@@ -29,23 +30,26 @@ You can read every tutorial without an account. Signing in is what unlocks the r
 - Event prizes are tied to your account
 - Joule chat history follows you between sessions
 
-Sign-in uses your SAP universal ID — the same account you use elsewhere on SAP sites. Use the **Sign In** button in the top-right of any page.
+Use the **Sign In** button in the top-right of any page. You can sign in with your **SAP ID** (SAP Universal ID) or with **GitHub**, **Google**, **Hugging Face**, or **LinkedIn**.
 
 ## The tutorial UI tour
 
 When you open a tutorial, expect:
 
-- A step list (left side on desktop, top on mobile) with the steps in order
+- A step list (left/right navigation on desktop, bottom sheet on mobile, plus a wizard bar on 3+ step tutorials) with the steps in order
 - The current step's content in the middle, with diagrams and code samples inline
 - A validation quiz at the end of steps that have one — required to mark the tutorial complete
-- A rating widget at the bottom so you can tell us what worked
+- A rating and feedback widget so you can tell us what worked
 - A floating Joule chat button — your in-page learning assistant
 
-Diagrams render directly in the page, and code samples are styled and copyable.
+Diagrams render directly in the page, screenshots open in a zoomable lightbox, and code samples are styled and copyable.
 
 ## Next steps
 
 - [Using Joule Chat](using-joule-chat.md) — the assistant that explains steps and recommends what to learn next
+- [Talking to Joule](joule-commands.md) — example prompts for every Joule capability
 - [Progress and Completions](progress-and-completions.md) — what counts, and how event prizes work
+- [Your Profile Page](me-page.md) — learning preferences, community profile linking, completions, and Personal Access Tokens
+- [Experimental Features](experimental-features.md) — opt-in in-browser webcam eye-tracking and hand-gesture controls
 - [Privacy and Cookies](privacy-and-cookies.md) — what we store about you
 - [Accessibility](accessibility.md) — standards we target and how to report issues

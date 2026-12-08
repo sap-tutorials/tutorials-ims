@@ -34,7 +34,7 @@ description: Architectural, CAP runtime, data/identity, and operational decision
 
 #### Operational defaults
 
-- **`publish-content` always runs with `--force` in production.** Default delta detection silently drops slugs from the manifest because the server treats every publish as a full snapshot — `--force` bypasses delta and republishes the full set. (See [memory: publish-content needs --force](C:\Users\I809764\.claude\projects\d--projects-tutorials-poc\memory\feedback_publish_content_force.md).)
+- **`publish-content` default delta mode is correctness-equivalent to `--force`.** The chunked publish session (`begin` → `append` → `commit`) carries forward unchanged slugs server-side and auto-verifies hashes against `/content/hashes` after commit (**exits 2 on mismatch**). `--force` simply skips the `/content/hashes` round-trip. Always publish via `rebuild-content.yml` in CI; workstation `publish-content` is emergency-only.
 - **Daily content GC** at 03:00 prunes `SUPERSEDED`/`ROLLED_BACK` content versions older than 7 days (keeps 3 most recent for rollback). Never touches `ACTIVE` or `PUBLISHING`.
 - **Notification toggle gates the scheduled job only.** The manual `sendContributorNotifications` admin action always sends regardless — operators need to be able to recover from a misconfigured cron without disabling and re-enabling the toggle.
 - **`FailedEmails` + `NGDSFailedMessages` retry queues** keep the integration paths idempotent. Transport failures are persisted, not raised, so a missing SMTP in dev is graceful, not fatal. Retry job replays with exponential backoff.

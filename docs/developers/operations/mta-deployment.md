@@ -90,7 +90,7 @@ released, deploy the fixed main MTA, then rerun the canonical QA workflow.
 - CF CLI logged in to target org/space
 - `mbt` (MTA Build Tool) installed: `npm i -g mbt`
 - `cf deploy` plugin installed: `cf install-plugin multiapps`
-- Node.js ≥ 20
+- Node.js ≥ 22 (deployed runtime uses 22.23.4)
 
 ## Step 1: Build & Deploy MTA
 
@@ -252,15 +252,14 @@ curl -s https://<srv-url>/build/catalog | jq '.missions[0:3] | .[].slug'
 
 ## Step 3: Publish Tutorial Content to HANA
 
-Tutorials are served from HANA BLOBs, not static files. After Hugo builds, publish to the CAP endpoint:
+Tutorials (and non-homepage content pages) are served from HANA BLOBs, not static files. Canonical publishing runs via the GitHub Actions workflow (`gh workflow run rebuild-content.yml --repo sap-tutorials/tutorials-ims --ref main -f mode=full`).
+
+For an emergency or initial workstation publish:
 
 ```bash
-# Set the shared API key (must match CONTENT_API_KEY on tutorials-srv)
-export CONTENT_API_KEY="<DEV-content-api-key — fetch from BTP credstore, do NOT commit>"
-
-# Ensure CONTENT_API_KEY is set on the deployed srv
-cf set-env tutorials-srv CONTENT_API_KEY "$CONTENT_API_KEY"
-cf restart tutorials-srv
+# CONTENT_API_KEY is stored in the BTP Credential Store on tutorials-srv
+# (manage/rotate via /admin-ui/#secrets). Export the matching value locally:
+export CONTENT_API_KEY="<content-api-key — fetch from BTP credstore, do NOT commit>"
 
 # Build Hugo site — point CAP_BASE_URL at the DEPLOYED backend so CAP-sourced
 # pages (/concepts/, /developer-advocates/, homepage shelves) bake with real
@@ -270,11 +269,11 @@ cf restart tutorials-srv
 export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"
 npm run build:deploy
 
-# Delta-aware publish (only changed files uploaded)
+# Delta-aware publish (only changed files uploaded; server carries forward unchanged slugs)
 CAP_BASE_URL="https://<srv-url>" npm run publish-content
 ```
 
-Use `--dry-run` to preview, `--force` to skip delta detection, `--verbose` for extra logging.
+Use `--dry-run` to preview, `--force` to skip the `/content/hashes` round-trip, `--verify-only` to verify hashes without publishing, or `--verbose` for extra logging.
 
 ### Mandatory post-deploy content publish after a fingerprint-changing deploy (#2885)
 
@@ -296,7 +295,7 @@ The `check-approuter-assets.cjs` gate (now on all three publish paths: `rebuild-
 
 CLI emergency bypass: `SKIP_APPROUTER_GATE=1 npm run publish-content` (loud, logged; CLI-only — the workflow guards have no bypass input by design).
 
-
+## Step 4: Configure Role Collections
 
 Role collections are defined in `xs-security.json` and created automatically when the XSUAA service instance is created via MTA deploy. **Any subsequent change to `xs-security.json` (scope add/remove, role template edit, or authorities-array change) requires a manual `cf update-service` to reconcile the deployed instance.** The MTA `cf deploy` command alone does NOT re-read `xs-security.json`.
 
@@ -582,51 +581,29 @@ Estimated PROD-cutover time impact: add ~30 minutes for the pre-create-service s
 
 
 
-A reference of pitfalls discovered while deploying this project's MTA. Each subsection is a single discovered failure mode with cause and fix. Originally maintained as agent-memory entries; promoted here 2026-06-24 so future deployers find them via the sidebar instead of re-discovering them.
-
 ## Gotchas (deploy-time pitfalls)
 
 A reference of pitfalls discovered while deploying this project's MTA. Each subsection is a single discovered failure mode with cause and fix. Originally maintained as agent-memory entries; promoted here 2026-06-24 so future deployers find them via the sidebar instead of re-discovering them.
 
-### `${VAR}` placeholders in mtaext are resolved server-side — envsubst locally first
+### Local deploy no longer needs envsubst (secrets live in BTP Credential Store)
 
-`${GITHUB_DISPATCH_TOKEN}` (and any other `${...}` placeholder) in `deploy/*.mtaext` is **not** substituted from the local shell's environment. The MTA deploy-service does the resolution server-side against MTA descriptor parameters, and `mta.yaml` doesn't declare these as parameters — so neither `GITHUB_DISPATCH_TOKEN=x cf deploy ...` nor `CF_VAR_github_dispatch_token=x cf deploy ...` work. `cf deploy` itself has no `--var` flag (verified 2026-06-20: returns "Unknown or wrong flags: --var").
+As of the finish-credstore-migration PR (#980, 2026-07-04), `deploy/{dev,qa,prod}.mtaext` contain **no** `${…}` placeholders — deploy-time secrets (`CONTENT_API_KEY`, `REBUILD_API_KEY`, `GITHUB_DISPATCH_TOKEN`, `YOUTUBE_API_KEY`, `PROVENANCE_SIGNING_KEY`, SMTP credentials) live exclusively in the BTP Credential Store, and `APPROUTER_URL` was removed entirely.
 
-**Why:** deploy fails with `Error resolving merged descriptor properties and parameters: Unable to resolve "tutorials-srv#GITHUB_DISPATCH_TOKEN"`.
-
-**How to apply:** When deploying locally without the real PAT (e.g. when CI normally injects it), pre-resolve the mtaext with `envsubst` into a temp copy, deploy that, and delete it after:
+The local deploy requires no `envsubst` step:
 
 ```bash
-cd d:/projects/tutorials-poc
-export GITHUB_DISPATCH_TOKEN=admin-rebuild-disabled-pending-pr   # or real PAT
-envsubst < deploy/dev.mtaext > .deploy/dev.mtaext.resolved
-cd .deploy && cf deploy mta_archives/tutorials-ims_1.0.0.mtar -e dev.mtaext.resolved -f
-rm .deploy/dev.mtaext.resolved
-```
-
-A placeholder PAT is safe for ad-hoc deploys: only [srv/lib/rebuild-trigger.js](../../../srv/lib/rebuild-trigger.js)'s admin-write debounce-dispatch consumes it (calling GitHub's `workflow_dispatches` endpoint with `Authorization: token <value>`). GitHub returns 401, the fetch wrapper catches, logs warn, returns — no propagation. So admin-save → auto-rebuild silently no-ops. Reading tutorials, learner progress, quiz submission, code-check, AI-author, search, all admin reads — none affected.
-
-CI uses `--var github-dispatch-token=...` per CLAUDE.md docs — but that's the GitHub Actions / `mbt` deploy step, not raw `cf deploy`. The `mbt deploy` plugin has the flag; `cf deploy` doesn't.
-
-### Local deploy no longer needs envsubst
-
-As of the finish-credstore-migration PR (2026-07-04), `deploy/{dev,qa,prod}.mtaext` contain no `${…}` placeholders — the three deploy-time secrets (`CONTENT_API_KEY`, `GITHUB_DISPATCH_TOKEN`) live exclusively in the BTP Credential Store, and `APPROUTER_URL` was removed entirely (no code reads it).
-
-The local deploy is now one line:
-
-```bash
+export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"
+npm run deploy -- --env dev
+# Manual equivalent after npm run build:deploy:
 cd .deploy && mbt build && cf deploy mta_archives/*.mtar -e ../deploy/dev.mtaext -f
 ```
 
-**Secrets seeded elsewhere:** Manage rotation through `/admin-ui/#secrets` on the target env's approuter. If a fresh env has never had secrets seeded, `contentAuthMiddleware` returns 503 "Content API not configured" — seed the aliases before running `POST /content/publish`.
+**Secret management:** Rotate secrets through `/admin-ui/#secrets` on the target env's approuter. If a fresh env has never had secrets seeded, `contentAuthMiddleware` returns 503 "Content API not configured" — seed the aliases before running `POST /content/publish`.
 
-**Prior migrations for context:**
-- `REBUILD_API_KEY` — moved to credstore in #871, envsubst stripped in #904 (2026-07-02).
-- `YOUTUBE_API_KEY` — moved to credstore in #683.
-- SMTP transport (`SMTP_HOST/PORT/USER/FROM/PASS`) — moved to credstore in #545/#580.
-- `REBUILD_TARGET_ENV` — moved to `TenantSettings` HANA entity, managed via `/admin-ui/#tenantsettings-display`.
-
-The envsubst allowlist in `.github/workflows/deploy.yml` is now empty — the precheck job just greps for surviving `${…}` placeholders as a regression guard.
+**Historical context (why `${VAR}` placeholders were retired):**
+- The MTA deploy-service resolves `${…}` placeholders server-side against MTA descriptor parameters, not from the local shell environment, and `cf deploy` has no `--var` flag. Pre-#980, local deployers had to run `envsubst < deploy/dev.mtaext` first.
+- All secrets were migrated to the BTP Credential Store (`REBUILD_API_KEY` in #871/#904, `YOUTUBE_API_KEY` in #683, SMTP transport in #545/#580, `CONTENT_API_KEY` and `GITHUB_DISPATCH_TOKEN` in #980), and `REBUILD_TARGET_ENV` moved to the `TenantSettings` HANA entity (`/admin-ui/#tenant`).
+- The envsubst allowlist in `.github/workflows/deploy.yml` is now empty — the precheck job greps for surviving `${…}` placeholders as a regression guard. Do not reintroduce `${…}` placeholders into `deploy/*.mtaext`.
 
 ### mtaext cannot introduce new properties — base mta.yaml must declare them first
 
@@ -636,29 +613,19 @@ MTA spec requires the base `mta.yaml` to **declare** every property before a `.m
 Error merging descriptors: The property "tutorials-srv#X" is not optional and has no value.
 ```
 
-**Caught 2026-06-23 DEV deploy:** `deploy/dev.mtaext` declared `CONTENT_API_KEY`, `EXPOSE_CAP_UI`, `GITHUB_DISPATCH_TOKEN` (and previously `REBUILD_TARGET_ENV`, removed in the credstore-runtime-config follow-up) on tutorials-srv, but `.deploy/mta.yaml`'s tutorials-srv module declared NONE of them. CI's Build & Deploy workflow had been failing at cf login (UAA/OTP cutover since 2026-06-21) before ever reaching descriptor-merge, so this bug had been hiding for days. Fixed in PR #584.
+**Caught 2026-06-23 DEV deploy:** `deploy/dev.mtaext` declared properties on `tutorials-srv` that `.deploy/mta.yaml` did not declare. Fixed in PR #584.
 
-**How to apply:** Before adding a new env var to any `deploy/<env>.mtaext`, **first** add it (with a safe default like `""`, `false`, or a benign string) to the matching module in `.deploy/mta.yaml` and source `mta.yaml`. Empty string for secrets, `false`/dormant defaults for flags, `"dev"` placeholder for env strings.
+**How to apply:** Before adding a new non-secret env var to any `deploy/<env>.mtaext`, **first** add it (with a safe default like `""`, `false`, or a benign string) to the matching module in `.deploy/mta.yaml` and source `mta.yaml`.
 
-### `cf set-env` doesn't survive MTA redeploys — use mtaext
+### `cf set-env` doesn't survive MTA redeploys — use mtaext (for non-secret config) or CredStore (for secrets)
 
-CF env vars set via `cf set-env tutorials-srv FOO bar` are dropped by every MTA redeploy. Symptom: a manually-set var works for a while, then a deploy ships and the runtime quietly loses it (#435: `GITHUB_DISPATCH_TOKEN` unset → admin-write rebuild dispatch silently no-ops; surfaced via #382 phase F1 manually-fired runs).
+CF env vars set via `cf set-env tutorials-srv FOO bar` are dropped by every MTA redeploy. Symptom: a manually-set var works for a while, then a deploy ships and the runtime quietly loses it (#435).
 
 **Why:** `cf deploy` materializes `tutorials-srv` env from the mtaext `properties:` block + the resource bindings. Anything set out-of-band via `cf set-env` is invisible to MTA and gets clobbered.
 
-**How to apply:** When asked "put X in env so it survives," default to the mtaext path:
-
-1. Add `FOO: ${foo}` to `deploy/<env>.mtaext` `tutorials-srv` properties for each env.
-2. If the value is the same across envs, use one placeholder + one CI secret.
-3. If per-env literal, put the literal in each mtaext. (Until 2026-06, `REBUILD_TARGET_ENV: dev`/`qa`/`prod` followed this pattern; it now lives in `TenantSettings` via the admin UI instead.)
-4. Add `--var foo="${{ secrets.FOO }}"` to the `cf deploy` invocation in `.github/workflows/deploy.yml`.
-5. Document in [GitHub Dispatch PAT Rotation](github-dispatch-pat-rotation.md)-style runbook + add a CLAUDE.md gotcha for local manual deploys (`--var foo=...` on `cd .deploy && cf deploy ... -e ../deploy/dev.mtaext`).
-
-The existing pattern (`${content-api-key}`, `${rebuild-api-key}`, `${approuter-url}`) is the canonical reference — don't invent a new pattern unless ≥3 such tokens exist.
-
-**Safe failure mode:** if the GH Actions secret is missing at deploy, `cf deploy` passes empty `--var`, the property resolves to empty string, runtime falls back to existing graceful-degraded behavior. No outage.
-
-PR: #438. Spec: `docs/superpowers/specs/2026-06-19-github-dispatch-token-mtaext-design.md`.
+**How to apply:**
+- **For secrets:** store in the BTP Credential Store (`tutorials-credstore`, managed via `/admin-ui/#secrets`) and read via `srv/lib/secret-resolver.js`.
+- **For non-secret per-env configuration:** declare the property with a safe default in `.deploy/mta.yaml` (and `mta.yaml`), and set the per-env literal value in `deploy/<env>.mtaext` (or store in a DB config singleton such as `ChatSettings`, `HomepageConfig`, or `TenantSettings`). Use `cf set-env` only for temporary debugging (e.g. `EXPOSE_CAP_UI=true`) or short-lived kill-switch overrides.
 
 ### `cf deploy` buffers stdout for 5+ minutes during stage transitions
 

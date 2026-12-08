@@ -95,7 +95,7 @@ author_profile: https://github.com/janedoe
 | `time` | Yes | Estimated minutes to complete. Integer. |
 | `auto_validation` | No | Set `true` if the tutorial has quiz rules in the `-Contribution` repo. |
 | `author_name`, `author_profile` | Recommended | Shown on the tutorial page. |
-| `video` | No | Optional intro video shown as a styled player at the top of the steps. See [§3.3 Adding a video](#_3-3-adding-a-video). |
+| `video` | No | Optional intro video shown as a styled player at the top of the steps. See [§3.2.1 Adding a video](#_3-2-1-adding-a-video). |
 | `variables` | No | Array of substituted values — either per-reader (e.g. a workshop group number the reader fills in) or author-fixed (`value:`, optionally `display: false` to hide). The platform substitutes them live throughout the tutorial. See [§3.7 Personalize with variables](#_3-7-personalize-with-variables). |
 
 A canonical taxonomy of allowed `primary_tag` and `tags` values is maintained in the platform's `Tags` entity. To add a new tag or category, see [Center Admin](center-admin.md) § "Import a new tag".
@@ -339,10 +339,10 @@ The key is the slugified step heading.
 
 #### 3.5.3 AI-assisted OS variants (VS Code) ★ NEW
 
-The Tutorials VS Code extension can generate the missing OS variants for you. Write your step
+The Sage VS Code extension can generate the missing OS variants for you. Write your step
 for one OS, then ask the extension to "generate OS variants" — it returns translated Windows /
 macOS / Linux / BAS blocks you can review and accept inline. See the
-[VS Code extension docs](TODO: link added when plugin ships) for the workflow.
+[Sage VS Code extension docs](../developers/reference/sage-extension-migration.md) for the workflow.
 
 #### 3.5.4 Synced option tabs ★ NEW
 
@@ -734,9 +734,14 @@ Full worked walkthrough (self-demonstrating): **[Use Variables to Personalize Yo
 
 ### 3.8 Directives ★ NEW
 
-Directives are a generic structured-content syntax for tutorials. They allow you to mark up passages that will be handled by specialized components, added to the platform in follow-up features. The directive system ships with **no concrete directives yet** — it is the foundation only. Examples here use hypothetical directive names to show the syntax; they will not render as live components until those features land.
+Directives are the platform's CommonMark-style structured-content syntax for tutorials. The parser supports a full catalog of concrete directives across four reference guides:
 
-Directives have three forms:
+- **[UI Instruction Directives](ui-instruction-directives.md)** — `:menu[...]`, `:kbd[...]` (OS-aware keycaps), `:icon[...]`, `:ui[...]`, and `:ask[...]` (Ask Joule prompt button).
+- **[Content Reuse and References](content-reuse-and-references.md)** — `::include[...]` shared snippets, smart reference links (`:tutorial`, `:mission`, `:group`, `:note`, `:help`, `:api`, `:since`), `testedWith` frontmatter, and `::requires[...]` prerequisite cards.
+- **[Rich Media and Tables](rich-media-and-tables.md)** — `:::figure[...]`, inline sized `:image[...]`, `::compare` before/after sliders, hotspot images, `::cast[...]` asciinema terminal recordings, `::diagram[...]` SVGs, and `{.sortable .filterable .sticky}` interactive tables.
+- **[Authoring Aids](authoring-aids.md)** — `%% … %%` author notes, `:::qa-only[...]` blocks, and CLI freshness linting.
+
+All directives follow one of three forms:
 
 **Inline directives** (mid-sentence):
 
@@ -815,9 +820,7 @@ For advanced users only.
 
 **Unknown directive names:**
 
-If you use a directive name that doesn't exist (e.g. `:menu[...]` before the `menu` feature ships), the text is left as-is (rendered literally) and you'll see a **lint warning** `directive-unknown` during the build. This warning never stops a build — it's informational only. The intent is to make it safe to write Markdown that *coincidentally* looks like `:something[...]` without risking a hard failure.
-
-When a concrete directive is added to the platform, the warning will stop and the directive will render as a styled component.
+If you use a directive name that isn't registered, the text is left as-is (rendered literally) and you'll see a **lint warning** `directive-unknown` during the build. This warning never stops a build — it's informational only. The intent is to make it safe to write Markdown that *coincidentally* looks like `:something[...]` without risking a hard failure.
 
 ---
 
@@ -948,21 +951,20 @@ _This section number is reserved for future use. See §11 for known gaps._
 
 ---
 
-## 11. Known gaps and near-term improvements
+## 11. Current status and known gaps
 
-These items are listed here so authors know what to expect — and what *not* to expect — from the current workflow.
+These items summarize what is in place today vs. what remains on the roadmap.
 
-| Gap | Current state |
+| Area | Current state |
 |-----|---------------|
-| Editorial review gate | PR review now **required** by the OSPO ruleset (≥ 1 approval before merge) — see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md); a formal Author QA lane is still separate |
-| Approval / sign-off workflow | None — merge equals publish; no reviewer roles |
-| PR preview deploys | None — preview requires local clone (§5) or QA channel (§5.1) |
-| VS Code authoring extension | None — live preview, frontmatter validation, link checking are planned |
-| Reporting / analytics for authors | Available to platform admins only; author/management views not yet published |
-| Tag taxonomy reference | Not yet author-facing; copy tags from a similar existing tutorial for now |
-| Tag bulk import | Manual via Center Admin; CSV / API import planned |
-| Per-tutorial rollback | Whole content-set rollback only; per-slug rollback not yet available |
-| Precommit validation | Build errors land in `.tutorial-cache/errors.json`; author-facing `npm run validate-tutorials` partially in place but not published |
+| Editorial review gate | PR review **required** by the OSPO ruleset (≥ 1 approval before merge) — see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md) |
+| Approval / sign-off workflow | GitHub PR review + QA channel preview (`/tutorials-qa/*`) before promotion to production |
+| Author preview deploys | Dedicated QA channel (`/tutorials-qa/<slug>`) sourced from `*-Contribution` repos (§5.1) + in-editor Sage preview |
+| VS Code authoring extension | **Shipped** — [Sage VS Code extension](../developers/reference/sage-extension-migration.md) supports setup, authoring, live preview, OS-variant generation, and publishing |
+| Reporting / analytics for authors | Available to platform admins via `/analytics-ui/` and headless PAT APIs; self-service author views are planned |
+| Tag taxonomy & bulk import | **Shipped** — bulk CSV/JSON import in `/admin-ui/#tags` plus automated Semaphore tag sync (`/admin-ui/#semaphoreConfig`) |
+| Per-tutorial refresh & rollback | Single-slug refresh via `rebuild-content.yml -f slug=<slug>`; manifest rollback via `POST /content/rollback` ([content-rollback.md](../developers/operations/content-rollback.md)) |
+| Pre-PR markdown lint | **Shipped** — `npm run lint:tutorial-markdown` ([tutorial-markdown-lint.md](../developers/operations/tutorial-markdown-lint.md)) and [Authoring Aids](authoring-aids.md) |
 
 If any of these items become a blocker for your work, open an issue on the project's GitHub repository.
 

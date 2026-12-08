@@ -92,9 +92,9 @@ If the token is suspected leaked (committed to a repo, posted in a chat, posted 
 
 | Mode | Symptom | Action |
 |---|---|---|
-| **Token unset** | `[rebuild-trigger]` boot warning; admin writes don't trigger rebuilds | Acceptable degraded mode — content stays fresh via the existing push trigger only. Confirm `gh secret list --repo sap-tutorials/tutorials-ims` shows `DISPATCH_TOKEN` (note: secret is named `DISPATCH_TOKEN`, not `GITHUB_DISPATCH_TOKEN`, because GitHub reserves the `GITHUB_` prefix); if missing, add it and trigger a redeploy. If present, check the most recent deploy run's `Resolve mtaext placeholders` step for the `GITHUB_DISPATCH_TOKEN` env-var declaration and confirm the next step's `cf deploy` consumed `deploy/<env>.resolved.mtaext`. |
+| **Token unset** | `[rebuild-trigger]` boot warning; admin writes don't trigger rebuilds | Acceptable degraded mode — content stays fresh via the existing push trigger only. Seed or rotate the `GITHUB_DISPATCH_TOKEN` alias in the BTP Credential Store via `/admin-ui/#secrets` on the target env's approuter. |
 | **Token expired / revoked** | GitHub returns 401; admin save logs `[rebuild-trigger] dispatch failed: GitHub dispatch 401 ...` | Rotate per the steps above. Admin saves still succeed; only the auto-rebuild dispatch is broken. |
-| **`REBUILD_TARGET_ENV` mismatch** | Admin save on QA srv triggers a DEV rebuild (or vice versa); boot log shows `environment='dev'` on a non-DEV space | Set `REBUILD_TARGET_ENV` to match the space (`qa`/`prod`) and `cf restart`. Until then content stays fresh on the wrong env. |
+| **`REBUILD_TARGET_ENV` mismatch** | Admin save on QA srv triggers a DEV rebuild (or vice versa); boot log shows `environment='dev'` on a non-DEV space | Update `TenantSettings` (`/admin-ui/#tenant`) or the `REBUILD_TARGET_ENV` property in `deploy/<env>.mtaext` to match the space (`qa`/`prod`). |
 | **Token over-permissioned** | Token has scopes beyond `actions:write` (e.g. `contents:write`, `metadata:read`, etc.) | Defense-in-depth violation, not an outage. Re-issue with `actions:write` only on next rotation cycle. |
 | **GitHub rate-limited** | Sporadic 429 in logs | The 60s debounce already collapses bulk admin edits. If 429 recurs, investigate whether some other CI workflow is sharing this PAT — fine-grained PATs should not be shared across services. |
 
@@ -114,7 +114,7 @@ The fine-grained PAT is the simplest fit: scoped, expirable, revocable, and the 
 - [`srv/lib/rebuild-trigger.js`](../../../srv/lib/rebuild-trigger.js) — module that consumes the token; module-level comment explains the feature flag.
 - [`srv/server.js`](../../../srv/server.js) — admin-write hook that calls `scheduleRebuild('admin-write')` after entity writes.
 - [`.github/workflows/rebuild-content.yml`](../../../.github/workflows/rebuild-content.yml) — the workflow being dispatched.
-- `deploy/dev.mtaext` / `deploy/qa.mtaext` / `deploy/prod.mtaext` — the property mapping. The `${github-dispatch-token}` placeholder is resolved by [`.github/workflows/deploy.yml`](../../../.github/workflows/deploy.yml) at deploy time.
+- `/admin-ui/#secrets` — BTP Credential Store admin UI where the `GITHUB_DISPATCH_TOKEN` alias is seeded and rotated.
 
 There is currently no `.env.example` file in this repo's root. If one is added in the future, include `GITHUB_DISPATCH_TOKEN=` (empty) with a pointer to this runbook.
 
