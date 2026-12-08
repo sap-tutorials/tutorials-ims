@@ -35,7 +35,7 @@ sap.ui.define([
       //      "missing data".
       // Detect both cases and force a page reload so the approuter restarts the
       // OAuth flow and the user lands back on the same admin-shell route.
-      var BACKEND_PREFIXES = ["/admin/", "/admin-ui/", "/api/", "/scanner/", "/display/", "/build/", "/content/"];
+      var BACKEND_PREFIXES = ["/admin/", "/admin-ui/", "/api/", "/scanner/", "/display/", "/build/", "/content/", "/dpp/"];
       var bRedirecting = false;
 
       function isBackendUrl(sUrl) {
