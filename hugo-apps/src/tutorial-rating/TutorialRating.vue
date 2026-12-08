@@ -12,8 +12,8 @@
       <span>Thanks — feedback recorded.</span>
     </div>
     <template v-else>
-      <h3 class="tr__title">How was this tutorial?</h3>
-      <p class="tr__hint">Your rating helps the author improve this content.</p>
+      <h3 class="tr__title">Rate this tutorial</h3>
+      <p class="tr__hint">Anonymous, one-way feedback for the author (no replies). Need an answer or found a broken step? Use GitHub or SAP Community below.</p>
       <ui5-rating-indicator
         ref="ratingRef"
         :value="rating"
@@ -25,9 +25,28 @@
         class="tr__comment"
         rows="3"
         maxlength="2000"
-        placeholder="What worked? What didn't? (optional)"
+        placeholder="What worked well or could be clearer? (Optional, anonymous — authors cannot reply here)"
         aria-label="Optional comment"
       ></textarea>
+      <div
+        v-if="showQuestionNudge"
+        class="tr__nudge"
+        data-testid="question-nudge"
+        role="status"
+        aria-live="polite"
+      >
+        <p class="tr__nudge-text">
+          <strong>Need an answer or a fix?</strong> Feedback comments are anonymous and authors cannot reply directly. You can carry your text straight into a GitHub issue or ask in SAP Community:
+        </p>
+        <div class="tr__nudge-links">
+          <a :href="githubIssueHref" target="_blank" rel="noopener noreferrer" class="tr__nudge-link">
+            Report issue on GitHub (pre-filled) &#x2197;
+          </a>
+          <a :href="communitySearchHref" target="_blank" rel="noopener noreferrer" class="tr__nudge-link">
+            Search / Ask in SAP Community &#x2197;
+          </a>
+        </div>
+      </div>
       <input
         v-model="honeypot"
         type="text"
@@ -50,7 +69,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import {
+  buildCommunitySearchUrl,
+  buildGithubIssueUrl,
+  looksLikeQuestion,
+  readPageFeedbackContext,
+} from '../shared/feedback-links'
 
 const props = defineProps<{ slug: string }>()
 
@@ -79,6 +104,16 @@ const state = ref<'idle' | 'submitting' | 'success' | 'error' | 'dismissed'>('id
 const error = ref('')
 const ratingRef = ref<HTMLElement | null>(null)
 let wasAuthenticated = false
+
+const showQuestionNudge = computed(() => looksLikeQuestion(comment.value))
+const githubIssueHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug)
+  return buildGithubIssueUrl({ ...ctx, comment: comment.value })
+})
+const communitySearchHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug)
+  return buildCommunitySearchUrl(ctx)
+})
 
 onMounted(async () => {
   try {
@@ -170,6 +205,29 @@ async function onSubmit() {
   outline: none;
   border-color: var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
   box-shadow: 0 0 0 1px var(--sapField_Focus_BorderColor, var(--sapBrandColor, #0070f2));
+}
+.tr__nudge {
+  margin-top: 0.625rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--sapInformationBackground, #e8f3ff);
+  border: 1px solid var(--sapInformationBorderColor, #0070f2);
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  color: var(--sapTextColor);
+}
+.tr__nudge-text {
+  margin: 0 0 0.375rem;
+  line-height: 1.4;
+}
+.tr__nudge-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.tr__nudge-link {
+  font-weight: 600;
+  color: var(--sapLinkColor, #0070f2);
+  text-decoration: underline;
 }
 .tr__hp {
   position: absolute;

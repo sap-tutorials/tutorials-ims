@@ -69,6 +69,11 @@ describe.skipIf(!hasBaseUrl())('e2e: tutorial serve (unauthenticated)', () => {
         await page.locator('#tutorial-feedback-popup .feedback-btn').count(),
         'detailed feedback form did not render a submit button'
       ).toBeGreaterThan(0);
+      // #3149 Phase 1: verify all 3 unified channels render inside #op-discussion
+      expect(
+        await page.locator('#op-discussion [data-testid="feedback-channels"] .op-feedback-card').count(),
+        'expected 3 feedback/issue/community channel cards in #op-discussion'
+      ).toBe(3);
     } finally {
       await context.close();
     }

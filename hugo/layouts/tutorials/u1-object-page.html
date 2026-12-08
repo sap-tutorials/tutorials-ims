@@ -136,7 +136,39 @@
   }
 
   .op-discussion__cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
-  .op-discussion__hint { color: var(--sapContent_LabelColor); font-size: 0.9375rem; margin: 0 0 0.5rem; }
+  .op-discussion__hint { color: var(--sapContent_LabelColor); font-size: 0.9375rem; margin: 0 0 0.75rem; }
+  .op-feedback-channels {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  .op-feedback-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1rem 1.25rem;
+    background: var(--sapList_Background, var(--sapBackgroundColor, #fff));
+    border: 1px solid var(--sapList_BorderColor);
+    border-radius: 0.5rem;
+  }
+  .op-feedback-card__title {
+    margin: 0 0 0.375rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--sapTextColor);
+  }
+  .op-feedback-card__desc {
+    margin: 0 0 0.875rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--sapContent_LabelColor);
+  }
+  .op-feedback-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
 
   /* U2 wizard — nav header only. The step-content parts are suppressed so the
      wizard reads as a step indicator; the accordion below holds the real content.
@@ -302,7 +334,7 @@
         {{ with .Params.prerequisites }}<ui5-tab data-section="prerequisites" text="Prerequisites"></ui5-tab>{{ end }}
         {{ if gt (int .Params.stepCount) 0 }}<ui5-tab data-section="steps" text="Steps"></ui5-tab>{{ end }}
         <ui5-tab data-section="resources" text="Resources"></ui5-tab>
-        <ui5-tab data-section="discussion" text="Discussion"></ui5-tab>
+        <ui5-tab data-section="discussion" text="Feedback, Issues &amp; Q&amp;A"></ui5-tab>
       </ui5-tabcontainer>
     </div>
   </div>
@@ -453,8 +485,8 @@
         </section>
 
         <section id="op-discussion" class="op-section" data-op-section>
-          <h2 class="op-section__heading">Discussion</h2>
-          <p class="op-discussion__hint">Share feedback on this tutorial or join the conversation in SAP Community.</p>
+          <h2 class="op-section__heading">Feedback, Issues &amp; Q&amp;A</h2>
+          <p class="op-discussion__hint">Choose the right channel so your feedback, bug report, or question reaches the right place:</p>
 
           {{/* U6: inline rating + optional comment. Hosts ui5-rating-indicator,
                posts to /feedback/submit. Hidden after a successful submit per slug
@@ -463,9 +495,37 @@
                QA preview strips ratings — drafts aren't user-visible. */}}
           {{ if and (not site.Params.qa) (not site.Params.previewMode) }}<div id="tutorial-rating-mount" data-slug="{{ .Params.slug }}"></div>{{ end }}
 
-          <div class="op-discussion__cta">
-            <ui5-button design="Default" icon="discussion-2" onclick="openTutorialFeedbackPopup('{{ .Params.slug }}')">Submit detailed feedback</ui5-button>
-            <ui5-button design="Default" icon="post" onclick="window.open('https://community.sap.com/t5/forums/searchpage/tab/message?q={{ .Params.slug }}', '_blank')">Discuss in Community</ui5-button>
+          <div class="op-feedback-channels" data-testid="feedback-channels">
+            <div class="op-feedback-card">
+              <div>
+                <h3 class="op-feedback-card__title">1. Rate this tutorial</h3>
+                <p class="op-feedback-card__desc">Share how well this tutorial worked for your use case. <strong>Anonymous &amp; one-way</strong> — authors cannot reply here.</p>
+              </div>
+              <div class="op-feedback-card__actions">
+                <ui5-button design="Default" icon="discussion-2" onclick="openTutorialFeedbackPopup('{{ .Params.slug }}')">Submit detailed feedback</ui5-button>
+              </div>
+            </div>
+
+            <div class="op-feedback-card">
+              <div>
+                <h3 class="op-feedback-card__title">2. Report a content issue</h3>
+                <p class="op-feedback-card__desc">Found a broken step, outdated screenshot, or typo? Open a pre-filled GitHub issue with this tutorial and step attached.</p>
+              </div>
+              <div class="op-feedback-card__actions">
+                <ui5-button design="Default" icon="write-new-document" onclick="openTutorialGithubIssue('{{ .Params.slug }}')">Report issue on GitHub</ui5-button>
+              </div>
+            </div>
+
+            <div class="op-feedback-card">
+              <div>
+                <h3 class="op-feedback-card__title">3. Ask a question</h3>
+                <p class="op-feedback-card__desc">Stuck on a step or troubleshooting an error? Search discussions or ask a question in SAP Community for a 2-way conversation.</p>
+              </div>
+              <div class="op-feedback-card__actions">
+                <ui5-button design="Default" icon="post" onclick="openTutorialCommunitySearch('{{ .Params.slug }}')">Discuss in Community</ui5-button>
+                <ui5-button design="Transparent" icon="question-mark" onclick="openTutorialCommunityAsk()">Ask a question</ui5-button>
+              </div>
+            </div>
           </div>
         </section>
 

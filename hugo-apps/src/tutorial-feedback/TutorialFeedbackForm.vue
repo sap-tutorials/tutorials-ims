@@ -13,9 +13,29 @@
         </div>
       </div>
       <label class="feedback-row">
-        <span>Anything else?</span>
-        <textarea v-model="form.comment" maxlength="2000" rows="3"></textarea>
+        <span>Additional comments (anonymous — authors cannot reply)</span>
+        <textarea
+          v-model="form.comment"
+          maxlength="2000"
+          rows="3"
+          placeholder="What worked well or could be clearer? If you need an answer or found a broken step, use GitHub or SAP Community."
+        ></textarea>
       </label>
+      <div
+        v-if="showQuestionNudge"
+        class="feedback-nudge"
+        data-testid="question-nudge"
+        role="status"
+        aria-live="polite"
+      >
+        <p class="feedback-nudge__text">
+          <strong>Need an answer or a fix?</strong> Feedback is anonymous and one-way. Carry your comment into a GitHub issue or ask in SAP Community:
+        </p>
+        <div class="feedback-nudge__links">
+          <a :href="githubIssueHref" target="_blank" rel="noopener noreferrer">Report issue on GitHub (pre-filled) &#x2197;</a>
+          <a :href="communitySearchHref" target="_blank" rel="noopener noreferrer">Search / Ask in SAP Community &#x2197;</a>
+        </div>
+      </div>
       <input v-model="form.honeypot" type="text" name="honeypot"
              tabindex="-1" autocomplete="off" aria-hidden="true"
              style="position:absolute;left:-9999px" />
@@ -31,9 +51,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue';
+import { computed, ref, reactive, onMounted } from 'vue';
 import { probeAuth, submitFeedback } from './api';
 import type { FeedbackSubmission } from './types';
+import {
+  buildCommunitySearchUrl,
+  buildGithubIssueUrl,
+  looksLikeQuestion,
+  readPageFeedbackContext,
+} from '../shared/feedback-links';
 
 const props = defineProps<{ slug: string; onClose: () => void }>();
 
@@ -56,6 +82,16 @@ const form = reactive<FeedbackSubmission>({
   npsScore: null, comment: '', wasAuthenticated: false, honeypot: ''
 });
 
+const showQuestionNudge = computed(() => looksLikeQuestion(form.comment));
+const githubIssueHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug);
+  return buildGithubIssueUrl({ ...ctx, comment: form.comment });
+});
+const communitySearchHref = computed(() => {
+  const ctx = readPageFeedbackContext(props.slug);
+  return buildCommunitySearchUrl(ctx);
+});
+
 onMounted(async () => { form.wasAuthenticated = await probeAuth(); });
 
 async function onSubmit() {
@@ -76,5 +112,9 @@ async function onSubmit() {
 .feedback-scale { display: flex; gap: 0.25rem; flex-wrap: wrap; }
 .feedback-scale button { min-width: 2rem; padding: 0.25rem; border: 1px solid var(--sapButton_BorderColor, #ccc); background: var(--sapButton_Background, #fff); cursor: pointer; }
 .feedback-scale button.selected { background: var(--sapButton_Selected_Background, #0070f2); color: var(--sapButton_Selected_TextColor, #fff); }
+.feedback-nudge { margin: 0 0 0.875rem; padding: 0.625rem 0.75rem; background: var(--sapInformationBackground, #e8f3ff); border: 1px solid var(--sapInformationBorderColor, #0070f2); border-radius: 0.375rem; font-size: 0.8125rem; }
+.feedback-nudge__text { margin: 0 0 0.375rem; line-height: 1.4; }
+.feedback-nudge__links { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.feedback-nudge__links a { font-weight: 600; color: var(--sapLinkColor, #0070f2); text-decoration: underline; }
 .feedback-error { color: #b00; margin: 0.5rem 0; }
 </style>
