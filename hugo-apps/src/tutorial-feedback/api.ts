@@ -2,9 +2,15 @@ import type { FeedbackSubmission } from './types';
 import { csrfFetch } from '../shared/csrf-fetch';
 
 export async function probeAuth(): Promise<boolean> {
+  if (typeof document !== 'undefined' && document.documentElement.dataset.authenticated === 'true') {
+    return true;
+  }
   try {
     const r = await fetch('/auth/user', { credentials: 'include' });
-    return r.ok;
+    if (!r.ok || r.redirected) return false;
+    const ct = r.headers?.get?.('content-type');
+    if (ct && !ct.includes('application/json')) return false;
+    return true;
   } catch {
     return false;
   }

@@ -875,6 +875,7 @@ service AdminService {
   } excluding { relay } actions {
     action markFeedbackIrrelevant(reason : String(500)) returns {};
     action unmarkFeedbackIrrelevant() returns {};
+    @Core.OperationAvailable: in.replyEligible
     action replyToFeedback(
       @Common.Label: 'Reply to Learner (sent via email; learner identity remains hidden)'
       @UI.MultiLineText

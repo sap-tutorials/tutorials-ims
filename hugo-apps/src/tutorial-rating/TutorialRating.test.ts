@@ -12,17 +12,20 @@ describe('TutorialRating (#3149)', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
     localStorage.clear()
+    delete document.documentElement.dataset.authenticated
     document.documentElement.dataset.pageSlug = 'cap-service-deploy'
     document.documentElement.dataset.pageTitle = 'Deploy a CAP Business Service'
     document.body.innerHTML = '<div id="tutorial-pip-launcher" data-active-step="2"></div>'
   })
 
-  it('explains that ratings are anonymous and one-way', () => {
+  it('explains that feedback keeps identity hidden and shows sign-in hint when anonymous', () => {
     const wrapper = mount(TutorialRating, {
       props: { slug: 'cap-service-deploy' },
       global: { stubs },
     })
-    expect(wrapper.text()).toContain('Anonymous, one-way feedback for the author (no replies)')
+    expect(wrapper.text()).toContain('Private feedback for the author (your identity stays hidden)')
+    expect(wrapper.find('[data-testid="signin-reply-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="allow-author-reply"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="question-nudge"]').exists()).toBe(false)
   })
 
@@ -52,7 +55,7 @@ describe('TutorialRating (#3149)', () => {
     expect(new URL(commHref).searchParams.get('q')).toBe('Deploy a CAP Business Service')
   })
 
-  it('shows the blind-reply opt-in checkbox only when authenticated and comment is non-empty (#3149 Phase 2)', async () => {
+  it('shows the blind-reply opt-in checkbox immediately when authenticated (#3149 Phase 2)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
     const wrapper = mount(TutorialRating, {
       props: { slug: 'cap-service-deploy' },
@@ -61,8 +64,6 @@ describe('TutorialRating (#3149)', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(wrapper.find('[data-testid="allow-author-reply"]').exists()).toBe(false)
-    await wrapper.find('textarea.tr__comment').setValue('Step 3 worked well!')
     const optin = wrapper.find('[data-testid="allow-author-reply"]')
     expect(optin.exists()).toBe(true)
     expect(optin.text()).toContain('your name and email stay hidden from the author')

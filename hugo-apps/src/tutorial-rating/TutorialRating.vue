@@ -13,7 +13,7 @@
     </div>
     <template v-else>
       <h3 class="tr__title">Rate this tutorial</h3>
-      <p class="tr__hint">Anonymous, one-way feedback for the author (no replies). Need an answer or found a broken step? Use GitHub or SAP Community below.</p>
+      <p class="tr__hint">Private feedback for the author (your identity stays hidden). For public Q&amp;A or broken steps, use SAP Community or GitHub below.</p>
       <ui5-rating-indicator
         ref="ratingRef"
         :value="rating"
@@ -25,17 +25,20 @@
         class="tr__comment"
         rows="3"
         maxlength="2000"
-        placeholder="What worked well or could be clearer? (Optional, anonymous — authors cannot reply here)"
+        placeholder="What worked well or could be clearer? (Optional — your name and email are never shown to the author)"
         aria-label="Optional comment"
       ></textarea>
       <label
-        v-if="isAuthenticated && comment.trim().length > 0"
+        v-if="isAuthenticated"
         class="tr__reply-optin"
         data-testid="allow-author-reply"
       >
         <input v-model="allowAuthorReply" type="checkbox">
-        <span>Allow the tutorial author to send me a reply via email (your name and email stay hidden from the author)</span>
+        <span>Allow the tutorial author to send me a blind reply via email (your name and email stay hidden from the author)</span>
       </label>
+      <p v-else class="tr__signin-hint" data-testid="signin-reply-hint">
+        Sign in if you would like the option to receive a blind email reply from the author.
+      </p>
       <div
         v-if="showQuestionNudge"
         class="tr__nudge"
@@ -44,7 +47,7 @@
         aria-live="polite"
       >
         <p class="tr__nudge-text">
-          <strong>Need an answer or a fix?</strong> Feedback comments are anonymous and authors cannot reply directly. You can carry your text straight into a GitHub issue or ask in SAP Community:
+          <strong>Asking a troubleshooting question or reporting a bug?</strong> For public 2-way Q&amp;A or issue tracking, you can also carry your text straight into a GitHub issue or SAP Community:
         </p>
         <div class="tr__nudge-links">
           <a :href="githubIssueHref" target="_blank" rel="noopener noreferrer" class="tr__nudge-link">
@@ -133,9 +136,24 @@ onMounted(async () => {
       return
     }
   } catch { /* private mode — fall through and show */ }
+  if (typeof document !== 'undefined') {
+    if (document.documentElement.dataset.authenticated === 'true') {
+      isAuthenticated.value = true
+    }
+    document.addEventListener('auth-resolved', ((e: CustomEvent<{ authenticated?: boolean }>) => {
+      if (typeof e.detail?.authenticated === 'boolean') {
+        isAuthenticated.value = e.detail.authenticated
+      }
+    }) as EventListener)
+  }
   try {
     const r = await fetch('/auth/user', { credentials: 'include' })
-    isAuthenticated.value = r.ok
+    if (r.ok && !r.redirected) {
+      const ct = r.headers?.get?.('content-type')
+      if (!ct || ct.includes('application/json')) {
+        isAuthenticated.value = true
+      }
+    }
   } catch { /* anonymous */ }
 })
 
@@ -241,6 +259,11 @@ async function onSubmit() {
 }
 .tr__reply-optin input {
   margin-top: 0.15rem;
+}
+.tr__signin-hint {
+  margin: 0.45rem 0 0;
+  font-size: 0.78rem;
+  color: var(--sapContent_LabelColor);
 }
 .tr__nudge {
   margin-top: 0.625rem;

@@ -240,7 +240,11 @@ async function submitReply(row: CommentRow) {
                 @click="openReplyBox(c.ID)"
               >Reply to learner</button>
             </div>
-            <span v-else class="reply-anon">Anonymous</span>
+            <span
+              v-else
+              class="reply-anon"
+              title="Learner did not opt in to receive a reply (or feedback was submitted before reply opt-in was introduced)"
+            >No reply opt-in (anonymous)</span>
           </td>
         </tr>
         <tr v-if="!loading && comments.length === 0">
