@@ -413,6 +413,9 @@
         }
       },
       "audit-log": {
+        "[development]": {
+          "outbox": false
+        },
         "[hybrid]": {
           "kind": "audit-log-to-console"
         }
