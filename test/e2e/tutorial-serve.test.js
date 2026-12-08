@@ -74,6 +74,11 @@ describe.skipIf(!hasBaseUrl())('e2e: tutorial serve (unauthenticated)', () => {
         await page.locator('#op-discussion [data-testid="feedback-channels"] .op-feedback-card').count(),
         'expected 3 feedback/issue/community channel cards in #op-discussion'
       ).toBe(3);
+      // #3149 Phase 2: anonymous visitor should not see the authenticated-only blind reply opt-in
+      expect(
+        await page.locator('#tutorial-feedback-popup [data-testid="allow-author-reply"]').count(),
+        'anonymous visitor should not see allow-author-reply checkbox'
+      ).toBe(0);
     } finally {
       await context.close();
     }

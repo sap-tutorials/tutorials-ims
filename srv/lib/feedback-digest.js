@@ -149,6 +149,15 @@ export async function computeFeedbackDigests({ since, until }, db = cds.db) {
   const { TutorialFeedback } = cds.entities(NS);
   const rows = await db.run(
     SELECT.from(TutorialFeedback)
+      .columns(
+        'ID',
+        'tutorialSlug',
+        'comment',
+        'submittedAt',
+        'npsScore',
+        'isIrrelevant',
+        'relay.replyEligible as replyEligible'
+      )
       .where`submittedAt > ${since} and submittedAt <= ${until} and (isIrrelevant is null or isIrrelevant = false)`
       .orderBy('submittedAt')
   );
@@ -178,6 +187,7 @@ export async function computeFeedbackDigests({ since, until }, db = cds.db) {
       submittedAt: row.submittedAt,
       npsScore: row.npsScore ?? null,
       tutorialId: info?.tutorialId ?? null,
+      replyEligible: Boolean(row.replyEligible),
     });
   }
 
@@ -203,6 +213,7 @@ export function renderFeedbackList(items, baseUrl = '') {
     const comment = escapeHtml(it.comment);
     const date = it.submittedAt ? String(it.submittedAt).slice(0, 10) : '—';
     const nps = it.npsScore != null ? ` (NPS ${escapeHtml(it.npsScore)})` : '';
+    const replyBadge = it.replyEligible ? ' · <em>Reply available</em>' : '';
     const slug = encodeURIComponent(String(it.slug || '').toLowerCase());
     const publicHref = `${base}/tutorials/${slug}.html`;
     let links = `<a href="${publicHref}">View tutorial</a>`;
@@ -210,7 +221,7 @@ export function renderFeedbackList(items, baseUrl = '') {
       const adminHref = `${base}/admin-ui/#tutorials&/tu/Tutorials(${encodeURIComponent(it.tutorialId)})`;
       links += ` · <a href="${adminHref}">Edit in Admin UI</a>`;
     }
-    return `<li><strong>${title}</strong> — ${date}${nps}<br/>${comment}<br/>${links}</li>`;
+    return `<li><strong>${title}</strong> — ${date}${nps}${replyBadge}<br/>${comment}<br/>${links}</li>`;
   });
   return `<ul>${lis.join('')}</ul>`;
 }

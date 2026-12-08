@@ -2003,6 +2003,11 @@ export default class AdminService extends cds.ApplicationService {
       return {};
     });
 
+    this.on('replyToFeedback', 'TutorialFeedback', async (req) => {
+      const { handleFeedbackReply } = await import('./lib/feedback-reply.js');
+      return handleFeedbackReply(req, { requireOwnership: false });
+    });
+
     // clearChangeLog — bulk-purge sap.changelog.Changes rows. Designed for
     // admins to clear migration-trigger noise (74k+ rows on DEV today from
     // migrate-from-hana.js DB triggers) without waiting for the weekly cron.

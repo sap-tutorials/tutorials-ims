@@ -11,5 +11,6 @@ export interface FeedbackSubmission {
   npsScore: RatingScale;
   comment: string;
   wasAuthenticated: boolean;
+  allowAuthorReply?: boolean;
   honeypot: string;
 }

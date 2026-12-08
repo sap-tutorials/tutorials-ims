@@ -347,4 +347,9 @@ export default cds.service.impl(async function () {
       .where`LOWER(slug) = ${slug.toLowerCase()}`;
     return !row;  // true = available
   });
+
+  this.on('replyToFeedback', 'TutorialFeedback', async (req) => {
+    const { handleFeedbackReply } = await import('./lib/feedback-reply.js');
+    return handleFeedbackReply(req, { requireOwnership: true, audit: auditEvent });
+  });
 });

@@ -51,4 +51,20 @@ describe('TutorialRating (#3149)', () => {
     expect(commHref).toContain('https://community.sap.com/t5/forums/searchpage/tab/message')
     expect(new URL(commHref).searchParams.get('q')).toBe('Deploy a CAP Business Service')
   })
+
+  it('shows the blind-reply opt-in checkbox only when authenticated and comment is non-empty (#3149 Phase 2)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+    const wrapper = mount(TutorialRating, {
+      props: { slug: 'cap-service-deploy' },
+      global: { stubs },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(wrapper.find('[data-testid="allow-author-reply"]').exists()).toBe(false)
+    await wrapper.find('textarea.tr__comment').setValue('Step 3 worked well!')
+    const optin = wrapper.find('[data-testid="allow-author-reply"]')
+    expect(optin.exists()).toBe(true)
+    expect(optin.text()).toContain('your name and email stay hidden from the author')
+  })
 })

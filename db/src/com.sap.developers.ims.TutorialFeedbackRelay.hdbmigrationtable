@@ -1,0 +1,15 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_TutorialFeedbackRelay (
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  feedback_ID NVARCHAR(36) NOT NULL,
+  user_ID NVARCHAR(36),
+  allowAuthorReply BOOLEAN DEFAULT FALSE,
+  replyEligible BOOLEAN DEFAULT FALSE,
+  authorReply NVARCHAR(2000),
+  repliedAt TIMESTAMP,
+  repliedBy NVARCHAR(255),
+  PRIMARY KEY(feedback_ID)
+)

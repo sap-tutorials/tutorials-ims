@@ -120,7 +120,7 @@ export async function executeAnonymizationCascade(user, db) {
   const execute = async tx => {
     await erasePrincipalAuthority(user.ID, tx);
     const model = cds.entities('com.sap.developers.ims');
-    for (const name of ['PATs', 'AdminGrants', 'UserIdentities']) {
+    for (const name of ['PATs', 'AdminGrants', 'UserIdentities', 'TutorialFeedbackRelay']) {
       if (model[name]) await tx.run(cds.ql.DELETE.from(model[name]).where({ user_ID: user.ID }));
     }
     if (model.AccountMergeRequests) await tx.run(cds.ql.DELETE.from(model.AccountMergeRequests)

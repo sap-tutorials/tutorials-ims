@@ -1,4 +1,5 @@
 import { useAuth } from '../composables/useAuth'
+import { csrfFetch } from './csrf-fetch'
 
 export interface DistributionRow {
   tutorialSlug: string
@@ -15,9 +16,13 @@ export interface ParentRow {
 }
 
 export interface CommentRow {
+  ID?: string
   submittedAt: string
   tutorialSlug: string
   comment: string
+  replyEligible?: boolean | null
+  authorReply?: string | null
+  repliedAt?: string | null
 }
 
 // Display order for the 7 histograms (6 ratings + NPS).
@@ -81,7 +86,21 @@ export async function fetchSurveyComments(slugs: string[], top = 200): Promise<C
   const { servicePath } = useAuth()
   const filter = encodeURIComponent(`(${odataInFilter('tutorialSlug', slugs)}) and comment ne null`)
   const url = `${servicePath.value}TutorialFeedback`
-    + `?$select=submittedAt,tutorialSlug,comment&$filter=${filter}`
+    + `?$select=ID,submittedAt,tutorialSlug,comment,replyEligible,authorReply,repliedAt&$filter=${filter}`
     + `&$orderby=submittedAt desc&$top=${top}`
   return readValue<CommentRow>(url)
+}
+
+export async function sendFeedbackReply(feedbackId: string, replyText: string): Promise<void> {
+  const { servicePath } = useAuth()
+  const url = `${servicePath.value}TutorialFeedback(${encodeURIComponent(feedbackId)})/replyToFeedback`
+  const r = await csrfFetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ replyText }),
+  })
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}))
+    throw new Error(body?.error?.message || body?.error || `HTTP ${r.status}`)
+  }
 }
