@@ -13,22 +13,25 @@
         </div>
       </div>
       <label class="feedback-row">
-        <span>Additional comments (anonymous — authors cannot reply)</span>
+        <span>Additional comments (private to author — your identity stays hidden)</span>
         <textarea
           v-model="form.comment"
           maxlength="2000"
           rows="3"
-          placeholder="What worked well or could be clearer? If you need an answer or found a broken step, use GitHub or SAP Community."
+          placeholder="What worked well or could be clearer? For public Q&A or broken steps, use SAP Community or GitHub."
         ></textarea>
       </label>
       <label
-        v-if="form.wasAuthenticated && form.comment.trim().length > 0"
+        v-if="form.wasAuthenticated"
         class="feedback-reply-optin"
         data-testid="allow-author-reply"
       >
         <input v-model="form.allowAuthorReply" type="checkbox" />
-        <span>Allow the tutorial author to send me a reply via email (your name and email stay hidden from the author)</span>
+        <span>Allow the tutorial author to send me a blind reply via email (your name and email stay hidden from the author)</span>
       </label>
+      <p v-else class="feedback-signin-hint" data-testid="signin-reply-hint">
+        Sign in if you would like the option to receive a blind email reply from the author.
+      </p>
       <div
         v-if="showQuestionNudge"
         class="feedback-nudge"
@@ -37,7 +40,7 @@
         aria-live="polite"
       >
         <p class="feedback-nudge__text">
-          <strong>Need an answer or a fix?</strong> Feedback is anonymous and one-way. Carry your comment into a GitHub issue or ask in SAP Community:
+          <strong>Asking a troubleshooting question or reporting a bug?</strong> For public 2-way Q&amp;A or issue tracking, carry your comment into a GitHub issue or SAP Community:
         </p>
         <div class="feedback-nudge__links">
           <a :href="githubIssueHref" target="_blank" rel="noopener noreferrer">Report issue on GitHub (pre-filled) &#x2197;</a>
@@ -122,6 +125,7 @@ async function onSubmit() {
 .feedback-scale button.selected { background: var(--sapButton_Selected_Background, #0070f2); color: var(--sapButton_Selected_TextColor, #fff); }
 .feedback-reply-optin { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0 0 0.75rem; font-size: 0.8125rem; cursor: pointer; }
 .feedback-reply-optin input { margin-top: 0.15rem; }
+.feedback-signin-hint { margin: 0 0 0.75rem; font-size: 0.78rem; color: var(--sapContent_LabelColor, #6a6d70); }
 .feedback-nudge { margin: 0 0 0.875rem; padding: 0.625rem 0.75rem; background: var(--sapInformationBackground, #e8f3ff); border: 1px solid var(--sapInformationBorderColor, #0070f2); border-radius: 0.375rem; font-size: 0.8125rem; }
 .feedback-nudge__text { margin: 0 0 0.375rem; line-height: 1.4; }
 .feedback-nudge__links { display: flex; flex-wrap: wrap; gap: 0.75rem; }
