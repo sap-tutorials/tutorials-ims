@@ -72,23 +72,46 @@ export async function fetchTutorialParents(): Promise<ParentRow[]> {
   return readValue<ParentRow>(url)
 }
 
-export async function fetchSurveyDistribution(slugs: string[]): Promise<DistributionRow[]> {
-  if (slugs.length === 0) return []
+// Maximum number of slugs to inline into an OData $filter query string.
+// Above this threshold (or when slugs === null, meaning "All missions / All groups / All tutorials"),
+// we fetch unfiltered and filter in-memory so the GET URL never exceeds Node/Gorouter's
+// header-size ceiling (HTTP 431 Request Header Fields Too Large when ~1,100 slugs are inlined).
+export const MAX_INLINE_FILTER_SLUGS = 25
+
+export async function fetchSurveyDistribution(slugs: string[] | null): Promise<DistributionRow[]> {
+  if (Array.isArray(slugs) && slugs.length === 0) return []
   const { servicePath } = useAuth()
-  const filter = encodeURIComponent(odataInFilter('tutorialSlug', slugs))
+  const inlineFilter = Array.isArray(slugs) && slugs.length <= MAX_INLINE_FILTER_SLUGS
+  const filterParam = inlineFilter
+    ? `&$filter=${encodeURIComponent(odataInFilter('tutorialSlug', slugs))}`
+    : ''
   const url = `${servicePath.value}AuthorSurveyDistribution`
-    + `?$select=tutorialSlug,dimension,score,responseCount&$filter=${filter}&$top=5000`
-  return readValue<DistributionRow>(url)
+    + `?$select=tutorialSlug,dimension,score,responseCount${filterParam}&$top=5000`
+  const rows = await readValue<DistributionRow>(url)
+  if (Array.isArray(slugs) && !inlineFilter) {
+    const allowed = new Set(slugs)
+    return rows.filter(r => allowed.has(r.tutorialSlug))
+  }
+  return rows
 }
 
-export async function fetchSurveyComments(slugs: string[], top = 200): Promise<CommentRow[]> {
-  if (slugs.length === 0) return []
+export async function fetchSurveyComments(slugs: string[] | null, top = 200): Promise<CommentRow[]> {
+  if (Array.isArray(slugs) && slugs.length === 0) return []
   const { servicePath } = useAuth()
-  const filter = encodeURIComponent(`(${odataInFilter('tutorialSlug', slugs)}) and comment ne null`)
+  const inlineFilter = Array.isArray(slugs) && slugs.length <= MAX_INLINE_FILTER_SLUGS
+  const filterExpr = inlineFilter
+    ? `(${odataInFilter('tutorialSlug', slugs)}) and comment ne null`
+    : `comment ne null`
+  const fetchTop = Array.isArray(slugs) && !inlineFilter ? Math.max(top, 1000) : top
   const url = `${servicePath.value}TutorialFeedback`
-    + `?$select=ID,submittedAt,tutorialSlug,comment,replyEligible,authorReply,repliedAt&$filter=${filter}`
-    + `&$orderby=submittedAt desc&$top=${top}`
-  return readValue<CommentRow>(url)
+    + `?$select=ID,submittedAt,tutorialSlug,comment,replyEligible,authorReply,repliedAt&$filter=${encodeURIComponent(filterExpr)}`
+    + `&$orderby=submittedAt desc&$top=${fetchTop}`
+  const rows = await readValue<CommentRow>(url)
+  if (Array.isArray(slugs) && !inlineFilter) {
+    const allowed = new Set(slugs)
+    return rows.filter(r => allowed.has(r.tutorialSlug)).slice(0, top)
+  }
+  return rows
 }
 
 export async function sendFeedbackReply(feedbackId: string, replyText: string): Promise<void> {
