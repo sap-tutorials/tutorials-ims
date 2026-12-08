@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 
 const BASE = process.env.SMOKE_BASE_URL;
+const SRV  = process.env.SMOKE_SRV_URL;
 const TOKEN = process.env.SMOKE_ADMIN_TOKEN;
 
 const skip = !BASE;
@@ -14,15 +15,36 @@ if (skip) {
   console.warn('[smoke/dpp-endpoints] SMOKE_BASE_URL not set — suite skipped');
 }
 
-describeMaybe('#977 /dpp/* smoke', () => {
-  it('/dpp/information without auth → 401', async () => {
-    const res = await fetch(`${BASE}/dpp/information`, { redirect: 'manual' });
+async function assertApprouterAuthGate(res) {
+  // Approuter responds to anonymous GETs on XSUAA-gated routes with either:
+  //   - 302 / 401 / 403, or
+  //   - 200 HTML containing the JS-redirect shim to /oauth2?/authorize
+  //     (see test/smoke/admin-exports.smoke.test.js).
+  if (res.status === 200) {
+    const body = await res.text();
+    expect(body).toMatch(/\/oauth2?\/authorize/);
+  } else {
     expect([302, 401, 403]).toContain(res.status);
+  }
+}
+
+describeMaybe('#977 /dpp/* smoke', () => {
+  it('/dpp/information without auth is gated by approuter (401/302/403 or XSUAA JS-redirect)', async () => {
+    const res = await fetch(`${BASE}/dpp/information`, { redirect: 'manual' });
+    await assertApprouterAuthGate(res);
+    if (SRV) {
+      const srvRes = await fetch(`${SRV}/dpp/information`, { redirect: 'manual' });
+      expect([401, 403]).toContain(srvRes.status);
+    }
   });
 
-  it('/dpp/retention without auth → 401', async () => {
+  it('/dpp/retention without auth is gated by approuter (401/302/403 or XSUAA JS-redirect)', async () => {
     const res = await fetch(`${BASE}/dpp/retention`, { redirect: 'manual' });
-    expect([302, 401, 403]).toContain(res.status);
+    await assertApprouterAuthGate(res);
+    if (SRV) {
+      const srvRes = await fetch(`${SRV}/dpp/retention`, { redirect: 'manual' });
+      expect([401, 403]).toContain(srvRes.status);
+    }
   });
 
   if (TOKEN) {
