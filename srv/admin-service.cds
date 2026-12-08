@@ -1191,6 +1191,14 @@ service AdminService {
   @cds.autoexpose: false
   entity MyTutorials as projection on ims.MyTutorialsByUserId;
 
+  // Issue #3344: SAGE VS Code extension releases maintained via /admin-ui/#sageReleases.
+  // Binary .vsix files are uploaded via POST /admin/sage-releases/:id/upload into
+  // attachment-store (Object Store / S3).
+  @requires: 'Admin'
+  entity SageReleases as projection on ims.SageReleases actions {
+    action setAsLatest() returns SageReleases;
+  };
+
   // Phase 2-B (#464): Secrets-visibility metadata-only.
   // Full CRUD over tracked-secret rows. NOT @odata.singleton — this is a list,
   // not a singleton (unlike ChatSettings / KnowledgeGraphSettings).

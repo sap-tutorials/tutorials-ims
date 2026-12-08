@@ -88,7 +88,8 @@ module.exports = {
     'channels',
     'channel-collections',
     'channel-topic-map',
-    'channel-submissions'
+    'channel-submissions',
+    'sage-releases'
   ],
 
   //
@@ -177,7 +178,8 @@ module.exports = {
     channels: 'ch',
     'channel-collections': 'cc',
     'channel-topic-map': 'ctm',
-    'channel-submissions': 'csub'
+    'channel-submissions': 'csub',
+    'sage-releases': 'sgr'
   },
 
   //

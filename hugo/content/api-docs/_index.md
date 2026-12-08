@@ -1,6 +1,6 @@
 ---
-title: API
-description: developers.sap.com is a developer site — so it's accessible via API too. HTTP services, a hosted MCP server, an A2A agent, the sap-devs CLI, and feeds you can script against.
+title: API & Developer Tools
+description: developers.sap.com is a developer site — so it's accessible via API too. HTTP services, a hosted MCP server, an A2A agent, the SAGE authoring extension, the sap-devs CLI, and feeds you can script against.
 weight: 35
 ---
 
@@ -29,6 +29,15 @@ Full endpoint inventory + auth scopes: [`docs/developers/operations/testing-endp
 ### Author / admin surfaces
 
 These exist and are documented, but require elevated XSUAA scopes (`Tutorial.Author`, `Admin`, `KnowledgeGraph.Admin`, `SuperAdmin`) that are only assigned to internal staff and QA channel authors. If you have the scope and want to script against them, see [`testing-endpoints.md`](https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/testing-endpoints.md) — surfaces include `/admin/*` (`AdminService`), `/admin/analytics/*` (`AnalyticsService`, allowlisted SELECT-only SQL), `/admin/exports/*` (`ExportsService`), `/display/*` (`DisplayService`), `/content/publish` + `/content/rollback` (bearer-token content push), `/graph/publishConcept` + `/graph/unpublishConcept`, and `/author/generateOsVariants`.
+
+## SAGE Tutorial Authoring Extension
+
+**SAGE** is our dedicated Visual Studio Code extension for tutorial authors. It streamlines the entire tutorial lifecycle — workspace setup, repository cloning, front matter editing, real-time validation, high-fidelity live preview, committing to QA, and promoting tutorials to production.
+
+Signed-in authors (`Tutorial.Author` role) can download the latest `.vsix` extension package directly from this portal and follow the setup & operation guide:
+
+- **[Download SAGE & View Installation Guide →](/api-docs/sage/)**
+- **[Full Tutorial: Install and Set Up the Sage Tutorial Authoring Extension →](/tutorials/sage-getting-started)**
 
 ## sap-devs CLI
 
