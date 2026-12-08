@@ -2,12 +2,78 @@
   controllerName="sap.tutorials.admin.shell.controller.Privacy"
   xmlns:mvc="sap.ui.core.mvc"
   xmlns="sap.m">
-  <Page title="Privacy">
+  <Page title="Privacy" enableScrolling="true">
+    <headerContent>
+      <Button
+        id="openDpiUiHeaderBtn"
+        text="Open BTP DPI UI"
+        icon="sap-icon://action"
+        type="Emphasized"
+        enabled="{= !!${dpi>/launchpadUrl} }"
+        press=".onOpenDpiUi"
+        tooltip="Open SAP BTP Data Privacy Integration Launchpad"/>
+    </headerContent>
     <content>
+      <Panel
+        id="dpiIntegrationPanel"
+        headerText="SAP BTP Data Privacy Integration (DPI)"
+        expandable="true"
+        expanded="true"
+        class="sapUiSmallMargin">
+        <content>
+          <VBox>
+            <Text
+              text="Manual BTP DPI endpoints are active at /dpp/information (sap.dpp.InformationService) and /dpp/retention (sap.ilm.RetentionService). Configure the BTP DPI Launchpad subscription URL below to jump directly to the central BTP Manage Personal Data / Retention apps."
+              class="sapUiSmallMarginBottom"/>
+            <Label text="BTP DPI Launchpad URL (ImsConfig: dpi.launchpad.url)" labelFor="dpiUrlInput"/>
+            <HBox alignItems="Center" class="sapUiSmallMarginBottom">
+              <Input
+                id="dpiUrlInput"
+                value="{dpi>/launchpadUrl}"
+                placeholder="https://&lt;subaccount&gt;.launchpad.cfapps.&lt;region&gt;.hana.ondemand.com/site"
+                width="32rem"
+                class="sapUiTinyMarginEnd"/>
+              <Button
+                id="saveDpiUrlBtn"
+                text="Save URL"
+                icon="sap-icon://save"
+                press=".onSaveDpiUrl"
+                class="sapUiTinyMarginEnd"/>
+              <Button
+                id="openDpiUiBtn"
+                text="Open BTP DPI UI"
+                icon="sap-icon://action"
+                type="Emphasized"
+                enabled="{= !!${dpi>/launchpadUrl} }"
+                press=".onOpenDpiUi"/>
+            </HBox>
+            <HBox alignItems="Center" class="sapUiTinyMarginBottom">
+              <Button
+                id="verifyDpiInfoBtn"
+                text="Verify /dpp/information"
+                icon="sap-icon://inspect"
+                press=".onVerifyDpiInfo"
+                class="sapUiTinyMarginEnd"/>
+              <Button
+                id="verifyDpiRetentionBtn"
+                text="Verify /dpp/retention"
+                icon="sap-icon://history"
+                press=".onVerifyDpiRetention"/>
+            </HBox>
+            <MessageStrip
+              id="dpiStatusStrip"
+              visible="{= !!${dpi>/statusText} }"
+              text="{dpi>/statusText}"
+              type="{dpi>/statusType}"
+              showIcon="true"
+              class="sapUiTinyMarginTop"/>
+          </VBox>
+        </content>
+      </Panel>
       <Wizard id="privacyWizard" complete=".onWizardComplete">
         <WizardStep title="Request Info" id="step1">
           <VBox class="sapUiSmallMargin">
-            <Label text="PET Number / SAP ID (C-Number)" required="true"/>
+            <Label text="PET Number / SAP ID (C-Number) or User UUID" required="true"/>
             <Input id="sapIdInput" placeholder="e.g., C1234567"/>
             <Label text="DSR Request Number" class="sapUiSmallMarginTop"/>
             <Input id="dsrInput" placeholder="Optional — required for anonymization"/>
@@ -38,7 +104,21 @@
         </WizardStep>
         <WizardStep title="Actions" id="step3">
           <VBox class="sapUiSmallMargin">
-            <Button text="Download CSV" press=".onDownloadCsv" icon="sap-icon://download" class="sapUiSmallMarginEnd"/>
+            <HBox wrap="Wrap">
+              <Button
+                id="downloadGdprJsonBtn"
+                text="Download Full GDPR Export (JSON)"
+                press=".onDownloadGdprJson"
+                type="Emphasized"
+                icon="sap-icon://download"
+                class="sapUiSmallMarginEnd sapUiTinyMarginBottom"/>
+              <Button
+                id="downloadCsvBtn"
+                text="Download CSV"
+                press=".onDownloadCsv"
+                icon="sap-icon://excel-attachment"
+                class="sapUiSmallMarginEnd sapUiTinyMarginBottom"/>
+            </HBox>
             <Button text="Anonymize User" press=".onAnonymize" type="Reject" icon="sap-icon://delete" class="sapUiSmallMarginTop"/>
           </VBox>
         </WizardStep>

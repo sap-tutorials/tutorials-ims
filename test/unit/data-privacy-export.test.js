@@ -82,6 +82,8 @@ describe('DataPrivacyService.exportDataSubject', () => {
       UserLearningPreferences,
       PrizeRecords,
       AccomplishmentRecords,
+      PrivacyProtectionActions,
+      ImsConfig,
       Users,
     } = cds.entities('com.sap.developers.ims');
 
@@ -94,6 +96,8 @@ describe('DataPrivacyService.exportDataSubject', () => {
     await DELETE.from(UserLearningPreferences);
     await DELETE.from(PrizeRecords);
     await DELETE.from(AccomplishmentRecords);
+    if (PrivacyProtectionActions) await DELETE.from(PrivacyProtectionActions);
+    if (ImsConfig) await DELETE.from(ImsConfig);
     await DELETE.from(Users);
   });
 
@@ -372,5 +376,52 @@ describe('DataPrivacyService.exportDataSubject', () => {
     expect(rows.length).toBe(1);
 
     warnSpy.mockRestore();
+  });
+
+  it('resolves user by sapId or uuid when invoked from /admin-ui/#privacy and logs a DOWNLOAD PrivacyProtectionActions record', async () => {
+    await seedFixtures();
+    const { PrivacyProtectionActions } = cds.entities('com.sap.developers.ims');
+
+    const rawBySapId = await callExport(srv, SAP_ID);
+    const docBySapId = JSON.parse(rawBySapId);
+    expect(docBySapId.subject.sapId).toBe(SAP_ID);
+    expect(docBySapId.subject.email).toBe('alice@example.com');
+
+    const rawByUuid = await callExport(srv, USER_UUID);
+    const docByUuid = JSON.parse(rawByUuid);
+    expect(docByUuid.subject.uuid).toBe(USER_UUID);
+
+    const actions = await SELECT.from(PrivacyProtectionActions).where({
+      userUuid: USER_UUID,
+      actionType: 'DOWNLOAD',
+    });
+    expect(actions).toHaveLength(2);
+    expect(actions[0].status).toBe('COMPLETED');
+    expect(actions[0].createdBy).toBe(ADMIN.id);
+  });
+
+  it('getDpiConfig and setDpiLaunchpadUrl read/persist dpi.launchpad.url in ImsConfig and reject non-https URLs', async () => {
+    const user = new cds.User({ id: ADMIN.id, roles: ADMIN.roles });
+
+    const initial = await srv.tx({ user }, (tx) => tx.send('getDpiConfig', {}));
+    expect(initial.informationEndpoint).toBe('/dpp/information');
+    expect(initial.retentionEndpoint).toBe('/dpp/retention/iLMObjects');
+    expect(initial.exportEndpoint).toBe('/admin/data-privacy/exportDataSubject');
+    expect(initial.ilmObjectCount).toBe(12);
+
+    const targetUrl = 'https://dpi-tenant.launchpad.cfapps.eu10.hana.ondemand.com/site';
+    const saved = await srv.tx({ user }, (tx) =>
+      tx.send('setDpiLaunchpadUrl', { launchpadUrl: targetUrl })
+    );
+    expect(saved.launchpadUrl).toBe(targetUrl);
+
+    const updated = await srv.tx({ user }, (tx) => tx.send('getDpiConfig', {}));
+    expect(updated.launchpadUrl).toBe(targetUrl);
+
+    await expect(
+      srv.tx({ user }, (tx) =>
+        tx.send('setDpiLaunchpadUrl', { launchpadUrl: 'http://insecure.example.com' })
+      )
+    ).rejects.toMatchObject({ code: 400 });
   });
 });

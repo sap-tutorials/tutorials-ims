@@ -162,7 +162,7 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | `/admin/exports/$metadata` | ExportsService OData metadata | XSUAA + `Admin` |
 | `/admin/exports/` | ExportsService — `exportLegacyData(format)` action | XSUAA + `Admin` |
 | `/admin/data-privacy/$metadata` | DataPrivacyService OData metadata | XSUAA + `Admin` |
-| `/admin/data-privacy/` | DataPrivacyService — `exportDataSubject(userId)` function | XSUAA + `Admin` |
+| `/admin/data-privacy/` | DataPrivacyService — `exportDataSubject(userId)` (accepts `ID`, `uuid`, or `sapId`), `getDpiConfig()`, `setDpiLaunchpadUrl(launchpadUrl)` | XSUAA + `Admin` |
 | `/dpp/information/$metadata` | `sap.dpp.InformationService` OData V4 metadata for BTP DPI Personal Data Manager | XSUAA + `PersonalDataManagerUser` / `Admin` |
 | `/dpp/information/` | `sap.dpp.InformationService` — read-only projections of `Users` + 11 `DataSubjectDetails` entities | XSUAA + `PersonalDataManagerUser` / `Admin` |
 | `/dpp/retention/iLMObjects` | `sap.ilm.RetentionService` — BTP DPI Data Retention Manager ILM object discovery + blocking/destruction callbacks | XSUAA + `DataRetentionManagerUser` / `Admin` |
