@@ -432,10 +432,26 @@
   color: var(--sapLinkColor, #0064d9);
 }
 
+html.dark .api-docs-hero,
+html.dark .api-docs-toc,
+html.dark .api-docs-section-card,
+html.dark .sage-download-card,
 [data-theme="dark"] .api-docs-hero,
 [data-theme="dark"] .api-docs-toc,
 [data-theme="dark"] .api-docs-section-card,
 [data-theme="dark"] .sage-download-card {
   background: var(--sapTile_Background, #1d232a);
   border-color: var(--sapTile_BorderColor, #2b333b);
+}
+
+html.dark .api-docs-content blockquote,
+[data-theme="dark"] .api-docs-content blockquote {
+  background: var(--sapWarning_Background, #2b2108);
+  border-left-color: var(--sapWarning_BorderColor, #f58b00);
+  color: var(--sapTextColor, #eaecee);
+}
+
+html.dark .api-docs-content blockquote a,
+[data-theme="dark"] .api-docs-content blockquote a {
+  color: var(--sapLinkColor, #4db1ff);
 }

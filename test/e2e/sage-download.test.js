@@ -34,6 +34,11 @@ describe.skipIf(!hasBaseUrl())('e2e: API docs & SAGE page (#3344)', () => {
       await page.locator('#sage-download-heading').waitFor({ state: 'visible', timeout: 15_000 });
       const metaLink = page.locator('a[href="/tutorials/sage-getting-started"]').first();
       expect(await metaLink.isVisible()).toBe(true);
+
+      // Verify blockquote callout remains readable in dark mode (html.dark)
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+      const bqBg = await page.locator('.api-docs-content blockquote').first().evaluate(el => getComputedStyle(el).backgroundColor);
+      expect(bqBg).not.toBe('rgb(254, 247, 230)');
     } finally {
       await context.close();
     }
