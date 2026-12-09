@@ -91,6 +91,10 @@ Authenticated tools span two services (**DeveloperService** at `/mcp-pat/api` or
 | `get_tutorial_step` | `/api` (or `/mcp/search`) | single tutorial step in `markdown` (default, with `variants` filter) or `html` |
 | `complete_step` | `/api` | mark a step done (PAT callers need `write` scope) |
 | `reset_tutorial_progress` | `/api` | reset all progress on a tutorial and start a new attempt (needs `write` scope) |
+| `get_my_owned_tutorials` | `/api` | tutorials authored/owned by you, with `daysSinceReview`, `needsReview` (>=120d), and `repositoryName` (`filter`: `'all'` \| `'needs_review'`) |
+| `get_my_tutorial_feedback` | `/api` | learner ratings & comments for a tutorial you own (`403` if not owner) |
+| `check_slug_available` | `/api` | case-insensitive slug availability check before creating a new tutorial |
+| `search_taxonomy_tags` | `/api` | search canonical SAP Tutorials taxonomy tags (`name`, `label`, `titlePath`, `mdFormat`) |
 | `get_my_recommended_tutorials` | `/homepage` | persona-ranked tutorial recommendations |
 | `get_my_recommended_missions` | `/homepage` | persona-ranked mission recommendations |
 

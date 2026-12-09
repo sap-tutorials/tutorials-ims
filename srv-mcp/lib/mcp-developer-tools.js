@@ -11,3 +11,7 @@ export const handleGetMyCompletedSteps = mod.handleGetMyCompletedSteps;
 export const handleGetTutorialStep = mod.handleGetTutorialStep;
 export const handleCompleteStep = mod.handleCompleteStep;
 export const handleResetTutorialProgress = mod.handleResetTutorialProgress;
+export const handleGetMyOwnedTutorials = mod.handleGetMyOwnedTutorials;
+export const handleGetMyTutorialFeedback = mod.handleGetMyTutorialFeedback;
+export const handleCheckSlugAvailable = mod.handleCheckSlugAvailable;
+export const handleSearchTaxonomyTags = mod.handleSearchTaxonomyTags;
