@@ -169,7 +169,25 @@ function createBroker(dependencies = {}) {
     res.setHeader('Referrer-Policy', 'strict-origin')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-    res.end('<!doctype html><html lang="en"><meta charset="utf-8"><title>SAP account access</title><h1>Connect your SAP account</h1><p>Application: ' + esc(policy.clientId) + '</p><p>Access: ' + esc(policy.scopes.join(', ')) + '</p><p>Callback: ' + esc(policy.redirectUri) + '</p><form method="post" action="' + BASE + '/consent"><input type="hidden" name="txn" value="' + esc(txn) + '"><button name="decision" value="allow">Continue with SAP account</button><button name="decision" value="deny">Cancel</button></form></html>')
+    res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAP account access</title><style>' +
+      '*{box-sizing:border-box}' +
+      'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;font-family:"72","72full",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f5f6f7;color:#1d2d3e}' +
+      '.card{width:100%;max-width:480px;background:#fff;border:1px solid #d9e0e6;border-radius:1rem;box-shadow:0 .25rem 1.25rem rgba(29,45,62,.08);overflow:hidden}' +
+      '.shell{display:flex;align-items:center;gap:.625rem;padding:.875rem 1.75rem;background:#fff;border-bottom:1px solid #e5e9ed;font-size:.8125rem;font-weight:700;letter-spacing:.02em;color:#0070f2}' +
+      '.badge{display:inline-flex;align-items:center;justify-content:center;padding:.15rem .5rem;border-radius:.25rem;background:#0070f2;color:#fff;font-weight:800;font-size:.75rem}' +
+      '.content{padding:1.75rem}' +
+      'h1{margin:0 0 .5rem;font-size:1.375rem;font-weight:700;color:#1d2d3e}' +
+      '.subtitle{margin:0 0 1.25rem;font-size:.9375rem;line-height:1.5;color:#556b82}' +
+      '.panel{background:#f5f6f7;border:1px solid #e5e9ed;border-radius:.625rem;padding:.875rem 1rem;margin-bottom:1.5rem}' +
+      '.row{display:flex;flex-direction:column;gap:.25rem;padding:.5rem 0;border-bottom:1px solid #e5e9ed}' +
+      '.row:first-child{padding-top:0}.row:last-child{padding-bottom:0;border-bottom:0}' +
+      '.label{font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#556b82}' +
+      'code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8125rem;color:#1d2d3e;background:#fff;border:1px solid #d9e0e6;border-radius:.375rem;padding:.25rem .5rem;word-break:break-all}' +
+      '.actions{display:flex;gap:.75rem;margin-top:.5rem}' +
+      'button{flex:1;padding:.6875rem 1rem;border-radius:.5rem;font-family:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}' +
+      '.btn-primary{background:#0070f2;color:#fff;border:1px solid #0070f2}.btn-primary:hover{background:#0057d2;border-color:#0057d2}' +
+      '.btn-secondary{background:#fff;color:#1d2d3e;border:1px solid #bcc3ca}.btn-secondary:hover{background:#f5f6f7}' +
+      '</style></head><body><main class="card"><div class="shell"><span class="badge">SAP</span><span>SAP Developers</span></div><div class="content"><h1>Connect your SAP account</h1><p class="subtitle">Review the application details below to continue signing in with your SAP account.</p><div class="panel"><div class="row"><span class="label">Application</span><code>' + esc(policy.clientId) + '</code></div><div class="row"><span class="label">Access</span><code>' + esc(policy.scopes.join(', ')) + '</code></div><div class="row"><span class="label">Callback</span><code>' + esc(policy.redirectUri) + '</code></div></div><form method="post" action="' + BASE + '/consent"><input type="hidden" name="txn" value="' + esc(txn) + '"><div class="actions"><button class="btn-primary" type="submit" name="decision" value="allow">Continue with SAP account</button><button class="btn-secondary" type="submit" name="decision" value="deny">Cancel</button></div></form></div></main></body></html>')
   }
   function browserMatches(req, ctx) {
     const cookie = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='))

@@ -60,7 +60,7 @@ modules:
       DEBUG: "xs-approuter:*"
       # Staged SAP-default headless broker. Keep disabled until fresh DEV
       # deployment, SDK token/scope checks and client integration are verified.
-      SAP_DEFAULT_OAUTH_ENABLED: "false"
+      SAP_DEFAULT_OAUTH_ENABLED: "true"
       SAP_DEFAULT_MCP_OAUTH_ENABLED: "false"
       SAP_DEFAULT_OAUTH_BASE_URL: https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com
       SAP_DEFAULT_OAUTH_CLIENTS: >-
