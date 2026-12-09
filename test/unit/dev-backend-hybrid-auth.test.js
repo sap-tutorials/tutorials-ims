@@ -52,10 +52,11 @@ describe('production isolated backend preparation', () => {
     if (module === 'srv-sage') expect(descriptor.parameters['principal-credstore']).toBe('tutorials-credstore');
   });
 
-  it('keeps the production broker staged with production-only client/resource policies', () => {
+  it('enables the production broker with production-only client/resource policies while keeping MCP discovery on IAS', () => {
     const descriptor = YAML.parse(readFileSync(root + 'deploy/prod.mtaext', 'utf8'));
     const properties = descriptor.modules.find(m => m.name === 'tutorials-approuter').properties;
-    expect(properties.SAP_DEFAULT_OAUTH_ENABLED).toBe('false');
+    expect(properties.SAP_DEFAULT_OAUTH_ENABLED).toBe('true');
+    expect(properties.SAP_DEFAULT_MCP_OAUTH_ENABLED).toBe('false');
     const require = createRequire(import.meta.url);
     const config = require('../../approuter/lib/sap-default-oauth.js').configuration(properties);
     expect(config.xsuaaServiceName).toBe('xsuaa-imsprod');
