@@ -5,10 +5,31 @@
 // the barrel ensures the bundle entry captures every module.
 
 // mcp-developer-tools.js
-export { handleGetTutorialStep, handleCompleteStep, handleGetMyTutorials, handleGetMyMissions, handleGetMyEvents, handleGetMyCompletedSteps, handleResetTutorialProgress } from './mcp-developer-tools.js';
+export {
+  handleGetTutorialStep,
+  handleCompleteStep,
+  handleGetMyTutorials,
+  handleGetMyMissions,
+  handleGetMyEvents,
+  handleGetMyCompletedSteps,
+  handleResetTutorialProgress,
+  handleGetMyOwnedTutorials,
+  handleGetMyTutorialFeedback,
+  handleCheckSlugAvailable,
+  handleSearchTaxonomyTags,
+} from './mcp-developer-tools.js';
 // mcp-arg-validators.js
 export { assertRange, assertEnum, clampLimit } from './mcp-arg-validators.js';
 // mcp-progress-store.js
-export { getMyTutorials, getMyMissions, getMyEvents, getMyCompletedSteps } from './mcp-progress-store.js';
+export {
+  getMyTutorials,
+  getMyMissions,
+  getMyEvents,
+  getMyCompletedSteps,
+  getMyOwnedTutorials,
+  getMyTutorialFeedback,
+  checkSlugAvailable,
+  searchTaxonomyTags,
+} from './mcp-progress-store.js';
 // tutorial-step-slicer.js
 export { sliceStep, sliceStepMarkdown, sliceAllSteps, invalidateSlug, filterVariants } from './tutorial-step-slicer.js';

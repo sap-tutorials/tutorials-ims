@@ -1247,14 +1247,18 @@ export default class DeveloperService extends cds.ApplicationService {
       return { ...persisted, name: upstream.name, rank: upstream.rank, avatarUrl: upstream.avatarUrl || persisted.avatarUrl };
     });
 
-    // Phase 2 (#1105) — authenticated MCP curated tools
-    this.on('get_my_tutorials',       mcpDev.handleGetMyTutorials);
-    this.on('get_my_missions',        mcpDev.handleGetMyMissions);
-    this.on('get_my_events',          mcpDev.handleGetMyEvents);
-    this.on('get_my_completed_steps', mcpDev.handleGetMyCompletedSteps);
-    this.on('get_tutorial_step',      mcpDev.handleGetTutorialStep);
-    this.on('complete_step',          mcpDev.handleCompleteStep);
-    this.on('reset_tutorial_progress', mcpDev.handleResetTutorialProgress);
+    // Phase 2 (#1105) + Phase 4 (#3373) — authenticated MCP curated tools
+    this.on('get_my_tutorials',         mcpDev.handleGetMyTutorials);
+    this.on('get_my_missions',          mcpDev.handleGetMyMissions);
+    this.on('get_my_events',            mcpDev.handleGetMyEvents);
+    this.on('get_my_completed_steps',   mcpDev.handleGetMyCompletedSteps);
+    this.on('get_tutorial_step',        mcpDev.handleGetTutorialStep);
+    this.on('complete_step',            mcpDev.handleCompleteStep);
+    this.on('reset_tutorial_progress',  mcpDev.handleResetTutorialProgress);
+    this.on('get_my_owned_tutorials',   mcpDev.handleGetMyOwnedTutorials);
+    this.on('get_my_tutorial_feedback', mcpDev.handleGetMyTutorialFeedback);
+    this.on('check_slug_available',     mcpDev.handleCheckSlugAvailable);
+    this.on('search_taxonomy_tags',     mcpDev.handleSearchTaxonomyTags);
 
     await super.init();
   }

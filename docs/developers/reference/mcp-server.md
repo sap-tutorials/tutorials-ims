@@ -771,6 +771,61 @@ Delegates to the existing `completeStep` action — the same audit trail fires f
 
 ---
 
+### 18. `get_my_owned_tutorials` (Phase 4 — Author)
+
+**Purpose.** Lists the tutorials authored or owned by the signed-in user (matching `MyOwnedTutorials` priority signals 1, 3, and 4), including review-freshness metadata (`daysSinceReview`, `needsReview` when >= 120 days or unreviewed) and source repository name.
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `filter` | `String` | no | `'all'` (default) or `'needs_review'`. |
+| `limit` | `Integer` | no | Default 50, max 100. |
+
+---
+
+### 19. `get_my_tutorial_feedback` (Phase 4 — Author)
+
+**Purpose.** Returns learner feedback ratings and comments for a tutorial owned by the signed-in author. Enforces ownership (`403` if the caller does not own the tutorial; `404` if the slug does not exist). Never exposes `submitterIpHash` or learner PII.
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `slug` | `String` | yes | Lowercase canonical tutorial slug. |
+| `limit` | `Integer` | no | Default 20, max 50. |
+
+---
+
+### 20. `check_slug_available` (Phase 4 — Author)
+
+**Purpose.** Case-insensitive slug availability check before creating a new tutorial.
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `slug` | `String` | yes | Candidate tutorial slug. |
+
+**Return shape.** `{ slug: String, available: Boolean }`.
+
+---
+
+### 21. `search_taxonomy_tags` (Phase 4 — Author)
+
+**Purpose.** Searches the canonical `Tags` taxonomy for valid `primary_tag` and `tags` frontmatter values.
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `query` | `String` | no | Case-insensitive substring matched against `name`, `label`, `titlePath`, and `mdFormat`. |
+| `limit` | `Integer` | no | Default 20, max 50. |
+
+**Return shape.** `array of { name, label, titlePath, mdFormat }`.
+
+---
+
 ---
 
 ## Phase 3 KG deep-dive tools (anonymous, `/mcp/graph`)

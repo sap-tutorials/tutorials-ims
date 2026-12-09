@@ -44,6 +44,10 @@ import {
   handleGetMyEvents,
   handleGetMyCompletedSteps,
   handleGetTutorialStep,
+  handleGetMyOwnedTutorials,
+  handleGetMyTutorialFeedback,
+  handleCheckSlugAvailable,
+  handleSearchTaxonomyTags,
 } from './lib/mcp-developer-tools.js';
 
 // Workspace-first shim for resolveUserSapId — mirrors srv/lib/resolve-db-user.js.
@@ -83,11 +87,15 @@ export default class McpDeveloperService extends cds.ApplicationService {
 
     // --- 5 READ tools — local SELECTs via @tutorials/mcp handlers ---
 
-    this.on('get_my_tutorials',        handleGetMyTutorials);
-    this.on('get_my_missions',         handleGetMyMissions);
-    this.on('get_my_events',           handleGetMyEvents);
-    this.on('get_my_completed_steps',  handleGetMyCompletedSteps);
-    this.on('get_tutorial_step',       handleGetTutorialStep);
+    this.on('get_my_tutorials',         handleGetMyTutorials);
+    this.on('get_my_missions',          handleGetMyMissions);
+    this.on('get_my_events',            handleGetMyEvents);
+    this.on('get_my_completed_steps',   handleGetMyCompletedSteps);
+    this.on('get_tutorial_step',        handleGetTutorialStep);
+    this.on('get_my_owned_tutorials',   handleGetMyOwnedTutorials);
+    this.on('get_my_tutorial_feedback', handleGetMyTutorialFeedback);
+    this.on('check_slug_available',     handleCheckSlugAvailable);
+    this.on('search_taxonomy_tags',     handleSearchTaxonomyTags);
 
     // --- 2 WRITE tools — forward to main tutorials-srv via remote binding ---
 
