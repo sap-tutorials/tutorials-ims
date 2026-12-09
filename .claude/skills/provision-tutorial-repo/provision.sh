@@ -113,6 +113,18 @@ echo "==> Adding notify workflows"
 copy_workflow "${REF_SOURCE}"  ".github/workflows/notify-tutorials-ims.yml" "${NAME}"
 copy_workflow "${REF_CONTRIB}" ".github/workflows/notify-qa.yml"            "${CONTRIB}"
 
+# --- 2b. Authoring skills & AGENTS.md (from tutorials-ims/skills) ------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SYNC_SCRIPT="${SCRIPT_DIR}/../../../scripts/sync-author-skills-to-repos.sh"
+if [ -f "${SYNC_SCRIPT}" ]; then
+  echo "==> Seeding AGENTS.md, CLAUDE.md, and .claude/skills/ into ${NAME} and ${CONTRIB}"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    bash "${SYNC_SCRIPT}" --pair "${NAME}" --dry-run
+  else
+    bash "${SYNC_SCRIPT}" --pair "${NAME}"
+  fi
+fi
+
 # --- 3. USE_GITHUB_APP repo variable (belt-and-suspenders vs the org var) ---
 echo "==> Setting USE_GITHUB_APP=true repo variable"
 run gh variable set USE_GITHUB_APP --body "true" --repo "${ORG}/${NAME}"

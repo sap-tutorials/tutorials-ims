@@ -36,6 +36,14 @@ Asked to "set up a new repo in sap-tutorials", "create the main and
   `notify-qa.yml` on the Contribution repo. Both are repo-agnostic
   (`${{ github.repository }}`) — copy verbatim from any current repo
   (`btp-adai` / `btp-adai-Contribution` are the canonical source).
+- **Authoring skills (`AGENTS.md`, `CLAUDE.md`, `.claude/skills/`) are seeded automatically.**
+  `provision.sh` invokes `scripts/sync-author-skills-to-repos.sh --pair <name>` to push
+  the canonical authoring skills from `tutorials-ims/skills/` into both new repos
+  (`sap-tutorial-author`, `sap-tutorial-branching`, and `sap-tutorial-freshness-upgrade`
+  on the public repo, plus `sap-tutorial-quiz-and-grading` and `tutorial-qa-to-prod`
+  on the private `-Contribution` repo). To update the template repos or roll out skill
+  updates across existing org repos, run `scripts/sync-author-skills-to-repos.sh --templates`
+  or `scripts/sync-author-skills-to-repos.sh --all --pr`.
 - **No tutorials-ims code change.** The platform auto-discovers any org repo
   that has a `tutorials/` folder (`scripts/parsers/github.ts` →
   `discoverAllTutorials`, skipping archived/fork/`EXCLUDED_REPOS`). A new source

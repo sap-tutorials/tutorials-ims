@@ -11,11 +11,15 @@ summaries; a person reviews and commits the result. Runs locally against the
 GitHub API via `gh`. No server infrastructure.
 
 This skill is repo-agnostic: point it at any repo(s) you can read with `gh`.
+*(Note: When running inside the `sap-tutorials/tutorials-ims` repository specifically,
+use the repo's helper scripts `node scripts/whats-new/fetch-prs.mjs` and
+`node scripts/whats-new/merge.mjs` against `hugo/data/whats_new.json` — see
+`.claude/skills/whats-new/SKILL.md`.)*
 
 ## Prerequisites
 
 - [`gh`](https://cli.github.com/) installed and authenticated (`gh auth status`).
-- `jq` for shaping JSON (optional but convenient).
+- `jq` or `node` for shaping JSON.
 - Read access to the target repositories.
 
 ## Inputs you need from the user
@@ -31,13 +35,22 @@ This skill is repo-agnostic: point it at any repo(s) you can read with `gh`.
 1. **Fetch merged PRs since the cutoff.** For each repo, list PRs merged after
    the cutoff. Example (adjust `--search` window and `--limit` as needed):
 
+   **macOS / Linux (bash):**
    ```bash
-   # Merged in the last 90 days:
    SINCE=$(date -u -d '90 days ago' +%Y-%m-%d 2>/dev/null || date -u -v-90d +%Y-%m-%d)
    gh pr list --repo <owner/name> --state merged --limit 200 \
      --search "merged:>=$SINCE" \
      --json number,title,body,mergedAt,url,labels,author \
      > /tmp/whats-new-<repo>.json
+   ```
+
+   **Windows (PowerShell / cross-platform Node):**
+   ```powershell
+   $SINCE = node -e "console.log(new Date(Date.now() - 90*864e5).toISOString().slice(0,10))"
+   gh pr list --repo <owner/name> --state merged --limit 200 `
+     --search "merged:>=$SINCE" `
+     --json number,title,body,mergedAt,url,labels,author `
+     > "$env:TEMP\whats-new-<repo>.json"
    ```
 
    For an explicit cutoff, set `SINCE` to the ISO date directly. Repeat per
@@ -72,7 +85,6 @@ This skill is repo-agnostic: point it at any repo(s) you can read with `gh`.
 ## Notes
 
 - **Idempotent:** PRs already in the file are never re-summarized.
-- **Windows:** if `/tmp` isn't writable, use a temp dir you can write to.
 - **Private/enterprise repos:** work fine as long as `gh` is authenticated for
   them; the digest content is only as public as you choose to publish it.
 - **Adapt the schema** to your target. If you're feeding a static-site data file

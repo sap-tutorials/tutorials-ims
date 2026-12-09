@@ -1,13 +1,14 @@
 ---
 name: sap-developers-mcp
-description: Use when connecting an MCP client (Claude Code, Claude Desktop, Joule, Cursor, or any MCP-compatible agent) to the SAP Developers hosted MCP server to search tutorials, read missions and the knowledge graph, or access personalized tutorial progress. Covers the anonymous read-only endpoints plus authenticated access via Personal Access Token (PAT) and OAuth, including the XSUAA "does not support dynamic client registration" workaround.
+description: Use when connecting an MCP client (Claude Code, Claude Desktop, Joule Work Desktop, Joule Studio, Cursor, OpenCode, or any MCP-compatible agent) to the SAP Developers hosted MCP server to search tutorials, read step markdown/HTML, query missions and the knowledge graph, search community events/channels/TechEd sessions, or access personalized tutorial progress. Covers anonymous read-only endpoints plus authenticated access via Personal Access Token (PAT) and OAuth 2.1 (native RFC 7591 Dynamic Client Registration + IAS mcp-remote fallback).
 ---
 
 # SAP Developers hosted MCP server
 
 The SAP Developers site ([developers.sap.com](https://developers.sap.com)) exposes a hosted
-**Model Context Protocol** server so any MCP client can search tutorials, read missions, query the
-knowledge graph, and (when signed in) read personal tutorial progress — no scraping, no SDK.
+**Model Context Protocol** server so any MCP client can search tutorials, read tutorial steps in
+Markdown or HTML, inspect missions, query the knowledge graph, search events/channels/TechEd
+sessions, and (when signed in) read or update personal tutorial progress — no scraping, no SDK.
 
 The server speaks **Streamable HTTP** (MCP protocol `2025-06`). It is built on `@cap-js/mcp` over
 the platform's CAP backend, and each service is mounted at its own path — **there is no aggregate
@@ -20,35 +21,43 @@ the platform's CAP backend, and each service is mounted at its own path — **th
 
 Replace `<base>` below with the right host.
 
-## Three access tiers
+## Four access tiers
 
 | Namespace | Auth | Use for |
 | --- | --- | --- |
-| `/mcp/*` | none (anonymous, read-only) | search, missions, news/videos, knowledge graph |
-| `/mcp-pat/api` | Personal Access Token (bearer header) | headless/CI + personal progress — **simplest** |
-| `/mcp-auth/api` | OAuth 2.1 (XSUAA, via `mcp-remote`) | interactive personal progress in a desktop client |
+| `/mcp/*` | none (anonymous, read-only) | search, step content, missions, news/videos, events/channels/TechEd, knowledge graph |
+| `/mcp-pat/*` | Personal Access Token (`Bearer pat_...`) | headless/CI + personal progress — **simplest** |
+| `/mcp-auth/*` | OAuth 2.1 + PKCE (SAP IAS, supports RFC 7591 DCR) | interactive personal progress in desktop/CLI clients |
+| `/mcp-admin/*` | XSUAA/IAS (`Admin` + per-tool scope) | admin/author curation (`trigger_rebuild`, `merge_concepts`, etc.) |
 
-Pick anonymous unless you need *your* tutorial progress or personalized recommendations.
+Pick anonymous unless you need *your* tutorial progress, personalized recommendations, or author/admin actions.
 
 ## Anonymous (read-only) — start here
 
 Three services, each mounted separately:
 
-| Service | Endpoint | Tools |
+| Service | Endpoint | Curated Tools |
 | --- | --- | --- |
-| Search | `<base>/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `search_events` |
+| Search | `<base>/mcp/search` | `search_tutorials`, `get_tutorial`, `get_tutorial_step`, `list_missions`, `get_mission`, `search_events`, `search_channels`, `search_teched`, `semantic_search` |
 | Homepage | `<base>/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
-| Knowledge graph | `<base>/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next` |
+| Knowledge graph | `<base>/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_neighborhood`, `kg_shared_concepts`, `kg_search_concepts`, `kg_community`, `learningPath`, `searchKG` |
 
 Each service also auto-exposes `describe` (returns the service CSN) and a generic CQN `query` tool.
+
+### Key anonymous tool tips for agents
+
+- **`get_tutorial_step(slug, stepNumber, format?, variants?)`** — Available anonymously on `/mcp/search` (and authenticated on `/mcp-pat/api` / `/mcp-auth/api`). Defaults to `format='markdown'` (token-efficient source Markdown matching `/tutorials/<slug>.md`, plus `timeMinutes` and `optional` step-pacing metadata when declared) or `format='html'`. Pass `variants` as a JSON string (e.g. `'{"runtime":"java"}'`) to filter `sync=` option blocks to only the preferred variant.
+- **`semantic_search(query, corpus?, topK?, minScore?)`** — Vector search over `'tutorials'` (default), `'concepts'`, `'external'`, `'teched'`, or `'all'`. The server embeds the text query server-side.
+- **`search_events` / `search_channels` / `search_teched`** — Search upcoming SAP community events (CodeJams, Devtoberfest, TechEd, user groups), curated SAP/community channels (YouTube, blogs, podcasts), and SAP TechEd 2026 sessions (`BERLIN` or `VIRTUAL`).
 
 **Add to Claude Code:**
 
 ```bash
 claude mcp add --transport http sap-developers-search https://developers.sap.com/mcp/search
+claude mcp add --transport http sap-developers-graph  https://developers.sap.com/mcp/graph
 ```
 
-**Claude Desktop / any MCP client** (`.mcp.json`, or the client's server config):
+**Claude Desktop / Cursor / OpenCode / any MCP client** (`.mcp.json` or client config):
 
 ```json
 {
@@ -60,7 +69,7 @@ claude mcp add --transport http sap-developers-search https://developers.sap.com
 }
 ```
 
-**Reachability check** (expect an SSE `text/event-stream` reply):
+**Reachability check** (expect a JSON or SSE `text/event-stream` reply):
 
 ```bash
 curl -sS -X POST https://developers.sap.com/mcp/search \
@@ -69,36 +78,37 @@ curl -sS -X POST https://developers.sap.com/mcp/search \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-## Authenticated — personal progress
+## Authenticated — personal progress & recommendations
 
-Authenticated tools live on **DeveloperService + HomepageService**:
+Authenticated tools span two services (**DeveloperService** at `/mcp-pat/api` or `/mcp-auth/api`, and **HomepageService** at `/mcp-pat/homepage` or `/mcp-auth/homepage`):
 
-| Tool | What it does |
-| --- | --- |
-| `get_my_tutorials` | your in-progress and completed tutorials |
-| `get_my_missions` | your mission progress |
-| `get_my_events` | your registered upcoming events |
-| `get_my_completed_steps` | completed step numbers for one tutorial |
-| `get_tutorial_step` | full HTML of a tutorial step |
-| `complete_step` | mark a step done (needs `write` scope) |
-| `reset_tutorial_progress` | reset all progress on a tutorial (needs `write` scope) |
-| `get_my_recommended_tutorials` | persona-ranked tutorial recommendations |
-| `get_my_recommended_missions` | persona-ranked mission recommendations |
+| Tool | Mount suffix | What it does |
+| --- | --- | --- |
+| `get_my_tutorials` | `/api` | your in-progress and completed tutorials (`in_progress` \| `completed` \| `all`) |
+| `get_my_missions` | `/api` | your mission progress (`in_progress` \| `completed` \| `not_started` \| `all`) |
+| `get_my_events` | `/api` | your registered/upcoming/past events |
+| `get_my_completed_steps` | `/api` | completed step numbers + attempt number for one tutorial |
+| `get_tutorial_step` | `/api` (or `/mcp/search`) | single tutorial step in `markdown` (default, with `variants` filter) or `html` |
+| `complete_step` | `/api` | mark a step done (PAT callers need `write` scope) |
+| `reset_tutorial_progress` | `/api` | reset all progress on a tutorial and start a new attempt (needs `write` scope) |
+| `get_my_recommended_tutorials` | `/homepage` | persona-ranked tutorial recommendations |
+| `get_my_recommended_missions` | `/homepage` | persona-ranked mission recommendations |
 
-### Option A — Personal Access Token (recommended, no browser flow)
+### Option A — Personal Access Token (recommended for CLI, CI & headless agents)
 
-Simplest for Claude Code, CI, and headless agents.
+Simplest path — no browser redirect or OAuth handshake required.
 
-1. Sign in to `<base>/me/tokens/` (needs the **Tutorials MCP Users** role collection).
+1. Sign in to `<base>/me/tokens/` (requires the **Tutorials MCP Users** role collection).
 2. **Create token** → name it, pick scopes (`read`, or `read write` to allow `complete_step` /
-   `reset_tutorial_progress`), set a TTL. The token is shown **once** — copy it immediately (the
-   server stores only a SHA-256 hash).
-3. Point your client at `/mcp-pat/api` with a bearer header:
+   `reset_tutorial_progress`), set a TTL. The token (`pat_...`) is shown **once** — copy it
+   immediately (the server stores only a SHA-256 hash).
+3. Point your client at `/mcp-pat/api` (and `/mcp-pat/homepage` for recommendations) with a bearer header:
 
 ```json
 {
   "mcpServers": {
     "sap-developers-auth": {
+      "type": "http",
       "url": "https://developers.sap.com/mcp-pat/api",
       "headers": { "Authorization": "Bearer pat_..." }
     }
@@ -108,13 +118,30 @@ Simplest for Claude Code, CI, and headless agents.
 
 An expired or revoked PAT returns `401`.
 
-### Option B — OAuth via `mcp-remote`
+### Option B — Native HTTP OAuth (Claude Code, Claude Desktop, Joule Work Desktop)
 
-> **Native `type: http` OAuth does NOT work against this server.** Claude Code's and Claude
-> Desktop's built-in OAuth clients require **Dynamic Client Registration** (RFC 7591); XSUAA
-> requires a **pre-registered** client, so they fail with
-> `does not support dynamic client registration`. Bridge through `mcp-remote`, which accepts a
-> pre-registered `client_id`.
+The server implements **RFC 7591 Dynamic Client Registration (DCR)** as a facade over the
+environment's SAP IAS public OIDC client. Clients with built-in HTTP OAuth discover the
+`registration_endpoint` from `<base>/.well-known/oauth-authorization-server`, self-register
+automatically, and need **no `client_id` configuration**:
+
+```json
+{
+  "mcpServers": {
+    "sap-developers-auth": {
+      "type": "http",
+      "url": "https://developers.sap.com/mcp-auth/api"
+    }
+  }
+}
+```
+
+Approve the SAP Universal ID sign-in in the browser on first connect; tokens are cached and refreshed automatically.
+
+### Option C — OAuth via `mcp-remote` (older clients without native HTTP OAuth)
+
+For clients that do not support native HTTP OAuth + DCR, bridge through `mcp-remote` and supply
+the environment's **SAP IAS public OIDC `client_id`** (`tutorials-identity` app, PKCE S256, no secret):
 
 ```bash
 npm install -g mcp-remote
@@ -127,7 +154,7 @@ npm install -g mcp-remote
       "command": "npx",
       "args": [
         "-y", "mcp-remote", "https://developers.sap.com/mcp-auth/api",
-        "--static-oauth-client-info", "{\"client_id\":\"sb-tutorials-prod!t676072\"}",
+        "--static-oauth-client-info", "{\"client_id\":\"5a7cb5fd-a0f0-4678-8f51-f8c471e0ab34\"}",
         "--host", "localhost"
       ]
     }
@@ -135,24 +162,29 @@ npm install -g mcp-remote
 }
 ```
 
-The flow is authorization-code + PKCE (no client secret); endpoints are discovered from
-`<base>/.well-known/oauth-authorization-server`. First run opens a browser for SAP universal-ID
-consent; the token is then cached in `~/.mcp-auth/` and refreshed silently.
+**The `client_id` is environment-specific (SAP IAS tenant `atxgsg7zi`):**
 
-**The `client_id` is environment-specific:**
-
-| Environment | `<base>` | `client_id` |
+| Environment | `<base>` | IAS `client_id` |
 | --- | --- | --- |
-| Production | `https://developers.sap.com` | `sb-tutorials-prod!t676072` |
-| Dev | your dev route | `sb-tutorials!t676072` |
+| Production | `https://developers.sap.com` | `5a7cb5fd-a0f0-4678-8f51-f8c471e0ab34` |
+| Dev | your dev route | `0b1e8b56-5f5d-4ebf-a9e9-28aae2964236` |
 
-To confirm the id for your environment, read the bound credentials:
-`cf env tutorials-prod-srv` (prod) or `cf env tutorials-srv` (dev) →
-`VCAP_SERVICES.xsuaa[0].credentials.clientid`.
+> **Retired XSUAA IDs:** The old `sb-tutorials-prod!t676072` / `sb-tutorials!t676072` XSUAA client IDs are **retired** (#2593) and rejected at the IAS authorize endpoint. To confirm the current ID for an environment, inspect `VCAP_SERVICES.identity[].credentials.clientid` on that environment's `tutorials-srv-mcp` app.
+
+## Author & Admin tools (`/mcp-admin/*`)
+
+Mounted at `<base>/mcp-admin` (requires `Admin` + the tool's specific scope):
+
+| Tool | Required scope | What it does |
+| --- | --- | --- |
+| `trigger_rebuild` | `Tutorial.Author` (+ `Admin`) | Dispatches `rebuild-content.yml` on GitHub (`slug` for ~2 min single-tutorial rebuild, or `mode='full'` / `'catalog-only'`) |
+| `merge_concepts` | `KnowledgeGraph.Admin` (+ `Admin`) | Merges a duplicate knowledge-graph concept into a canonical one |
+| `promote_community_to_mission` | `SuperAdmin` (+ `Admin`) | Drafts a mission from a Louvain-detected knowledge-graph community |
+| `publish_content` | `SuperAdmin` (+ `Admin`) | Emergency direct HTML publish (prefer `trigger_rebuild`) |
 
 ## Resources & prompts
 
-The server also exposes MCP **resources** (`resources/list`, `resources/read`):
+The server also exposes MCP **resources** (`resources/list`, `resources/read` on `/mcp/graph` and `/mcp/admin`):
 
 - `tutorial://<slug>` — a tutorial's metadata, step titles, and rendered HTML
 - `mission://<slug>` — a mission and its ordered tutorials
@@ -186,19 +218,19 @@ Clients that only speak stdio bridge through `mcp-remote`:
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `initialize` returns `401` | You hit `/mcp-auth/*` anonymously. Use `/mcp/*` for anonymous access. |
+| `initialize` returns `401` | You hit `/mcp-auth/*` or `/mcp-pat/*` anonymously. Use `/mcp/*` for anonymous access. |
 | `tools/list` is empty | Wrong path. Each service mounts separately — `/mcp/search`, `/mcp/homepage`, `/mcp/graph`. No aggregate `/mcp` root. |
-| `does not support dynamic client registration` | Native OAuth needs DCR; XSUAA doesn't. Use `mcp-remote` + `--static-oauth-client-info`, or a PAT. |
-| `redirect_uri does not match the configuration` | `mcp-remote` bound the callback to `127.0.0.1`. Pass `--host localhost`; delete `~/.mcp-auth/` and reconnect. |
-| Silent OAuth failure | You used `--static-oauth-client-id` (not a real flag — ignored). Use `--static-oauth-client-info '{"client_id":"…"}'`. |
+| `WrongAudience` / `invalid_token` `401` after browser login | Used the Dev IAS `client_id` against Prod (or vice versa) with `mcp-remote`, or used a retired `sb-tutorials*` XSUAA ID. Match the IAS `client_id` table above, or use native HTTP OAuth (DCR). |
+| `redirect_uri does not match` | `mcp-remote` bound the callback to `127.0.0.1`. Pass `--host localhost`; delete `~/.mcp-auth/` and reconnect. |
+| Silent `mcp-remote` OAuth failure | You used `--static-oauth-client-id` (not a real flag — ignored). Use `--static-oauth-client-info '{"client_id":"…"}'`. |
 | First response slow (5–15s) | Cold start; the backend spins down when idle. Retries are fast. |
 | Nothing returns, no error | Anonymous per-IP throttle. Back off and retry. |
-| `The request for authorization was invalid` | Wrong `client_id` for the environment (e.g. dev id against prod). Match the table above. |
 
 ## Conventions
 
 - **Anonymous is read-only.** `/mcp/*` never mutates state. Only `complete_step` /
-  `reset_tutorial_progress` (authenticated, `write` scope) write.
+  `reset_tutorial_progress` (authenticated, `write` scope) and `/mcp-admin/*` mutate state.
+- **Prefer `format: "markdown"` on `get_tutorial_step`.** It is the default and uses far fewer tokens than HTML.
 - **Lowercase slugs.** Slugs are lowercased server-side, but pass them lowercase.
 - **Shared resource.** Respect the per-IP throttle; a `429`/silent stall means back off.
 
