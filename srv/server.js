@@ -106,6 +106,7 @@ import { provisionDbUser, resolveDbUser, resolveUserSapId, emailFromUser, pinRes
 import { registerMigrationModeHandler } from './lib/migration-mode.js';
 import { decodeBase64Upload } from './lib/decode-base64-upload.js';
 import { uploadAndUpsertAdvocatePhoto } from './lib/advocate-photo-upsert.js';
+import { renderMarkdown } from './lib/markdown.js';
 import {
   decodeVsixBase64Upload,
   uploadSageReleaseAsset,
@@ -1661,6 +1662,7 @@ cds.on('bootstrap', (app) => {
             version: r.version,
             title: r.title || `SAGE ${r.version}`,
             releaseNotes: r.releaseNotes || '',
+            releaseNotesHtml: renderMarkdown(r.releaseNotes),
             isLatest: Boolean(r.isLatest),
             publishedAt: r.publishedAt,
             filename: r.filename || `sage-tutorial-extension-${r.version}.vsix`,

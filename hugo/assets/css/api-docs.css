@@ -400,8 +400,80 @@
   border-radius: 0.5rem;
   padding: 0.85rem 1rem;
   font-size: 0.9rem;
-  white-space: pre-wrap;
+  line-height: 1.55;
   margin: 0.85rem 0 1.15rem;
+}
+
+.sage-release-notes > :first-child {
+  margin-top: 0;
+}
+
+.sage-release-notes > :last-child {
+  margin-bottom: 0;
+}
+
+.sage-release-notes p {
+  margin: 0 0 0.65rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.sage-release-notes h1,
+.sage-release-notes h2,
+.sage-release-notes h3,
+.sage-release-notes h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--sapTextColor, #1d2d3e);
+  margin: 0.75rem 0 0.35rem;
+  padding: 0;
+  border: none;
+}
+
+.sage-release-notes ul,
+.sage-release-notes ol {
+  margin: 0.4rem 0 0.65rem;
+  padding-left: 1.35rem;
+}
+
+.sage-release-notes li {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.sage-release-notes li + li {
+  margin-top: 0.25rem;
+}
+
+.sage-release-notes code {
+  font-family: var(--sapFontMonoFamily, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 0.85em;
+  background: var(--sapNeutralBackground, rgba(85, 107, 130, 0.12));
+  padding: 0.1em 0.35em;
+  border-radius: 0.25rem;
+}
+
+.sage-release-notes pre {
+  margin: 0.5rem 0 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.375rem;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.sage-release-notes pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.sage-release-notes a {
+  color: var(--sapLinkColor, #0064d9);
+  text-decoration: none;
+}
+
+.sage-release-notes a:hover,
+.sage-release-notes a:focus-visible {
+  text-decoration: underline;
 }
 
 .sage-auth-gate {
@@ -455,3 +527,10 @@ html.dark .api-docs-content blockquote a,
 [data-theme="dark"] .api-docs-content blockquote a {
   color: var(--sapLinkColor, #4db1ff);
 }
+
+html.dark .sage-release-notes,
+[data-theme="dark"] .sage-release-notes {
+  background: var(--sapGroup_ContentBackground, #151a20);
+  border-color: var(--sapTile_BorderColor, #2b333b);
+}
+

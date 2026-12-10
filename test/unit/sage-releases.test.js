@@ -7,6 +7,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import cds from '@sap/cds';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const attachmentStore = require('../../srv/lib/attachment-store.cjs');
@@ -83,7 +85,7 @@ describe('SAGE Releases (#3344)', () => {
       body: JSON.stringify({
         version: '2.0.8',
         title: 'SAGE 2.0.8',
-        releaseNotes: 'Release notes for 2.0.8',
+        releaseNotes: '**Highlights**\n- Added `OAuth` sign-in\n- See [docs](https://developers.sap.com/api-docs/sage/)',
         isLatest: true,
       }),
     });
@@ -127,6 +129,9 @@ describe('SAGE Releases (#3344)', () => {
     expect(listBody.releases).toHaveLength(1);
     expect(listBody.releases[0].version).toBe('2.0.8');
     expect(listBody.releases[0].downloadUrl).toBe('/api/sage/releases/2.0.8/download');
+    expect(listBody.releases[0].releaseNotesHtml).toContain('<strong>Highlights</strong>');
+    expect(listBody.releases[0].releaseNotesHtml).toContain('<code>OAuth</code>');
+    expect(listBody.releases[0].releaseNotesHtml).toContain('<a href="https://developers.sap.com/api-docs/sage/">docs</a>');
 
     const dlRes = await fetch(`${project.url}/api/sage/releases/latest/download`, { headers: authorAuth });
     expect(dlRes.status).toBe(200);
@@ -142,5 +147,12 @@ describe('SAGE Releases (#3344)', () => {
     expect(delRes.status).toBe(204);
     const headAfter = await attachmentStore.head(uploaded.sourceUrl);
     expect(headAfter.exists).toBe(false);
+  });
+
+  it('renders releaseNotes as formatted Markdown in /api-docs/sage/ template (#3402)', () => {
+    const layoutPath = resolve(process.cwd(), 'hugo/layouts/api-docs/list.html');
+    const layoutHtml = readFileSync(layoutPath, 'utf8');
+    expect(layoutHtml).toContain('renderReleaseNotes(notes, latest.releaseNotes, latest.releaseNotesHtml)');
+    expect(layoutHtml).not.toContain('notes.textContent = latest.releaseNotes');
   });
 });
