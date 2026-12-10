@@ -10,6 +10,7 @@ using from './channels';
 using from './ktt';
 using from './credential-rotation';
 using from './sage-releases';
+using from './naming';
 
 // Sequence-backed business ID for backward compatibility with legacy integer IDs
 aspect LegacyKeyed {
