@@ -27,7 +27,18 @@ const GRADING_CONTEXT_MARKER = /^\[GRADING_CONTEXT\]\s*$/
 const AUTOAUTHOR_VIDEO_PER_STEP_MARKER = /^\[AUTOAUTHOR_VIDEO_(\d+)(?::(mcq|text))?\s+url=(\S+)\]\s*$/
 const AUTOAUTHOR_VIDEO_ALL_MARKER = /^\[AUTOAUTHOR_VIDEO_ALL(?::(mcq|text))?\s+url=(\S+)\]\s*$/
 
-type AutoAuthorTypes = 'mcq-and-text' | 'mcq-only' | 'text-only'
+// [#2441] Opt-in directives for the json-render Challenge Widget:
+//   [CHALLENGE_N] / [CHALLENGE_N:mcq|text] (or [AUTOAUTHOR_CHALLENGE_N...])
+//   [CHALLENGE_CAPSTONE] / [CHALLENGE_CAPSTONE:mcq|text]
+//   [CHALLENGE_ALL] / [CHALLENGE_ALL:mcq|text]
+const CHALLENGE_PER_STEP_MARKER = /^\[(?:AUTOAUTHOR_)?CHALLENGE_(\d+)(?::(mcq|text))?\]\s*$/
+const CHALLENGE_GLOBAL_MARKER = /^\[(?:AUTOAUTHOR_)?CHALLENGE_(ALL|CAPSTONE)(?::(mcq|text))?\]\s*$/
+
+export type AutoAuthorTypes = 'mcq-and-text' | 'mcq-only' | 'text-only'
+export interface ChallengeGlobalDirective {
+  scope: 'all' | 'capstone'
+  types: AutoAuthorTypes
+}
 function suffixToTypes(suffix: 'mcq' | 'text' | undefined): AutoAuthorTypes {
   if (suffix === 'mcq') return 'mcq-only'
   if (suffix === 'text') return 'text-only'
@@ -84,6 +95,11 @@ export function parseRulesVrEnriched(content: string): {
   // labeled header line. Empty sections omitted. Undefined when block absent
   // or all sub-sections empty.
   gradingContext?: string
+  // [#2441] Explicit opt-in challenge widget directives from rules.vr.
+  // Zero challenge widgets are generated unless challengeSteps is non-empty
+  // or challengeDirective is set.
+  challengeSteps: Map<number, AutoAuthorTypes>
+  challengeDirective?: ChallengeGlobalDirective
 } {
   const result = new Map<number, ValidationQuestion[]>()
   const ruleTypeByStepAndId = new Map<string, string>()
@@ -96,6 +112,9 @@ export function parseRulesVrEnriched(content: string): {
   // [#2345] per-step video directives: stepNum → { types, videoUrl }.
   const perStepVideoAutoAuthor = new Map<number, { types: AutoAuthorTypes; videoUrl: string }>()
   let allDirective: { types: AutoAuthorTypes; present: true; videoUrl?: string } | undefined
+  // [#2441] per-step + tutorial-wide opt-in challenge widget directives
+  const challengeSteps = new Map<number, AutoAuthorTypes>()
+  let challengeDirective: ChallengeGlobalDirective | undefined
   const lines = content.split('\n')
 
   let currentNum: number | null = null
@@ -168,6 +187,25 @@ export function parseRulesVrEnriched(content: string): {
       const num = Number(perStepMatch[1])
       const types = suffixToTypes(perStepMatch[2] as 'mcq' | 'text' | undefined)
       perStepAutoAuthor.set(num, types)
+      continue
+    }
+    // [#2441] Opt-in Challenge Widget markers ([CHALLENGE_N], [CHALLENGE_CAPSTONE], [CHALLENGE_ALL])
+    const challengeGlobalMatch = line.match(CHALLENGE_GLOBAL_MARKER)
+    if (challengeGlobalMatch) {
+      flush()
+      capturingGradingContext = false
+      const scope = challengeGlobalMatch[1] === 'CAPSTONE' ? 'capstone' : 'all'
+      const types = suffixToTypes(challengeGlobalMatch[2] as 'mcq' | 'text' | undefined)
+      challengeDirective = { scope, types }
+      continue
+    }
+    const challengeStepMatch = line.match(CHALLENGE_PER_STEP_MARKER)
+    if (challengeStepMatch) {
+      flush()
+      capturingGradingContext = false
+      const num = Number(challengeStepMatch[1])
+      const types = suffixToTypes(challengeStepMatch[2] as 'mcq' | 'text' | undefined)
+      challengeSteps.set(num, types)
       continue
     }
     // [#3090] GRADING_CONTEXT marker — flush any in-progress VALIDATE block,
@@ -262,7 +300,71 @@ export function parseRulesVrEnriched(content: string): {
     } as any]) // sentinel fields not on ValidationQuestion's exported type
   }
 
-  return { map: result, ruleTypeByStepAndId, correctAnswerByStepAndId, allDirective, handAuthoredSteps, gradingContext }
+  return {
+    map: result,
+    ruleTypeByStepAndId,
+    correctAnswerByStepAndId,
+    allDirective,
+    handAuthoredSteps,
+    gradingContext,
+    challengeSteps,
+    challengeDirective,
+  }
+}
+
+/**
+ * [#2441] Resolves which tutorial steps (if any) are opted into the json-render
+ * Challenge Widget based on `rules.vr` directives:
+ *   - No `[CHALLENGE_*]` directives → empty Map (strict opt-in; never auto-runs globally).
+ *   - `[CHALLENGE_CAPSTONE]` → selects the last substantive step of the tutorial.
+ *   - `[CHALLENGE_ALL]` → selects every substantive step that does not have a
+ *     hand-authored `[VALIDATE_N]` block.
+ *   - `[CHALLENGE_N]` → selects step N (if substantive), overriding global mode on step N.
+ */
+export function resolveChallengeTargetSteps(
+  steps: ReadonlyArray<{ number: number; content?: string }>,
+  opts: {
+    challengeSteps?: Map<number, AutoAuthorTypes>
+    challengeDirective?: ChallengeGlobalDirective
+    handAuthoredSteps?: Set<number>
+    isSubstantive?: (body: string) => boolean
+  },
+): Map<number, AutoAuthorTypes> {
+  const targeted = new Map<number, AutoAuthorTypes>()
+  const perStep = opts.challengeSteps
+  const globalDir = opts.challengeDirective
+  if ((!perStep || perStep.size === 0) && !globalDir) {
+    return targeted
+  }
+  const checkSubstantive = opts.isSubstantive ?? ((body: string) => body.trim().length > 0)
+  const handAuthored = opts.handAuthoredSteps ?? new Set<number>()
+
+  if (globalDir?.scope === 'capstone') {
+    const substantiveSteps = steps.filter(s => checkSubstantive(s.content ?? ''))
+    const unvalidatedSubstantive = substantiveSteps.filter(s => !handAuthored.has(s.number))
+    const capstone = unvalidatedSubstantive[unvalidatedSubstantive.length - 1]
+      ?? substantiveSteps[substantiveSteps.length - 1]
+    if (capstone) {
+      targeted.set(capstone.number, globalDir.types)
+    }
+  } else if (globalDir?.scope === 'all') {
+    for (const s of steps) {
+      if (handAuthored.has(s.number)) continue
+      if (!checkSubstantive(s.content ?? '')) continue
+      targeted.set(s.number, globalDir.types)
+    }
+  }
+
+  if (perStep) {
+    for (const [stepNum, types] of perStep) {
+      const step = steps.find(s => s.number === stepNum)
+      if (!step) continue
+      if (!checkSubstantive(step.content ?? '')) continue
+      targeted.set(stepNum, types)
+    }
+  }
+
+  return targeted
 }
 
 function parseBlock(

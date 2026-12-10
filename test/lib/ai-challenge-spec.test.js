@@ -89,4 +89,34 @@ describe('ai-challenge-spec', () => {
     expect(res.spec).toBeNull();
     expect(res.errorReason).toBe('upstream');
   });
+
+  it('mode="mcq-only" strips freeText nodes and omits referenceAnswers (#2441)', async () => {
+    const res = await generateChallengeSpec({
+      ...base,
+      mode: 'mcq-only',
+      deps: { callModel: fakeModel([
+        { type: 'heading', text: 'MCQ Challenge' },
+        { type: 'mcq', prompt: 'Which file defines a CAP entity?', options: ['a.cds', 'b.js', 'c.json', 'd.yaml'], answerIndex: 0 },
+        { type: 'freeText', prompt: 'Should be filtered out', reference: 'Secret reference' },
+      ]) },
+    });
+    expect(res.errorReason).toBeUndefined();
+    expect(res.spec.nodes.map((n) => n.type)).toEqual(['heading', 'mcq']);
+    expect(res.referenceAnswers).toEqual([]);
+  });
+
+  it('mode="text-only" strips mcq nodes and keeps freeText (#2441)', async () => {
+    const res = await generateChallengeSpec({
+      ...base,
+      mode: 'text-only',
+      deps: { callModel: fakeModel([
+        { type: 'heading', text: 'Text Challenge' },
+        { type: 'mcq', prompt: 'Should be filtered out', options: ['a', 'b', 'c', 'd'], answerIndex: 0 },
+        { type: 'freeText', prompt: 'Explain what a CAP service exposes.', reference: 'It exposes entities and actions over OData.' },
+      ]) },
+    });
+    expect(res.errorReason).toBeUndefined();
+    expect(res.spec.nodes.map((n) => n.type)).toEqual(['heading', 'freeText']);
+    expect(res.referenceAnswers).toHaveLength(1);
+  });
 });

@@ -28,12 +28,11 @@ bulk PROD rebuild** — see "How to get the live number" at the end.
 
 **Per-call working figure: ~1,200 input + ~400 output ≈ 1,600 tokens.**
 
-## Corpus denominators
+## Corpus denominators & Opt-In Model (#2441)
 
-- Tutorials: **~1,400** (issue figure).
-- Substantive steps per tutorial: assume **~5** (conservative mid-estimate;
-  refine from the live corpus count — see below).
-- Substantive steps across the corpus: **~7,000**.
+- **Strictly author opt-in via `rules.vr`:** Challenge widgets are **never** generated automatically across the entire catalog. Generation runs only for tutorials whose `rules.vr` explicitly includes `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]`, or `[CHALLENGE_ALL]` (optional `:mcq` or `:text` suffix).
+- **Recommended default (`[CHALLENGE_CAPSTONE]`):** 1 model call per opted-in tutorial (the final substantive step), ≈ **1,600 tokens/tutorial** cold and **0 tokens** on warm rebuilds via `<slug>.challenge-spec-cache.json`.
+- **Legacy upper-bound reference (if every ~1,400 tutorial opted in on all ~5 substantive steps = ~7,000 steps):**
 
 ## Full cold flag-on pass (no cache — gate 2 not yet warm)
 

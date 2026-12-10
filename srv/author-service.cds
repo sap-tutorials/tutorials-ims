@@ -331,6 +331,38 @@ service AuthorService {
   action lookupNaming(query : String, limit : Integer) returns array of NamingLookupItem;
 
   action auditMarkdownNaming(markdown : LargeString) returns array of NamingDiagnosticItem;
+
+  // ── Issue #2441: On-demand AI Challenge Widget preview for authors ──────
+  type ChallengePreviewNode : {
+    id          : String;
+    type        : String;
+    text        : String;
+    prompt      : String;
+    options     : array of String;
+    answerIndex : Integer;
+    aiGraded    : Boolean;
+  };
+
+  type ChallengePreviewReferenceAnswer : {
+    nodeId    : String;
+    reference : LargeString;
+  };
+
+  action generateChallengePreview(
+    stepBody   : LargeString,
+    stepNumber : Integer,
+    slug       : String,
+    mode       : String
+  ) returns {
+    nodes            : array of ChallengePreviewNode;
+    referenceAnswers : array of ChallengePreviewReferenceAnswer;
+    modelName        : String;
+    promptTokens     : Integer;
+    completionTokens : Integer;
+    latencyMs        : Integer;
+    promptVersion    : String;
+    errorReason      : String;
+  };
 }
 
 extend entity AuthorService.Tutorials with actions {

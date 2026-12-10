@@ -14,7 +14,7 @@ import { parseV1Steps } from './v1.js'
 import { parseV2Steps } from './v2.js'
 import { extractBranchGroups, BranchParseError } from './branches.js'
 import type { BranchGroup } from './branches.js'
-import { parseRulesVrEnriched } from './rules.js'
+import { parseRulesVrEnriched, resolveChallengeTargetSteps } from './rules.js'
 import { parseCodeCheckBlocks, attachCodeCheckSpecs } from './codecheck.js'
 import { parseAssertBlocks, attachAssertSpecs } from './assert.js'
 import { collectTroubleshootEntries } from './blockquote-troubleshoot-collect.js'
@@ -437,6 +437,42 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
     }
     const assertMap = parseAssertBlocks(opts.rulesVr)
     if (assertMap.size) attachAssertSpecs(steps, assertMap)
+
+    // [#2441] Preview-mode Challenge Widget opt-in merge.
+    // Marks targeted steps as AI-involved and attaches a preview placeholder
+    // spec so /preview/render (srv-sage & srv-qa) mounts ChallengeRenderer.vue
+    // with isPreview=true on the opted-in step(s).
+    const challengeTargets = resolveChallengeTargetSteps(steps, {
+      challengeSteps: enriched.challengeSteps,
+      challengeDirective: enriched.challengeDirective,
+      handAuthoredSteps: enriched.handAuthoredSteps,
+    })
+    for (const [stepNum, types] of challengeTargets) {
+      const target = steps.find(s => s.number === stepNum)
+      if (!target) continue
+      target.aiInvolved = true
+      if (!target.challenge) {
+        const modeDesc = types === 'mcq-only'
+          ? 'MCQ only'
+          : types === 'text-only'
+            ? 'AI-graded free-text only'
+            : 'MCQ + AI-graded free-text'
+        target.challenge = {
+          nodes: [
+            {
+              id: `challenge-preview-${stepNum}-1`,
+              type: 'heading',
+              text: `Step ${stepNum} Practice Challenge (AI-Generated at Build Time)`,
+            },
+            {
+              id: `challenge-preview-${stepNum}-2`,
+              type: 'prose',
+              text: `Opted in via rules.vr (${modeDesc}). Full interactive challenge nodes are synthesized by AI Core at publish time or can be previewed in SAGE Challenge Studio.`,
+            },
+          ],
+        }
+      }
+    }
   }
 
   // [tutorial-callout-enhancements] Collect troubleshoot alert entries per step.

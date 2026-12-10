@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseRulesVrEnriched } from '../rules.js'
+import { parseRulesVrEnriched, resolveChallengeTargetSteps } from '../rules.js'
 
 describe('parseRulesVrEnriched — [AUTOAUTHOR_*] directives (#208)', () => {
   it('per-step [AUTOAUTHOR_N] emits placeholder with mcq-and-text default', () => {
@@ -64,6 +64,60 @@ The answer.
     expect(step3).toHaveLength(1)
     expect(step3[0].__autoauthor).toBeUndefined()
     expect(step3[0].correctAnswer).toBe('The answer.')
+  })
+})
+
+describe('parseRulesVrEnriched & resolveChallengeTargetSteps — Opt-In [CHALLENGE_*] (#2441)', () => {
+  const sampleSteps = [
+    { number: 1, content: 'Step 1 substantive content with instructions.' },
+    { number: 2, content: 'Step 2 substantive content with instructions.' },
+    { number: 3, content: 'Step 3 substantive content with instructions.' },
+  ]
+
+  it('returns empty Map when no [CHALLENGE_*] directive is present (strict opt-in)', () => {
+    const enriched = parseRulesVrEnriched('[AUTOAUTHOR_ALL]\n')
+    expect(enriched.challengeSteps.size).toBe(0)
+    expect(enriched.challengeDirective).toBeUndefined()
+    const targeted = resolveChallengeTargetSteps(sampleSteps, enriched)
+    expect(targeted.size).toBe(0)
+  })
+
+  it('parses per-step [CHALLENGE_N] and [CHALLENGE_N:mcq|text]', () => {
+    const enriched = parseRulesVrEnriched('[CHALLENGE_2:mcq]\n[AUTOAUTHOR_CHALLENGE_3:text]\n')
+    expect(enriched.challengeSteps.get(2)).toBe('mcq-only')
+    expect(enriched.challengeSteps.get(3)).toBe('text-only')
+    const targeted = resolveChallengeTargetSteps(sampleSteps, enriched)
+    expect([...targeted.entries()]).toEqual([
+      [2, 'mcq-only'],
+      [3, 'text-only'],
+    ])
+  })
+
+  it('[CHALLENGE_CAPSTONE] selects only the last substantive step', () => {
+    const enriched = parseRulesVrEnriched('[CHALLENGE_CAPSTONE]\n')
+    expect(enriched.challengeDirective).toEqual({ scope: 'capstone', types: 'mcq-and-text' })
+    const targeted = resolveChallengeTargetSteps(sampleSteps, enriched)
+    expect([...targeted.entries()]).toEqual([[3, 'mcq-and-text']])
+  })
+
+  it('[CHALLENGE_ALL:mcq] selects all substantive steps without hand-authored [VALIDATE_N], while per-step [CHALLENGE_N] overrides', () => {
+    const content = `[VALIDATE_1]
+###Rule
+exact-match
+###Question
+Q1?
+###Match
+A1
+[VALIDATE_1]
+[CHALLENGE_ALL:mcq]
+[CHALLENGE_3:text]
+`
+    const enriched = parseRulesVrEnriched(content)
+    const targeted = resolveChallengeTargetSteps(sampleSteps, enriched)
+    expect([...targeted.entries()]).toEqual([
+      [2, 'mcq-only'],
+      [3, 'text-only'],
+    ])
   })
 })
 

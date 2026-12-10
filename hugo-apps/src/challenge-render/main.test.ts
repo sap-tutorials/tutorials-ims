@@ -105,6 +105,23 @@ describe('challenge-render island', () => {
       tutorialSlug: 'my-tutorial', stepNumber: 3, nodeId: 'challenge-3-0', submittedAnswer: 'my answer',
     });
   });
+
+  it('passes isPreview=true when mount has data-preview="true" and skips /api/challenge-grade POST (#2441)', async () => {
+    const steps = [{ number: 1, challenge: { nodes: [{ id: 'challenge-1-0', type: 'freeText', prompt: 'Explain.', aiGraded: true }] } }];
+    document.body.innerHTML =
+      `<script id="tutorial-data" type="application/json">${JSON.stringify(steps)}</script>` +
+      `<div class="step-challenge-mount" data-step="1" data-preview="true"></div>`;
+    await runIsland();
+
+    const textarea = document.querySelector('.challenge-freetext textarea') as HTMLTextAreaElement;
+    textarea.value = 'preview answer';
+    textarea.dispatchEvent(new Event('input'));
+    (document.querySelector('.challenge-freetext .challenge-check') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(csrfFetch).not.toHaveBeenCalled();
+    expect(document.querySelector('.challenge-verdict')?.textContent).toContain('Grading is disabled in preview.');
+  });
 });
 
 describe('challenge island answer shuffle (#2558)', () => {

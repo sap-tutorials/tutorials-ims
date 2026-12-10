@@ -85,7 +85,12 @@ export const CHALLENGE_OUTPUT_SCHEMA = {
   },
 };
 
-export function buildSystemPrompt() {
+export function buildSystemPrompt(mode = 'mcq-and-text') {
+  const modeRule = mode === 'mcq-only'
+    ? '- Compose 2 to 4 nodes. Lead with a heading. Include one mcq node and NO freeText nodes.'
+    : mode === 'text-only'
+      ? '- Compose 2 to 4 nodes. Lead with a heading. Include one freeText node and NO mcq nodes.'
+      : '- Compose 2 to 5 nodes. Lead with a heading. Use at most one mcq and at most one freeText.';
   return `You are an SAP tutorial author composing a short interactive "challenge" panel that checks whether a learner understood one tutorial step.
 
 You do NOT write HTML or code. You emit a UI spec: an ordered list of nodes drawn ONLY from this catalog:
@@ -95,7 +100,7 @@ You do NOT write HTML or code. You emit a UI spec: an ordered list of nodes draw
 - freeText{prompt,reference}      — an open question; reference is the model answer used for AI grading.
 
 Rules:
-- Compose 2 to 5 nodes. Lead with a heading. Use at most one mcq and at most one freeText.
+${modeRule}
 - Questions must read standalone — never say "the step", "above", "as shown".
 - Never quote the step body verbatim; paraphrase.
 - ANTI-LEAK: never reveal the correct option's or reference answer's literal wording inside a prompt/prose/heading.`;
@@ -123,13 +128,13 @@ function normalize(s) {
  *   latencyMs: number, promptVersion: string
  * }>}
  */
-export async function generateChallengeSpec({ stepBody, stepNumber, slug, deps }) {
+export async function generateChallengeSpec({ stepBody, stepNumber, slug, mode = 'mcq-and-text', deps }) {
   const startedAt = Date.now();
   let modelResp;
   try {
     modelResp = await deps.callModel({
       messages: [
-        { role: 'system', content: buildSystemPrompt() },
+        { role: 'system', content: buildSystemPrompt(mode) },
         { role: 'user', content: buildUserMessage({ stepBody }) },
       ],
       tools: [{ type: 'function', function: { name: TOOL_NAME, parameters: CHALLENGE_OUTPUT_SCHEMA } }],
@@ -155,8 +160,10 @@ export async function generateChallengeSpec({ stepBody, stepNumber, slug, deps }
   const referenceAnswers = [];
   let idx = 0;
   for (const n of parsed.nodes) {
-    idx++;
     if (!CATALOG[n.type]) return fail('unknown_node_type', modelResp, startedAt);
+    if (mode === 'mcq-only' && n.type === 'freeText') continue;
+    if (mode === 'text-only' && n.type === 'mcq') continue;
+    idx++;
     const nodeId = `challenge-${stepNumber}-${idx}`;
 
     if (n.type === 'mcq') {
@@ -185,6 +192,9 @@ export async function generateChallengeSpec({ stepBody, stepNumber, slug, deps }
       for (const p of CATALOG[n.type].props) node[p] = n[p];
       publicNodes.push(node);
     }
+  }
+  if (publicNodes.length === 0) {
+    return fail('schema', modelResp, startedAt);
   }
 
   return {
