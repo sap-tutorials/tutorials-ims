@@ -85,6 +85,7 @@ import { exportSelectQueryHandler } from './lib/analytics-export-handler.js';
 import { makeCodeCheckHandler } from './lib/code-check-handler.js';
 import { defaultCallModel } from './lib/code-check-llm.js';
 import { defaultLoadStepText } from './lib/code-check-step-loader.js';
+import { defaultScanSubmission } from './lib/malware-scanner.js';
 import { codeCheckSpecPublishHandler } from './lib/code-check-spec-publish.js';
 import { assertSpecPublishHandler } from './lib/assert-spec-publish.js';
 import { publishValidateAnswerSpecs } from './lib/validate-answer-spec-publish.js';
@@ -1809,16 +1810,19 @@ cds.on('bootstrap', (app) => {
   const _apiContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
   const _apiAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
 
-  // AI code-check endpoint (issue #171). Body limit is conservative (64 KB) —
-  // the handler itself enforces the 20 KB code cap. Rate limits (30/hour per
-  // user, 5/5min per step) are enforced inside the handler too.
+  // AI code-check endpoint (issue #171, #3367). Body limit is 96 KB to accommodate
+  // Base64 encoding overhead on a 20 KB single-file upload (~27 KB Base64 + JSON) —
+  // the handler itself enforces the 20 KB decoded byte cap and runs the BTP Malware
+  // Scanning Service gate before grading. Rate limits (30/hour per user, 5/5min per
+  // step) are enforced inside the handler too.
   const codeCheckHandler = makeCodeCheckHandler({
     callModel: defaultCallModel,
     loadStepText: defaultLoadStepText,
     loadGradingContext: defaultLoadGradingContext,
+    scanSubmission: defaultScanSubmission,
   });
   app.post('/api/codecheck',
-    express.json({ limit: '64kb' }),
+    express.json({ limit: '96kb' }),
     _apiContextMw, _apiAuthMw,
     (req, res, next) => Promise.resolve(codeCheckHandler(req, res)).catch(next)
   );

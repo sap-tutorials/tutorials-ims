@@ -18,5 +18,6 @@
      data-goal="{{ $cc.goal }}"
      data-language="{{ default "" $cc.language }}"
      data-has-reference="{{ if $cc.hasReference }}true{{ else }}false{{ end }}"
-     data-hints='{{ jsonify (default slice $cc.hints) }}'></div>
+     data-hints='{{ jsonify (default slice $cc.hints) }}'
+     data-files='{{ jsonify (default slice $cc.files) }}'></div>
 {{- end -}}

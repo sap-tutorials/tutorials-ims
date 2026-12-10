@@ -105,4 +105,25 @@ G.
 `;
     expect(parseCodeCheckBlocks(input).get(1).hints).toEqual(['one', 'two', 'three']);
   });
+
+  it('parses optional ###Files section with required/optional flags and rejects unsafe paths (#3367 Phase 2)', () => {
+    const input = `[CODECHECK_4]
+###Goal
+Create the schema and service projection.
+###Files
+- db/schema.cds
+- srv/cat-service.cds (required)
+- srv/cat-service.js (optional)
+- package.json?
+- ../secret.txt
+- /etc/passwd
+`;
+    const spec = parseCodeCheckBlocks(input).get(4);
+    expect(spec.files).toEqual([
+      { path: 'db/schema.cds', required: true },
+      { path: 'srv/cat-service.cds', required: true },
+      { path: 'srv/cat-service.js', required: false },
+      { path: 'package.json', required: false },
+    ]);
+  });
 });
