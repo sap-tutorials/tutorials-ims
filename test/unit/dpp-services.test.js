@@ -153,6 +153,17 @@ describe('sap.ilm.RetentionService (/dpp/retention)', () => {
     await expect(infoSrv.run(SELECT.from(infoSrv.entities.Users))).rejects.toMatchObject({
       code: 401,
     });
+    await expect(retSrv.send('organizationAttributeValues', {})).rejects.toMatchObject({
+      code: 401,
+    });
+  });
+
+  it('organizationAttributeValues returns subject-independent value help', async () => {
+    const result = await asDpiAdmin(retSrv, (tx) => tx.send('organizationAttributeValues', {}));
+    expect(result).toEqual([{
+      organizationAttributeValue: 'SAP_DEVELOPERS',
+      organizationAttributeValueDescription: 'SAP Developer Tutorials',
+    }]);
   });
 
   it('READ iLMObjects returns all 12 retention-managed ILM objects including #977 baselines', async () => {

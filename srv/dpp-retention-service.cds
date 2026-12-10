@@ -24,6 +24,11 @@ service sap.ilm.RetentionService @(path: '/dpp/retention') {
         isILMObjectEnabled : Boolean;
   }
 
+  function organizationAttributeValues() returns many {
+    organizationAttributeValue            : String;
+    organizationAttributeValueDescription : String;
+  };
+
   action dataSubjectEndOfBusiness(
     applicationName     : String,
     iLMObjectName       : String,
