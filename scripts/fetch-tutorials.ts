@@ -20,7 +20,7 @@ import {
   SIDECAR_VERSION,
 } from './lib/content-cache.js'
 import { computePipelineToken } from './lib/pipeline-token.js'
-import { parseRulesVrEnriched, collectAiGradedSpecs, collectAllRules } from './parsers/rules.js'
+import { parseRulesVrEnriched, resolveChallengeTargetSteps, collectAiGradedSpecs, collectAllRules } from './parsers/rules.js'
 import { expandAiAuthoredQuestions, populateAiAuthoredSiblingMaps, isStepSubstantive, type ExpandStats } from './lib/expand-ai-authored.js'
 import { loadAiQuizCache, saveAiQuizCache } from './lib/ai-quiz-cache.js'
 import { seedAiQuizCache, autoDetectPrimaryCacheDir } from './lib/ai-quiz-cache-seed.js'
@@ -1613,7 +1613,16 @@ async function main() {
       // Fetch and attach validation questions from rules.vr
       const rulesContent = await fetchRulesVr(t.slug, t.repo, t.branch)
       if (rulesContent) {
-        const { map: validationMap, ruleTypeByStepAndId, correctAnswerByStepAndId, allDirective, handAuthoredSteps, gradingContext } = parseRulesVrEnriched(rulesContent)
+        const {
+          map: validationMap,
+          ruleTypeByStepAndId,
+          correctAnswerByStepAndId,
+          allDirective,
+          handAuthoredSteps,
+          gradingContext,
+          challengeSteps,
+          challengeDirective,
+        } = parseRulesVrEnriched(rulesContent)
 
         // [#208/#312] AI-authored quiz expansion. Always-on as of #312
         // (2026-06-27 — soak window 2026-06-13..2026-06-27 produced 0 errors /
@@ -1786,97 +1795,106 @@ async function main() {
             writeFileSync(assertPath, JSON.stringify({ slug: t.slug.toLowerCase(), specs: assertSidecar }, null, 2))
           }
         }
-      }
 
-      // [#2362] json-render challenge widget (research spike). Independent of
-      // rules.vr — the challenge grounds on the step body, not on hand-authored
-      // validation blocks. Build-time gated by the CHALLENGE_WIDGET_ENABLED env
-      // var (the DB feature flag of the same name governs whether the widget is
-      // greenlit; because tutorial HTML is baked at build time, generation is an
-      // env decision here). Attaches the answer-stripped public spec onto
-      // step.challenge (rides in <script id="tutorial-data">) and writes the
-      // freeText reference answers to a server-only sidecar for the
-      // ValidateAnswerSpecs path — mirroring the AI-quiz anti-leak seam above.
-      if (process.env.CHALLENGE_WIDGET_ENABLED === 'true' && aiAuthorGate.enabled) {
-        const challengeAnswers: Array<{ stepNumber: number; nodeId: string; reference: string }> = []
-        // [#2441 gate 2] Per-slug spec cache mirroring the AI-quiz cache above.
-        // A HIT reconstructs step.challenge + the reference sidecar with no model
-        // call. Keyed by step number; stepHash folds in the challenge prompt
-        // version so a PROMPT_VERSION bump invalidates every entry.
-        const chCache = loadChallengeSpecCache(t.slug)
-        let challengeCacheHits = 0
-        for (const step of steps) {
-          const entryKey = String(step.number)
-          if (!isStepSubstantive(step.content ?? '')) {
-            // Stale entry cleanup: a step that is no longer substantive drops its
-            // cached spec (mirrors the AI-quiz expander's delete-on-empty).
-            delete chCache.entries[entryKey]
-            continue
-          }
-          const stepHash = challengeHashKey({
-            stepBody: step.content ?? '',
-            promptVersion: CHALLENGE_PROMPT_VERSION,
-            modelName: chCache.modelName,
-          })
-          const hit = chCache.entries[entryKey]
-          if (hit && hit.stepHash === stepHash) {
-            // Cache HIT — no model call, no cap consumption.
-            challengeCacheHits++
-            step.challenge = hit.spec as typeof step.challenge
-            for (const ra of hit.referenceAnswers) {
-              challengeAnswers.push({ stepNumber: step.number, nodeId: ra.nodeId, reference: ra.reference })
+        // [#2362/#2441] Opt-in json-render challenge widget.
+        // Strictly opt-in via rules.vr directives ([CHALLENGE_N], [CHALLENGE_CAPSTONE],
+        // [CHALLENGE_ALL]). Tutorials without a [CHALLENGE_*] directive in rules.vr
+        // never generate challenge widgets. Emergency build-time kill switch:
+        // set CHALLENGE_WIDGET_ENABLED=false or SKIP_AI_AUTHOR=true.
+        const targetChallengeSteps = resolveChallengeTargetSteps(steps, {
+          challengeSteps,
+          challengeDirective,
+          handAuthoredSteps,
+          isSubstantive: (body) => isStepSubstantive(body),
+        })
+        if (
+          targetChallengeSteps.size > 0 &&
+          process.env.CHALLENGE_WIDGET_ENABLED !== 'false' &&
+          aiAuthorGate.enabled
+        ) {
+          const challengeAnswers: Array<{ stepNumber: number; nodeId: string; reference: string }> = []
+          // [#2441 gate 2] Per-slug spec cache mirroring the AI-quiz cache above.
+          // A HIT reconstructs step.challenge + the reference sidecar with no model
+          // call. Keyed by step number; stepHash folds in the challenge prompt
+          // version + mode so a PROMPT_VERSION bump or mode change invalidates.
+          const chCache = loadChallengeSpecCache(t.slug)
+          let challengeCacheHits = 0
+          // Clean up any stale cache entries for steps that are no longer opted in
+          for (const existingKey of Object.keys(chCache.entries)) {
+            if (!targetChallengeSteps.has(Number(existingKey))) {
+              delete chCache.entries[existingKey]
             }
-            continue
           }
-          // Reuse the AI-quiz build cap as a shared LLM-spend ceiling across the
-          // whole build (challenge + quiz calls both count). Without this a full
-          // rebuild with the flag on would fire one model call per substantive
-          // step across every tutorial, uncapped.
-          if (globalCallStats.calls >= (Number(process.env.AI_AUTHOR_BUILD_CAP) || 200)) {
-            console.warn(`[challenge] hit AI_AUTHOR_BUILD_CAP; skipping ${t.slug} step ${step.number}`)
-            break
-          }
-          globalCallStats.calls++
-          const res = await generateChallengeSpec({
-            stepBody: step.content ?? '',
-            stepNumber: step.number,
-            slug: t.slug,
-            deps: { callModel: callQuizModel },
-          })
-          if (!res.spec) {
-            console.warn(`[challenge] ${t.slug} step ${step.number}: ${res.errorReason ?? 'empty result'}`)
-            continue
-          }
-          step.challenge = res.spec
-          for (const ra of res.referenceAnswers) {
-            challengeAnswers.push({ stepNumber: step.number, nodeId: ra.nodeId, reference: ra.reference })
-          }
-          // Adopt the model name from the first successful call so the cache
-          // header records which model produced these specs. A subsequent build
-          // on a different model → stepHash mismatch → regenerate.
-          if (res.modelName) chCache.modelName = res.modelName
-          chCache.promptVersion = CHALLENGE_PROMPT_VERSION
-          chCache.entries[entryKey] = {
-            stepHash: challengeHashKey({
+          for (const [stepNum, mode] of targetChallengeSteps) {
+            const step = steps.find(s => s.number === stepNum)
+            if (!step) continue
+            const entryKey = String(step.number)
+            const stepHash = challengeHashKey({
               stepBody: step.content ?? '',
               promptVersion: CHALLENGE_PROMPT_VERSION,
               modelName: chCache.modelName,
-            }),
-            generatedAt: new Date().toISOString(),
-            spec: res.spec,
-            referenceAnswers: res.referenceAnswers,
+              mode,
+            })
+            const hit = chCache.entries[entryKey]
+            if (hit && hit.stepHash === stepHash) {
+              // Cache HIT — no model call, no cap consumption.
+              challengeCacheHits++
+              step.challenge = hit.spec as typeof step.challenge
+              for (const ra of hit.referenceAnswers) {
+                challengeAnswers.push({ stepNumber: step.number, nodeId: ra.nodeId, reference: ra.reference })
+              }
+              continue
+            }
+            // Reuse the AI-quiz build cap as a shared LLM-spend ceiling across the
+            // whole build (challenge + quiz calls both count).
+            if (globalCallStats.calls >= (Number(process.env.AI_AUTHOR_BUILD_CAP) || 200)) {
+              console.warn(`[challenge] hit AI_AUTHOR_BUILD_CAP; skipping ${t.slug} step ${step.number}`)
+              break
+            }
+            globalCallStats.calls++
+            const res = await generateChallengeSpec({
+              stepBody: step.content ?? '',
+              stepNumber: step.number,
+              slug: t.slug,
+              mode,
+              deps: { callModel: callQuizModel },
+            })
+            if (!res.spec) {
+              console.warn(`[challenge] ${t.slug} step ${step.number}: ${res.errorReason ?? 'empty result'}`)
+              continue
+            }
+            step.challenge = res.spec
+            for (const ra of res.referenceAnswers) {
+              challengeAnswers.push({ stepNumber: step.number, nodeId: ra.nodeId, reference: ra.reference })
+            }
+            // Adopt the model name from the first successful call so the cache
+            // header records which model produced these specs. A subsequent build
+            // on a different model → stepHash mismatch → regenerate.
+            if (res.modelName) chCache.modelName = res.modelName
+            chCache.promptVersion = CHALLENGE_PROMPT_VERSION
+            chCache.entries[entryKey] = {
+              stepHash: challengeHashKey({
+                stepBody: step.content ?? '',
+                promptVersion: CHALLENGE_PROMPT_VERSION,
+                modelName: chCache.modelName,
+                mode,
+              }),
+              generatedAt: new Date().toISOString(),
+              spec: res.spec,
+              referenceAnswers: res.referenceAnswers,
+            }
           }
-        }
-        saveChallengeSpecCache(t.slug, chCache)
-        if (challengeCacheHits > 0) {
-          console.log(`[challenge] ${t.slug}: ${challengeCacheHits} spec cache hit(s)`)
-        }
-        if (challengeAnswers.length > 0) {
-          // slug lowercased: Tutorials.slug in HANA is lowercase canonical.
-          writeFileSync(
-            join(CACHE_DIR, `${t.slug.toLowerCase()}.challenge-answers.json`),
-            JSON.stringify({ slug: t.slug.toLowerCase(), answers: challengeAnswers }, null, 2),
-          )
+          saveChallengeSpecCache(t.slug, chCache)
+          if (challengeCacheHits > 0) {
+            console.log(`[challenge] ${t.slug}: ${challengeCacheHits} spec cache hit(s)`)
+          }
+          if (challengeAnswers.length > 0) {
+            // slug lowercased: Tutorials.slug in HANA is lowercase canonical.
+            writeFileSync(
+              join(CACHE_DIR, `${t.slug.toLowerCase()}.challenge-answers.json`),
+              JSON.stringify({ slug: t.slug.toLowerCase(), answers: challengeAnswers }, null, 2),
+            )
+          }
         }
       }
 

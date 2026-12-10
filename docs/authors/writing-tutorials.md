@@ -40,6 +40,7 @@ You can also have the platform **generate** quiz questions for you at build time
 
 - `[AUTOAUTHOR_3]` / `[AUTOAUTHOR_ALL]` — generate questions from the step's text (add `:mcq` or `:text` to restrict the type).
 - `[AUTOAUTHOR_VIDEO_3 url=https://youtu.be/…]` / `[AUTOAUTHOR_VIDEO_ALL url=https://youtu.be/…]` — generate questions from a **YouTube video's transcript** instead of the step text. Use the per-step form to quiz on the video referenced by one step, or the `_ALL` form for one quiz covering the whole tutorial's video. Add `:mcq` / `:text` the same way.
+- `[CHALLENGE_CAPSTONE]` / `[CHALLENGE_3]` / `[CHALLENGE_ALL]` — **opt in** to an interactive `json-render` Challenge Widget (scenario prose + MCQ and/or AI-graded free-text; add `:mcq` or `:text` to restrict the node type). Challenge widgets are strictly opt-in and only generated for tutorials/steps that declare a `[CHALLENGE_*]` directive in `rules.vr`.
 
 A hand-authored `[VALIDATE_N]` question for a step always wins over any `[AUTOAUTHOR_*]` directive for that step — the generated questions are opt-in *extra* coverage, never an override. If a video has no captions the generated quiz is simply skipped; your build still succeeds.
 

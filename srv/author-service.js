@@ -1,6 +1,8 @@
 import cds from '@sap/cds';
 import { reviewTutorial, snoozeTutorial } from './lib/tutorial-review.js';
 import { generateOsVariants } from './lib/os-variant-generator.js';
+import { generateChallengeSpec } from './lib/ai-challenge-spec.js';
+import { callQuizModel } from './lib/ai-quiz-llm.js';
 import { createRateLimiter, RateLimitError } from './lib/chat-rate-limit.js';
 import { scheduleRebuild } from './lib/rebuild-trigger.js';
 import { createAuditEmitter } from './lib/audit-event.js';
@@ -18,6 +20,11 @@ const OS_VALUES = ['Windows', 'macOS', 'Linux', 'BAS'];
 const OS_VARIANTS_LIMIT = 60;             // calls per hour per author
 const OS_VARIANTS_WINDOW_MS = 60 * 60 * 1000;
 const osVariantsLimiter = createRateLimiter({ windowMs: OS_VARIANTS_WINDOW_MS });
+const CHALLENGE_MODES = new Set(['mcq-and-text', 'mcq-only', 'text-only']);
+const challengePreviewLimiter = createRateLimiter({ windowMs: OS_VARIANTS_WINDOW_MS });
+export function _setChallengeModelCallerForTest(fn) {
+  globalThis.__tutorialsChallengeModelCallerForTest = fn || null;
+}
 
 // #1027 — MyTutorials-family endpoints silently return {"value": []} when the
 // authenticated caller has no matching Users row (`resolveDbUser` returns null).
@@ -378,5 +385,46 @@ export default cds.service.impl(async function () {
       return req.reject(400, 'markdown must be a string');
     }
     return auditMarkdownNaming(markdown);
+  });
+
+  // ── Issue #2441: On-demand AI Challenge Widget preview for authors ──────
+  this.on('generateChallengePreview', async (req) => {
+    const { stepBody, stepNumber = 1, slug = 'preview', mode = 'mcq-and-text' } = req.data || {};
+    const userId = req.user?.id ?? 'anonymous';
+
+    if (!stepBody || typeof stepBody !== 'string' || !stepBody.trim() || stepBody.length > 8000) {
+      return req.reject(400, 'stepBody must be 1..8000 chars');
+    }
+    const resolvedStep = Number.isInteger(stepNumber) && stepNumber >= 1 ? stepNumber : 1;
+    const resolvedSlug = typeof slug === 'string' && slug.trim() ? slug.trim().toLowerCase() : 'preview';
+    const resolvedMode = typeof mode === 'string' && CHALLENGE_MODES.has(mode) ? mode : 'mcq-and-text';
+
+    try {
+      challengePreviewLimiter.check(userId, OS_VARIANTS_LIMIT);
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        return req.reject(429, `Rate limit exceeded — retry after ${err.retryAfterSec}s`);
+      }
+      throw err;
+    }
+
+    const res = await generateChallengeSpec({
+      stepBody,
+      stepNumber: resolvedStep,
+      slug: resolvedSlug,
+      mode: resolvedMode,
+      deps: { callModel: globalThis.__tutorialsChallengeModelCallerForTest || callQuizModel },
+    });
+
+    return {
+      nodes: res.spec?.nodes ?? [],
+      referenceAnswers: res.referenceAnswers ?? [],
+      modelName: res.modelName ?? null,
+      promptTokens: res.promptTokens ?? 0,
+      completionTokens: res.completionTokens ?? 0,
+      latencyMs: res.latencyMs ?? 0,
+      promptVersion: res.promptVersion,
+      errorReason: res.errorReason ?? null,
+    };
   });
 });

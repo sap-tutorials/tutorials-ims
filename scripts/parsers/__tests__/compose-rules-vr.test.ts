@@ -82,4 +82,19 @@ The user should mention concepts.
     const r = composeTutorial(BASE_MD, { ...baseOpts, rulesVr: aiRules })
     expect(r.steps[0]?.aiInvolved).toBe(true)
   })
+
+  it('[CHALLENGE_2] sets aiInvolved and attaches preview challenge placeholder ONLY on step 2 (#2441)', () => {
+    const r = composeTutorial(BASE_MD, { ...baseOpts, rulesVr: '[CHALLENGE_2:mcq]\n' })
+    expect(r.steps[0]?.aiInvolved).toBeUndefined()
+    expect(r.steps[0]?.challenge).toBeUndefined()
+    expect(r.steps[1]?.aiInvolved).toBe(true)
+    expect(r.steps[1]?.challenge?.nodes?.length).toBeGreaterThan(0)
+  })
+
+  it('[CHALLENGE_CAPSTONE] sets aiInvolved and preview challenge placeholder on the final step (#2441)', () => {
+    const r = composeTutorial(BASE_MD, { ...baseOpts, rulesVr: '[CHALLENGE_CAPSTONE]\n' })
+    expect(r.steps[0]?.challenge).toBeUndefined()
+    expect(r.steps[1]?.aiInvolved).toBe(true)
+    expect(r.steps[1]?.challenge?.nodes?.[0]?.type).toBe('heading')
+  })
 })

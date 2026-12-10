@@ -80,5 +80,16 @@ describe('challenge-spec-cache (#2441)', () => {
       const b = hashKey({ stepBody: 'ab', promptVersion: 'c', modelName: 'm' })
       expect(a).not.toBe(b)
     })
+
+    it('folds in non-default mode while keeping mcq-and-text hash identical to omitted mode', () => {
+      const baseHash = hashKey({ stepBody: 'body', promptVersion: 'v1', modelName: 'm' })
+      const defaultModeHash = hashKey({ stepBody: 'body', promptVersion: 'v1', modelName: 'm', mode: 'mcq-and-text' })
+      const mcqOnlyHash = hashKey({ stepBody: 'body', promptVersion: 'v1', modelName: 'm', mode: 'mcq-only' })
+      const textOnlyHash = hashKey({ stepBody: 'body', promptVersion: 'v1', modelName: 'm', mode: 'text-only' })
+      expect(defaultModeHash).toBe(baseHash)
+      expect(mcqOnlyHash).not.toBe(baseHash)
+      expect(textOnlyHash).not.toBe(baseHash)
+      expect(mcqOnlyHash).not.toBe(textOnlyHash)
+    })
   })
 })
