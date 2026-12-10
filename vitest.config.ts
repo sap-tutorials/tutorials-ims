@@ -87,6 +87,7 @@ export default defineConfig({
           // project, not this one.
           env: {
             NO_TELEMETRY: 'true',
+            CRON_SCHEDULE_DISABLED: 'true',
             cds_requires_caching_impl: 'cds-caching',
             cds_requires_caching_namespace: 'unit-default',
             cds_requires_caching_store: 'memory',
