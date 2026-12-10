@@ -150,11 +150,11 @@ describe('VideoBand.vue', () => {
     wrapper.unmount();
   });
 
-  // Issue #1779: right-size the YouTube fallback thumbnails. Recent tiles render
+  // Issue #1779 / #3394: right-size the YouTube thumbnails. Recent tiles render
   // at 96x54, so they must request mqdefault (320x180) not hqdefault (480x360);
-  // the large featured slot keeps hqdefault. All <img> carry explicit width/height
-  // (CLS) and no thumbnail field means the ytimg fallback is exercised.
-  it('sizes fallback thumbnails to the display box (mqdefault recent, hqdefault featured)', async () => {
+  // the large featured slot (~720px wide) requests maxresdefault (1280x720) and
+  // steps down maxresdefault -> sddefault -> hqdefault if unavailable.
+  it('sizes thumbnails to the display box (mqdefault recent, maxresdefault featured)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
       featured: { videoId: 'FEAT', title: 'Featured', publishedAt: '2026-07-02T00:00:00Z' },
       recent: [
@@ -168,7 +168,7 @@ describe('VideoBand.vue', () => {
     await wrapper.vm.$nextTick();
 
     const featuredImg = wrapper.find('img.hb-video-band__thumb');
-    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/FEAT/hqdefault.jpg');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/FEAT/maxresdefault.jpg');
     expect(featuredImg.attributes('width')).toBe('480');
     expect(featuredImg.attributes('height')).toBe('270');
     // Decorative: the link has aria-label + a visible title, so a titled alt
@@ -181,6 +181,75 @@ describe('VideoBand.vue', () => {
     expect(recentImg.attributes('height')).toBe('54');
     expect(recentImg.attributes('loading')).toBe('lazy');
     expect(recentImg.attributes('alt')).toBe('');
+    wrapper.unmount();
+  });
+
+  // (#3394) Existing ext.Videos rows in HANA have hqdefault.jpg stored in
+  // thumbnailUrl; featured must upgrade to maxresdefault.jpg while recent
+  // right-sizes to mqdefault.jpg, and featured steps down maxresdefault ->
+  // sddefault -> hqdefault on error or YouTube's 120x90 placeholder load.
+  it('upgrades legacy hqdefault featured thumbnail to maxresdefault and steps down on error/120px placeholder (#3394)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      featured: {
+        videoId: '6xnomH65OjQ',
+        title: 'SAP Developer News',
+        thumbnail: 'https://i.ytimg.com/vi/6xnomH65OjQ/hqdefault.jpg',
+        publishedAt: '2026-12-03T22:04:30Z',
+      },
+      recent: [
+        {
+          videoId: '6xnomH65OjQ',
+          title: 'SAP Developer News',
+          thumbnail: 'https://i.ytimg.com/vi/6xnomH65OjQ/hqdefault.jpg',
+          publishedAt: '2026-12-03T22:04:30Z',
+        },
+      ],
+      error: null,
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+
+    const wrapper = mount(VideoBand, { attachTo: document.body });
+    for (let i = 0; i < 6; i++) await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    const featuredImg = wrapper.find('img.hb-video-band__thumb');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/maxresdefault.jpg');
+
+    const recentImg = wrapper.find('img.hb-video-band__recent-thumb');
+    expect(recentImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/mqdefault.jpg');
+
+    // Simulate YouTube returning 404 (or 120x90 placeholder) on maxresdefault -> steps to sddefault
+    await featuredImg.trigger('error');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/sddefault.jpg');
+
+    // Simulate 120px placeholder on load -> steps to hqdefault
+    Object.defineProperty(featuredImg.element, 'naturalWidth', { value: 120, configurable: true });
+    await featuredImg.trigger('load');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/hqdefault.jpg');
+
+    // Does not step past hqdefault
+    await featuredImg.trigger('error');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/hqdefault.jpg');
+    wrapper.unmount();
+  });
+
+  it('starts at sddefault when server already resolved sddefault as highest tier (#3394)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      featured: {
+        videoId: '6xnomH65OjQ',
+        title: 'SAP Developer News',
+        thumbnail: 'https://i.ytimg.com/vi/6xnomH65OjQ/sddefault.jpg',
+        publishedAt: '2026-12-03T22:04:30Z',
+      },
+      recent: [],
+      error: null,
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+
+    const wrapper = mount(VideoBand, { attachTo: document.body });
+    for (let i = 0; i < 6; i++) await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    const featuredImg = wrapper.find('img.hb-video-band__thumb');
+    expect(featuredImg.attributes('src')).toBe('https://i.ytimg.com/vi/6xnomH65OjQ/sddefault.jpg');
     wrapper.unmount();
   });
 });

@@ -206,4 +206,32 @@ describe('youtube-fetcher', () => {
 
     vi.useRealTimers();
   });
+
+  it('skips playlistItems call when playlistId is PLACEHOLDER_PLAYLIST_ID (#3394)', async () => {
+    const stub = vi.fn(async (url) => {
+      if (url.includes('playlistItems')) {
+        return new Response('{"error":{"code":400}}', { status: 400 });
+      }
+      if (url.includes('search')) {
+        return new Response(JSON.stringify({ items: [
+          { id: { videoId: 'r1' }, snippet: { title: 'News', thumbnails: { maxres: { url: 'https://yt/r1-maxres.jpg' }, high: { url: 'https://yt/r1-hq.jpg' } }, publishedAt: '2026-12-03T00:00:00Z' } }
+        ]}), { status: 200 });
+      }
+      if (url.includes('channels')) {
+        return new Response(JSON.stringify({ items: [{ id: 'UC_x' }] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', stub);
+
+    const out = await fetchSapDevsVideos({
+      apiKey: 'test',
+      playlistId: 'PLACEHOLDER_PLAYLIST_ID',
+      channelHandle: '@sapdevs',
+    });
+    expect(out.error).toBeNull();
+    expect(out.featured).toBeNull();
+    expect(out.recent).toHaveLength(1);
+    expect(out.recent[0].thumbnail).toBe('https://yt/r1-maxres.jpg');
+  });
 });

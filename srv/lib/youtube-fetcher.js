@@ -157,7 +157,7 @@ export async function fetchSapDevsVideos({ apiKey, playlistId, channelHandle }) 
   let error    = null;
 
   // 1) Featured video from playlist (if playlistId supplied)
-  if (playlistId) {
+  if (playlistId && playlistId !== 'PLACEHOLDER_PLAYLIST_ID') {
     try {
       const url = `${API_BASE}/playlistItems?part=snippet&maxResults=1&playlistId=${encodeURIComponent(playlistId)}&key=${encodeURIComponent(apiKey)}`;
       const data = await fetchJson(url);
@@ -195,7 +195,10 @@ export async function fetchSapDevsVideos({ apiKey, playlistId, channelHandle }) 
       .map(it => ({
         videoId:     it.id?.videoId ?? null,
         title:       it.snippet?.title ?? null,
-        thumbnail:   it.snippet?.thumbnails?.high?.url ?? null,
+        thumbnail:   it.snippet?.thumbnails?.maxres?.url
+                  ?? it.snippet?.thumbnails?.standard?.url
+                  ?? it.snippet?.thumbnails?.high?.url
+                  ?? null,
         publishedAt: it.snippet?.publishedAt ?? null,
       }))
       .filter(v => v.videoId);
