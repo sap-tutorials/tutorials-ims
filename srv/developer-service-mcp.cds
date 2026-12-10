@@ -119,4 +119,66 @@ extend service DeveloperService {
     previousAttemptCompletedAt : DateTime;
     supersededRecordCount      : Integer;
   };
+
+  // Phase 4 (#3373) — Author-scoped MCP tools on DeveloperService (/mcp-auth/api & /mcp-pat/api)
+
+  /** List the tutorials authored or owned by the signed-in user, including
+      review-freshness metadata (`daysSinceReview`, `needsReview` when >= 120
+      days or never reviewed) and source repository name.
+      @param filter  One of 'all' (default) | 'needs_review'.
+      @param limit   Max results, [1, 100]. Default 50. */
+  @(requires: 'authenticated-user')
+  function get_my_owned_tutorials(filter: String, limit: Integer) returns array of {
+    ID              : UUID;
+    slug            : String;
+    title           : String;
+    status          : String;
+    primaryTag      : String;
+    repositoryName  : String;
+    reviewedDate    : Timestamp;
+    daysSinceReview : Integer;
+    needsReview     : Boolean;
+  };
+
+  /** Return learner feedback ratings and comments for a tutorial owned by the
+      signed-in author. Rejects with 403 if the caller does not own the tutorial.
+      @param slug   Lowercase canonical tutorial slug.
+      @param limit  Max feedback items, [1, 50]. Default 20. */
+  @(requires: 'authenticated-user')
+  function get_my_tutorial_feedback(slug: String, limit: Integer) returns array of {
+    ID                : UUID;
+    tutorialSlug      : String;
+    submittedAt       : Timestamp;
+    npsScore          : Integer;
+    ratingUseCase     : Integer;
+    ratingRelevance   : Integer;
+    ratingDuration    : Integer;
+    ratingStructure   : Integer;
+    ratingInteresting : Integer;
+    ratingVisuals     : Integer;
+    comment           : String;
+    isIrrelevant      : Boolean;
+    irrelevantReason  : String;
+  };
+
+  /** Check whether a tutorial slug is available (not already in use) before
+      creating a new tutorial.
+      @param slug  Candidate tutorial slug (case-insensitive). */
+  @(requires: 'authenticated-user')
+  function check_slug_available(slug: String) returns {
+    slug      : String;
+    available : Boolean;
+  };
+
+  /** Search the canonical SAP Tutorials tag taxonomy for valid `primary_tag`
+      and `tags` frontmatter values.
+      @param query  Free-text substring to match against tag name, label, titlePath, or mdFormat.
+      @param limit  Max results, [1, 50]. Default 20. */
+  @(requires: 'authenticated-user')
+  function search_taxonomy_tags(query: String, limit: Integer) returns array of {
+    name      : String;
+    label     : String;
+    titlePath : String;
+    mdFormat  : String;
+  };
 }

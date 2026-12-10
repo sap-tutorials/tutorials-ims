@@ -101,7 +101,13 @@ export async function dispatchCheckCode(input, deps) {
 
   // 1. Lowercase slug (project canonical convention)
   const tutorialSlug = (input.tutorialSlug || '').toLowerCase();
-  const { stepNumber, submittedCode } = input;
+  const { stepNumber } = input;
+  const submittedFiles = Array.isArray(input.submittedFiles) && input.submittedFiles.length > 0
+    ? input.submittedFiles
+    : null;
+  const submittedCode = submittedFiles
+    ? submittedFiles.map((f) => `// === File: ${f.path} ===\n${f.content}`).join('\n\n')
+    : input.submittedCode;
   const language = input.language || undefined;
 
   const { user, callModel, loadStepText, loadGradingContext } = deps;
@@ -142,6 +148,50 @@ export async function dispatchCheckCode(input, deps) {
     return { verdict: 'error', errorReason: 'spec_missing' };
   }
 
+  // 3b. Author opt-in & expected files check (#3367)
+  let expectedFiles;
+  try {
+    expectedFiles = spec.files ? JSON.parse(spec.files) : undefined;
+  } catch { expectedFiles = undefined; }
+
+  const isFileUploadAllowed =
+    Boolean(spec.allowFileUpload) ||
+    (Array.isArray(expectedFiles) && expectedFiles.length > 0);
+
+  if (input.isFileUpload && !isFileUploadAllowed) {
+    return {
+      verdict: 'error',
+      errorReason: 'file_upload_not_allowed',
+    };
+  }
+
+  if (Array.isArray(expectedFiles) && expectedFiles.length > 0 && submittedFiles) {
+    const submittedByLower = new Map();
+    for (const f of submittedFiles) {
+      const norm = String(f.path || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+      const base = norm.split('/').pop()?.toLowerCase() || '';
+      submittedByLower.set(norm.toLowerCase(), true);
+      if (base) submittedByLower.set(base, true);
+    }
+
+    const missingRequired = expectedFiles
+      .filter((ef) => ef && ef.required !== false && typeof ef.path === 'string')
+      .map((ef) => ef.path.trim().replace(/\\/g, '/').replace(/^\.\//, ''))
+      .filter((reqPath) => {
+        const lower = reqPath.toLowerCase();
+        const base = lower.split('/').pop() || '';
+        return !submittedByLower.has(lower) && !submittedByLower.has(base);
+      });
+
+    if (missingRequired.length > 0) {
+      return {
+        verdict: 'error',
+        errorReason: 'missing_required_files',
+        missingFiles: missingRequired,
+      };
+    }
+  }
+
   // 4. Load step text (null is acceptable if loader fails)
   const stepText = await safeCall(loadStepText, tutorialSlug, stepNumber);
 
@@ -169,6 +219,7 @@ export async function dispatchCheckCode(input, deps) {
     referenceSolution: spec.referenceSolution || undefined,
     language: language || spec.language || undefined,
     submittedCode,
+    submittedFiles: submittedFiles || undefined,
     gradingContext: grounding || undefined,
   });
 

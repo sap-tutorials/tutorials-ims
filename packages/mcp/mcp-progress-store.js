@@ -9,6 +9,7 @@
 import cds from '@sap/cds';
 import { getUserProgress } from '@tutorials/core/user-progress.js';
 import { resolveDbUser } from '@tutorials/core/resolve-db-user.js';
+import { titlePathToMdFormat } from '@tutorials/core/tag-md-format.js';
 
 const NS = 'com.sap.developers.ims';
 
@@ -146,4 +147,255 @@ export async function getMyCompletedSteps(user, slug) {
     attemptNumber: maxAttempt,
     lastActivityAt
   };
+}
+
+// ---- Phase 4 (#3373) — Author-scoped MCP tools on DeveloperService ----
+
+/**
+ * Resolves the set of tutorial UUIDs owned or authored by `dbUser` using the
+ * same 3 signals as `MyOwnedTutorials` (`bestPriority in (1, 3, 4)`):
+ *   1. Strict author FK (`Tutorials.author_ID = dbUser.ID`)
+ *   3. Post-publish `TutorialMeta.ownerEmail = dbUser.email` (non-blank)
+ *   4. Legacy free-text `TutorialMeta.owner` matching email or `firstName lastName` (non-blank)
+ */
+async function resolveOwnedTutorialIds(dbUser) {
+  const { Tutorials, TutorialMeta } = cds.entities(NS);
+  const ownedIds = new Set();
+
+  if (dbUser?.ID && Tutorials) {
+    const authored = await SELECT.from(Tutorials)
+      .columns('ID')
+      .where({ author_ID: dbUser.ID });
+    for (const r of authored) {
+      if (r.ID) ownedIds.add(r.ID);
+    }
+  }
+
+  const email = (dbUser?.email ?? '').trim();
+  const fullName = `${dbUser?.firstName ?? ''} ${dbUser?.lastName ?? ''}`.trim();
+  const displayName = (dbUser?.displayName ?? '').trim();
+
+  if (TutorialMeta) {
+    if (email) {
+      const byEmail = await SELECT.from(TutorialMeta)
+        .columns('tutorial_ID')
+        .where({ ownerEmail: email });
+      for (const r of byEmail) {
+        if (r.tutorial_ID) ownedIds.add(r.tutorial_ID);
+      }
+    }
+
+    const ownerCandidates = [email, fullName, displayName].filter(Boolean);
+    if (ownerCandidates.length > 0) {
+      const byOwner = await SELECT.from(TutorialMeta)
+        .columns('tutorial_ID')
+        .where({ owner: { in: [...new Set(ownerCandidates)] } });
+      for (const r of byOwner) {
+        if (r.tutorial_ID) ownedIds.add(r.tutorial_ID);
+      }
+    }
+  }
+
+  return ownedIds;
+}
+
+/**
+ * Lists the signed-in author's owned tutorials with review status (`daysSinceReview`, `needsReview`).
+ * `filter`: 'all' (default) | 'needs_review' (unreviewed or >= 120 days since last review).
+ */
+export async function getMyOwnedTutorials(user, { filter = 'all', limit = 50 } = {}) {
+  const dbUser = await resolveDbUser(user, [
+    'ID',
+    'uuid',
+    'email',
+    'firstName',
+    'lastName',
+    'displayName',
+  ]);
+  if (!dbUser) return [];
+
+  const ownedIds = await resolveOwnedTutorialIds(dbUser);
+  if (ownedIds.size === 0) return [];
+
+  const { Tutorials, TutorialMeta, RepoCatalog } = cds.entities(NS);
+  const idList = [...ownedIds];
+
+  const tutorials = await SELECT.from(Tutorials)
+    .columns('ID', 'slug', 'title', 'primaryTag', 'status')
+    .where({ ID: { in: idList } });
+
+  const activeTutorials = tutorials.filter(
+    (t) => !t.status || (t.status !== 'INACTIVE' && t.status !== 'DELETED')
+  );
+  if (activeTutorials.length === 0) return [];
+
+  const metaRows = TutorialMeta
+    ? await SELECT.from(TutorialMeta)
+        .columns('tutorial_ID', 'reviewedDate', 'notificationNumber', 'lastNotificationDate')
+        .where({ tutorial_ID: { in: activeTutorials.map((t) => t.ID) } })
+    : [];
+  const metaByTutId = new Map(metaRows.map((m) => [m.tutorial_ID, m]));
+
+  const slugs = activeTutorials.map((t) => t.slug).filter(Boolean);
+  const repoRows =
+    RepoCatalog && slugs.length > 0
+      ? await SELECT.from(RepoCatalog)
+          .columns('slug', 'repo')
+          .where({ slug: { in: slugs } })
+      : [];
+  const repoBySlug = new Map(repoRows.map((r) => [r.slug, r.repo]));
+
+  const nowMs = Date.now();
+  const shaped = activeTutorials.map((t) => {
+    const meta = metaByTutId.get(t.ID);
+    const reviewedDate = meta?.reviewedDate ?? null;
+    const daysSinceReview = reviewedDate
+      ? Math.max(0, Math.floor((nowMs - new Date(reviewedDate).getTime()) / 86_400_000))
+      : null;
+    const needsReview = daysSinceReview === null || daysSinceReview >= 120;
+    return {
+      ID: t.ID,
+      slug: t.slug,
+      title: t.title,
+      status: t.status ?? 'ACTIVE',
+      primaryTag: t.primaryTag ?? null,
+      repositoryName: repoBySlug.get(t.slug) ?? null,
+      reviewedDate,
+      daysSinceReview,
+      needsReview,
+    };
+  });
+
+  const filtered =
+    filter === 'needs_review' ? shaped.filter((r) => r.needsReview) : shaped;
+
+  filtered.sort((a, b) => {
+    if (a.needsReview !== b.needsReview) return a.needsReview ? -1 : 1;
+    return String(a.slug || '').localeCompare(String(b.slug || ''));
+  });
+
+  return filtered.slice(0, limit);
+}
+
+/**
+ * Returns learner feedback ratings and comments for a tutorial owned by the signed-in author.
+ * Enforces ownership (`{ error: 'forbidden' }` when caller is not an owner/admin; `{ error: 'not_found' }` when slug is unknown).
+ */
+export async function getMyTutorialFeedback(user, slug, { limit = 20 } = {}) {
+  if (!slug || typeof slug !== 'string') return { error: 'bad_request' };
+  const dbUser = await resolveDbUser(user, [
+    'ID',
+    'uuid',
+    'email',
+    'firstName',
+    'lastName',
+    'displayName',
+  ]);
+  if (!dbUser) return { error: 'unauthorized' };
+
+  const lcSlug = slug.trim().toLowerCase();
+  const { Tutorials, TutorialFeedback } = cds.entities(NS);
+  const [tut] = await SELECT.from(Tutorials)
+    .columns('ID', 'slug')
+    .where`LOWER(slug) = ${lcSlug}`;
+  if (!tut) return { error: 'not_found' };
+
+  const isAdmin = Boolean(user?.is?.('Admin'));
+  if (!isAdmin) {
+    const ownedIds = await resolveOwnedTutorialIds(dbUser);
+    if (!ownedIds.has(tut.ID)) {
+      return { error: 'forbidden' };
+    }
+  }
+
+  const rows = TutorialFeedback
+    ? await SELECT.from(TutorialFeedback)
+        .columns(
+          'ID',
+          'tutorialSlug',
+          'submittedAt',
+          'npsScore',
+          'ratingUseCase',
+          'ratingRelevance',
+          'ratingDuration',
+          'ratingStructure',
+          'ratingInteresting',
+          'ratingVisuals',
+          'comment',
+          'isIrrelevant',
+          'irrelevantReason'
+        )
+        .where({ tutorialSlug: tut.slug })
+        .orderBy('submittedAt desc')
+        .limit(limit)
+    : [];
+
+  return {
+    items: rows.map((r) => ({
+      ID: r.ID,
+      tutorialSlug: r.tutorialSlug,
+      submittedAt: r.submittedAt ?? null,
+      npsScore: r.npsScore ?? null,
+      ratingUseCase: r.ratingUseCase ?? null,
+      ratingRelevance: r.ratingRelevance ?? null,
+      ratingDuration: r.ratingDuration ?? null,
+      ratingStructure: r.ratingStructure ?? null,
+      ratingInteresting: r.ratingInteresting ?? null,
+      ratingVisuals: r.ratingVisuals ?? null,
+      comment: r.comment ?? null,
+      isIrrelevant: Boolean(r.isIrrelevant),
+      irrelevantReason: r.irrelevantReason ?? null,
+    })),
+  };
+}
+
+/**
+ * Case-insensitive slug availability check for tutorial creation.
+ */
+export async function checkSlugAvailable(slug) {
+  const lcSlug = String(slug ?? '').trim().toLowerCase();
+  const { Tutorials } = cds.entities(NS);
+  const row = await SELECT.one
+    .from(Tutorials)
+    .columns('ID')
+    .where`LOWER(slug) = ${lcSlug}`;
+  return {
+    slug: lcSlug,
+    available: !row,
+  };
+}
+
+/**
+ * Searches the canonical Tags catalog by substring match on `name`, `label`, `titlePath`, or `mdFormat`.
+ */
+export async function searchTaxonomyTags(query, { limit = 20 } = {}) {
+  const { Tags } = cds.entities(NS);
+  if (!Tags) return [];
+  const q = String(query ?? '').trim().toLowerCase();
+
+  const rows = await SELECT.from(Tags)
+    .columns('name', 'label', 'titlePath')
+    .limit(5000);
+
+  const enriched = rows.map((r) => {
+    const mdFormat = titlePathToMdFormat(r.titlePath) ?? r.name ?? null;
+    return {
+      name: r.name ?? null,
+      label: r.label ?? null,
+      titlePath: r.titlePath ?? null,
+      mdFormat,
+    };
+  });
+
+  const matched = q
+    ? enriched.filter(
+        (t) =>
+          (t.name && t.name.toLowerCase().includes(q)) ||
+          (t.label && t.label.toLowerCase().includes(q)) ||
+          (t.titlePath && t.titlePath.toLowerCase().includes(q)) ||
+          (t.mdFormat && t.mdFormat.toLowerCase().includes(q))
+      )
+    : enriched;
+
+  return matched.slice(0, limit);
 }

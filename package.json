@@ -357,6 +357,12 @@
         }
       },
       "malwareScanner": {
+        "vcap": {
+          "label": "malware-scanner"
+        },
+        "[development]": {
+          "kind": "malwareScanner-mocked"
+        },
         "[hybrid]": {
           "kind": "malwareScanner-mocked"
         },

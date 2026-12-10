@@ -128,9 +128,10 @@ export function buildUserMessage({
   referenceSolution,
   language,
   submittedCode,
+  submittedFiles,
 }) {
   const lang = language || '';
-  const fence = (code) => `\`\`\`${lang}\n${code}\n\`\`\``;
+  const fence = (code, fenceLang = lang) => `\`\`\`${fenceLang}\n${code}\n\`\`\``;
 
   const parts = [];
 
@@ -161,7 +162,14 @@ export function buildUserMessage({
     parts.push(`Language hint: ${lang}`);
   }
 
-  parts.push(`Learner's submission:\n${fence(submittedCode)}`);
+  if (Array.isArray(submittedFiles) && submittedFiles.length > 0) {
+    const fileSections = submittedFiles
+      .map((f) => `### File: ${f.path}\n${fence(f.content)}`)
+      .join('\n\n');
+    parts.push(`Learner's submission (${submittedFiles.length} file${submittedFiles.length === 1 ? '' : 's'}):\n${fileSections}`);
+  } else {
+    parts.push(`Learner's submission:\n${fence(submittedCode)}`);
+  }
 
   return parts.join('\n\n');
 }

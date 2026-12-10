@@ -425,6 +425,11 @@ export interface CatalogTutorialMeta {
   visibility?: string
 }
 
+export interface CodeCheckFileExpectation {
+  path: string
+  required: boolean
+}
+
 // Full CodeCheckSpec — used by the publish pipeline. NEVER ship to the
 // client; the referenceSolution field is author-only.
 export interface CodeCheckSpec {
@@ -432,6 +437,8 @@ export interface CodeCheckSpec {
   goal: string             // required
   language?: string
   hints?: string[]
+  allowFileUpload?: boolean
+  files?: CodeCheckFileExpectation[]
   referenceSolution?: string
 }
 
@@ -442,6 +449,8 @@ export interface PublicCodeCheckSpec {
   goal: string
   language?: string
   hints?: string[]
+  allowFileUpload?: boolean
+  files?: CodeCheckFileExpectation[]
   hasReference: boolean
 }
 

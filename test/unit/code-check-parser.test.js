@@ -105,4 +105,36 @@ G.
 `;
     expect(parseCodeCheckBlocks(input).get(1).hints).toEqual(['one', 'two', 'three']);
   });
+
+  it('parses optional ###Files section with required/optional flags, sets allowFileUpload: true, and rejects unsafe paths (#3367 Phase 2)', () => {
+    const input = `[CODECHECK_4]
+###Goal
+Create the schema and service projection.
+###Files
+- db/schema.cds
+- srv/cat-service.cds (required)
+- srv/cat-service.js (optional)
+- package.json?
+- ../secret.txt
+- /etc/passwd
+`;
+    const spec = parseCodeCheckBlocks(input).get(4);
+    expect(spec.allowFileUpload).toBe(true);
+    expect(spec.files).toEqual([
+      { path: 'db/schema.cds', required: true },
+      { path: 'srv/cat-service.cds', required: true },
+      { path: 'srv/cat-service.js', required: false },
+      { path: 'package.json', required: false },
+    ]);
+  });
+
+  it('defaults allowFileUpload to undefined (off) unless ###AllowFileUpload: true or ###Files is authored (#3367)', () => {
+    const plain = parseCodeCheckBlocks(`[CODECHECK_1]\n###Goal\nPaste only.\n`).get(1);
+    expect(plain.allowFileUpload).toBeUndefined();
+
+    const optedIn = parseCodeCheckBlocks(
+      `[CODECHECK_2]\n###Goal\nUpload a file.\n###AllowFileUpload\ntrue\n`
+    ).get(2);
+    expect(optedIn.allowFileUpload).toBe(true);
+  });
 });

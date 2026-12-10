@@ -84,7 +84,7 @@ modules:
       GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT: ias-github-oidc-prod
       # Staged production broker; activation follows independent DEV recovery
       # and full client verification. Shared IAS settings are unchanged.
-      SAP_DEFAULT_OAUTH_ENABLED: "false"
+      SAP_DEFAULT_OAUTH_ENABLED: "true"
       # SAGE broker activation must not switch existing MCP consent/DCR clients.
       SAP_DEFAULT_MCP_OAUTH_ENABLED: "false"
       SAP_DEFAULT_OAUTH_BASE_URL: https://tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com

@@ -45,6 +45,8 @@ export async function codeCheckSpecPublishHandler(req, res) {
         goal: s.goal,
         language: s.language || null,
         hints: Array.isArray(s.hints) ? JSON.stringify(s.hints) : null,
+        allowFileUpload: Boolean(s.allowFileUpload || (Array.isArray(s.files) && s.files.length > 0)),
+        files: Array.isArray(s.files) ? JSON.stringify(s.files) : null,
         referenceSolution: s.referenceSolution || null,
         hasReference: Boolean(s.referenceSolution),
       };

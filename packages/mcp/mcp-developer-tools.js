@@ -28,6 +28,7 @@ const STATUS_TUT = ['in_progress', 'completed', 'all'];
 const STATUS_MIS = ['in_progress', 'completed', 'not_started', 'all'];
 const WHEN_EVT   = ['upcoming', 'past', 'registered'];
 const STEP_FORMAT = ['markdown', 'html'];
+const OWNED_FILTER = ['all', 'needs_review'];
 
 async function requireDbUser(req) {
   const dbUser = await resolveDbUser(req.user);
@@ -225,5 +226,64 @@ export async function handleResetTutorialProgress(req) {
       data: { slug: slug.toLowerCase() },
       user: req.user,
     });
+  });
+}
+
+// ---- Phase 4 (#3373) — Author-scoped MCP tools on DeveloperService ----
+
+export async function handleGetMyOwnedTutorials(req) {
+  return withToolMetrics(req, async () => {
+    const filter = req.data.filter ?? 'all';
+    try {
+      assertEnum({ name: 'filter', value: filter, allowed: OWNED_FILTER });
+    } catch (e) {
+      return req.reject(400, e.message);
+    }
+    const limit = clampLimit(req.data.limit, 50, 100);
+    const dbUser = await requireDbUser(req);
+    if (dbUser === undefined) return;
+    return store.getMyOwnedTutorials(req.user, { filter, limit });
+  });
+}
+
+export async function handleGetMyTutorialFeedback(req) {
+  return withToolMetrics(req, async () => {
+    const { slug } = req.data;
+    if (!slug || typeof slug !== 'string') {
+      return req.reject(400, 'slug is required');
+    }
+    const limit = clampLimit(req.data.limit, 20, 50);
+    const dbUser = await requireDbUser(req);
+    if (dbUser === undefined) return;
+    const res = await store.getMyTutorialFeedback(req.user, slug, { limit });
+    if (res.error === 'not_found') {
+      return req.reject(404, `tutorial not found: ${slug}`);
+    }
+    if (res.error === 'forbidden') {
+      return req.reject(403, 'not the owner of this tutorial');
+    }
+    return res.items ?? [];
+  });
+}
+
+export async function handleCheckSlugAvailable(req) {
+  return withToolMetrics(req, async () => {
+    const { slug } = req.data;
+    if (!slug || typeof slug !== 'string' || !slug.trim()) {
+      return req.reject(400, 'slug is required');
+    }
+    const dbUser = await requireDbUser(req);
+    if (dbUser === undefined) return;
+    return store.checkSlugAvailable(slug);
+  });
+}
+
+export async function handleSearchTaxonomyTags(req) {
+  return withToolMetrics(req, async () => {
+    const query = req.data.query ?? '';
+    const limit = clampLimit(req.data.limit, 20, 50);
+    const dbUser = await requireDbUser(req);
+    if (dbUser === undefined) return;
+    return store.searchTaxonomyTags(query, { limit });
   });
 }
