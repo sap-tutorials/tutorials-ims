@@ -107,6 +107,38 @@ const KNOWN_VERSIONS = {
 };
 
 /**
+ * Deterministic pre-pass (#3384 Phase 4): scan markdown prose (outside code fences,
+ * inline code, URLs, and YAML IDs) against HIGH-confidence SAP Naming Center rules.
+ * Returns findings in the same shape as `scanCliDeprecations` so `persistReport`
+ * stores them with `category: 'product-naming'` and Naming Center grounding.
+ *
+ * @param {string} markdown
+ * @returns {Promise<Array<object>>}
+ */
+export async function scanProductNaming(markdown) {
+  try {
+    const { auditMarkdownNaming } = await import('./naming/naming-queries.js');
+    const diags = await auditMarkdownNaming(markdown);
+    return diags
+      .filter((d) => d.confidence === 'HIGH')
+      .map((d) => ({
+        category: 'product-naming',
+        severity: d.kind === 'TRANCHE_RENAME' || d.kind === 'DEPRECATED_NAME' ? 'Medium' : 'Low',
+        confidence: 'High',
+        stepRef: 0,
+        codeBlockIndex: -1,
+        lang: null,
+        evidence: `Line ${d.line}: "${d.matchedText}"`,
+        summary: d.ruleSummary || `Replace "${d.matchedText}" with "${d.replacementText}".`,
+        suggestedFix: `Replace "${d.matchedText}" with "${d.replacementText}" (first mention: "${d.firstMentionText || d.replacementText}").`,
+        groundingSource: d.brandUrl || (d.requestId ? `https://brand.sap.com/naming-center/requests/${d.requestId}` : 'SAP Naming Center'),
+      }));
+  } catch (err) {
+    LOG?.warn('scanProductNaming failed (fail-open)', err?.message ?? err);
+    return [];
+  }
+}
+/**
  * Check a testedWith map for packages whose declared major version is behind
  * the known current major. Returns an array of findings; empty when everything
  * is current or unknown. Non-numeric values are silently skipped.
@@ -408,7 +440,8 @@ export async function detectFreshness({ db, tutorialId }) {
       .map(f => (f.groundingSource ? f : { ...f, confidence: 'Low' }));
 
     const cliFindings = scanCliDeprecations(src.markdown);
-    return { ok: true, model: r.modelName, costCents, findings: [...findings, ...cliFindings, ...extraFindings] };
+    const namingFindings = await scanProductNaming(src.markdown);
+    return { ok: true, model: r.modelName, costCents, findings: [...findings, ...cliFindings, ...namingFindings, ...extraFindings] };
   } catch (err) {
     LOG.error('detection failed — failing open (non-destructive)', err);
     return { ok: false, model: null, costCents: 0, findings: [] };

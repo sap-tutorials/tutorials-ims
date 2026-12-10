@@ -9,6 +9,7 @@ import { semanticSearch, clampTopK } from './lib/semantic-search.js';
 import { filterServableSlugs } from './lib/servable-slugs.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { createIpRateLimiter, IpRateLimitError } from './lib/ip-rate-limit.js';
+import { lookupNamingTerms } from './lib/naming/naming-queries.js'; // #3384 Phase 4
 
 const LOG = cds.log('search-service');
 
@@ -652,6 +653,23 @@ export default class SearchService extends cds.ApplicationService {
         });
       } catch (err) {
         LOG.warn('semantic_search failed, returning []:', err.message);
+        return [];
+      }
+    });
+
+    // #3384 Phase 4 — public anonymous SAP terminology lookup. Strictly uses
+    // `audience: 'public'` so internal author-only brand guidance is never exposed.
+    this.on('lookup_sap_term', async (req) => {
+      const { query, limit = 10 } = req.data || {};
+      if (!query || typeof query !== 'string' || !query.trim()) return [];
+      try {
+        return await lookupNamingTerms({
+          query,
+          limit: Math.min(Math.max(Number(limit) || 10, 1), 50),
+          audience: 'public',
+        });
+      } catch (err) {
+        LOG.warn('lookup_sap_term failed, returning []:', err.message);
         return [];
       }
     });

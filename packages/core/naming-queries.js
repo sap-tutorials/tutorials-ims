@@ -400,6 +400,77 @@ export async function lookupNamingTerms({ query, limit = 15, audience = 'public'
 }
 
 /**
+ * Expand a user query or RAG question using SAP Naming Center historical renames
+ * and unapproved term mappings (issue #3384 Phase 4).
+ *
+ * When a learner asks Joule about a legacy or unapproved product name (e.g.
+ * "SAP Cloud Platform Integration Suite", "SAP CPI", "SAP Alert Notification service for SAP BTP"),
+ * returns the expanded query string and a public-safe terminology note so vector
+ * retrieval and keyword search find current tutorials.
+ *
+ * Fail-open: returns `{ expandedQuery: query, replacements: [], namingNote: null }`
+ * on any DB error or when no mappings match.
+ */
+export async function expandQueryWithNaming(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return { expandedQuery: '', replacements: [], namingNote: null };
+
+  try {
+    const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
+    if (!NamingTermMappings || !NamingEntries) {
+      return { expandedQuery: raw, replacements: [], namingNote: null };
+    }
+
+    const qLower = raw.toLowerCase();
+    // Match HIGH-confidence DEPRECATED_NAME, TRANCHE_RENAME, or INCORRECT_TERM
+    // whose trigger term is equal to or contained inside the user's query
+    const candidates = await SELECT.from(NamingTermMappings)
+      .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'caseSensitive')
+      .where({ confidence: 'HIGH', kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } });
+
+    const matchedRules = candidates
+      .filter((c) => c.termLower && c.termLower.length >= 4 && qLower.includes(c.termLower))
+      .sort((a, b) => b.term.length - a.term.length);
+
+    if (matchedRules.length === 0) {
+      return { expandedQuery: raw, replacements: [], namingNote: null };
+    }
+
+    const replacements = [];
+    const seenCanonical = new Set();
+    for (const rule of matchedRules) {
+      const rx = new RegExp(`(?<![A-Za-z0-9_])(${escapeRegExp(rule.term)})(?![A-Za-z0-9_])`, rule.caseSensitive ? '' : 'i');
+      if (!rx.test(raw)) continue;
+      const canonical = rule.replacementText;
+      if (!canonical || canonical.toLowerCase() === rule.termLower) continue;
+      if (qLower.includes(canonical.toLowerCase())) continue;
+      if (seenCanonical.has(canonical.toLowerCase())) continue;
+      seenCanonical.add(canonical.toLowerCase());
+      replacements.push({
+        matchedTerm: rule.term,
+        canonicalName: canonical,
+        kind: rule.kind,
+      });
+      if (replacements.length >= 3) break;
+    }
+
+    if (replacements.length === 0) {
+      return { expandedQuery: raw, replacements: [], namingNote: null };
+    }
+
+    const appendedNames = replacements.map((r) => r.canonicalName).join(' ');
+    const expandedQuery = `${raw} (${appendedNames})`;
+    const namingNote = replacements
+      .map((r) => `"${r.matchedTerm}" is now officially "${r.canonicalName}"`)
+      .join('; ');
+
+    return { expandedQuery, replacements, namingNote };
+  } catch {
+    return { expandedQuery: raw, replacements: [], namingNote: null };
+  }
+}
+
+/**
  * Compute protected character ranges in Tutorial Markdown that must NEVER be
  * flagged or auto-replaced by naming rules:
  *   - YAML frontmatter keys/IDs (except `title:` and `description:` values)

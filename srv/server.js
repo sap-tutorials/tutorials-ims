@@ -804,6 +804,21 @@ cds.on('bootstrap', (app) => {
     }
   });
 
+  // (#3384 Phase 4) Public glossary feed merging hugo/data/glossary.yaml with
+  // public-safe SAP Naming Center entries (never exposes author-only guidance).
+  app.get('/build/glossary', async (_req, res) => {
+    try {
+      const { buildGlossaryFeed } = await import('./lib/naming/link-concepts-to-naming.js');
+      const db = await cds.connect.to('db');
+      const payload = await buildGlossaryFeed({ db });
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({ ...payload, buildAt: new Date().toISOString() });
+    } catch (err) {
+      console.error('[build/glossary]', err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Public read for the developer-advocates page (Task 4.4 of advocates impl).
   // Spec: docs/superpowers/specs/2026-06-17-developer-advocates-design.md
   advocatesPublic.register(app);

@@ -75,6 +75,13 @@ function buildMcpManifest({ baseUrl } = {}) {
               'concepts, external docs). Send free-text; the server embeds it and returns ' +
               'scored content references — never raw vectors. Corpus-selectable, topK-capped.',
           },
+          {
+            name: 'lookup_sap_term',
+            description:
+              'Look up official SAP product, service, technology, or AI agent terminology ' +
+              'from the SAP Naming Center catalog (canonical names, approved abbreviations, ' +
+              'public definitions, and historical renames).',
+          },
         ],
       },
       {
