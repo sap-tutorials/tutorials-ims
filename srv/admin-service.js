@@ -59,6 +59,8 @@ import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
+import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
+import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
 import {
   DEFAULT_MODEL_NAME,
   DEFAULT_EMBEDDING_MODEL,
@@ -3550,6 +3552,56 @@ export default class AdminService extends cds.ApplicationService {
       await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
       await UPDATE(SageReleases).set({ isLatest: true }).where({ ID: id });
       return SELECT.one.from(SageReleases).where({ ID: id });
+    });
+
+    // ── Issue #3384: SAP Naming Center workbook upload & delta sync ───────
+    this.on('importNamingWorkbook', async (req) => {
+      const { fileBase64, filename, dryRun = false, force = false } = req.data || {};
+      if (!fileBase64 || typeof fileBase64 !== 'string') {
+        return req.reject(400, 'fileBase64 is required');
+      }
+      const stripped = fileBase64.replace(/^data:[^;]+;base64,/, '');
+      let buf;
+      try {
+        buf = Buffer.from(stripped, 'base64');
+      } catch {
+        return req.reject(400, 'Invalid base64 payload');
+      }
+      if (!buf || buf.length < 64) {
+        return req.reject(400, 'Uploaded workbook buffer is empty or invalid');
+      }
+
+      let parsed;
+      try {
+        parsed = await parseNamingWorkbook(buf);
+      } catch (err) {
+        return req.reject(400, `Failed to parse Naming Center workbook: ${err.message ?? err}`);
+      }
+
+      const db = await cds.connect.to('db');
+      const { NamingEntries, NamingTermMappings, NamingImportRuns } = cds.entities('com.sap.developers.ims');
+      const res = await syncNamingCatalog({
+        db,
+        entities: { NamingEntries, NamingTermMappings, NamingImportRuns },
+        rows: parsed.rows,
+        sourceFilename: filename || 'naming-center-export.xlsx',
+        sourceSha256: parsed.sourceSha256,
+        initiatedBy: req.user?.id || 'admin',
+        commit: dryRun !== true,
+        force: force === true,
+      });
+
+      return {
+        sourceFilename: res.sourceFilename,
+        sourceSha256: res.sourceSha256,
+        totalRows: res.totalRows,
+        insertedCount: res.insertedCount,
+        updatedCount: res.updatedCount,
+        unchangedCount: res.unchangedCount,
+        mappingsCount: res.mappingsCount,
+        dryRun: res.dryRun,
+        summaryJson: JSON.stringify(res.summary).slice(0, 5000),
+      };
     });
 
     // Task 17 (#600) — audit listener for the TutorialProgressReset event
