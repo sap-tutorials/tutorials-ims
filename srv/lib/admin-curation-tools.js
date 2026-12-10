@@ -904,7 +904,7 @@ async function resolveHierarchyInputs(tx, parentKind, parentEntity, rawItems, op
         );
       }
       const tut = slug
-        ? await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ slug }))
+        ? await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ slug: slug.toLowerCase() }))
         : await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ legacyId }));
       if (!tut) {
         throw Object.assign(
@@ -922,7 +922,7 @@ async function resolveHierarchyInputs(tx, parentKind, parentEntity, rawItems, op
       // MISSION: can contain TUTORIAL or GROUP
       if (requestedType === 'GROUP') {
         const grp = slug
-          ? await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ slug }))
+          ? await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ slug: slug.toLowerCase() }))
           : await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ legacyId }));
         if (!grp) {
           throw Object.assign(
@@ -938,7 +938,7 @@ async function resolveHierarchyInputs(tx, parentKind, parentEntity, rawItems, op
         });
       } else {
         let tut = slug
-          ? await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ slug }))
+          ? await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ slug: slug.toLowerCase() }))
           : await tx.run(SELECT.one.from(Tutorials).columns('ID', 'slug', 'legacyId').where({ legacyId }));
         if (tut) {
           resolved.push({
@@ -952,7 +952,7 @@ async function resolveHierarchyInputs(tx, parentKind, parentEntity, rawItems, op
         // Fallback: check Groups if not explicitly constrained to TUTORIAL
         if (!requestedType) {
           const grp = slug
-            ? await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ slug }))
+            ? await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ slug: slug.toLowerCase() }))
             : await tx.run(SELECT.one.from(Groups).columns('ID', 'slug', 'legacyId').where({ legacyId }));
           if (grp) {
             resolved.push({
@@ -1560,7 +1560,7 @@ export async function handleCurateConcepts(req, serviceCtx = {}) {
           'descriptionReviewedAt', 'descriptionReviewedBy',
           'status', 'publishedAt', 'publishedBy'
         )
-        .where({ slug: item.slug })
+        .where({ slug: item.slug.toLowerCase() })
     );
 
     if (item.op !== 'upsert' && !existing) {
