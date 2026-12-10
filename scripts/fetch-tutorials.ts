@@ -1097,13 +1097,16 @@ async function main() {
     // prolonged GitHub outage. Slug-filtered runs are partial by design.
     if (channel !== 'prod') {
       console.log(`[fetch-tutorials] channel=${channel} — skipping discovery baseline + HANA RepoCatalog upload (prod-only artifact)`)
-    } else if (discovery.source === 'github' && !tutorialSlugFilter) {
+    } else if (discovery.source === 'github') {
+      // Always upload full GraphQL discovery to HANA RepoCatalog on prod (even when
+      // tutorialSlugFilter is set for a slug-targeted webhook rebuild), because
+      // discoverAllTutorials() discovers the complete org catalog BEFORE slug
+      // filtering at line 1115. Skipping this left newly created tutorials with
+      // repositoryName=null in MyTutorialsView until the next full rebuild.
       await uploadDiscoveryToHana(allTutorials)
-      // Same staleness reasoning applies to the committed baseline snapshot:
-      // only refresh from authoritative GraphQL data, never from fallback paths.
-      saveDiscoveryBaseline(allTutorials)
-    } else if (tutorialSlugFilter) {
-      console.log(`  [repo-catalog] skipping HANA upload — single-slug refresh is a partial run`)
+      if (!tutorialSlugFilter) {
+        saveDiscoveryBaseline(allTutorials)
+      }
     } else {
       console.log(`  [repo-catalog] skipping HANA upload — discovery came from ${discovery.source} fallback`)
     }
