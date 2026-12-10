@@ -43,6 +43,50 @@ describe.skipIf(!hasBaseUrl())('e2e: API docs & SAGE page (#3344)', () => {
       await context.close();
     }
   });
+
+  it('renders releaseNotes as formatted Markdown in /api-docs/sage/ (#3402)', async () => {
+    const { context, page } = await newPage(browser, { authenticated: false });
+    try {
+      await page.route('**/auth/user', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ authenticated: true, isAuthor: true }),
+        })
+      );
+      await page.route('**/api/sage/releases', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            releases: [
+              {
+                id: 'fixture-208',
+                version: '2.0.8',
+                title: 'SAGE 2.0.8: SAP-default author sign-in',
+                releaseNotes: '**Highlights**\n- Added `OAuth` sign-in\n- Read [setup guide](https://developers.sap.com/tutorials/sage-getting-started)',
+                releaseNotesHtml: '<p><strong>Highlights</strong></p>\n<ul>\n<li>Added <code>OAuth</code> sign-in</li>\n<li>Read <a href="https://developers.sap.com/tutorials/sage-getting-started">setup guide</a></li>\n</ul>',
+                isLatest: true,
+                publishedAt: '2026-12-07T17:07:17Z',
+                filename: 'sage-tutorial-extension-2.0.8.vsix',
+                byteSize: 5121587,
+                downloadUrl: '/api/sage/releases/2.0.8/download',
+              },
+            ],
+          }),
+        })
+      );
+      await page.goto('/api-docs/sage/', { waitUntil: 'domcontentloaded' });
+      const notes = page.locator('.sage-release-notes');
+      await notes.waitFor({ state: 'visible', timeout: 15_000 });
+      expect(await notes.locator('strong').textContent()).toBe('Highlights');
+      expect(await notes.locator('code').textContent()).toBe('OAuth');
+      expect(await notes.locator('li').count()).toBe(2);
+      const link = notes.locator('a[href="https://developers.sap.com/tutorials/sage-getting-started"]');
+      expect(await link.textContent()).toBe('setup guide');
+      expect(await link.getAttribute('target')).toBe('_blank');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 describe.skipIf(!hasBaseUrl() || !hasCredentials())('e2e: Admin SAGE Releases table (#3344)', () => {
