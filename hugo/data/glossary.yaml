@@ -156,8 +156,40 @@ terms:
     link: https://www.sap.com/products/artificial-intelligence/ai-assistant.html
   Joule Studio:
     term: Joule Studio
-    definition: Low-code authoring environment in SAP Build for designing custom Joule skills, prompts, and tool integrations.
+    definition: SAP's AI-native development environment on SAP Business AI Platform for building Python-based AI agents, agent extensions, MCP servers, and workflows via Intent-Based Development (IBD) in the browser or with the jl CLI.
+    link: https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents
+  Joule Work:
+    term: SAP Joule Work
+    definition: End-user web, desktop, and mobile client for SAP Joule where users interact with assistants and custom agents, and where Joule Studio's browser flow is hosted.
     link: https://help.sap.com/docs/joule-studio
+  Intent-Based Development:
+    term: Intent-Based Development (IBD)
+    definition: Joule Studio's six-phase AI-driven workflow (Intent, Requirements/PRD, Specification, Solution, Testing, Deployment) grounded in SAP Knowledge Graph, SAP Domain Models, and SAP LeanIX.
+    link: https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents
+  IBD:
+    term: Intent-Based Development
+    definition: Acronym for Intent-Based Development — Joule Studio's structured six-phase workflow turning business intent into a PRD, technical specification, Python A2A agent, evals, and managed deployment.
+    link: https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents
+  Agent Gateway:
+    term: SAP Agent Gateway
+    definition: Central integration and policy layer of SAP Business AI Platform through which A2A traffic (Joule Orchestrator to agents) and MCP traffic (agents to tools) pass with principal propagation.
+    link: https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents
+  A2A:
+    term: Agent2Agent Protocol
+    definition: Open protocol for interoperability between AI agents — every Joule Studio agent runs as an A2A server and publishes an Agent Card invoked by the Joule Orchestrator through Agent Gateway.
+    link: https://architecture.learning.sap.com/docs/ref-arch/76ec36
+  Agent2Agent:
+    term: Agent2Agent (A2A) Protocol
+    definition: Interoperability protocol through which the Joule Orchestrator discovers (via Agent Cards) and invokes deployed Joule Studio and custom agents across Agent Gateway.
+    link: https://architecture.learning.sap.com/docs/ref-arch/76ec36
+  AI Agent Hub:
+    term: SAP AI Agent Hub
+    definition: Enterprise governance command center that registers AI agents, models, and MCP servers and runs verification workflows before agents may execute in production.
+    link: https://help.sap.com/docs/ai-agent-hub/sap-ai-agent-hub/sap-ai-agent-hub-overview
+  SAP AI Agent Hub:
+    term: SAP AI Agent Hub
+    definition: Enterprise governance command center that registers AI agents, models, and MCP servers and runs verification workflows before agents may execute in production.
+    link: https://help.sap.com/docs/ai-agent-hub/sap-ai-agent-hub/sap-ai-agent-hub-overview
   Business AI Platform:
     term: SAP Business AI Platform
     definition: SAP's unified platform for embedding AI across business processes — packages AI Core, Generative AI Hub, AI Agents, and Joule together.

@@ -172,6 +172,28 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "description": "AI-assisted pro-code development tooling on BTP with Joule co-pilot"
   },
   {
+    "ID": "66333900-3388-0002-0001-000000000001",
+    "verb": "BUILD",
+    "shelf": "REFERENCE",
+    "sortOrder": 55,
+    "title": "Joule Studio: Creating AI Agents",
+    "url": "https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "requiresLogin": true,
+    "description": "Build, test, and deploy Python A2A agents with Intent-Based Development in the browser or locally via the `jl` CLI and OpenCode/Claude Code",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 7,
+    "tagline": "Intent-Based Development for AI agents — in the browser or your local IDE with `jl`.",
+    "whyItMatters": "Developers can run Joule Studio's six-phase Intent-Based Development workflow directly from a local terminal and IDE using `@sap/joule-studio-cli` (`jl`) paired with OpenCode or Claude Code, keeping intent, PRD, specification, Python code, and AI evals versioned in Git.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
+  },
+  {
     "ID": "66333900-0001-0002-0001-000000000006",
     "verb": "BUILD",
     "shelf": "REFERENCE",
@@ -466,7 +488,38 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "url": "https://btp-ai-bp.docs.sap/",
     "isExternal": true,
     "isActive": true,
-    "description": "Curated guides and architecture patterns for building AI apps on BTP"
+    "description": "Curated guides and architecture patterns for Agentic AI, Generative AI, RAG, and Predictive AI on SAP Business AI Platform",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 6,
+    "tagline": "Reference patterns and implementation guides for AI on SAP Business AI Platform.",
+    "whyItMatters": "The SAP Business AI Platform Best Practices site is the canonical engineering reference for Agentic AI (Joule Studio, A2A, MCP, Pro-Code LangGraph), RAG (Vector and Graph RAG), Document Grounding, and Predictive AI on SAP.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
+  },
+  {
+    "ID": "66333900-3388-0005-0001-000000000001",
+    "verb": "AI",
+    "shelf": "START_HERE",
+    "sortOrder": 15,
+    "title": "Joule Studio: Creating AI Agents",
+    "url": "https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "requiresLogin": true,
+    "description": "Best practices for creating, testing, deploying, and governing Python-based AI agents with Intent-Based Development (IBD) in Joule Studio",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 8,
+    "tagline": "From business intent to a deployed Python A2A agent in Joule Studio — browser or CLI.",
+    "whyItMatters": "Joule Studio is SAP's default environment for building custom AI agents on SAP Business AI Platform. This guide walks through all six phases of Intent-Based Development (Intent, PRD, Specification, Solution, Testing, Deployment), compares the Browser flow against the Local CLI flow (@sap/joule-studio-cli with OpenCode or Claude Code), and gives the decision matrix for Joule Studio vs. customer-managed Pro-Code runtimes.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
   },
   {
     "ID": "66333900-0001-0005-0001-000000000002",
@@ -488,8 +541,17 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "url": "https://help.sap.com/docs/joule-studio",
     "isExternal": true,
     "isActive": true,
-    "description": "Low-code authoring environment for custom Joule skills, prompts, and tool integrations — next-generation edition (Q3 2026)",
-    "badge": "NEW"
+    "description": "AI-native environment for building agents, agent extensions, MCP servers, and workflows via Intent-Based Development (IBD) on the SAP-managed runtime",
+    "badge": "NEW",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 7,
+    "tagline": "Build and deploy custom Joule agents, extensions, and MCP servers with zero infra ops.",
+    "whyItMatters": "Joule Studio combines SAP Knowledge Graph, SAP Domain Models, and SAP LeanIX to turn business intent into a PRD, technical specification, Python A2A agent code, unit tests, and AI evals — deploying directly to the SAP-managed runtime and registering automatically in Joule Work.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
   },
   {
     "ID": "66333900-0001-0005-0001-000000000003",
@@ -497,10 +559,19 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "shelf": "START_HERE",
     "sortOrder": 30,
     "title": "Your First Joule Extension",
-    "url": "/tutorial-navigator/",
+    "url": "/tutorials/joule-studio-agent-extension/",
     "isExternal": false,
     "isActive": true,
-    "description": "Tutorial series for building custom Joule extensions with the AI SDK"
+    "description": "Hands-on tutorial: use Intent-Based Development in Joule Studio to extend an SAP-delivered agent with custom instructions and MCP servers",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 6,
+    "tagline": "Extend an SAP-delivered Joule agent hands-on in 20 minutes.",
+    "whyItMatters": "Before building a brand-new agent from scratch, check whether an SAP-delivered agent can be extended cleanly. This hands-on tutorial walks through Intent, Requirements, and Solution phases in Joule Studio to extend the AP Invoice Agent.",
+    "personaTags": [
+      "role:developer",
+      "role:student",
+      "deployment:cloud"
+    ]
   },
   {
     "ID": "66333900-0001-0005-0001-000000000004",
@@ -514,6 +585,50 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "description": "Docs for SAP's generative-AI copilot embedded across SAP products"
   },
   {
+    "ID": "66333900-3388-0005-0001-000000000002",
+    "verb": "AI",
+    "shelf": "REFERENCE",
+    "sortOrder": 42,
+    "title": "Joule Studio: Extending AI Agents",
+    "url": "https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-extending-ai-agents",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "requiresLogin": true,
+    "description": "Best practices for clean-core extension of SAP-delivered AI agents with custom instructions, tools, and hooks in Joule Studio",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 6,
+    "tagline": "Add company policies and custom tools to SAP-delivered agents without touching standard code.",
+    "whyItMatters": "Joule Studio lets you extend SAP-delivered agents (such as AP Invoice or Sourcing agents) via separate extension assets in a Solution. Standard agent code stays untouched while your instructions and tools apply automatically in Joule Work.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
+  },
+  {
+    "ID": "66333900-3388-0005-0001-000000000003",
+    "verb": "AI",
+    "shelf": "REFERENCE",
+    "sortOrder": 44,
+    "title": "Pro-Code: Creating AI Agents",
+    "url": "https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/pro-code-ai-agents",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "requiresLogin": true,
+    "description": "Best practices for building code-based AI agents (ReAct & LangGraph) deployed to customer-managed Cloud Foundry or Kyma runtimes",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 6,
+    "tagline": "When and how to build customer-managed ReAct and LangGraph agents on Cloud Foundry or Kyma.",
+    "whyItMatters": "When an agent requires third-party MCP servers, custom UI co-deployment, a specific compliance subaccount, or a non-default language/framework, use the customer-managed Pro-Code path on SAP Business AI Platform.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
+  },
+  {
     "ID": "66333900-0001-0005-0001-000000000010",
     "verb": "AI",
     "shelf": "REFERENCE",
@@ -522,7 +637,7 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "url": "https://help.sap.com/docs/joule-studio#classic",
     "isExternal": true,
     "isActive": true,
-    "description": "Classic Joule Studio edition — GA since December 2025 — for teams already shipping skills today"
+    "description": "Classic Joule Studio edition — GA since December 2025 — for teams maintaining existing skills and content-based agents"
   },
   {
     "ID": "66333900-0001-0005-0001-000000000005",
@@ -547,6 +662,47 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "description": "Web UI to manage AI scenarios, models, and deployments on BTP"
   },
   {
+    "ID": "66333900-3388-0005-0001-000000000004",
+    "verb": "AI",
+    "shelf": "REFERENCE",
+    "sortOrder": 62,
+    "title": "SAP AI Agent Hub",
+    "url": "https://help.sap.com/docs/ai-agent-hub/sap-ai-agent-hub/sap-ai-agent-hub-overview",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "description": "Enterprise governance command center to discover, verify, and govern AI agents, models, and MCP servers before production",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 5,
+    "tagline": "Register, verify, and govern AI agents and MCP servers across the enterprise.",
+    "whyItMatters": "Only verified agents may run in production. SAP AI Agent Hub is the governance command center where administrators run verification workflows on Joule Studio and third-party agents before production rollout.",
+    "personaTags": [
+      "role:architect",
+      "role:sysadmin",
+      "deployment:cloud"
+    ]
+  },
+  {
+    "ID": "66333900-3388-0005-0001-000000000005",
+    "verb": "AI",
+    "shelf": "TOOLS",
+    "sortOrder": 68,
+    "title": "Joule Studio CLI (@sap/joule-studio-cli)",
+    "url": "https://www.npmjs.com/package/@sap/joule-studio-cli",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "description": "The `jl` command-line tool for running Joule Studio Intent-Based Development locally with OpenCode or Claude Code",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 7,
+    "tagline": "Run Joule Studio Intent-Based Development locally with `jl`, OpenCode, or Claude Code.",
+    "whyItMatters": "For developers who prefer their own IDE and Git workflow, `@sap/joule-studio-cli` (`jl`) downloads IBD skills from your tenant (`jl init opencode` / `jl init claude`), wires up the local MCP bridge (`jl mcp start`), deploys to the managed runtime (`jl solution deploy`), and tests deployed agents over A2A (`jl a2a card` / `jl a2a message`).",
+    "personaTags": [
+      "role:developer",
+      "deployment:cloud"
+    ]
+  },
+  {
     "ID": "66333900-0001-0005-0001-000000000007",
     "verb": "AI",
     "shelf": "TOOLS",
@@ -556,6 +712,28 @@ export const HOMEPAGE_SHELVES_DEFAULTS = [
     "isExternal": true,
     "isActive": true,
     "description": "50+ real-world AI projects built on SAP BTP — searchable by scenario"
+  },
+  {
+    "ID": "66333900-3388-0005-0001-000000000006",
+    "verb": "AI",
+    "shelf": "TOOLS",
+    "sortOrder": 72,
+    "title": "AI4U Ideation Agent",
+    "url": "https://ai4u-website.cfapps.eu10-004.hana.ondemand.com/ideation-agent",
+    "badge": "NEW",
+    "isExternal": true,
+    "isActive": true,
+    "requiresLogin": true,
+    "description": "Interactive agent that helps teams identify high-value AI use cases and refine a business challenge into a Joule Studio intent",
+    "authoringStatus": "REVIEWED",
+    "personaWeight": 5,
+    "tagline": "Turn a broad business problem into a sharp, high-quality Joule Studio intent.",
+    "whyItMatters": "Because Joule Studio's generated PRD, specification, and Python code depend directly on the quality of your initial intent, SAP recommends running workshops or individual discovery through the Ideation Agent before starting a solution.",
+    "personaTags": [
+      "role:developer",
+      "role:architect",
+      "deployment:cloud"
+    ]
   },
   {
     "ID": "66333900-0001-0005-0001-000000000008",

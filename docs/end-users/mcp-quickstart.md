@@ -115,6 +115,20 @@ The curated tools then appear to Joule.
 > so Joule Work Desktop self-registers, shows the Application Access Request consent, and the
 > personalized tools (`get_my_tutorials`, `complete_step`, …) become available after sign-in.
 
+## Joule Studio (Local CLI Flow with OpenCode or Claude Code)
+
+When building Python-based AI agents in **Joule Studio** using the **[Pro-Code / Local Flow](https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents#build-an-agent-with-the-local-flow-joule-studio-cli-and-opencode)**, the **[Joule Studio CLI (`@sap/joule-studio-cli` / `jl`)](https://www.npmjs.com/package/@sap/joule-studio-cli)** (Node.js 24+) connects your local coding agent (**OpenCode** or **Claude Code**) to your Joule Studio tenant's remote MCP server and **Intent-Based Development (IBD)** skills:
+
+```bash
+npm install -g @sap/joule-studio-cli
+jl login '<joule-studio-url>'
+jl init opencode   # or: jl init claude
+```
+
+`jl init` downloads your tenant's IBD skills and writes an `opencode.json` (or Claude config) that registers a local MCP bridge (`jl mcp start`) reaching your tenant's MCP servers (SAP Knowledge Graph, SAP Domain Models, and SAP LeanIX at design time). You can add the `sap-developers-*` MCP servers above alongside the generated `jl mcp start` entry in your coding agent config so your agent can search SAP tutorials and knowledge-graph concepts while building your Joule Studio solution.
+
+At runtime on the **SAP-managed Joule Studio runtime**, deployed agents consume MCP servers through **SAP Agent Gateway** (created via the **MCP Builder** in Joule Studio and governed in **SAP AI Agent Hub**).
+
 ## Joule Studio (classic edition)
 
 If instead you are building a **Joule agent** in the cloud low-code **Joule Studio, classic
