@@ -62,8 +62,24 @@ describe('CodeCheck.vue single-file upload (#3367)', () => {
     goal: 'Define a read-only Books projection',
     language: 'cds',
     hints: ['Annotate with @readonly'],
+    allowFileUpload: true,
     hasReference: true,
   }
+
+  it('defaults to paste-only UI (hides Choose file tab) when allowFileUpload is false and files is empty', () => {
+    const wrapper = mount(CodeCheck, {
+      props: {
+        slug: 'cap-service-tutorial',
+        stepNumber: 3,
+        goal: 'Define a read-only Books projection',
+        language: 'cds',
+        hints: [],
+        hasReference: true,
+      },
+    })
+    expect(wrapper.findAll('.cc__mode-tab')).toHaveLength(0)
+    expect(wrapper.find('textarea.cc__textarea').exists()).toBe(true)
+  })
 
   it('switches to Choose file mode, previews a valid UTF-8 file without auto-submitting, and submits Base64 bytes on click', async () => {
     fetchMock.mockResolvedValueOnce(

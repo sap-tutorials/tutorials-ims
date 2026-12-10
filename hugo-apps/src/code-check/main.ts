@@ -14,6 +14,7 @@ document.querySelectorAll('.step-codecheck-mount').forEach((el) => {
     language: ds.language || '',
     hints,
     files,
+    allowFileUpload: ds.allowFileUpload === 'true' || files.length > 0,
     hasReference: ds.hasReference === 'true'
   }).mount(el as HTMLElement)
 })

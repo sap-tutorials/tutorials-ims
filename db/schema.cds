@@ -988,6 +988,7 @@ entity CodeCheckSpecs : managed {
   goal                 : LargeString @mandatory;
   language             : String(40);
   hints                : LargeString;        // JSON-encoded string[]
+  allowFileUpload      : Boolean default false; // author opt-in via ###AllowFileUpload: true or ###Files (#3367)
   files                : LargeString;        // JSON-encoded Array<{ path: string, required: boolean }> (#3367 Phase 2)
   referenceSolution    : LargeString;        // server-only
   hasReference         : Boolean default false;

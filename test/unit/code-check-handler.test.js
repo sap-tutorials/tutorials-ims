@@ -378,7 +378,35 @@ describe('disabled flag', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('single-file upload and malware-scanning gate (#3367)', () => {
-  it('valid Base64 UTF-8 file passes scan, preserves exact decoded text, and returns 200', async () => {
+  it('rejects file upload with 400 file_upload_not_allowed when CodeCheckSpecs has not opted in (#3367)', async () => {
+    const callModel = passModel();
+    const scanSubmission = vi.fn().mockResolvedValue({ status: 'clean' });
+    const handler = makeCodeCheckHandler({ callModel, loadStepText, scanSubmission });
+
+    const req = mockReq({
+      body: {
+        tutorialSlug: 'sample',
+        stepNumber: 2,
+        file: {
+          fileName: 'index.js',
+          contentBase64: Buffer.from('console.log(1);').toString('base64'),
+        },
+      },
+    });
+    const res = mockRes();
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.jsonBody).toEqual({ error: 'file_upload_not_allowed' });
+    expect(callModel).not.toHaveBeenCalled();
+  });
+
+  it('valid Base64 UTF-8 file passes scan when allowFileUpload=true, preserves exact decoded text, and returns 200', async () => {
+    const { CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
+    await UPDATE(CodeCheckSpecs)
+      .set({ allowFileUpload: true })
+      .where({ tutorial_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', stepNumber: 2 });
+
     const callModel = passModel();
     const scanSubmission = vi.fn().mockResolvedValue({
       status: 'clean',

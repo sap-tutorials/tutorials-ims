@@ -183,6 +183,27 @@ service CatalogService {
 }
 ```
 
+### 6.1 Opt-In File Upload on `[CODECHECK_N]` (Default OFF)
+
+By default, `[CODECHECK_N]` renders only the paste textarea. To let learners upload a UTF-8 text file (up to 20 KB total, scanned via SAP BTP Malware Scanning before AI grading), opt in explicitly with `###AllowFileUpload` (single/any file) or `###Files` (one or up to 5 expected relative file paths):
+
+```text
+[CODECHECK_4]
+###Goal
+Define the `Books` entity in `db/schema.cds` and expose it read-only in `srv/cat-service.cds`.
+###Language
+cds
+###AllowFileUpload
+true
+###Files
+- db/schema.cds (required)
+- srv/cat-service.cds (required)
+- srv/cat-service.js (optional)
+```
+
+- Adding `###Files` automatically enables `allowFileUpload` and displays an expected-files checklist in the UI.
+- Omitting both `###AllowFileUpload` and `###Files` keeps the step strictly paste-only (both in the UI and enforced server-side on `POST /api/codecheck`).
+
 ---
 
 ## 7. Automated Step Assertions (`[ASSERT_N]`)
