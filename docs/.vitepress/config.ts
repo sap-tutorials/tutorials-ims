@@ -201,6 +201,7 @@ export default defineConfig({
           { text: 'GitHub credential proof',      link: '/developers/operations/credential-github-proof' },
           { text: 'Credential inventory and policy', link: '/developers/operations/credential-inventory-and-policy' },
           { text: 'Credential rotation',       link: '/developers/operations/credential-rotation' },
+          { text: 'NextGen retention provisioning', link: '/developers/operations/data-privacy-retention-provisioning' },
           { text: 'Dedupe Step rows',          link: '/developers/operations/dedupe-step-rows' },
           { text: 'Migration from IMS',        link: '/developers/operations/migration-from-ims' },
           { text: 'Deploy checklist',          link: '/developers/operations/deploy-checklist' },
