@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T22:05:53.690Z",
+  "generatedAt": "2026-12-10T12:54:29.942Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,110 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3385",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3385,
+      "title": "Author opt-in configuration for AI code-check file uploads",
+      "summary": "Tutorial authors can now explicitly opt individual code-check steps into single or multi-file uploads in their validation rules while keeping existing code checks paste-only by default.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T12:50:59Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3385"
+    },
+    {
+      "id": "tutorials-ims#3383",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3383,
+      "title": "Single and multi-file uploads for AI code checks with malware scanning",
+      "summary": "Learners can now upload up to five UTF-8 source or configuration files directly into opted-in AI code checks, with automatic SAP BTP Malware Scanning verification before AI grading.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T07:59:59Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3383"
+    },
+    {
+      "id": "tutorials-ims#3381",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3381,
+      "title": "Preserve repository catalog entries during single-tutorial rebuilds",
+      "summary": "Newly published tutorials now immediately record their source repository metadata during targeted content rebuilds so authors see complete repository links in their tutorial dashboard.",
+      "category": "Fix",
+      "mergedAt": "2026-12-10T07:09:30Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3381"
+    },
+    {
+      "id": "tutorials-ims#3377",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3377,
+      "title": "Enable OAuth sign-in broker for the SAGE authoring extension",
+      "summary": "The portal OAuth broker now serves sign-in flows for the SAGE VS Code authoring extension across development and production environments.",
+      "category": "Feature",
+      "mergedAt": "2026-12-09T20:47:42Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3377"
+    },
+    {
+      "id": "tutorials-ims#3375",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3375,
+      "title": "Author-scoped MCP tools for owned tutorials, feedback, and taxonomy tags",
+      "summary": "Authenticated tutorial authors can now query their owned tutorials, inspect learner ratings and comments, check slug availability, and search taxonomy tags directly through the MCP server and SAGE extension.",
+      "category": "Feature",
+      "mergedAt": "2026-12-09T19:41:45Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3375"
+    },
+    {
+      "id": "tutorials-ims#3369",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3369,
+      "title": "Publish updated AI authoring and platform skills to main",
+      "summary": "Promotes the expanded SAP developer portal and tutorial authoring skill definitions to the default branch for the SAP AI Skills Library.",
+      "category": "Docs",
+      "mergedAt": "2026-12-09T17:36:30Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3369"
+    },
+    {
+      "id": "tutorials-ims#3368",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3368,
+      "title": "Add tutorial authoring skills and automated repository skill sync",
+      "summary": "Introduces reusable AI skills for authoring, branching, quizzes, and freshness upgrades alongside automation to keep skill definitions synchronized across tutorial repositories.",
+      "category": "Feature",
+      "mergedAt": "2026-12-09T17:27:56Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3368"
+    },
+    {
+      "id": "tutorials-ims#3366",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3366,
+      "title": "Release 1.49.0 platform promotion",
+      "summary": "Promotes the unified feedback experience, SAP BTP Data Privacy Integration services, Joule multi-tier model routing, and SAGE extension hosting to production.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-08T22:18:18Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3366"
+    },
     {
       "id": "tutorials-ims#3365",
       "repo": "tutorials-ims",
