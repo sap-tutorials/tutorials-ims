@@ -159,7 +159,31 @@ This replaced two fragile predecessors (both retired):
 - the `test/data/com.sap.developers.ims-HomepageShelves.csv` seed CSV, which — while it lived in `db/data` — compiled to an `.hdbtabledata` with `include_filter: []` and **full-replaced the table on every deploy whose CSV hash changed**, wiping curated/third-party rows and admin edits (the root cause of the recurring "shelf links disappeared" incidents); and
 - the manual `npm run seed:thirdparty` promotion step (DEV/PROD-ambiguous — it followed the CDS binding, so it could silently target the wrong environment).
 
-To add or curate a baseline link: edit `homepage-shelves-defaults.js`, or use `/admin-ui/#homepage` at runtime (see **Add shelf entry** above). No CSV, no manual seed script.
+To add or curate a baseline link: use `/admin-ui/#homepage` at runtime (see **Add shelf entry** above), or for AI/batch changes use the `AdminService` batch curation tools (`/mcp-admin`, `/mcp-pat/admin`, or `npm run admin:curate`).
+
+### Cold-bootstrap seed files vs. ongoing `AdminService` mass-curation (#3393)
+
+`srv/lib/homepage/homepage-shelves-defaults.js`, `scripts/seed-for-you-candidates.cjs`, and `scripts/seed-sapphire-2026-concepts.js` are **cold-start bootstrap fixtures only** (populating an empty SQLite test DB or a brand-new BTP space). Because boot seeds intentionally skip existing `(verb, url)` / `targetSlug` / `slug` rows so they never overwrite `/admin-ui/` curation, editing seed files does **not** update existing rows in DEV or PROD HANA.
+
+All ongoing AI-driven or batch curation of shelves, the "For you" candidate pool, missions, groups, and concepts MUST go through the `AdminService` batch curation actions (`srv/admin-service-mcp.cds` + `srv/lib/admin-curation-tools.js`):
+
+- `curate_homepage_shelves(ops, dryRun, allowOverwriteReviewed)`
+- `curate_for_you_candidates(ops, dryRun)`
+- `curate_missions_and_groups(ops, dryRun)`
+- `curate_concepts(ops, dryRun, allowOverwriteReviewed)`
+- Read-only inspection: `list_homepage_shelves`, `list_for_you_candidates`, `get_mission_or_group_detail`
+
+All four curation actions default to `dryRun: true` (returning structured `before` → `after` diffs and `humanEditedWarning` flags), enforce draft locks (`409 Conflict` when an active `/admin-ui/` draft exists) and persona-cohort minimums (`min: 3` on `HomepageForYouCandidates`), record `BtpAuditLog` attribution (`mcp:<user>` or `cli:<user>`), and trigger a 60s-debounced `scheduleRebuild(..., { mode: 'catalog-only' })` on commit.
+
+Invoke remotely over MCP (`/mcp-admin` or `/mcp-pat/admin`) or locally via CLI:
+
+```bash
+# 1. Preview field-level diff (dryRun: true by default)
+npm run admin:curate -- --env prod --file changes.json
+
+# 2. Commit after reviewing diff
+npm run admin:curate -- --env prod --file changes.json --commit
+```
 
 ---
 

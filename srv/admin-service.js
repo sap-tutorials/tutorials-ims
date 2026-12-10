@@ -57,6 +57,7 @@ import { validateTags, KNOWN_TAGS } from './lib/homepage/persona-tag-validator.j
 import { VERB_DEFAULTS, SHELF_DEFAULTS } from './lib/homepage/verb-shelf-defaults.js';   // #1089
 import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js';
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
+import * as adminCuration from './lib/admin-curation-tools.js'; // #3393 batch curation tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
 import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
@@ -4639,6 +4640,24 @@ export default class AdminService extends cds.ApplicationService {
     this.on('promote_community_to_mission', mcpAdmin.handlePromoteCommunity);
     this.on('trigger_rebuild', mcpAdmin.handleTriggerRebuild);
     this.on('publish_content', mcpAdmin.handlePublishContent);
+
+    // #3393 — First-class Agent Mass-Curation via AdminService (MCP + CLI)
+    const curationCtx = { auditEvent, scheduleRebuild };
+    this.on('curate_homepage_shelves', function (req) {
+      return adminCuration.handleCurateHomepageShelves.call(this, req, curationCtx);
+    });
+    this.on('curate_for_you_candidates', function (req) {
+      return adminCuration.handleCurateForYouCandidates.call(this, req, curationCtx);
+    });
+    this.on('curate_missions_and_groups', function (req) {
+      return adminCuration.handleCurateMissionsAndGroups.call(this, req, curationCtx);
+    });
+    this.on('curate_concepts', function (req) {
+      return adminCuration.handleCurateConcepts.call(this, req, curationCtx);
+    });
+    this.on('list_homepage_shelves', adminCuration.handleListHomepageShelves);
+    this.on('list_for_you_candidates', adminCuration.handleListForYouCandidates);
+    this.on('get_mission_or_group_detail', adminCuration.handleGetMissionOrGroupDetail);
 
     // ── Freshness detector actions (task-7) ──────────────────────────────────
     // checkFreshness: per-tutorial trigger — runs detection+persist INLINE (v1).

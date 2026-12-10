@@ -2,7 +2,12 @@
 'use strict';
 
 /**
- * seed-for-you-candidates.cjs — Seed the HomepageForYouCandidates pool.
+ * seed-for-you-candidates.cjs — Cold-bootstrap seed for the HomepageForYouCandidates pool.
+ *
+ * COLD-BOOTSTRAP FIXTURE ONLY (#3393): Use this script only to bootstrap an
+ * empty subaccount or test DB. For ongoing DEV/PROD curation of the "For you"
+ * pool, use AdminService.curate_for_you_candidates (via /mcp-admin,
+ * /mcp-pat/admin, or `npm run admin:curate`) or `/admin-ui/#homepage`.
  *
  * The "For you" row on the developer-portal homepage draws from
  * `com.sap.developers.ims.HomepageForYouCandidates`. The pool must hold

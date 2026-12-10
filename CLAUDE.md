@@ -39,6 +39,10 @@ gh workflow run rebuild-content.yml --repo sap-tutorials/tutorials-ims --ref mai
   -f mode=full                          # full rebuild, ~10 min
 
 # Migration & QA channel — see docs/developers/operations/{migration-from-ims,qa-channel-bootstrap}.md
+
+# Admin mass-curation (shelves, For-You, missions/groups, concepts — dryRun by default)
+npm run admin:curate -- --env dev --file changes.json            # preview diff
+npm run admin:curate -- --env dev --file changes.json --commit   # commit + audit + catalog rebuild
 ```
 
 Fetch tutorials before `dev` or `build`. Delete `.tutorial-cache/` to force re-fetch.
@@ -138,6 +142,7 @@ The load-bearing few. **Full detail for every relocated item → [tutorials-ims-
 - **`ignore-scripts=true` silences all `pre*`/`post*` hooks** — local `build:all` does NOT fire `postbuild:apps`; island-manifest + `build:page-fallback` are wired as explicit `build:all` steps. Rely on the hook and merged JS/CSS ships dead (unhashed island paths) → "not deployed" despite a green deploy. → gotchas.md "Build artifacts & lifecycle hooks".
 - **Deploy refuses a dirty Hugo working tree (#2886)** — uncommitted edits under `hugo/assets/**` or `hugo/layouts/**` make Hugo fingerprint dirty CSS/JS, so the approuter serves a hash the committed-source content pipeline never bakes → 404 on every tutorial (the 2026-10-21 PROD-down). `deploy-mta.cjs` **Step 0.5** `die(1)`s on any tracked-modified build input (branch/SHA guards miss it — a dirty tree keeps the same HEAD SHA). Fix: commit or `git stash push -- <file>`. → gotchas.md "Deploy bakes dirty working-tree CSS".
 - **`hugo/content/tutorials/` is entirely generated** — never edit; `fetch-tutorials` overwrites. Edit `scripts/parsers/` or source repos.
+- **Seed files (`srv/lib/homepage/homepage-shelves-defaults.js`, `scripts/seed-for-you-candidates.cjs`, `scripts/seed-sapphire-2026-concepts.js`) are cold-start fixtures only (#3393)** — they bootstrap empty SQLite test DBs and brand-new BTP spaces; do NOT edit them for ongoing content curation. Ongoing AI/operator additions or updates to `HomepageShelves`, `HomepageForYouCandidates`, `Missions`, `Groups`, and `Concepts` MUST go through `AdminService` batch curation (`curate_homepage_shelves`, `curate_for_you_candidates`, `curate_missions_and_groups`, `curate_concepts`) via `/mcp-admin`, `/mcp-pat/admin`, or `npm run admin:curate -- --env <dev|prod> --file <spec.json> [--commit]`.
 - **Group/Mission completions are rollup-derived (#1934)** — `srv/lib/completion-rollup.js` recomputes parents after any TUTORIAL/PUZZLE/CHECKPOINT/PETOBERFEST completion; upserts on `(user_ID, taskLegacyId, taskType)`; NOT a `content-store.js` dep. → gotchas.md "Completions rollup".
 - **Never run `publish-content` from a workstation** — use `gh workflow run rebuild-content.yml`; workstation publishes skip CI validation.
 - **Tutorial slugs are lowercase canonical** — always `.toLowerCase()` before comparing to publish payload; mismatch = "0 steps" on group SSR.
