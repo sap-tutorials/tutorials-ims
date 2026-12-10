@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T12:54:29.942Z",
+  "generatedAt": "2026-12-10T19:13:54.250Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,136 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3398",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3398,
+      "title": "Author-controlled AI challenges with preview",
+      "summary": "Tutorial authors can explicitly enable AI challenges for selected steps and preview the generated questions and reference answers before publishing.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T17:34:18Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3398"
+    },
+    {
+      "id": "tutorials-ims#3397",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3397,
+      "title": "Prevent scheduled-job test deadlocks",
+      "summary": "Scheduled jobs now reuse active database transactions, preventing deadlocks when testing the platform locally.",
+      "category": "Fix",
+      "mergedAt": "2026-12-10T17:19:37Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3397"
+    },
+    {
+      "id": "tutorials-ims#3396",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3396,
+      "title": "Sharper homepage video thumbnails",
+      "summary": "Featured homepage videos now use higher-resolution thumbnails with automatic fallbacks, while smaller video tiles display correctly proportioned images.",
+      "category": "Fix",
+      "mergedAt": "2026-12-10T17:00:09Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3396"
+    },
+    {
+      "id": "tutorials-ims#3395",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3395,
+      "title": "Safe batch content curation for administrators",
+      "summary": "Administrators can update homepage recommendations, missions, groups, and concepts in batches using AI tools or a command-line interface, with previews and protections for reviewed content.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T16:55:05Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3395"
+    },
+    {
+      "id": "tutorials-ims#3392",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3392,
+      "title": "SAP terminology lookup and smarter search",
+      "summary": "Developers can look up approved SAP terminology through AI tools and find relevant tutorials using former product names, while authors receive checks for outdated naming.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T16:03:56Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3392"
+    },
+    {
+      "id": "tutorials-ims#3391",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3391,
+      "title": "Updated Joule Studio AI agent guidance",
+      "summary": "Developers can explore updated Joule Studio AI agent guidance, hands-on tutorials, and a new terminology lesson covering intent-based development and agent collaboration.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T15:57:58Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3391"
+    },
+    {
+      "id": "tutorials-ims#3390",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3390,
+      "title": "SAP naming guidance in authoring tools",
+      "summary": "Tutorial authors can look up approved SAP names and check Markdown for naming issues in both portal and SAGE authoring tools without changing code or URLs.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T15:50:36Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3390"
+    },
+    {
+      "id": "tutorials-ims#3389",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3389,
+      "title": "Central catalog of approved SAP names",
+      "summary": "The platform now maintains a shared catalog of approved SAP product names, abbreviations, and historical names to support consistent terminology across tutorials.",
+      "category": "Feature",
+      "mergedAt": "2026-12-10T15:49:07Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3389"
+    },
+    {
+      "id": "tutorials-ims#3387",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3387,
+      "title": "Developer Portal release 1.50.0",
+      "summary": "Release 1.50.0 brings together SAGE authoring improvements and optional file uploads for AI code checks with malware scanning.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-10T13:09:59Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3387"
+    },
+    {
+      "id": "tutorials-ims#3386",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3386,
+      "title": "Release 1.50.0 notes refreshed",
+      "summary": "The release notes now include recent authoring improvements and optional AI code-check file uploads to help developers keep up with platform changes.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-10T13:07:35Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3386"
+    },
     {
       "id": "tutorials-ims#3385",
       "repo": "tutorials-ims",
