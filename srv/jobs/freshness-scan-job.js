@@ -46,7 +46,8 @@ export async function runFreshnessScan(_logId, opts = {}) {
       // NON-DESTRUCTIVE fail-open: on a real fault skip persist entirely so the
       // prior report + author dispositions are left intact (never wiped).
       if (!r.ok) { LOG.warn(`detection faulted for ${t.ID} — skipping persist (prior report kept)`); continue; }
-      await cds.tx(async () => {
+      const runInTx = (fn) => (cds.context?.tx ? fn(cds.tx(cds.context)) : cds.tx(fn));
+      await runInTx(async () => {
         await persistReport({ db, tutorialId: t.ID, model: r.model, costCents: r.costCents, findings: r.findings });
       });
       scanned++;

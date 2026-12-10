@@ -11,7 +11,8 @@ const LOG = cds.log('top-tutorials');
 export async function runTopTutorials(_logId) {
   const started = Date.now();
   try {
-    const { count, computedAt } = await cds.tx(async (tx) => recomputeSnapshot(tx));
+    const runInTx = (fn) => (cds.context?.tx ? fn(cds.tx(cds.context)) : cds.tx(fn));
+    const { count, computedAt } = await runInTx((tx) => recomputeSnapshot(tx));
     LOG.info(`snapshot rewritten in ${Date.now() - started}ms — ${count} rows at ${computedAt.toISOString()}`);
     return { count, computedAt };
   } catch (err) {

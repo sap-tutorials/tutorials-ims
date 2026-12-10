@@ -173,4 +173,19 @@ describe('runReshuffleVideoRotation (#1031)', () => {
     }));
     expect(ids).toEqual(['OLD1', 'OLD2']);
   });
+
+  it('does not deadlock single-connection SQLite when dispatched inside CronService tx (#2552)', async () => {
+    await seedConfig(db, { videoBandAnchorCount: 0, videoBandRotationCount: 2 });
+    await seedVideo(db, 'A', 10, 1000);
+    await seedVideo(db, 'B', 10, 2000);
+
+    const cronSrv = cds.services['com.sap.developers.ims.CronService'];
+    await cronSrv.tx({}, async () => {
+      await cronSrv.emit('cron.reshuffle-video-rotation', {});
+    });
+
+    const rows = await SELECT.from(cds.entities(NS).HomepageVideoRotation)
+      .columns('video_ID', 'rank').orderBy({ rank: 'asc' });
+    expect(rows.length).toBe(2);
+  });
 });

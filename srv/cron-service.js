@@ -34,13 +34,25 @@ export default class CronService extends cds.ApplicationService {
       LOG.info(`JOB_REGISTRY already populated (${_getJobRegistry().size} entries); skipping registerJobs()`);
     }
 
+    // In unit tests (CRON_SCHEDULE_DISABLED=true), still wire all cron.<name>
+    // handlers on CronService so explicit test emissions / schedule() calls
+    // work, but skip arming the 56 wall-clock timers in SchedulingService (and
+    // the boot-time outbox/PipelineLog sweeps) unless `this.schedule` was
+    // stubbed on the instance (e.g. test/unit/srv/cron-service.test.js).
+    // Prevents wall-clock ticks (e.g. reshuffle-video-rotation at :19) from
+    // firing mid-test and contending with single-connection in-memory SQLite.
+    const skipWallClockSchedules =
+      process.env.CRON_SCHEDULE_DISABLED === 'true' && !Object.hasOwn(this, 'schedule');
+
     // Wire one handler + one schedule() call per registered job.
     for (const job of _getJobRegistry().values()) {
       const eventName = `cron.${job.jobName}`;
       this.on(eventName, () => runJobByName(job.jobName));
-      await this.schedule(eventName, {})
-        .every(job.schedule)
-        .as(job.jobName);
+      if (!skipWallClockSchedules) {
+        await this.schedule(eventName, {})
+          .every(job.schedule)
+          .as(job.jobName);
+      }
     }
     LOG.info(`CronService wired ${_getJobRegistry().size} scheduled jobs via CAP scheduling API`);
 
@@ -52,13 +64,15 @@ export default class CronService extends cds.ApplicationService {
     // Fail-open: never throws, so a DB hiccup here can't crash boot.
     // Deferred to the next tick so it never blocks super.init() /
     // schedule registration; a slow reconcile SELECT can't delay serving.
-    setImmediate(() => {
-      reconcileOrphanedRunningJobs()
-        .then(({ closed }) => {
-          if (closed > 0) LOG.info(`boot reconcile closed ${closed} orphaned RUNNING scheduled-job row(s) (#1293)`);
-        })
-        .catch(err => LOG.warn(`boot reconcile failed: ${err.message ?? err}`));
-    });
+    if (!skipWallClockSchedules) {
+      setImmediate(() => {
+        reconcileOrphanedRunningJobs()
+          .then(({ closed }) => {
+            if (closed > 0) LOG.info(`boot reconcile closed ${closed} orphaned RUNNING scheduled-job row(s) (#1293)`);
+          })
+          .catch(err => LOG.warn(`boot reconcile failed: ${err.message ?? err}`));
+      });
+    }
 
     // #2782: outbox tombstone reaper — the durable fix for the blue-green
     // cutover stall. A SIGTERM mid-tick leaves a cds.outbox.Messages row stuck
@@ -77,28 +91,30 @@ export default class CronService extends cds.ApplicationService {
     // (a) One boot-time sweep, deferred so it never blocks super.init() /
     //     schedule registration — clears any tombstone the instance that just
     //     cut over left behind. Fail-open (reaper never throws).
-    setImmediate(() => {
-      reapTombstonedOutboxRows(jobSchedules)
-        .then(({ reaped, inspected }) => {
-          if (reaped > 0) LOG.warn(`boot reap cleared ${reaped} outbox tombstone(s) of ${inspected} processing row(s) (#2782)`);
-        })
-        .catch(err => LOG.warn(`boot reap failed: ${err.message ?? err}`));
-    });
+    if (!skipWallClockSchedules) {
+      setImmediate(() => {
+        reapTombstonedOutboxRows(jobSchedules)
+          .then(({ reaped, inspected }) => {
+            if (reaped > 0) LOG.warn(`boot reap cleared ${reaped} outbox tombstone(s) of ${inspected} processing row(s) (#2782)`);
+          })
+          .catch(err => LOG.warn(`boot reap failed: ${err.message ?? err}`));
+      });
 
-    // (a2) #3171: boot-time dead-letter reset. A row dead-lettered at
-    //      attempts=maxAttempts (status=NULL) survives restarts — the
-    //      init().every().as() UPSERT advances `timestamp` but PRESERVES
-    //      `attempts`, so a freshly-rebooted (now-wired) instance would still
-    //      never retry it until the first periodic self-heal tick. Clearing it
-    //      at boot (parity with the reaper boot sweep) recovers it immediately.
-    //      Only resets registered-job rows; fail-open.
-    setImmediate(() => {
-      resetDeadLetteredScheduledJobRows(jobSchedules)
-        .then(({ reset, inspected }) => {
-          if (reset > 0) LOG.warn(`boot dead-letter reset cleared ${reset} of ${inspected} dead-lettered scheduled-job row(s) (#3171)`);
-        })
-        .catch(err => LOG.warn(`boot dead-letter reset failed: ${err.message ?? err}`));
-    });
+      // (a2) #3171: boot-time dead-letter reset. A row dead-lettered at
+      //      attempts=maxAttempts (status=NULL) survives restarts — the
+      //      init().every().as() UPSERT advances `timestamp` but PRESERVES
+      //      `attempts`, so a freshly-rebooted (now-wired) instance would still
+      //      never retry it until the first periodic self-heal tick. Clearing it
+      //      at boot (parity with the reaper boot sweep) recovers it immediately.
+      //      Only resets registered-job rows; fail-open.
+      setImmediate(() => {
+        resetDeadLetteredScheduledJobRows(jobSchedules)
+          .then(({ reset, inspected }) => {
+            if (reset > 0) LOG.warn(`boot dead-letter reset cleared ${reset} of ${inspected} dead-lettered scheduled-job row(s) (#3171)`);
+          })
+          .catch(err => LOG.warn(`boot dead-letter reset failed: ${err.message ?? err}`));
+      });
+    }
 
     // (b) Periodic self-heal: every ~10 min, re-reap (a tombstone can be
     //     created AFTER this instance booted, so the boot sweep can't catch it),
