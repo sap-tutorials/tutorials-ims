@@ -1405,6 +1405,101 @@
               "mood": "celebrate"
             }
           ]
+        },
+        {
+          "id": "unit-5-ai-lesson-3",
+          "legacyId": 90015,
+          "title": "Agentic AI & Joule Studio",
+          "acronyms": [
+            {
+              "tla": "IBD",
+              "expansion": "Intent-Based Development",
+              "blurb": "Joule Studio's structured six-phase workflow (Intent, PRD, Specification, Solution, Testing, Deployment) that turns a business intent into a deployed Python AI agent grounded on SAP Knowledge Graph and SAP LeanIX.",
+              "category": "ai"
+            },
+            {
+              "tla": "A2A",
+              "expansion": "Agent2Agent Protocol",
+              "blurb": "The open interoperability protocol used by Joule Orchestrator to discover (via Agent Cards) and invoke AI agents across SAP Agent Gateway.",
+              "category": "ai"
+            },
+            {
+              "tla": "PRD",
+              "expansion": "Product Requirements Document",
+              "blurb": "Phase 2 artifact in Joule Studio's Intent-Based Development, generated using SAP Knowledge Graph and SAP Domain Models. Its acceptance criteria become AI eval cases.",
+              "category": "ai"
+            },
+            {
+              "tla": "HITL",
+              "expansion": "Human-in-the-Loop",
+              "blurb": "An agentic governance pattern where high-impact or write actions require explicit human review and approval (for example via SAP Task Center) before an AI agent executes them.",
+              "category": "ai"
+            }
+          ],
+          "beats": [
+            {
+              "type": "story",
+              "kasimir": "Ready to build autonomous agents in Joule Studio? IBD, A2A, PRD, HITL — the four acronyms that turn a plain-language business intent into a governed, production-ready AI agent.",
+              "mood": "teaching"
+            },
+            {
+              "type": "drill",
+              "kind": "mc",
+              "tla": "IBD",
+              "prompt": "What does IBD stand for?",
+              "answer": "Intent-Based Development",
+              "distractors": [
+                "Interactive Bot Designer",
+                "Integrated Backend Deployment"
+              ],
+              "kasimirRight": "IBD — from business intent to a working Python agent in six structured phases! 🐾",
+              "kasimirWrong": "IBD = Intent-Based Development — Joule Studio's six-phase workflow from intent and PRD to specification, code, tests, and deployment."
+            },
+            {
+              "type": "drill",
+              "kind": "mc",
+              "tla": "A2A",
+              "prompt": "What does A2A stand for?",
+              "answer": "Agent2Agent Protocol",
+              "distractors": [
+                "App-to-API Adapter",
+                "Automated Agent Authorization"
+              ],
+              "kasimirRight": "A2A — agents talking to agents with proper Agent Cards! Very polite. 🤝",
+              "kasimirWrong": "A2A = Agent2Agent Protocol — each Joule Studio agent runs as an A2A server and publishes an Agent Card."
+            },
+            {
+              "type": "drill",
+              "kind": "mc",
+              "tla": "PRD",
+              "prompt": "What does PRD stand for?",
+              "answer": "Product Requirements Document",
+              "distractors": [
+                "Platform Runtime Descriptor",
+                "Prompt Routing Definition"
+              ],
+              "kasimirRight": "PRD — treat it like source code, because your AI evals come straight from its acceptance criteria! 📋",
+              "kasimirWrong": "PRD = Product Requirements Document — generated in Phase 2 of Joule Studio IBD to define goals, scope, and testable acceptance criteria."
+            },
+            {
+              "type": "drill",
+              "kind": "mc",
+              "tla": "HITL",
+              "prompt": "What does HITL stand for?",
+              "answer": "Human-in-the-Loop",
+              "distractors": [
+                "Hosted Inference Trigger Layer",
+                "Hybrid Integration Transport Link"
+              ],
+              "kasimirRight": "HITL — keeping a human (or a sensible cat) in the approval loop before an agent writes to production! 🛡️",
+              "kasimirWrong": "HITL = Human-in-the-Loop — requiring human review and approval for critical agent decisions and write operations."
+            },
+            {
+              "type": "story",
+              "kasimir": "Lesson complete! You've mastered IBD, A2A, PRD, HITL. Kasimir approves. 🐱",
+              "mood": "celebrate"
+            }
+          ]
         }
       ]
     }

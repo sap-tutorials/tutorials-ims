@@ -84,6 +84,7 @@ export async function runFetchHelpDocs(logId, opts = {}) {
       'cap-cloud-sap': { rowsFetched: 0, fetcherRejected: false, reason: null },
       'ui5-sap-com': { rowsFetched: 0, fetcherRejected: false, reason: null },
       'architecture-sap-com': { rowsFetched: 0, fetcherRejected: false, reason: null },
+      'btp-ai-bp': { rowsFetched: 0, fetcherRejected: false, reason: null },
     },
   };
 

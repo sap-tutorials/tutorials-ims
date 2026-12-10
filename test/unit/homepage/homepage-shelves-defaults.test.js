@@ -56,4 +56,20 @@ describe('HOMEPAGE_SHELVES_DEFAULTS (canonical baseline)', () => {
       expect(titles, `missing third-party link ${t}`).toContain(t);
     }
   });
+
+  it('features Joule Studio: Creating AI Agents in AI START_HERE top-3 preview and removes stale Q3 2026 copy (#3388)', () => {
+    const aiStartHere = HOMEPAGE_SHELVES_DEFAULTS
+      .filter((r) => r.verb === 'AI' && r.shelf === 'START_HERE' && r.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const top3Urls = aiStartHere.slice(0, 3).map((r) => r.url);
+    expect(top3Urls).toContain(
+      'https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents',
+    );
+    for (const r of HOMEPAGE_SHELVES_DEFAULTS) {
+      expect(r.description || '').not.toContain('Q3 2026');
+      if (r.tagline) expect(r.tagline.length, `tagline len on ${r.title}`).toBeLessThanOrEqual(140);
+      if (r.whyItMatters) expect(r.whyItMatters.length, `whyItMatters len on ${r.title}`).toBeLessThanOrEqual(800);
+      if (r.description) expect(r.description.length, `description len on ${r.title}`).toBeLessThanOrEqual(280);
+    }
+  });
 });

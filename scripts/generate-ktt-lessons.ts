@@ -571,6 +571,43 @@ const SEED: SeedEntry[] = [
     kasimirRight: 'MCP — the open standard wiring AI models to tools and data. Very current! 🔌',
     kasimirWrong: 'MCP = Model Context Protocol — the open standard connecting AI assistants to tools and data.',
   },
+  // Lesson 5-3
+  {
+    tla: 'IBD', expansion: 'Intent-Based Development',
+    blurb: 'Joule Studio\'s structured six-phase workflow (Intent, PRD, Specification, Solution, Testing, Deployment) that turns a business intent into a deployed Python AI agent grounded on SAP Knowledge Graph and SAP LeanIX.',
+    category: 'ai',
+    unitId: 'unit-5-ai', lessonIdx: 2,
+    distractors: ['Interactive Bot Designer', 'Integrated Backend Deployment'],
+    kasimirRight: 'IBD — from business intent to a working Python agent in six structured phases! 🐾',
+    kasimirWrong: 'IBD = Intent-Based Development — Joule Studio\'s six-phase workflow from intent and PRD to specification, code, tests, and deployment.',
+  },
+  {
+    tla: 'A2A', expansion: 'Agent2Agent Protocol',
+    blurb: 'The open interoperability protocol used by Joule Orchestrator to discover (via Agent Cards) and invoke AI agents across SAP Agent Gateway.',
+    category: 'ai',
+    unitId: 'unit-5-ai', lessonIdx: 2,
+    distractors: ['App-to-API Adapter', 'Automated Agent Authorization'],
+    kasimirRight: 'A2A — agents talking to agents with proper Agent Cards! Very polite. 🤝',
+    kasimirWrong: 'A2A = Agent2Agent Protocol — each Joule Studio agent runs as an A2A server and publishes an Agent Card.',
+  },
+  {
+    tla: 'PRD', expansion: 'Product Requirements Document',
+    blurb: 'Phase 2 artifact in Joule Studio\'s Intent-Based Development, generated using SAP Knowledge Graph and SAP Domain Models. Its acceptance criteria become AI eval cases.',
+    category: 'ai',
+    unitId: 'unit-5-ai', lessonIdx: 2,
+    distractors: ['Platform Runtime Descriptor', 'Prompt Routing Definition'],
+    kasimirRight: 'PRD — treat it like source code, because your AI evals come straight from its acceptance criteria! 📋',
+    kasimirWrong: 'PRD = Product Requirements Document — generated in Phase 2 of Joule Studio IBD to define goals, scope, and testable acceptance criteria.',
+  },
+  {
+    tla: 'HITL', expansion: 'Human-in-the-Loop',
+    blurb: 'An agentic governance pattern where high-impact or write actions require explicit human review and approval (for example via SAP Task Center) before an AI agent executes them.',
+    category: 'ai',
+    unitId: 'unit-5-ai', lessonIdx: 2,
+    distractors: ['Hosted Inference Trigger Layer', 'Hybrid Integration Transport Link'],
+    kasimirRight: 'HITL — keeping a human (or a sensible cat) in the approval loop before an agent writes to production! 🛡️',
+    kasimirWrong: 'HITL = Human-in-the-Loop — requiring human review and approval for critical agent decisions and write operations.',
+  },
 ];
 
 /** Unit metadata (title, icon, order). */
@@ -630,10 +667,11 @@ const UNITS: UnitMeta[] = [
     title: 'SAP & AI',
     icon: '🤖',
     order: 5,
-    lessonTitles: ['AI Foundations', 'SAP\'s AI Stack'],
+    lessonTitles: ['AI Foundations', 'SAP\'s AI Stack', 'Agentic AI & Joule Studio'],
     lessonIntros: [
       'Everyone\'s talking about AI, but half of them can\'t spell the acronyms. Let\'s fix that. AI, ML, LLM, RAG — the vocabulary you need before we get to the SAP-flavoured parts.',
       'Now the SAP twist. BAIP, NLP, ISLM, MCP — how SAP wraps all that clever maths into a governed, enterprise-ready platform. Even a cat can sound like a solution architect after this.',
+      'Ready to build autonomous agents in Joule Studio? IBD, A2A, PRD, HITL — the four acronyms that turn a plain-language business intent into a governed, production-ready AI agent.',
     ],
   },
 ];

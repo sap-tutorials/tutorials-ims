@@ -49,12 +49,17 @@ describe('SAPPHIRE_2026_CONCEPTS (#858)', () => {
     }
   });
 
-  it('covers the four Sapphire 2026 headline concepts by exact slug', () => {
+  it('covers the four Sapphire 2026 headline concepts and Joule Studio IBD concepts by exact slug', () => {
     const slugs = new Set(SAPPHIRE_2026_CONCEPTS.map(c => c.slug));
     expect(slugs.has('business-data-cloud')).toBe(true);
     expect(slugs.has('business-ai-platform')).toBe(true);
     expect(slugs.has('joule-studio')).toBe(true);
     expect(slugs.has('agentic-ai')).toBe(true);
+    expect(slugs.has('intent-based-development')).toBe(true);
+    expect(slugs.has('agent-gateway')).toBe(true);
+    expect(slugs.has('ai-agent-hub')).toBe(true);
+    expect(slugs.has('agent2agent-protocol')).toBe(true);
+    expect(slugs.has('joule-studio-cli')).toBe(true);
   });
 
   it('module is frozen so callers can\'t mutate the shipped list', () => {
