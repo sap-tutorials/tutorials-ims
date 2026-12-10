@@ -1,9 +1,9 @@
 // srv/lib/code-check-handler.js
 // Express handler factory for POST /api/codecheck.
 // Rate-limits per user (30/hour) and per (user, slug, step) (5/5 min).
-// LLM caller and step-loader are injected at the call site (srv/server.js)
-// so unit tests run without network or HANA, and the closure can never
-// capture a stale null from a module-level variable.
+// LLM caller, step-loader, and optional malware-scanner are injected at the
+// call site (srv/server.js) so unit tests run without network or HANA, and the
+// closure can never capture a stale null from a module-level variable.
 //
 // Auth: read `cds.context.user`, NOT `req.user`. The CAP June 2024 release
 // note (https://cap.cloud.sap/docs/releases/2024/jun24) clarifies that
@@ -15,17 +15,28 @@
 // (issue surfaced 2026-06-23). Falls back to `req.user` if `cds.context` is
 // unset so existing unit tests that inject `mockReq({ user })` keep working.
 
+import { TextDecoder } from 'node:util';
 import cds from '@sap/cds';
 import { dispatchCheckCode } from './code-check-tool.js';
+import { defaultScanSubmission } from './malware-scanner.js';
 
 // ---------------------------------------------------------------------------
-// Rate-limit configuration + state
+// Rate-limit + validation configuration
 // ---------------------------------------------------------------------------
 
 const PER_USER_LIMIT = { count: 30, windowMs: 60 * 60 * 1000 };   // 30 / hour
 const PER_STEP_LIMIT = { count: 5,  windowMs: 5  * 60 * 1000 };   // 5  / 5 min
 
-const MAX_CODE_BYTES = 20_000;
+export const MAX_CODE_BYTES = 20_000;
+const MAX_FILENAME_LENGTH = 255;
+
+const STRICT_BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+const BLOCKED_FILENAME_RE =
+  /(?:^|[\\/])(?:\.env(?:\..+)?|id_rsa(?:\..+)?|id_ed25519(?:\..+)?|.*\.(?:pem|key|p12|pfx|jks|keystore))$/i;
+
+const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 // Maps: key → sorted array of timestamps (oldest first)
 const userCalls = new Map();
@@ -77,6 +88,102 @@ function rateLimitResponse(res, arr, now, limit) {
   return res.status(429).json({ error: 'rate_limited', retryAfter: safe });
 }
 
+/**
+ * Check whether a filename is safe and not a credential/key artifact.
+ *
+ * @param {string} fileName
+ * @returns {boolean}
+ */
+export function isAllowedSubmissionFileName(fileName) {
+  if (typeof fileName !== 'string') return false;
+  const trimmed = fileName.trim();
+  if (!trimmed || trimmed.length > MAX_FILENAME_LENGTH) return false;
+  if (trimmed.includes('\0')) return false;
+  if (BLOCKED_FILENAME_RE.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Reconstruct and validate the submission byte buffer from either
+ * `submittedCode` (paste mode) or `file: { fileName, contentBase64 }` (file mode).
+ *
+ * Returns either:
+ *   - `{ ok: true, buffer: Buffer, isFileUpload: boolean, fileName: string|null }`
+ *   - `{ ok: false, status: 400, error: 'invalid_body' | 'invalid_file' | 'too_long' }`
+ */
+function extractAndValidateSubmissionBytes(body) {
+  const hasCode = body?.submittedCode !== undefined && body?.submittedCode !== null;
+  const hasFile = body?.file !== undefined && body?.file !== null;
+
+  // Must supply exactly one of submittedCode or file
+  if ((hasCode && hasFile) || (!hasCode && !hasFile)) {
+    return { ok: false, status: 400, error: 'invalid_body' };
+  }
+
+  if (hasCode) {
+    if (typeof body.submittedCode !== 'string' || !body.submittedCode.trim()) {
+      return { ok: false, status: 400, error: 'invalid_body' };
+    }
+    const buffer = Buffer.from(body.submittedCode, 'utf8');
+    if (buffer.byteLength > MAX_CODE_BYTES) {
+      return { ok: false, status: 400, error: 'too_long' };
+    }
+    if (buffer.includes(0x00)) {
+      return { ok: false, status: 400, error: 'invalid_file' };
+    }
+    return { ok: true, buffer, isFileUpload: false, fileName: null };
+  }
+
+  // File mode: `{ fileName: string, contentBase64: string }`
+  const { file } = body;
+  if (!file || typeof file !== 'object' || Array.isArray(file)) {
+    return { ok: false, status: 400, error: 'invalid_body' };
+  }
+
+  const { fileName, contentBase64 } = file;
+  if (!isAllowedSubmissionFileName(fileName)) {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+  if (typeof contentBase64 !== 'string') {
+    return { ok: false, status: 400, error: 'invalid_body' };
+  }
+
+  const normalizedB64 = contentBase64.replace(/\s+/g, '');
+  if (!normalizedB64 || normalizedB64.length % 4 !== 0 || !STRICT_BASE64_RE.test(normalizedB64)) {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+
+  const buffer = Buffer.from(normalizedB64, 'base64');
+  if (buffer.byteLength === 0) {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+  if (buffer.byteLength > MAX_CODE_BYTES) {
+    return { ok: false, status: 400, error: 'too_long' };
+  }
+  if (buffer.includes(0x00)) {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+
+  // Validate fatal UTF-8 decoding and non-empty text
+  let decodedPreview;
+  try {
+    decodedPreview = utf8FatalDecoder.decode(buffer);
+  } catch {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+
+  if (!decodedPreview.replace(/^\uFEFF/, '').trim()) {
+    return { ok: false, status: 400, error: 'invalid_file' };
+  }
+
+  return {
+    ok: true,
+    buffer,
+    isFileUpload: true,
+    fileName: fileName.trim(),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Handler factory
 // ---------------------------------------------------------------------------
@@ -87,18 +194,22 @@ function rateLimitResponse(res, arr, now, limit) {
  * Both `callModel` and `loadStepText` MUST be provided — there are no module-level defaults.
  * `loadGradingContext` is optional; when provided it is forwarded to `dispatchCheckCode`
  * which gates on `ChatSettings.gradingContextEnabled` before invoking it.
- * Production wires real implementations at the call site (srv/server.js);
- * tests inject mocks.  Passing neither throws at factory time so the
- * misconfiguration is caught at boot rather than on first request.
+ * `scanSubmission` defaults to `defaultScanSubmission` (BTP Malware Scanning Service gate).
  *
  * @param {object} deps
- * @param {Function} deps.callModel           - LLM caller.
- * @param {Function} deps.loadStepText        - Step-text loader.
- * @param {Function} [deps.loadGradingContext] - Grading-context loader: (slug) → string|null.
+ * @param {Function} deps.callModel             - LLM caller.
+ * @param {Function} deps.loadStepText          - Step-text loader.
+ * @param {Function} [deps.loadGradingContext]   - Grading-context loader: (slug) → string|null.
+ * @param {Function} [deps.scanSubmission]       - Malware scanner: (buffer, meta) → Promise<{status}>.
  * @returns {import('express').RequestHandler}
  */
 export function makeCodeCheckHandler(deps = {}) {
-  const { callModel, loadStepText, loadGradingContext } = deps;
+  const {
+    callModel,
+    loadStepText,
+    loadGradingContext,
+    scanSubmission = defaultScanSubmission,
+  } = deps;
   if (typeof callModel !== 'function') {
     throw new Error('makeCodeCheckHandler requires deps.callModel to be a function');
   }
@@ -115,8 +226,9 @@ export function makeCodeCheckHandler(deps = {}) {
       return res.status(401).json({ error: 'unauthenticated' });
     }
 
-    // ── 2. Body validation ────────────────────────────────────────────────
-    const { tutorialSlug, stepNumber, submittedCode, language } = req.body || {};
+    // ── 2. Body validation & byte reconstruction ──────────────────────────
+    const body = req.body || {};
+    const { tutorialSlug, stepNumber, language } = body;
 
     if (typeof tutorialSlug !== 'string' || !tutorialSlug) {
       return res.status(400).json({ error: 'invalid_body' });
@@ -124,14 +236,13 @@ export function makeCodeCheckHandler(deps = {}) {
     if (typeof stepNumber !== 'number') {
       return res.status(400).json({ error: 'invalid_body' });
     }
-    if (typeof submittedCode !== 'string' || !submittedCode) {
-      return res.status(400).json({ error: 'invalid_body' });
-    }
-    if (Buffer.byteLength(submittedCode, 'utf8') > MAX_CODE_BYTES) {
-      return res.status(400).json({ error: 'too_long' });
+
+    const extracted = extractAndValidateSubmissionBytes(body);
+    if (!extracted.ok) {
+      return res.status(extracted.status).json({ error: extracted.error });
     }
 
-    // ── 3. Rate-limit checks ──────────────────────────────────────────────
+    // ── 3. Rate-limit checks (BEFORE outbound scan or LLM calls) ──────────
     const now      = Date.now();
     const uid      = user.id;
     const stepKey  = `${uid}|${tutorialSlug.toLowerCase()}|${stepNumber}`;
@@ -143,30 +254,62 @@ export function makeCodeCheckHandler(deps = {}) {
       return rateLimitResponse(res, stepCalls.get(stepKey), now, PER_STEP_LIMIT);
     }
 
-    // ── 4. Dispatch to core tool ─────────────────────────────────────────
+    // ── 4. Fail-closed BTP Malware Scanning gate ──────────────────────────
+    // Only an explicit `status === 'clean'` verdict proceeds. Any malware,
+    // encrypted content, or scanner unavailability halts before AI grading
+    // and before any persistence to CodeCheckSubmissions.
+    let scanOutcome;
+    try {
+      scanOutcome = await scanSubmission(extracted.buffer, {
+        fileName: extracted.fileName,
+        isFileUpload: extracted.isFileUpload,
+      });
+    } catch {
+      return res.status(503).json({ error: 'scan_unavailable' });
+    }
+
+    if (!scanOutcome || scanOutcome.status !== 'clean') {
+      if (scanOutcome?.status === 'malware_detected') {
+        return res.status(422).json({ error: 'malware_detected' });
+      }
+      if (scanOutcome?.status === 'encrypted_content') {
+        return res.status(422).json({ error: 'encrypted_content' });
+      }
+      return res.status(503).json({ error: 'scan_unavailable' });
+    }
+
+    // ── 5. Decode UTF-8 text from the exact scanned Buffer (byte-identity) ─
+    let submittedCode;
+    try {
+      submittedCode = utf8FatalDecoder.decode(extracted.buffer).replace(/^\uFEFF/, '');
+    } catch {
+      return res.status(400).json({ error: 'invalid_file' });
+    }
+
+    // ── 6. Dispatch to core AI code-check tool ───────────────────────────
     let verdict;
     try {
       verdict = await dispatchCheckCode(
         { tutorialSlug, stepNumber, submittedCode, language },
         { user, callModel, loadStepText, loadGradingContext }
       );
-    } catch (err) {
+    } catch {
       return res.status(500).json({ error: 'internal' });
     }
 
-    // ── 5. Special error outcomes ─────────────────────────────────────────
+    // ── 7. Special error outcomes ─────────────────────────────────────────
     if (verdict.errorReason === 'disabled') {
       return res.status(503).json({ error: 'disabled' });
     }
 
-    // ── 6. Rate-limit accounting: only on non-error outcomes ──────────────
+    // ── 8. Rate-limit accounting: only on non-error outcomes ──────────────
     // Transient upstream errors do NOT count against the user's quota.
     if (verdict.verdict !== 'error') {
       record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
       record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
     }
 
-    // ── 7. Success ────────────────────────────────────────────────────────
+    // ── 9. Success ────────────────────────────────────────────────────────
     return res.status(200).json(verdict);
   };
 }

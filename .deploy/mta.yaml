@@ -185,6 +185,7 @@ modules:
       - name: tutorials-alert-notification
       - name: tutorials-objectstore   # @cap-js/attachments S3 store for durable tutorial images (#1869/#1870)
       - name: tutorials-redis-websocket   # Socket.IO Redis adapter (#2524)
+      - name: tutorials-malware-scanner   # SAP BTP Malware Scanning Service (clamav) for AI code-check uploads (#3367)
       - name: tutorials-information   # BTP Data Privacy Integration — /dpp/information (#977)
       - name: tutorials-retention     # BTP Data Privacy Integration — /dpp/retention (#977)
 
@@ -648,6 +649,16 @@ resources:
       service: redis-cache
       service-plan: standard
       service-name: tutorials-redis-websocket
+
+  # SAP BTP Malware Scanning Service (#3367) — synchronous ClamAV scanning for
+  # learner file uploads to POST /api/codecheck before AI grading.
+  - name: tutorials-malware-scanner
+    type: org.cloudfoundry.managed-service
+    optional: true
+    parameters:
+      service: malware-scanner
+      service-plan: clamav
+      service-name: tutorials-malware-scanner
 
   # SAP BTP Data Privacy Integration (DPI) — Personal Data Manager (#977).
   # Consumes sap.dpp.InformationService at /dpp/information (OData V4).

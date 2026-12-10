@@ -372,3 +372,212 @@ describe('disabled flag', () => {
     expect(res.jsonBody).toEqual({ error: 'disabled' });
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test 8: Single-file upload + fail-closed BTP Malware Scanning gate (#3367)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('single-file upload and malware-scanning gate (#3367)', () => {
+  it('valid Base64 UTF-8 file passes scan, preserves exact decoded text, and returns 200', async () => {
+    const callModel = passModel();
+    const scanSubmission = vi.fn().mockResolvedValue({
+      status: 'clean',
+      scanSize: 22,
+      sha256: 'abc',
+    });
+    const handler = makeCodeCheckHandler({ callModel, loadStepText, scanSubmission });
+
+    // Include a UTF-8 BOM to verify byte-identity scan + BOM strip on decode
+    const rawBytes = Buffer.from('\uFEFFconsole.log("hello");\n', 'utf8');
+    const req = mockReq({
+      body: {
+        tutorialSlug: 'sample',
+        stepNumber: 2,
+        file: {
+          fileName: 'index.js',
+          contentBase64: rawBytes.toString('base64'),
+        },
+      },
+    });
+    const res = mockRes();
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.jsonBody.verdict).toBe('pass');
+    expect(scanSubmission).toHaveBeenCalledTimes(1);
+    const [scannedBuf, meta] = scanSubmission.mock.calls[0];
+    expect(Buffer.compare(scannedBuf, rawBytes)).toBe(0);
+    expect(meta).toEqual({ fileName: 'index.js', isFileUpload: true });
+
+    const { CodeCheckSubmissions } = cds.entities('com.sap.developers.ims');
+    const saved = await SELECT.one.from(CodeCheckSubmissions);
+    expect(saved.submittedCode).toBe('console.log("hello");\n');
+  });
+
+  it('rejects payload supplying BOTH submittedCode and file → 400 invalid_body', async () => {
+    const scanSubmission = vi.fn();
+    const handler = makeCodeCheckHandler({ callModel: passModel(), loadStepText, scanSubmission });
+    const req = mockReq({
+      body: {
+        tutorialSlug: 'sample',
+        stepNumber: 2,
+        submittedCode: 'console.log(1)',
+        file: {
+          fileName: 'index.js',
+          contentBase64: Buffer.from('console.log(1)').toString('base64'),
+        },
+      },
+    });
+    const res = mockRes();
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.jsonBody).toEqual({ error: 'invalid_body' });
+    expect(scanSubmission).not.toHaveBeenCalled();
+  });
+
+  it('rejects credential/key filenames (.env, .pem, .key, id_rsa) → 400 invalid_file', async () => {
+    const scanSubmission = vi.fn();
+    const handler = makeCodeCheckHandler({ callModel: passModel(), loadStepText, scanSubmission });
+
+    for (const badName of ['.env', '.env.local', 'server.pem', 'private.key', 'id_rsa']) {
+      const req = mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          file: {
+            fileName: badName,
+            contentBase64: Buffer.from('SECRET=1').toString('base64'),
+          },
+        },
+      });
+      const res = mockRes();
+      await handler(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.jsonBody).toEqual({ error: 'invalid_file' });
+    }
+    expect(scanSubmission).not.toHaveBeenCalled();
+  });
+
+  it('rejects binary / NUL-byte / invalid UTF-8 file payloads → 400 invalid_file', async () => {
+    const scanSubmission = vi.fn();
+    const handler = makeCodeCheckHandler({ callModel: passModel(), loadStepText, scanSubmission });
+
+    const nulBuf = Buffer.from([0x63, 0x6f, 0x00, 0x64, 0x65]);
+    const invalidUtf8Buf = Buffer.from([0xff, 0xfe, 0xfd]);
+
+    for (const buf of [nulBuf, invalidUtf8Buf]) {
+      const req = mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          file: {
+            fileName: 'binary.txt',
+            contentBase64: buf.toString('base64'),
+          },
+        },
+      });
+      const res = mockRes();
+      await handler(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.jsonBody).toEqual({ error: 'invalid_file' });
+    }
+    expect(scanSubmission).not.toHaveBeenCalled();
+  });
+
+  it('rejects decoded file > 20,000 bytes → 400 too_long', async () => {
+    const scanSubmission = vi.fn();
+    const handler = makeCodeCheckHandler({ callModel: passModel(), loadStepText, scanSubmission });
+    const req = mockReq({
+      body: {
+        tutorialSlug: 'sample',
+        stepNumber: 2,
+        file: {
+          fileName: 'large.js',
+          contentBase64: Buffer.alloc(20_001, 0x61).toString('base64'),
+        },
+      },
+    });
+    const res = mockRes();
+    await handler(req, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.jsonBody).toEqual({ error: 'too_long' });
+    expect(scanSubmission).not.toHaveBeenCalled();
+  });
+
+  it('malware_detected → 422 without calling LLM, persisting submission, or charging rate limit', async () => {
+    const callModel = passModel();
+    const scanSubmission = vi.fn().mockResolvedValue({ status: 'malware_detected' });
+    const handler = makeCodeCheckHandler({ callModel, loadStepText, scanSubmission });
+
+    const req = mockReq({
+      body: {
+        tutorialSlug: 'sample',
+        stepNumber: 2,
+        file: {
+          fileName: 'infected.js',
+          contentBase64: Buffer.from('malicious()').toString('base64'),
+        },
+      },
+    });
+    const res = mockRes();
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(422);
+    expect(res.jsonBody).toEqual({ error: 'malware_detected' });
+    expect(callModel).not.toHaveBeenCalled();
+
+    const { CodeCheckSubmissions } = cds.entities('com.sap.developers.ims');
+    const rows = await SELECT.from(CodeCheckSubmissions);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('encrypted_content → 422 and scan_unavailable → 503 fail-closed', async () => {
+    const callModel = passModel();
+
+    const encryptedHandler = makeCodeCheckHandler({
+      callModel,
+      loadStepText,
+      scanSubmission: vi.fn().mockResolvedValue({ status: 'encrypted_content' }),
+    });
+    const resEnc = mockRes();
+    await encryptedHandler(
+      mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          file: {
+            fileName: 'locked.json',
+            contentBase64: Buffer.from('{}').toString('base64'),
+          },
+        },
+      }),
+      resEnc
+    );
+    expect(resEnc.statusCode).toBe(422);
+    expect(resEnc.jsonBody).toEqual({ error: 'encrypted_content' });
+
+    const unavailHandler = makeCodeCheckHandler({
+      callModel,
+      loadStepText,
+      scanSubmission: vi.fn().mockResolvedValue({ status: 'scan_unavailable', reason: 'unconfigured' }),
+    });
+    const resUnavail = mockRes();
+    await unavailHandler(
+      mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          file: {
+            fileName: 'clean.json',
+            contentBase64: Buffer.from('{}').toString('base64'),
+          },
+        },
+      }),
+      resUnavail
+    );
+    expect(resUnavail.statusCode).toBe(503);
+    expect(resUnavail.jsonBody).toEqual({ error: 'scan_unavailable' });
+    expect(callModel).not.toHaveBeenCalled();
+  });
+});

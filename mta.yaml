@@ -194,6 +194,7 @@ modules:
       - name: tutorials-audit-log
       - name: tutorials-cloud-logging
       - name: tutorials-credstore
+      - name: tutorials-malware-scanner
 
   - name: tutorials-srv-qa
     type: nodejs
@@ -502,3 +503,11 @@ resources:
       service: redis-cache
       service-plan: standard
       service-name: tutorials-redis-websocket
+
+  - name: tutorials-malware-scanner
+    type: org.cloudfoundry.managed-service
+    optional: true
+    parameters:
+      service: malware-scanner
+      service-plan: clamav
+      service-name: tutorials-malware-scanner
