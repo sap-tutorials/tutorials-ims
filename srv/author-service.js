@@ -8,6 +8,11 @@ import { handleRebuildAction } from './lib/rebuild-action-handler.js';
 import { attachTagsMdFormatHandlers } from './lib/tag-md-format-handlers.js';
 import { resolveDbUser, resolveUserSapId, provisionDbUser } from './lib/resolve-db-user.js';
 import { AUTHOR_EXPOSED_ENTITIES } from './lib/author-exposed-entities.js'; // #1089
+import {
+  buildNamingBundle,
+  lookupNamingTerms,
+  auditMarkdownNaming,
+} from './lib/naming/naming-queries.js'; // #3384
 
 const OS_VALUES = ['Windows', 'macOS', 'Linux', 'BAS'];
 const OS_VARIANTS_LIMIT = 60;             // calls per hour per author
@@ -351,5 +356,27 @@ export default cds.service.impl(async function () {
   this.on('replyToFeedback', 'TutorialFeedback', async (req) => {
     const { handleFeedbackReply } = await import('./lib/feedback-reply.js');
     return handleFeedbackReply(req, { requireOwnership: true, audit: auditEvent });
+  });
+
+  // ── Issue #3384 Phase 2: SAP Naming Center author & SAGE operations ──────
+  this.on('getNamingBundle', async (req) => {
+    const clientEtag = req.data?.etag || req.headers?.['if-none-match'] || null;
+    return buildNamingBundle({ clientEtag });
+  });
+
+  this.on('lookupNaming', async (req) => {
+    const { query, limit = 15 } = req.data || {};
+    if (!query || typeof query !== 'string' || !query.trim()) {
+      return req.reject(400, 'query must be a non-empty string');
+    }
+    return lookupNamingTerms({ query, limit, audience: 'author' });
+  });
+
+  this.on('auditMarkdownNaming', async (req) => {
+    const { markdown } = req.data || {};
+    if (typeof markdown !== 'string') {
+      return req.reject(400, 'markdown must be a string');
+    }
+    return auditMarkdownNaming(markdown);
   });
 });
