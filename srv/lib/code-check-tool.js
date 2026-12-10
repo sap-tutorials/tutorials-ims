@@ -148,11 +148,22 @@ export async function dispatchCheckCode(input, deps) {
     return { verdict: 'error', errorReason: 'spec_missing' };
   }
 
-  // 3b. Author-declared expected files check (#3367 Phase 2)
+  // 3b. Author opt-in & expected files check (#3367)
   let expectedFiles;
   try {
     expectedFiles = spec.files ? JSON.parse(spec.files) : undefined;
   } catch { expectedFiles = undefined; }
+
+  const isFileUploadAllowed =
+    Boolean(spec.allowFileUpload) ||
+    (Array.isArray(expectedFiles) && expectedFiles.length > 0);
+
+  if (input.isFileUpload && !isFileUploadAllowed) {
+    return {
+      verdict: 'error',
+      errorReason: 'file_upload_not_allowed',
+    };
+  }
 
   if (Array.isArray(expectedFiles) && expectedFiles.length > 0 && submittedFiles) {
     const submittedByLower = new Map();

@@ -375,7 +375,14 @@ export function makeCodeCheckHandler(deps = {}) {
     let verdict;
     try {
       verdict = await dispatchCheckCode(
-        { tutorialSlug, stepNumber, submittedCode, submittedFiles, language },
+        {
+          tutorialSlug,
+          stepNumber,
+          submittedCode,
+          submittedFiles,
+          isFileUpload: extracted.isFileUpload,
+          language,
+        },
         { user, callModel, loadStepText, loadGradingContext }
       );
     } catch {
@@ -385,6 +392,9 @@ export function makeCodeCheckHandler(deps = {}) {
     // ── 7. Special error outcomes ─────────────────────────────────────────
     if (verdict.errorReason === 'disabled') {
       return res.status(503).json({ error: 'disabled' });
+    }
+    if (verdict.errorReason === 'file_upload_not_allowed') {
+      return res.status(400).json({ error: 'file_upload_not_allowed' });
     }
     if (verdict.errorReason === 'missing_required_files') {
       return res.status(400).json({

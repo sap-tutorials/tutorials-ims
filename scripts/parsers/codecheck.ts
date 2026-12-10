@@ -69,6 +69,14 @@ function parseFilesSection(rawFiles: string): CodeCheckFileExpectation[] | undef
   return out.length > 0 ? out : undefined
 }
 
+function parseOptInFileUpload(raw: string, hasFiles: boolean): boolean {
+  if (hasFiles) return true
+  const allowSection = section(raw, 'AllowFileUpload') || section(raw, 'FileUpload')
+  if (!allowSection) return false
+  const normalized = allowSection.trim().toLowerCase()
+  return normalized === 'true' || normalized === 'yes' || normalized === '1' || normalized === 'enabled'
+}
+
 function parseBlock(lines: string[], stepNumber: number): CodeCheckSpec | null {
   const raw = lines.join('\n')
   const goal = section(raw, 'Goal')
@@ -79,12 +87,14 @@ function parseBlock(lines: string[], stepNumber: number): CodeCheckSpec | null {
     ? hintsRaw.split('\n').map(l => l.replace(/^[-*]\s*/, '').trim()).filter(Boolean)
     : undefined
   const files = parseFilesSection(section(raw, 'Files'))
+  const allowFileUpload = parseOptInFileUpload(raw, Boolean(files && files.length > 0))
   const referenceSolution = section(raw, 'ReferenceSolution') || undefined
   return {
     stepNumber,
     goal,
     language,
     hints,
+    ...(allowFileUpload ? { allowFileUpload: true } : {}),
     ...(files ? { files } : {}),
     referenceSolution,
   }
@@ -117,6 +127,7 @@ export function attachCodeCheckSpecs<T extends StepLike>(
       goal: spec.goal,
       language: spec.language,
       hints: spec.hints,
+      ...(spec.allowFileUpload ? { allowFileUpload: true } : {}),
       ...(spec.files ? { files: spec.files } : {}),
       hasReference: Boolean(spec.referenceSolution)
     }

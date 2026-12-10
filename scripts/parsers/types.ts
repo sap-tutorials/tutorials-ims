@@ -437,6 +437,7 @@ export interface CodeCheckSpec {
   goal: string             // required
   language?: string
   hints?: string[]
+  allowFileUpload?: boolean
   files?: CodeCheckFileExpectation[]
   referenceSolution?: string
 }
@@ -448,6 +449,7 @@ export interface PublicCodeCheckSpec {
   goal: string
   language?: string
   hints?: string[]
+  allowFileUpload?: boolean
   files?: CodeCheckFileExpectation[]
   hasReference: boolean
 }

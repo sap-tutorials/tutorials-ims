@@ -23,8 +23,8 @@
         <li v-for="h in hints" :key="h">{{ h }}</li>
       </ul>
 
-      <!-- Input mode switcher: Paste code vs Choose file(s) (#3367) -->
-      <div class="cc__mode-tabs" role="tablist" aria-label="Submission input method">
+      <!-- Input mode switcher: shown ONLY when author opted in via ###AllowFileUpload or ###Files (#3367) -->
+      <div v-if="fileUploadEnabled" class="cc__mode-tabs" role="tablist" aria-label="Submission input method">
         <button
           type="button"
           role="tab"
@@ -47,7 +47,7 @@
 
       <!-- Mode 1: Paste code -->
       <textarea
-        v-if="inputMode === 'paste'"
+        v-if="!fileUploadEnabled || inputMode === 'paste'"
         ref="textareaRef"
         v-model="code"
         class="cc__textarea"
@@ -294,10 +294,12 @@ const props = withDefaults(
     goal: string
     language: string
     hints: string[]
+    allowFileUpload?: boolean
     files?: ExpectedFileSpec[]
     hasReference: boolean
   }>(),
   {
+    allowFileUpload: false,
     files: () => [],
   }
 )
@@ -358,6 +360,10 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 // ---------------------------------------------------------------------------
 
 const expectedFiles = computed(() => props.files ?? [])
+
+const fileUploadEnabled = computed(() =>
+  Boolean(props.allowFileUpload || expectedFiles.value.length > 0)
+)
 
 const activeFile = computed(() => selectedFiles.value[activeFileIndex.value] ?? selectedFiles.value[0] ?? null)
 
