@@ -43,6 +43,15 @@ try {
     = await import('./lib/_shared/core.bundle.mjs'));
 }
 
+let buildNamingBundle, lookupNamingTerms, auditMarkdownNaming;
+try {
+  ({ buildNamingBundle, lookupNamingTerms, auditMarkdownNaming }
+    = await import('@tutorials/core/naming-queries.js'));
+} catch {
+  ({ buildNamingBundle, lookupNamingTerms, auditMarkdownNaming }
+    = await import('./lib/_shared/core.bundle.mjs'));
+}
+
 const LOG = cds.log('author-sage-service');
 
 // #1027 — silence is indistinguishable from "owns zero tutorials." Log at WARN
@@ -168,5 +177,27 @@ export default cds.service.impl(async function () {
       if (err.code === 404) return req.reject(404, err.message);
       throw err;
     }
+  });
+
+  // ── 6. SAP Naming Center operations (#3384 Phase 2) ──────────────────────
+  this.on('getNamingBundle', async (req) => {
+    const clientEtag = req.data?.etag || req.headers?.['if-none-match'] || null;
+    return buildNamingBundle({ clientEtag });
+  });
+
+  this.on('lookupNaming', async (req) => {
+    const { query, limit = 15 } = req.data || {};
+    if (!query || typeof query !== 'string' || !query.trim()) {
+      return req.reject(400, 'query must be a non-empty string');
+    }
+    return lookupNamingTerms({ query, limit, audience: 'author' });
+  });
+
+  this.on('auditMarkdownNaming', async (req) => {
+    const { markdown } = req.data || {};
+    if (typeof markdown !== 'string') {
+      return req.reject(400, 'markdown must be a string');
+    }
+    return auditMarkdownNaming(markdown);
   });
 });

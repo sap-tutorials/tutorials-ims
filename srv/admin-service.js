@@ -61,6 +61,7 @@ import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.j
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
 import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
 import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
+import { invalidateNamingBundleCache } from './lib/naming/naming-queries.js'; // #3384
 import {
   DEFAULT_MODEL_NAME,
   DEFAULT_EMBEDDING_MODEL,
@@ -3590,6 +3591,10 @@ export default class AdminService extends cds.ApplicationService {
         commit: dryRun !== true,
         force: force === true,
       });
+
+      if (dryRun !== true) {
+        invalidateNamingBundleCache();
+      }
 
       return {
         sourceFilename: res.sourceFilename,
