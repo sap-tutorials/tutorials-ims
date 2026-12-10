@@ -13,6 +13,7 @@ import cds from '@sap/cds';
 // widening (Phase 4.7 §2.5).
 export const HELP_DOC_SOURCE_LABEL = Object.freeze({
   'architecture-sap-com': 'Architecture Center',
+  'btp-ai-bp': 'BTP AI Best Practices',
   'cap-cloud-sap': 'CAP',
   'help-sap-com': 'SAP Help',
   'ui5-sap-com': 'UI5',

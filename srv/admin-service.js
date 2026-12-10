@@ -57,8 +57,13 @@ import { validateTags, KNOWN_TAGS } from './lib/homepage/persona-tag-validator.j
 import { VERB_DEFAULTS, SHELF_DEFAULTS } from './lib/homepage/verb-shelf-defaults.js';   // #1089
 import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js';
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
+import * as adminCuration from './lib/admin-curation-tools.js'; // #3393 batch curation tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
+import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
+import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
+import { invalidateNamingBundleCache } from './lib/naming/naming-queries.js'; // #3384
+import { linkConceptsToNaming } from './lib/naming/link-concepts-to-naming.js'; // #3384 Phase 4
 import {
   DEFAULT_MODEL_NAME,
   DEFAULT_EMBEDDING_MODEL,
@@ -3552,6 +3557,66 @@ export default class AdminService extends cds.ApplicationService {
       return SELECT.one.from(SageReleases).where({ ID: id });
     });
 
+    // ── Issue #3384: SAP Naming Center workbook upload & delta sync ───────
+    this.on('importNamingWorkbook', async (req) => {
+      const { fileBase64, filename, dryRun = false, force = false } = req.data || {};
+      if (!fileBase64 || typeof fileBase64 !== 'string') {
+        return req.reject(400, 'fileBase64 is required');
+      }
+      const stripped = fileBase64.replace(/^data:[^;]+;base64,/, '');
+      let buf;
+      try {
+        buf = Buffer.from(stripped, 'base64');
+      } catch {
+        return req.reject(400, 'Invalid base64 payload');
+      }
+      if (!buf || buf.length < 64) {
+        return req.reject(400, 'Uploaded workbook buffer is empty or invalid');
+      }
+
+      let parsed;
+      try {
+        parsed = await parseNamingWorkbook(buf);
+      } catch (err) {
+        return req.reject(400, `Failed to parse Naming Center workbook: ${err.message ?? err}`);
+      }
+
+      const db = await cds.connect.to('db');
+      const { NamingEntries, NamingTermMappings, NamingImportRuns } = cds.entities('com.sap.developers.ims');
+      const res = await syncNamingCatalog({
+        db,
+        entities: { NamingEntries, NamingTermMappings, NamingImportRuns },
+        rows: parsed.rows,
+        sourceFilename: filename || 'naming-center-export.xlsx',
+        sourceSha256: parsed.sourceSha256,
+        initiatedBy: req.user?.id || 'admin',
+        commit: dryRun !== true,
+        force: force === true,
+      });
+
+      if (dryRun !== true) {
+        invalidateNamingBundleCache();
+      }
+
+      return {
+        sourceFilename: res.sourceFilename,
+        sourceSha256: res.sourceSha256,
+        totalRows: res.totalRows,
+        insertedCount: res.insertedCount,
+        updatedCount: res.updatedCount,
+        unchangedCount: res.unchangedCount,
+        mappingsCount: res.mappingsCount,
+        dryRun: res.dryRun,
+        summaryJson: JSON.stringify(res.summary).slice(0, 5000),
+      };
+    });
+
+    this.on('linkNamingToConcepts', async (req) => {
+      const { dryRun = false } = req.data || {};
+      const db = await cds.connect.to('db');
+      return linkConceptsToNaming({ db, commit: dryRun !== true });
+    });
+
     // Task 17 (#600) — audit listener for the TutorialProgressReset event
     // declared in srv/developer-service.cds and emitted by the reset action
     // in srv/developer-service.js. cds.emit + cds.on share the same in-process
@@ -4575,6 +4640,24 @@ export default class AdminService extends cds.ApplicationService {
     this.on('promote_community_to_mission', mcpAdmin.handlePromoteCommunity);
     this.on('trigger_rebuild', mcpAdmin.handleTriggerRebuild);
     this.on('publish_content', mcpAdmin.handlePublishContent);
+
+    // #3393 — First-class Agent Mass-Curation via AdminService (MCP + CLI)
+    const curationCtx = { auditEvent, scheduleRebuild };
+    this.on('curate_homepage_shelves', function (req) {
+      return adminCuration.handleCurateHomepageShelves.call(this, req, curationCtx);
+    });
+    this.on('curate_for_you_candidates', function (req) {
+      return adminCuration.handleCurateForYouCandidates.call(this, req, curationCtx);
+    });
+    this.on('curate_missions_and_groups', function (req) {
+      return adminCuration.handleCurateMissionsAndGroups.call(this, req, curationCtx);
+    });
+    this.on('curate_concepts', function (req) {
+      return adminCuration.handleCurateConcepts.call(this, req, curationCtx);
+    });
+    this.on('list_homepage_shelves', adminCuration.handleListHomepageShelves);
+    this.on('list_for_you_candidates', adminCuration.handleListForYouCandidates);
+    this.on('get_mission_or_group_detail', adminCuration.handleGetMissionOrGroupDetail);
 
     // ── Freshness detector actions (task-7) ──────────────────────────────────
     // checkFreshness: per-tutorial trigger — runs detection+persist INLINE (v1).

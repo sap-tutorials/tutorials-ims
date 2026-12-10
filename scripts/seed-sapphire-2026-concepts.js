@@ -4,6 +4,10 @@
 // Seed a hand-curated set of Sapphire 2026 / newer-terms concepts into
 // the Knowledge Graph and publish them immediately (issue #858).
 //
+// COLD-BOOTSTRAP FIXTURE ONLY (#3393): For ongoing DEV/PROD concept curation,
+// use AdminService.curate_concepts (via /mcp-admin, /mcp-pat/admin, or
+// `npm run admin:curate`) or `/admin-ui/#concepts`.
+//
 // The extractor at srv/lib/kg-extract.js can only add concepts that
 // appear in tutorial content. New brand terms announced at Sapphire 2026
 // (Business Data Cloud, Business AI Platform / BAIP, Joule Studio,
@@ -66,7 +70,37 @@ export const SAPPHIRE_2026_CONCEPTS = Object.freeze([
     slug: 'joule-studio',
     name: 'Joule Studio',
     description:
-      'A low-code authoring surface introduced with Sapphire 2026 for building, testing, and deploying Joule skills and agents against SAP business context. Joule Studio lets business developers compose agentic workflows without dropping to raw CAP or ABAP code.',
+      'SAP\'s AI-native development environment on SAP Business AI Platform for building, testing, and deploying Python-based AI agents, agent extensions, MCP servers, and workflows via Intent-Based Development (IBD) in the browser or locally with the jl CLI.',
+  },
+  {
+    slug: 'intent-based-development',
+    name: 'Intent-Based Development (IBD)',
+    description:
+      'Joule Studio\'s structured six-phase workflow (Intent, Requirements/PRD, Specification, Solution, Testing, Deployment) that turns a natural-language business intent into a working Python A2A agent grounded in SAP Knowledge Graph, SAP Domain Models, and SAP LeanIX.',
+  },
+  {
+    slug: 'agent-gateway',
+    name: 'SAP Agent Gateway',
+    description:
+      'The central integration and policy enforcement layer of SAP Business AI Platform for discovering and invoking agentic resources. Routes A2A traffic from Joule Orchestrator to agents and MCP traffic from agents to enterprise tools with principal propagation.',
+  },
+  {
+    slug: 'ai-agent-hub',
+    name: 'SAP AI Agent Hub',
+    description:
+      'SAP\'s enterprise governance command center that discovers, registers, and runs verification workflows on AI agents, AI models, and MCP servers across the landscape before they can be used in production.',
+  },
+  {
+    slug: 'agent2agent-protocol',
+    name: 'Agent2Agent (A2A) Protocol',
+    description:
+      'The open agent-interoperability protocol used across SAP Business AI Platform. Every Joule Studio agent runs as an A2A server and publishes an Agent Card invoked by the Joule Orchestrator through Agent Gateway.',
+  },
+  {
+    slug: 'joule-studio-cli',
+    name: 'Joule Studio CLI (jl)',
+    description:
+      'The command-line interface (@sap/joule-studio-cli) that enables the Pro-Code Local Flow for Joule Studio, pairing with OpenCode or Claude Code via IBD skills and a local MCP bridge (jl mcp start) to build, deploy, and test agents.',
   },
   {
     slug: 'joule-agents',

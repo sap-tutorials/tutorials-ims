@@ -96,12 +96,13 @@ describe('help-docs dedupe (spec §6.4)', () => {
     expect(rows[0].source).toBe('architecture-sap-com');
   });
 
-  it('architecture-sap-com wins over all three lower sources on same contentHash (#860)', async () => {
+  it('architecture-sap-com wins over all lower sources on same contentHash (#860, #3388)', async () => {
     _setMockOrchestrator(async () => ({
       rows: [
         baseRow('help-sap-com', 'btp/handlers'),
         baseRow('ui5-sap-com', 'topic/xyz'),
         baseRow('cap-cloud-sap', 'docs/node.js/handlers'),
+        baseRow('btp-ai-bp', 'docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents'),
         baseRow('architecture-sap-com', 'docs/ref-arch/RA0001.md'),
       ],
       perSource: {},
@@ -109,6 +110,21 @@ describe('help-docs dedupe (spec §6.4)', () => {
     const { rows } = await fetchAllHelpDocs({ apiKey: 'fake' });
     expect(rows).toHaveLength(1);
     expect(rows[0].source).toBe('architecture-sap-com');
+  });
+
+  it('btp-ai-bp wins over cap-cloud-sap, ui5-sap-com, and help-sap-com on same contentHash (#3388)', async () => {
+    _setMockOrchestrator(async () => ({
+      rows: [
+        baseRow('help-sap-com', 'btp/handlers'),
+        baseRow('ui5-sap-com', 'topic/xyz'),
+        baseRow('cap-cloud-sap', 'docs/node.js/handlers'),
+        baseRow('btp-ai-bp', 'docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents'),
+      ],
+      perSource: {},
+    }));
+    const { rows } = await fetchAllHelpDocs({ apiKey: 'fake' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source).toBe('btp-ai-bp');
   });
 
   it('keeps distinct-content rows even when titles overlap fuzzily (hash requires exact material match)', async () => {

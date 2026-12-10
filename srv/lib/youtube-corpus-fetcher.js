@@ -71,7 +71,12 @@ function normaliseRow(item) {
     description:  s.description ?? '',
     publishedAt:  s.publishedAt ?? '',
     channelTitle: s.channelTitle ?? '',
-    thumbnailUrl: s.thumbnails?.high?.url ?? s.thumbnails?.medium?.url ?? s.thumbnails?.default?.url ?? '',
+    thumbnailUrl: s.thumbnails?.maxres?.url
+               ?? s.thumbnails?.standard?.url
+               ?? s.thumbnails?.high?.url
+               ?? s.thumbnails?.medium?.url
+               ?? s.thumbnails?.default?.url
+               ?? '',
   };
 }
 

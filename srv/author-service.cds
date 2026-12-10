@@ -227,6 +227,142 @@ service AuthorService {
   // lock: a benign TOCTOU window exists between the check and a subsequent
   // insert. The write-side @assert.unique.slug constraint catches any race.
   action isSlugAvailable(slug : String) returns Boolean;
+
+  // ── Issue #3384 Phase 2: SAP Naming Center author & SAGE operations ──────
+  type NamingBundleRule : {
+    requestId        : String;
+    canonicalName    : String;
+    brandUrl         : String;
+    term             : String;
+    kind             : String;
+    replacementText  : String;
+    firstMentionText : String;
+    confidence       : String;
+    caseSensitive    : Boolean;
+    ruleSummary      : String;
+  };
+
+  type NamingBundleEntry : {
+    requestId            : String;
+    slug                 : String;
+    canonicalName        : String;
+    nameType             : String;
+    productCategory      : String;
+    approvedAbbreviation : String;
+    descriptors          : String;
+    trademark            : String;
+    shortTooltip         : String;
+    usageGuidance        : String;
+    incorrectTermsRaw    : String;
+    brandUrl             : String;
+    forbidSapPrefix      : Boolean;
+    forbidAbbreviation   : Boolean;
+    requiresLowercase    : Boolean;
+  };
+
+  type NamingTermMappingItem : {
+    term             : String;
+    kind             : String;
+    replacementText  : String;
+    firstMentionText : String;
+    confidence       : String;
+    caseSensitive    : Boolean;
+    ruleSummary      : String;
+  };
+
+  type NamingLookupItem : {
+    requestId            : String;
+    slug                 : String;
+    canonicalName        : String;
+    nameType             : String;
+    productCategory      : String;
+    approvedAbbreviation : String;
+    descriptors          : String;
+    trademark            : String;
+    definition           : String;
+    formerlyKnownAs      : array of String;
+    shortTooltip         : String;
+    publicDocsUrl        : String;
+    brandUrl             : String;
+    ppmsNumber           : String;
+    usageGuidance        : String;
+    usageNotes           : String;
+    namingHistory        : String;
+    incorrectTermsRaw    : String;
+    translatable         : Boolean;
+    translationNote      : String;
+    onPriceList          : Boolean;
+    forbidSapPrefix      : Boolean;
+    forbidAbbreviation   : Boolean;
+    requiresLowercase    : Boolean;
+    matchReason          : String;
+    score                : Integer;
+    mappings             : array of NamingTermMappingItem;
+  };
+
+  type NamingDiagnosticItem : {
+    kind             : String;
+    confidence       : String;
+    matchedText      : String;
+    replacementText  : String;
+    firstMentionText : String;
+    canonicalName    : String;
+    requestId        : String;
+    brandUrl         : String;
+    ruleSummary      : String;
+    line             : Integer;
+    column           : Integer;
+    endLine          : Integer;
+    endColumn        : Integer;
+    startOffset      : Integer;
+    endOffset        : Integer;
+  };
+
+  function getNamingBundle(etag : String) returns {
+    etag         : String;
+    notModified  : Boolean;
+    generatedAt  : String;
+    rulesCount   : Integer;
+    entriesCount : Integer;
+    rules        : array of NamingBundleRule;
+    entries      : array of NamingBundleEntry;
+  };
+
+  action lookupNaming(query : String, limit : Integer) returns array of NamingLookupItem;
+
+  action auditMarkdownNaming(markdown : LargeString) returns array of NamingDiagnosticItem;
+
+  // ── Issue #2441: On-demand AI Challenge Widget preview for authors ──────
+  type ChallengePreviewNode : {
+    id          : String;
+    type        : String;
+    text        : String;
+    prompt      : String;
+    options     : array of String;
+    answerIndex : Integer;
+    aiGraded    : Boolean;
+  };
+
+  type ChallengePreviewReferenceAnswer : {
+    nodeId    : String;
+    reference : LargeString;
+  };
+
+  action generateChallengePreview(
+    stepBody   : LargeString,
+    stepNumber : Integer,
+    slug       : String,
+    mode       : String
+  ) returns {
+    nodes            : array of ChallengePreviewNode;
+    referenceAnswers : array of ChallengePreviewReferenceAnswer;
+    modelName        : String;
+    promptTokens     : Integer;
+    completionTokens : Integer;
+    latencyMs        : Integer;
+    promptVersion    : String;
+    errorReason      : String;
+  };
 }
 
 extend entity AuthorService.Tutorials with actions {

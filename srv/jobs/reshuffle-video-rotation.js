@@ -104,8 +104,12 @@ export async function runReshuffleVideoRotation() {
     .slice(0, rotationCount);
 
   // 4. Single transaction: DELETE all + INSERT new rows.
+  // Join the ambient transaction (cds.tx(cds.context)) when already inside a
+  // CAP request / CronService queue-processor tx; opening a second root tx
+  // via cds.tx(fn) deadlocks single-connection in-memory SQLite (#2552).
   try {
-    await cds.tx(async (tx) => {
+    const runInTx = (fn) => (cds.context?.tx ? fn(cds.tx(cds.context)) : cds.tx(fn));
+    await runInTx(async (tx) => {
       await tx.run(DELETE.from(HomepageVideoRotation));
       if (ranked.length > 0) {
         await tx.run(INSERT.into(HomepageVideoRotation).entries(

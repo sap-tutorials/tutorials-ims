@@ -15,9 +15,11 @@ import * as helpSapCom from './help-sap-com-fetcher.js';
 import * as capCloudSap from './cap-cloud-sap-fetcher.js';
 import * as ui5SapCom from './ui5-sap-com-fetcher.js';
 import * as archSapCom from './architecture-sap-com-fetcher.js';
+import * as btpAiBp from './btp-ai-bp-fetcher.js';
 
 const SOURCE_PRECEDENCE = Object.freeze({
-  'architecture-sap-com': 4,
+  'architecture-sap-com': 5,
+  'btp-ai-bp': 4,
   'cap-cloud-sap': 3,
   'ui5-sap-com': 2,
   'help-sap-com': 1,
@@ -73,11 +75,12 @@ export async function fetchAllHelpDocs({ apiKey, seenSourceIds = null, limit = n
     return { rows: dedupeByContentHash(rows), perSource };
   }
 
-  const [helpRes, capRes, ui5Res, archRes] = await Promise.allSettled([
+  const [helpRes, capRes, ui5Res, archRes, btpAiBpRes] = await Promise.allSettled([
     helpSapCom.fetchHelpSapComCorpus({ seenSourceIds, limit }),
     capCloudSap.fetchCapCloudSapCorpus({ apiKey, seenSourceIds, limit }),
     ui5SapCom.fetchUi5SapComCorpus({ seenSourceIds, limit }),
     archSapCom.fetchArchitectureSapComCorpus({ apiKey, seenSourceIds, limit }),
+    btpAiBp.fetchBtpAiBpCorpus({ seenSourceIds, limit }),
   ]);
 
   const perSource = {
@@ -85,6 +88,7 @@ export async function fetchAllHelpDocs({ apiKey, seenSourceIds = null, limit = n
     'cap-cloud-sap': shape(capRes),
     'ui5-sap-com': shape(ui5Res),
     'architecture-sap-com': shape(archRes),
+    'btp-ai-bp': shape(btpAiBpRes),
   };
 
   const rows = [
@@ -92,6 +96,7 @@ export async function fetchAllHelpDocs({ apiKey, seenSourceIds = null, limit = n
     ...(capRes.status === 'fulfilled' ? capRes.value : []),
     ...(ui5Res.status === 'fulfilled' ? ui5Res.value : []),
     ...(archRes.status === 'fulfilled' ? archRes.value : []),
+    ...(btpAiBpRes.status === 'fulfilled' ? btpAiBpRes.value : []),
   ];
 
   const rejects = Object.entries(perSource)
@@ -186,6 +191,7 @@ const FETCHER_BY_SOURCE = Object.freeze({
   'cap-cloud-sap': capCloudSap,
   'ui5-sap-com': ui5SapCom,
   'architecture-sap-com': archSapCom,
+  'btp-ai-bp': btpAiBp,
 });
 
 export function _setMockFetcher(source, fn) {

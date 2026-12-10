@@ -168,6 +168,14 @@ describe('renderPreview with rulesVr', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
+
+  it('opt-in [CHALLENGE_CAPSTONE] in rulesVr attaches preview challenge spec and sets hasAi (#2441)', async () => {
+    process.env.HUGO_STUB_MODE = 'echo';
+    const { html, status } = await renderPreview(BASE_MD_RULES, '[CHALLENGE_CAPSTONE:mcq]\n');
+    expect(status).toBe('ok');
+    expect(html).toContain('hasAi: true');
+    expect(html).toContain('challenge-preview-1-1');
+  });
 });
 
 // #1102: data:image/*;base64 URLs must survive sanitization on the preview

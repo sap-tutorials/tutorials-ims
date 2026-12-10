@@ -146,4 +146,33 @@ extend service SearchService {
     url         : String;
     contentType : String;
   };
+
+  /** Look up official SAP product, service, technology, or AI agent terminology
+      from the SAP Naming Center catalog. Resolves current canonical names,
+      approved abbreviations, public definitions, and historical renames ("formerly
+      known as") even when queried by an outdated or unapproved name (e.g. "SAP CPI",
+      "SAP CAP", "SAP Joule"). Anonymous & public: returns ONLY public-safe
+      terminology fields (never internal author-only brand guidance).
+      @param query  Product name, abbreviation, or legacy term to look up.
+      @param limit  Max results, [1, 50]. Default 10. */
+  @(requires: 'any')
+  function lookup_sap_term(
+    query : String,
+    limit : Integer
+  ) returns array of {
+    requestId            : String;
+    slug                 : String;
+    canonicalName        : String;
+    nameType             : String;
+    productCategory      : String;
+    approvedAbbreviation : String;
+    descriptors          : String;
+    trademark            : String;
+    definition           : String;
+    formerlyKnownAs      : array of String;
+    shortTooltip         : String;
+    publicDocsUrl        : String;
+    matchReason          : String;
+    score                : Integer;
+  };
 }

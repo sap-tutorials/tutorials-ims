@@ -106,7 +106,8 @@ export async function runMaterializeCoCompletions() {
   // fine here because CoCompletions has no FK references; nothing else
   // reads it during the swap (readers block on the commit).
   const writeT0 = Date.now();
-  await db.tx(async (tx) => {
+  const runInTx = (fn) => (cds.context?.tx ? fn(db.tx(cds.context)) : db.tx(fn));
+  await runInTx(async (tx) => {
     await tx.run(DELETE.from(CoCompletions));
     for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
       const batch = rowsToInsert.slice(i, i + BATCH_SIZE);

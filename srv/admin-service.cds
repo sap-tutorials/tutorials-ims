@@ -1231,6 +1231,46 @@ service AdminService {
     action setAsLatest() returns SageReleases;
   };
 
+  // Issue #3384: SAP Naming Center catalog, flattened term mappings, and import runs.
+  @requires: 'Admin'
+  @cds.search: { canonicalName, requestId, slug, approvedAbbreviation, incorrectTermsRaw, definition }
+  entity NamingEntries as projection on ims.NamingEntries excluding { embedding, embeddingVec };
+
+  @requires: 'Admin'
+  @cds.search: { term, replacementText, ruleSummary }
+  entity NamingTermMappings as projection on ims.NamingTermMappings;
+
+  @readonly
+  @requires: 'Admin'
+  entity NamingImportRuns as projection on ims.NamingImportRuns;
+
+  @requires: 'Admin'
+  action importNamingWorkbook(
+    fileBase64 : LargeString,
+    filename   : String,
+    dryRun     : Boolean,
+    force      : Boolean
+  ) returns {
+    sourceFilename : String;
+    sourceSha256   : String;
+    totalRows      : Integer;
+    insertedCount  : Integer;
+    updatedCount   : Integer;
+    unchangedCount : Integer;
+    mappingsCount  : Integer;
+    dryRun         : Boolean;
+    summaryJson    : String;
+  };
+
+  @requires: 'Admin'
+  action linkNamingToConcepts(dryRun : Boolean) returns {
+    conceptsChecked    : Integer;
+    linkedCount        : Integer;
+    descriptionsSeeded : Integer;
+    aliasesInserted    : Integer;
+    dryRun             : Boolean;
+  };
+
   // Phase 2-B (#464): Secrets-visibility metadata-only.
   // Full CRUD over tracked-secret rows. NOT @odata.singleton — this is a list,
   // not a singleton (unlike ChatSettings / KnowledgeGraphSettings).

@@ -64,6 +64,9 @@ const probe = String.raw`
         ['/author/isSlugAvailable', { slug: 'new-slug' }],
         ['/author/reviewTutorial', { tutorialId: other }],
         ['/author/snoozeTutorial', { tutorialId: other, days: 1 }],
+        ["/author/getNamingBundle(etag='')"],
+        ['/author/lookupNaming', { query: 'CAP', limit: 5 }],
+        ['/author/auditMarkdownNaming', { markdown: 'Use SAP CAP here.' }],
       ];
       const denied = [];
       for (const [endpoint,data] of operations) denied.push((await request(endpoint, 'viewer', data)).status);
@@ -71,11 +74,13 @@ const probe = String.raw`
       const owned = await request('/author/MyOwnedTutorials?$select=ID', 'author');
       const reviewOther = await request('/author/reviewTutorial', 'author', { tutorialId: other });
       const slug = await request('/author/isSlugAvailable', 'author', { slug: 'sage-owned' });
+      const namingBundle = await request("/author/getNamingBundle(etag='')", 'author');
       const anonymous = await request('/author/Tags?$select=ID');
       const unrelated = await request('/admin/Users', 'author');
       process.stdout.write('SAGE_BOOT_RESULT=' + JSON.stringify({ denied,
         tagsStatus: tags.status, ownedStatus: owned.status, ownedIds: (owned.body?.value || []).map(row => row.ID), own,
         reviewOtherStatus: reviewOther.status, slugStatus: slug.status, slugAvailable: slug.body?.value,
+        namingBundleStatus: namingBundle.status, namingBundleEtag: namingBundle.body?.etag,
         anonymousStatus: anonymous.status, unrelatedStatus: unrelated.status
       }) + '\n');
     } finally {
@@ -98,8 +103,8 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
     result = JSON.parse(output.split('SAGE_BOOT_RESULT=')[1]?.trim());
   }, 60_000);
 
-  it('denies non-author access on both reads and all three actions', () => {
-    expect(result.denied).toEqual([403, 403, 403, 403, 403]);
+  it('denies non-author access on both reads and all actions/functions', () => {
+    expect(result.denied).toEqual([403, 403, 403, 403, 403, 403, 403, 403]);
     expect(result.anonymousStatus).toBe(401);
   });
 
@@ -113,6 +118,8 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
     expect(result.reviewOtherStatus).toBe(403);
     expect(result.slugStatus).toBe(200);
     expect(result.slugAvailable).toBe(false);
+    expect(result.namingBundleStatus).toBe(200);
+    expect(result.namingBundleEtag).toMatch(/^W\/"naming-/);
     expect(result.unrelatedStatus).toBe(404);
   });
 });

@@ -21,6 +21,7 @@ describe('help-docs orchestrator', () => {
     _setMockFetcher('cap-cloud-sap', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
     _setMockFetcher('ui5-sap-com', async (url) => url.includes('/docs/topics/index.json') ? [] : '');
     _setMockFetcher('architecture-sap-com', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
+    _setMockFetcher('btp-ai-bp', async (url) => url.endsWith('/sitemap.xml') ? '<urlset></urlset>' : '');
     const result = await fetchAllHelpDocs({ apiKey: 'fake' });
     expect(Array.isArray(result.rows)).toBe(true);
     expect(result.perSource).toBeDefined();
@@ -28,17 +29,19 @@ describe('help-docs orchestrator', () => {
     expect(result.perSource['cap-cloud-sap'].fetcherRejected).toBe(false);
     expect(result.perSource['ui5-sap-com'].fetcherRejected).toBe(false);
     expect(result.perSource['architecture-sap-com'].fetcherRejected).toBe(false);
+    expect(result.perSource['btp-ai-bp'].fetcherRejected).toBe(false);
   });
 
   it('surfaces partial catalog when one fetcher rejects (does not abort cycle)', async () => {
     // help-sap-com and ui5-sap-com are designed to survive per-item errors and
-    // return []; cap-cloud-sap and architecture-sap-com propagate tree-fetch failures.
+    // return []; cap-cloud-sap, architecture-sap-com, and btp-ai-bp propagate index/tree failures.
     // To exercise the partial-catalog path we make cap-cloud-sap reject while the
-    // other three still return their (empty) fulfilled catalogs.
+    // other four still return their (empty) fulfilled catalogs.
     _setMockFetcher('help-sap-com', async () => { throw new Error('help.sap.com item down'); });
     _setMockFetcher('cap-cloud-sap', async () => { throw new Error('cap-cloud-sap tree 500'); });
     _setMockFetcher('ui5-sap-com', async (url) => url.includes('/docs/topics/index.json') ? [] : '');
     _setMockFetcher('architecture-sap-com', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
+    _setMockFetcher('btp-ai-bp', async (url) => url.endsWith('/sitemap.xml') ? '<urlset></urlset>' : '');
     const { rows, perSource } = await fetchAllHelpDocs({ apiKey: 'fake' });
     expect(rows).toEqual([]);
     // help-sap-com swallowed per-deliverable errors and produced an empty catalog.
@@ -49,22 +52,25 @@ describe('help-docs orchestrator', () => {
     expect(perSource['cap-cloud-sap'].reason).toMatch(/tree 500/);
     expect(perSource['ui5-sap-com'].fetcherRejected).toBe(false);
     expect(perSource['architecture-sap-com'].fetcherRejected).toBe(false);
+    expect(perSource['btp-ai-bp'].fetcherRejected).toBe(false);
   });
 
   it('returns empty rows when all fetchers produce zero output; perSource records status', async () => {
-    // cap-cloud-sap and architecture-sap-com actually reject (their contract is
+    // cap-cloud-sap, architecture-sap-com, and btp-ai-bp actually reject (their contract is
     // to propagate); help-sap-com and ui5-sap-com swallow per-item errors and
     // return [].
     _setMockFetcher('help-sap-com', async () => { throw new Error('down1'); });
     _setMockFetcher('cap-cloud-sap', async () => { throw new Error('down2'); });
     _setMockFetcher('ui5-sap-com', async () => { throw new Error('down3'); });
     _setMockFetcher('architecture-sap-com', async () => { throw new Error('down4'); });
+    _setMockFetcher('btp-ai-bp', async () => { throw new Error('down5'); });
     const { rows, perSource } = await fetchAllHelpDocs({ apiKey: 'fake' });
     expect(rows).toEqual([]);
     expect(perSource['help-sap-com'].rowsFetched).toBe(0);
     expect(perSource['cap-cloud-sap'].fetcherRejected).toBe(true);
     expect(perSource['ui5-sap-com'].rowsFetched).toBe(0);
     expect(perSource['architecture-sap-com'].fetcherRejected).toBe(true);
+    expect(perSource['btp-ai-bp'].fetcherRejected).toBe(true);
   });
 
   it('passes seenSourceIds through to each fetcher (filter is actually applied)', async () => {
@@ -106,6 +112,7 @@ describe('help-docs orchestrator', () => {
     _setMockFetcher('cap-cloud-sap', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
     _setMockFetcher('ui5-sap-com', async (url) => url.includes('/docs/topics/index.json') ? [] : '');
     _setMockFetcher('architecture-sap-com', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
+    _setMockFetcher('btp-ai-bp', async (url) => url.endsWith('/sitemap.xml') ? '<urlset></urlset>' : '');
 
     // Baseline: no seenSourceIds — orchestrator returns some rows (post-dedupe).
     const baseline = await fetchAllHelpDocs({ apiKey: 'fake' });
@@ -120,6 +127,7 @@ describe('help-docs orchestrator', () => {
     _setMockFetcher('cap-cloud-sap', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
     _setMockFetcher('ui5-sap-com', async (url) => url.includes('/docs/topics/index.json') ? [] : '');
     _setMockFetcher('architecture-sap-com', async (url) => url.includes('/git/trees/') ? { tree: [] } : '');
+    _setMockFetcher('btp-ai-bp', async (url) => url.endsWith('/sitemap.xml') ? '<urlset></urlset>' : '');
     const seenSourceIds = new Set(
       HELP_SAP_COM_DELIVERABLES.map(({ product, deliverable }) => `${product}/${deliverable}/seen-topic`)
     );

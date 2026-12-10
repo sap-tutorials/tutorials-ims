@@ -28,6 +28,7 @@ for an SAP tutorial.
 | Open-ended conceptual or explanation question | `[VALIDATE_N]` + `###Rule` = `exact-match` + `###Grading` = `ai-judged` (or `###Rule` = `regex` / `regex-begins-with`) | Server-side AI Core (`pass` / `partial` / `fail`, answer hidden from browser) |
 | Auto-generate quizzes from step Markdown at build time | `[AUTOAUTHOR_N]` or `[AUTOAUTHOR_ALL]` (optional `:mcq` or `:text`) | Synthesized at build time |
 | Auto-generate quizzes from a YouTube video transcript | `[AUTOAUTHOR_VIDEO_N url=...]` or `[AUTOAUTHOR_VIDEO_ALL url=...]` | Synthesized at build time |
+| Opt-in interactive Challenge Widget (`json-render` scenario + MCQ / AI-graded free-text) | `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]`, or `[CHALLENGE_ALL]` (optional `:mcq` or `:text`) | Synthesized at build time; MCQ graded client-side, `freeText` graded server-side via `POST /api/challenge-grade` |
 | Grade learner-submitted source code against a goal | `[CODECHECK_N]` | Server-side AI Core (`POST /api/codecheck`) |
 | Executable CLI / HTTP / file verification (powers `verify.sh` in `/content/tutorials/<slug>/skill`) | `[ASSERT_N]` (`cmd` \| `http` \| `file`) | Bundled into downloadable `verify.sh` |
 
@@ -137,6 +138,25 @@ Let the build pipeline synthesize quiz questions automatically (cached in `.tuto
 ```
 
 **Precedence rule:** A hand-authored `[VALIDATE_N]` on step `N` **always wins** over `[AUTOAUTHOR_N]` or `[AUTOAUTHOR_ALL]` for that step. If a YouTube video has no captions, the video quiz is gracefully skipped without failing the build.
+
+### 4.1 Opt-In Interactive Challenge Widgets (`[CHALLENGE_*]`)
+
+Challenge Widgets (`json-render`) are **strictly opt-in** via `rules.vr` — never enabled automatically across tutorials that do not request them:
+
+```text
+# Recommended: add a single capstone challenge on the tutorial's final substantive step:
+[CHALLENGE_CAPSTONE]
+
+# Or target a specific 1-based step (with optional :mcq or :text constraint):
+[CHALLENGE_3]
+[CHALLENGE_4:mcq]
+[CHALLENGE_5:text]
+
+# Or opt in all substantive steps that lack a hand-authored [VALIDATE_N]:
+[CHALLENGE_ALL]
+```
+
+- Authors can preview and customize the AI-generated challenge spec directly in **SAGE** (`Sage: Open Challenge Widget Studio` / `POST /author/generateChallengePreview`).
 
 ---
 

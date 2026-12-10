@@ -115,4 +115,27 @@ describe('CronService.init()', () => {
     // Should NOT throw despite the registry already being populated.
     await expect(svc2.init()).resolves.not.toThrow();
   });
+
+  it('skips wall-clock prototype schedule() calls when CRON_SCHEDULE_DISABLED=true while still registering cron.* handlers', async () => {
+    const svc = new CronService();
+    svc.on = vi.fn();
+    const protoSpy = vi.spyOn(CronService.prototype, 'schedule').mockReturnValue({
+      every: vi.fn().mockReturnThis(),
+      as: vi.fn().mockResolvedValue(undefined),
+    });
+    const prev = process.env.CRON_SCHEDULE_DISABLED;
+    process.env.CRON_SCHEDULE_DISABLED = 'true';
+    try {
+      await svc.init();
+      const cronOnCalls = svc.on.mock.calls.filter(
+        c => typeof c[0] === 'string' && c[0].startsWith('cron.')
+      );
+      expect(cronOnCalls.length).toBe(_getJobRegistry().size);
+      expect(protoSpy).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SCHEDULE_DISABLED;
+      else process.env.CRON_SCHEDULE_DISABLED = prev;
+      protoSpy.mockRestore();
+    }
+  });
 });

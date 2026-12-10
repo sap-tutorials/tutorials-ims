@@ -2,7 +2,12 @@
 'use strict';
 
 /**
- * seed-for-you-candidates.cjs — Seed the HomepageForYouCandidates pool.
+ * seed-for-you-candidates.cjs — Cold-bootstrap seed for the HomepageForYouCandidates pool.
+ *
+ * COLD-BOOTSTRAP FIXTURE ONLY (#3393): Use this script only to bootstrap an
+ * empty subaccount or test DB. For ongoing DEV/PROD curation of the "For you"
+ * pool, use AdminService.curate_for_you_candidates (via /mcp-admin,
+ * /mcp-pat/admin, or `npm run admin:curate`) or `/admin-ui/#homepage`.
  *
  * The "For you" row on the developer-portal homepage draws from
  * `com.sap.developers.ims.HomepageForYouCandidates`. The pool must hold
@@ -238,6 +243,39 @@ const ROWS = [
   },
 
   // ── Joule agents — developer/architect ────────────────────────────────
+  {
+    kind: 'shelf',
+    targetSlug: 'https://btp-ai-bp.docs.sap/docs/technical-view/agentic-ai/concepts/joule-studio-ai-agents',
+    title: 'Joule Studio: Creating AI Agents (Best Practice)',
+    description: 'Create, test, deploy, and govern Python A2A agents in Joule Studio using Intent-Based Development (browser or `jl` CLI with OpenCode/Claude Code).',
+    personaTags: ['role:developer', 'role:architect', 'deployment:cloud'],
+    personaWeight: 7,
+    sortOrder: 40,
+  },
+  {
+    kind: 'tutorial',
+    targetSlug: 'joule-studio-agent-extension',
+    title: 'Extend an SAP-Delivered Agent in Joule Studio',
+    description: 'Use Intent-Based Development in Joule Studio to extend the AP Invoice Agent with custom instructions and MCP servers.',
+    personaTags: ['role:developer', 'role:architect', 'deployment:cloud'],
+    personaWeight: 6,
+  },
+  {
+    kind: 'tutorial',
+    targetSlug: 'balance-confirmation-agent',
+    title: 'Build a Balance Confirmation Agent in Joule Studio',
+    description: 'Walk through all six phases of Intent-Based Development — Intent, PRD, Specification, Solution, Testing, and Deployment.',
+    personaTags: ['role:developer', 'role:architect', 'deployment:cloud'],
+    personaWeight: 5,
+  },
+  {
+    kind: 'tutorial',
+    targetSlug: 'joule-studio-n8n-workflow-create',
+    title: 'Build an IT Incident Triage Agent with Joule Studio & n8n',
+    description: 'Combine Joule Studio agents, n8n workflows, and Human-in-the-Loop approvals via SAP Task Center.',
+    personaTags: ['role:developer', 'role:architect', 'deployment:cloud'],
+    personaWeight: 5,
+  },
   {
     kind: 'tutorial',
     targetSlug: 'joule-studio-codejam-0-overview',

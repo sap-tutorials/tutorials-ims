@@ -42,9 +42,14 @@ export function hashKey(input: {
   stepBody: string
   promptVersion: string
   modelName: string
+  mode?: 'mcq-and-text' | 'mcq-only' | 'text-only'
 }): string {
+  const parts = [input.stepBody, input.promptVersion, input.modelName]
+  if (input.mode && input.mode !== 'mcq-and-text') {
+    parts.push(input.mode)
+  }
   return createHash('sha256')
-    .update([input.stepBody, input.promptVersion, input.modelName].join(SEP))
+    .update(parts.join(SEP))
     .digest('hex')
 }
 

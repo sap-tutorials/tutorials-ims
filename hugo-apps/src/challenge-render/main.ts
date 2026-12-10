@@ -64,6 +64,7 @@ if (dataEl) {
       return { ...node, options, answerIndex: options.indexOf(correct) };
     });
     const spec = { nodes: shuffledNodes };
-    createApp(ChallengeRenderer, { spec, slug, stepNumber: stepNum }).mount(host);
+    const isPreview = host.dataset.preview === 'true';
+    createApp(ChallengeRenderer, { spec, slug, stepNumber: stepNum, isPreview }).mount(host);
   });
 }
