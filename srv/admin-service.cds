@@ -1262,6 +1262,15 @@ service AdminService {
     summaryJson    : String;
   };
 
+  @requires: 'Admin'
+  action linkNamingToConcepts(dryRun : Boolean) returns {
+    conceptsChecked    : Integer;
+    linkedCount        : Integer;
+    descriptionsSeeded : Integer;
+    aliasesInserted    : Integer;
+    dryRun             : Boolean;
+  };
+
   // Phase 2-B (#464): Secrets-visibility metadata-only.
   // Full CRUD over tracked-secret rows. NOT @odata.singleton — this is a list,
   // not a singleton (unlike ChatSettings / KnowledgeGraphSettings).

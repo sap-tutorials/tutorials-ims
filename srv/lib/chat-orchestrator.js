@@ -449,6 +449,16 @@ export async function dispatchTool(name, args, user) {
         return { error: 'invalid_args', hits: [] };
       }
       const search = await cds.connect.to('SearchService');
+      let effectiveSearchQuery = args.query;
+      try {
+        const { expandQueryWithNaming } = await import('./naming/naming-queries.js');
+        const expanded = await expandQueryWithNaming(args.query);
+        if (expanded?.replacements?.length === 1 && args.query.trim().toLowerCase() === expanded.replacements[0].matchedTerm.toLowerCase()) {
+          effectiveSearchQuery = expanded.replacements[0].canonicalName;
+        }
+      } catch {
+        // fail-open
+      }
       // Use string entity path instead of search.entities.SearchableItems
       // — mock-friendly and equivalent at runtime.
       // Explicit projection lets SearchService.before('READ') attach the
@@ -464,7 +474,7 @@ export async function dispatchTool(name, args, user) {
       const hits = await search.run(
         SELECT.from('SearchService.SearchableItems')
           .columns('slug', 'title', 'description', 'taskType', 'primaryTag')
-          .search(args.query)
+          .search(effectiveSearchQuery)
           .limit(5)
       );
       // Best-effort rationale attach — cache miss (flag off, KG returned
@@ -632,8 +642,19 @@ export async function dispatchTool(name, args, user) {
       if (!settings?.ragEnabled) {
         return { error: 'rag_disabled', hits: [] };
       }
+      // #3384 Phase 4: Expand legacy or unapproved SAP product names in the
+      // learner's question before vector retrieval so queries like "SAP CPI"
+      // or "SAP Cloud Platform Integration Suite" retrieve current tutorials.
+      let effectiveQuestion = args.question;
+      try {
+        const { expandQueryWithNaming } = await import('./naming/naming-queries.js');
+        const expanded = await expandQueryWithNaming(args.question);
+        if (expanded?.expandedQuery) effectiveQuestion = expanded.expandedQuery;
+      } catch {
+        // fail-open: use raw question
+      }
       const { findRelevantSteps } = await import('./embedding-query.js');
-      const hits = await findRelevantSteps({ query: args.question, settings });
+      const hits = await findRelevantSteps({ query: effectiveQuestion, settings });
       return (hits || []).map(h => ({
         tutorialSlug: h.tutorialSlug,
         tutorialTitle: h.tutorialTitle,

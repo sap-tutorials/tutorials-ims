@@ -62,6 +62,7 @@ import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release
 import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
 import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
 import { invalidateNamingBundleCache } from './lib/naming/naming-queries.js'; // #3384
+import { linkConceptsToNaming } from './lib/naming/link-concepts-to-naming.js'; // #3384 Phase 4
 import {
   DEFAULT_MODEL_NAME,
   DEFAULT_EMBEDDING_MODEL,
@@ -3607,6 +3608,12 @@ export default class AdminService extends cds.ApplicationService {
         dryRun: res.dryRun,
         summaryJson: JSON.stringify(res.summary).slice(0, 5000),
       };
+    });
+
+    this.on('linkNamingToConcepts', async (req) => {
+      const { dryRun = false } = req.data || {};
+      const db = await cds.connect.to('db');
+      return linkConceptsToNaming({ db, commit: dryRun !== true });
     });
 
     // Task 17 (#600) — audit listener for the TutorialProgressReset event

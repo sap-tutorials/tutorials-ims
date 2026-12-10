@@ -17,6 +17,7 @@ export const {
   invalidateNamingBundleCache,
   buildNamingBundle,
   lookupNamingTerms,
+  expandQueryWithNaming,
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } = mod;

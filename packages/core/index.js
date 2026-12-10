@@ -111,13 +111,14 @@ export { HELP_DOC_SOURCE_LABEL, anchorToLabel, buildConceptsPayload } from './pu
 export { slugifyTopic, flattenTopicSlug, parseTitlePath, buildTopicSlugMap, normalizeLegacyTopicSlug } from './topic-slug.js';
 // topics-query.js (moved T9)
 export { loadLiveTags, buildTopicsTreePayload, resolveTopicBySlug, loadTopicCorpus, buildTopicDetailPayload } from './topics-query.js';
-// naming-queries.js (#3384 Phase 2)
+// naming-queries.js (#3384 Phase 2 & 4)
 export {
   projectPublicNamingEntry,
   projectAuthorNamingEntry,
   invalidateNamingBundleCache,
   buildNamingBundle,
   lookupNamingTerms,
+  expandQueryWithNaming,
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } from './naming-queries.js';
