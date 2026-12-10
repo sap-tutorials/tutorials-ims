@@ -11,8 +11,12 @@
 // existing rows are never overwritten, and a deploy can never full-replace
 // the table (that was the pre-#1404c4c4 data-loss bug).
 //
-// To add/curate a baseline link: edit this array (or use /admin-ui/#homepage
-// at runtime). Rows: 97 across 7 verbs — {"LEARN":9,"BUILD":14,"INTEGRATE":14,"OPERATE":9,"AI":16,"CONNECT":16,"MODEL":19}
+// COLD-BOOTSTRAP FIXTURE ONLY (#3393): This file seeds empty SQLite test DBs
+// and brand-new BTP spaces at boot (insert-if-missing on (verb, url)). Do NOT
+// edit this file for ongoing DEV/PROD content curation — use AdminService
+// batch curation (`curate_homepage_shelves` via /mcp-admin, /mcp-pat/admin, or
+// `npm run admin:curate`) or `/admin-ui/#homepage` at runtime.
+// Rows: 97 across 7 verbs — {"LEARN":9,"BUILD":14,"INTEGRATE":14,"OPERATE":9,"AI":16,"CONNECT":16,"MODEL":19}
 //
 // GENERATED once from the retired CSV + staging JSON; now hand-maintained.
 

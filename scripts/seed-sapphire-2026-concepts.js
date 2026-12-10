@@ -4,6 +4,10 @@
 // Seed a hand-curated set of Sapphire 2026 / newer-terms concepts into
 // the Knowledge Graph and publish them immediately (issue #858).
 //
+// COLD-BOOTSTRAP FIXTURE ONLY (#3393): For ongoing DEV/PROD concept curation,
+// use AdminService.curate_concepts (via /mcp-admin, /mcp-pat/admin, or
+// `npm run admin:curate`) or `/admin-ui/#concepts`.
+//
 // The extractor at srv/lib/kg-extract.js can only add concepts that
 // appear in tutorial content. New brand terms announced at Sapphire 2026
 // (Business Data Cloud, Business AI Platform / BAIP, Joule Studio,

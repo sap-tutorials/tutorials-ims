@@ -61,6 +61,7 @@
     "build:prerelease": "node scripts/sync-island-manifest-prerelease.cjs && hugo --source hugo --config ../hugo.prerelease.toml --minify && tsx scripts/verify-qa-build.ts hugo/public-prerelease",
     "prerelease:full": "npm run fetch-tutorials:prerelease && npm run build:prerelease",
     "setup-dev-data": "cds bind --exec -- node scripts/setup-dev-data.cjs",
+    "admin:curate": "node scripts/admin-curate.cjs",
     "seed-poc-puzzle": "cds bind --exec -- node srv/lib/seed-poc-puzzle.js",
     "export:advocates": "cds bind --exec -- node scripts/export-advocates.cjs",
     "import:advocates": "cds bind --exec -- node scripts/import-advocates.cjs",
