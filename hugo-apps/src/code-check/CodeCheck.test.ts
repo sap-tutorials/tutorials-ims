@@ -149,4 +149,49 @@ describe('CodeCheck.vue single-file upload (#3367)', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('File security scanning is temporarily unavailable')
   })
+
+  it('supports multi-file selection, expected files checklist, and missing_required_files error strip (#3367 Phase 2)', async () => {
+    const wrapper = mount(CodeCheck, {
+      props: {
+        ...defaultProps,
+        files: [
+          { path: 'db/schema.cds', required: true },
+          { path: 'srv/cat-service.cds', required: true },
+        ],
+      },
+    })
+
+    // Defaults to file mode when expected files are configured
+    expect(wrapper.text()).toContain('Expected files:')
+    expect(wrapper.text()).toContain('db/schema.cds')
+
+    const input = wrapper.find('input[type="file"]')
+    const f1 = makeFile('schema.cds', 'entity Books { key ID : UUID; }')
+    const f2 = makeFile('cat-service.cds', 'service CatalogService {}')
+    Object.defineProperty(input.element, 'files', {
+      value: [f1, f2],
+      configurable: true,
+    })
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(wrapper.findAll('.cc__file-tab')).toHaveLength(2)
+
+    fetchMock.mockResolvedValueOnce(
+      mockFetchResponse({
+        verdict: 'pass',
+        summary: 'Both files look great.',
+        correctAspects: ['Schema and service match'],
+        suggestions: [],
+      })
+    )
+    await wrapper.find('.cc__actions ui5-button').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.files).toHaveLength(2)
+    expect(sent.files[0].path).toBe('schema.cds')
+    expect(sent.files[1].path).toBe('cat-service.cds')
+  })
 })

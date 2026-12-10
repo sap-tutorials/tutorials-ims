@@ -1,7 +1,8 @@
-import type { CodeCheckSpec, PublicCodeCheckSpec } from './types.js'
+import type { CodeCheckFileExpectation, CodeCheckSpec, PublicCodeCheckSpec } from './types.js'
 
 const CODECHECK_MARKER = /^\[CODECHECK_(\d+)\]\s*$/
 const ANY_MARKER = /^\[(VALIDATE|CODECHECK)_\d+\]\s*$/
+const MAX_EXPECTED_FILES = 5
 
 export function parseCodeCheckBlocks(content: string): Map<number, CodeCheckSpec> {
   const result = new Map<number, CodeCheckSpec>()
@@ -27,6 +28,47 @@ export function parseCodeCheckBlocks(content: string): Map<number, CodeCheckSpec
   return result
 }
 
+function normalizeRelativeFilePath(rawPath: string): string | null {
+  const normalized = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!normalized || normalized.startsWith('/') || normalized.includes('..') || normalized.includes('\0')) {
+    return null
+  }
+  return normalized
+}
+
+function parseFilesSection(rawFiles: string): CodeCheckFileExpectation[] | undefined {
+  if (!rawFiles) return undefined
+  const seen = new Set<string>()
+  const out: CodeCheckFileExpectation[] = []
+
+  for (const line of rawFiles.split('\n')) {
+    const cleaned = line.replace(/^[-*]\s*/, '').trim()
+    if (!cleaned) continue
+
+    let isOptional = false
+    let pathPart = cleaned
+    const optMatch = cleaned.match(/^(.*?)\s*\(\s*(optional|required)\s*\)\s*$/i)
+    if (optMatch) {
+      pathPart = optMatch[1].trim()
+      isOptional = optMatch[2].toLowerCase() === 'optional'
+    } else if (cleaned.endsWith('?')) {
+      pathPart = cleaned.slice(0, -1).trim()
+      isOptional = true
+    }
+
+    const safePath = normalizeRelativeFilePath(pathPart)
+    if (!safePath) continue
+    const lowerKey = safePath.toLowerCase()
+    if (seen.has(lowerKey)) continue
+    seen.add(lowerKey)
+
+    out.push({ path: safePath, required: !isOptional })
+    if (out.length >= MAX_EXPECTED_FILES) break
+  }
+
+  return out.length > 0 ? out : undefined
+}
+
 function parseBlock(lines: string[], stepNumber: number): CodeCheckSpec | null {
   const raw = lines.join('\n')
   const goal = section(raw, 'Goal')
@@ -36,8 +78,16 @@ function parseBlock(lines: string[], stepNumber: number): CodeCheckSpec | null {
   const hints = hintsRaw
     ? hintsRaw.split('\n').map(l => l.replace(/^[-*]\s*/, '').trim()).filter(Boolean)
     : undefined
+  const files = parseFilesSection(section(raw, 'Files'))
   const referenceSolution = section(raw, 'ReferenceSolution') || undefined
-  return { stepNumber, goal, language, hints, referenceSolution }
+  return {
+    stepNumber,
+    goal,
+    language,
+    hints,
+    ...(files ? { files } : {}),
+    referenceSolution,
+  }
 }
 
 function section(raw: string, name: string): string {
@@ -67,6 +117,7 @@ export function attachCodeCheckSpecs<T extends StepLike>(
       goal: spec.goal,
       language: spec.language,
       hints: spec.hints,
+      ...(spec.files ? { files: spec.files } : {}),
       hasReference: Boolean(spec.referenceSolution)
     }
     sidecar.push(spec)

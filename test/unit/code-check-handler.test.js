@@ -580,4 +580,102 @@ describe('single-file upload and malware-scanning gate (#3367)', () => {
     expect(resUnavail.jsonBody).toEqual({ error: 'scan_unavailable' });
     expect(callModel).not.toHaveBeenCalled();
   });
+
+  it('multi-file payload scans every file, validates required files from CodeCheckSpecs, and formats prompt (#3367 Phase 2)', async () => {
+    const { CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
+    await UPDATE(CodeCheckSpecs)
+      .set({
+        files: JSON.stringify([
+          { path: 'db/schema.cds', required: true },
+          { path: 'srv/cat-service.cds', required: true },
+        ]),
+      })
+      .where({ tutorial_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', stepNumber: 2 });
+
+    const callModel = passModel();
+    const scanSubmission = vi.fn().mockResolvedValue({ status: 'clean' });
+    const handler = makeCodeCheckHandler({ callModel, loadStepText, scanSubmission });
+
+    // 1. Missing srv/cat-service.cds -> 400 missing_required_files (no LLM call)
+    const missingRes = mockRes();
+    await handler(
+      mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          files: [
+            {
+              path: 'db/schema.cds',
+              contentBase64: Buffer.from('entity Books { key ID : UUID; }').toString('base64'),
+            },
+          ],
+        },
+      }),
+      missingRes
+    );
+    expect(missingRes.statusCode).toBe(400);
+    expect(missingRes.jsonBody).toEqual({
+      error: 'missing_required_files',
+      missingFiles: ['srv/cat-service.cds'],
+    });
+    expect(callModel).not.toHaveBeenCalled();
+
+    // 2. Both required files present -> both scanned, LLM receives per-file sections
+    scanSubmission.mockClear();
+    const okRes = mockRes();
+    await handler(
+      mockReq({
+        body: {
+          tutorialSlug: 'sample',
+          stepNumber: 2,
+          files: [
+            {
+              path: 'db/schema.cds',
+              contentBase64: Buffer.from('entity Books { key ID : UUID; }').toString('base64'),
+            },
+            {
+              path: 'srv/cat-service.cds',
+              contentBase64: Buffer.from('service CatalogService {}').toString('base64'),
+            },
+          ],
+        },
+      }),
+      okRes
+    );
+    expect(okRes.statusCode).toBe(200);
+    expect(scanSubmission).toHaveBeenCalledTimes(2);
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(callModel.mock.calls[0][0].user).toContain('### File: db/schema.cds');
+    expect(callModel.mock.calls[0][0].user).toContain('### File: srv/cat-service.cds');
+  });
+
+  it('rejects >5 files with 400 too_many_files and duplicate paths with 400 invalid_file (#3367 Phase 2)', async () => {
+    const scanSubmission = vi.fn();
+    const handler = makeCodeCheckHandler({ callModel: passModel(), loadStepText, scanSubmission });
+
+    const sixFiles = Array.from({ length: 6 }, (_, i) => ({
+      path: `f${i}.js`,
+      contentBase64: Buffer.from('x').toString('base64'),
+    }));
+    const resTooMany = mockRes();
+    await handler(
+      mockReq({ body: { tutorialSlug: 'sample', stepNumber: 2, files: sixFiles } }),
+      resTooMany
+    );
+    expect(resTooMany.statusCode).toBe(400);
+    expect(resTooMany.jsonBody).toEqual({ error: 'too_many_files' });
+
+    const dupFiles = [
+      { path: 'src/index.js', contentBase64: Buffer.from('a').toString('base64') },
+      { path: 'src/INDEX.js', contentBase64: Buffer.from('b').toString('base64') },
+    ];
+    const resDup = mockRes();
+    await handler(
+      mockReq({ body: { tutorialSlug: 'sample', stepNumber: 2, files: dupFiles } }),
+      resDup
+    );
+    expect(resDup.statusCode).toBe(400);
+    expect(resDup.jsonBody).toEqual({ error: 'invalid_file' });
+    expect(scanSubmission).not.toHaveBeenCalled();
+  });
 });

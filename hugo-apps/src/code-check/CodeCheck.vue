@@ -1,5 +1,5 @@
 <!--
-  Code-check island: paste box OR single-file upload + structured pass/partial/fail verdict UI.
+  Code-check island: paste box OR single/multi-file upload + structured pass/partial/fail verdict UI.
   Lazily mounted on .step-codecheck-mount when present on a tutorial page.
   POSTs to /api/codecheck; handles 200/400/401/422/429/500/503.
   Ask-Joule handoff uses window.joule.openWithMessage (joule.js global).
@@ -23,7 +23,7 @@
         <li v-for="h in hints" :key="h">{{ h }}</li>
       </ul>
 
-      <!-- Input mode switcher: Paste code vs Choose file (#3367) -->
+      <!-- Input mode switcher: Paste code vs Choose file(s) (#3367) -->
       <div class="cc__mode-tabs" role="tablist" aria-label="Submission input method">
         <button
           type="button"
@@ -58,31 +58,62 @@
         aria-label="Code to check"
       ></textarea>
 
-      <!-- Mode 2: Choose UTF-8 text file (#3367) -->
+      <!-- Mode 2: Choose UTF-8 text file(s) (#3367 Phase 1 & Phase 2) -->
       <div v-else class="cc__file-panel">
+        <!-- Author-declared expected files checklist (when ###Files is present in rules.vr) -->
+        <div v-if="expectedFiles.length > 0" class="cc__expected-files">
+          <p class="cc__expected-title">Expected files:</p>
+          <ul class="cc__expected-list">
+            <li
+              v-for="ef in expectedFiles"
+              :key="ef.path"
+              class="cc__expected-item"
+              :class="{ 'is-satisfied': isExpectedFileSatisfied(ef.path) }"
+            >
+              <code>{{ ef.path }}</code>
+              <span class="cc__expected-badge">{{ ef.required !== false ? 'required' : 'optional' }}</span>
+            </li>
+          </ul>
+        </div>
+
         <input
           ref="fileInputRef"
           type="file"
           class="cc__file-input"
+          multiple
           :accept="ACCEPTED_EXTENSIONS"
           :disabled="submitting"
           aria-label="Choose text file to check"
           @change="onFileSelected"
         />
 
-        <div v-if="!selectedFile" class="cc__file-picker">
+        <div v-if="selectedFiles.length === 0" class="cc__file-picker">
           <ui5-button
             design="Default"
             :disabled="submitting"
             @click="triggerFilePicker"
           >Choose text file…</ui5-button>
-          <span class="cc__file-hint">UTF-8 text file, up to 20 KB</span>
+          <span class="cc__file-hint">Up to {{ MAX_SUBMISSION_FILES }} UTF-8 text files (20 KB total)</span>
         </div>
 
         <div v-else class="cc__file-selected">
-          <div class="cc__file-meta">
-            <span class="cc__file-name">{{ selectedFile.fileName }}</span>
-            <span class="cc__file-size">({{ formatBytes(selectedFile.byteLength) }})</span>
+          <!-- File chips when multiple files are selected -->
+          <div v-if="selectedFiles.length > 1" class="cc__file-tabs" role="tablist" aria-label="Selected files">
+            <button
+              v-for="(f, idx) in selectedFiles"
+              :key="f.fileName"
+              type="button"
+              role="tab"
+              class="cc__file-tab"
+              :class="{ 'is-active': idx === activeFileIndex }"
+              :aria-selected="idx === activeFileIndex"
+              @click="activeFileIndex = idx"
+            >{{ f.fileName }} ({{ formatBytes(f.byteLength) }})</button>
+          </div>
+
+          <div v-if="activeFile" class="cc__file-meta">
+            <span class="cc__file-name">{{ activeFile.fileName }}</span>
+            <span class="cc__file-size">({{ formatBytes(activeFile.byteLength) }}<template v-if="selectedFiles.length > 1"> · {{ selectedFiles.length }} files, {{ formatBytes(totalByteLength) }} total</template>)</span>
             <div class="cc__file-actions">
               <ui5-button
                 design="Transparent"
@@ -90,16 +121,23 @@
                 @click="triggerFilePicker"
               >Replace file</ui5-button>
               <ui5-button
+                v-if="selectedFiles.length > 1"
                 design="Transparent"
                 :disabled="submitting"
-                @click="clearSelectedFile"
-              >Remove</ui5-button>
+                @click="removeFileAt(activeFileIndex)"
+              >Remove file</ui5-button>
+              <ui5-button
+                design="Transparent"
+                :disabled="submitting"
+                @click="clearSelectedFiles"
+              >{{ selectedFiles.length > 1 ? 'Clear all' : 'Remove' }}</ui5-button>
             </div>
           </div>
           <pre
+            v-if="activeFile"
             class="cc__file-preview"
             aria-label="Selected file preview"
-          >{{ selectedFile.previewText }}</pre>
+          >{{ activeFile.previewText }}</pre>
         </div>
 
         <p class="cc__privacy-note">
@@ -120,7 +158,21 @@
         design="Warning"
         class="cc__strip"
         hide-close-button
-      >Code or file is too large (maximum 20 KB / ~500 lines).</ui5-message-strip>
+      >Code or file submission is too large (maximum 20 KB total / ~500 lines).</ui5-message-strip>
+
+      <ui5-message-strip
+        v-else-if="error === 'too_many_files'"
+        design="Warning"
+        class="cc__strip"
+        hide-close-button
+      >Too many files selected (maximum {{ MAX_SUBMISSION_FILES }} files).</ui5-message-strip>
+
+      <ui5-message-strip
+        v-else-if="error === 'missing_required_files'"
+        design="Warning"
+        class="cc__strip"
+        hide-close-button
+      >Missing required file(s): {{ missingFilesList.join(', ') }}.</ui5-message-strip>
 
       <ui5-message-strip
         v-else-if="error === 'invalid_file'"
@@ -220,6 +272,7 @@ import { csrfFetch } from '@shared/csrf-fetch'
 // ---------------------------------------------------------------------------
 
 const MAX_CODE_BYTES = 20_000
+const MAX_SUBMISSION_FILES = 5
 const ACCEPTED_EXTENSIONS =
   '.cds,.js,.ts,.mjs,.cjs,.jsx,.tsx,.json,.yaml,.yml,.xml,.html,.css,.sql,.txt,.md,.abap,.py,.java,.sh,.properties,.graphql,.http'
 const BLOCKED_FILENAME_RE =
@@ -229,14 +282,25 @@ const BLOCKED_FILENAME_RE =
 // Props
 // ---------------------------------------------------------------------------
 
-const props = defineProps<{
-  slug: string
-  stepNumber: number
-  goal: string
-  language: string
-  hints: string[]
-  hasReference: boolean
-}>()
+export interface ExpectedFileSpec {
+  path: string
+  required?: boolean
+}
+
+const props = withDefaults(
+  defineProps<{
+    slug: string
+    stepNumber: number
+    goal: string
+    language: string
+    hints: string[]
+    files?: ExpectedFileSpec[]
+    hasReference: boolean
+  }>(),
+  {
+    files: () => [],
+  }
+)
 
 // ---------------------------------------------------------------------------
 // Types
@@ -263,6 +327,8 @@ type ErrorCode =
   | 'unauthenticated'
   | 'disabled'
   | 'too_long'
+  | 'too_many_files'
+  | 'missing_required_files'
   | 'invalid_file'
   | 'malware_detected'
   | 'encrypted_content'
@@ -274,10 +340,12 @@ type ErrorCode =
 // State
 // ---------------------------------------------------------------------------
 
-const inputMode = ref<InputMode>('paste')
+const inputMode = ref<InputMode>(props.files && props.files.length > 0 ? 'file' : 'paste')
 const code = ref('')
-const selectedFile = ref<SelectedFileState | null>(null)
+const selectedFiles = ref<SelectedFileState[]>([])
+const activeFileIndex = ref(0)
 const fileErrorDetail = ref('')
+const missingFilesList = ref<string[]>([])
 const verdict = ref<VerdictShape | null>(null)
 const error = ref<ErrorCode>(null)
 const submitting = ref(false)
@@ -289,6 +357,14 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 // Computed
 // ---------------------------------------------------------------------------
 
+const expectedFiles = computed(() => props.files ?? [])
+
+const activeFile = computed(() => selectedFiles.value[activeFileIndex.value] ?? selectedFiles.value[0] ?? null)
+
+const totalByteLength = computed(() =>
+  selectedFiles.value.reduce((sum, f) => sum + f.byteLength, 0)
+)
+
 const jouleAvailable = computed(() =>
   typeof window !== 'undefined' &&
   typeof (window as any).joule?.openWithMessage === 'function'
@@ -296,7 +372,7 @@ const jouleAvailable = computed(() =>
 
 const canSubmit = computed(() => {
   if (inputMode.value === 'file') {
-    return Boolean(selectedFile.value && selectedFile.value.contentBase64)
+    return selectedFiles.value.length > 0
   }
   return Boolean(code.value.trim())
 })
@@ -324,12 +400,23 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+function isExpectedFileSatisfied(expectedPath: string): boolean {
+  const targetLower = expectedPath.trim().replace(/\\/g, '/').toLowerCase()
+  const targetBase = targetLower.split('/').pop() || ''
+  return selectedFiles.value.some((f) => {
+    const lower = f.fileName.toLowerCase()
+    const base = lower.split('/').pop() || ''
+    return lower === targetLower || base === targetBase
+  })
+}
+
 function switchMode(mode: InputMode) {
   if (submitting.value || inputMode.value === mode) return
   inputMode.value = mode
   verdict.value = null
   error.value = null
   fileErrorDetail.value = ''
+  missingFilesList.value = []
 }
 
 function triggerFilePicker() {
@@ -337,92 +424,134 @@ function triggerFilePicker() {
   fileInputRef.value?.click()
 }
 
-function clearSelectedFile() {
-  selectedFile.value = null
+function clearSelectedFiles() {
+  selectedFiles.value = []
+  activeFileIndex.value = 0
   verdict.value = null
   error.value = null
   fileErrorDetail.value = ''
+  missingFilesList.value = []
   if (fileInputRef.value) {
     fileInputRef.value.value = ''
   }
 }
 
-async function onFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement | null
-  const file = input?.files?.[0]
+function removeFileAt(index: number) {
+  selectedFiles.value.splice(index, 1)
+  if (activeFileIndex.value >= selectedFiles.value.length) {
+    activeFileIndex.value = Math.max(0, selectedFiles.value.length - 1)
+  }
   verdict.value = null
   error.value = null
   fileErrorDetail.value = ''
+  missingFilesList.value = []
+}
 
-  if (!file) return
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement | null
+  const fileList = input?.files ? Array.from(input.files) : []
+  verdict.value = null
+  error.value = null
+  fileErrorDetail.value = ''
+  missingFilesList.value = []
 
-  const fileName = file.name.trim()
-  if (!fileName || BLOCKED_FILENAME_RE.test(fileName)) {
-    selectedFile.value = null
-    error.value = 'invalid_file'
-    fileErrorDetail.value = 'Credential and key files (.env, .pem, .key, id_rsa) cannot be uploaded.'
+  if (fileList.length === 0) return
+
+  if (fileList.length > MAX_SUBMISSION_FILES) {
+    selectedFiles.value = []
+    error.value = 'too_many_files'
     if (input) input.value = ''
     return
   }
 
-  if (file.size > MAX_CODE_BYTES) {
-    selectedFile.value = null
-    error.value = 'too_long'
-    if (input) input.value = ''
-    return
-  }
+  const parsedFiles: SelectedFileState[] = []
+  const seenNames = new Set<string>()
+  let cumulativeBytes = 0
 
-  if (file.size === 0) {
-    selectedFile.value = null
-    error.value = 'invalid_file'
-    fileErrorDetail.value = 'The selected file is empty.'
-    if (input) input.value = ''
-    return
-  }
+  for (const file of fileList) {
+    const fileName = file.name.trim()
+    if (!fileName || BLOCKED_FILENAME_RE.test(fileName)) {
+      selectedFiles.value = []
+      error.value = 'invalid_file'
+      fileErrorDetail.value = 'Credential and key files (.env, .pem, .key, id_rsa) cannot be uploaded.'
+      if (input) input.value = ''
+      return
+    }
 
-  try {
-    const arrayBuffer = await file.arrayBuffer()
-    const bytes = new Uint8Array(arrayBuffer)
+    const lowerName = fileName.toLowerCase()
+    if (seenNames.has(lowerName)) {
+      selectedFiles.value = []
+      error.value = 'invalid_file'
+      fileErrorDetail.value = `Duplicate file name "${fileName}".`
+      if (input) input.value = ''
+      return
+    }
+    seenNames.add(lowerName)
 
-    if (bytes.byteLength > MAX_CODE_BYTES) {
-      selectedFile.value = null
+    if (file.size === 0) {
+      selectedFiles.value = []
+      error.value = 'invalid_file'
+      fileErrorDetail.value = 'The selected file is empty.'
+      if (input) input.value = ''
+      return
+    }
+
+    cumulativeBytes += file.size
+    if (cumulativeBytes > MAX_CODE_BYTES) {
+      selectedFiles.value = []
       error.value = 'too_long'
       if (input) input.value = ''
       return
     }
 
-    for (let i = 0; i < bytes.byteLength; i++) {
-      if (bytes[i] === 0x00) {
-        selectedFile.value = null
-        error.value = 'invalid_file'
-        fileErrorDetail.value = 'Binary files are not supported. Please select a UTF-8 text file.'
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const bytes = new Uint8Array(arrayBuffer)
+
+      if (bytes.byteLength > MAX_CODE_BYTES) {
+        selectedFiles.value = []
+        error.value = 'too_long'
         if (input) input.value = ''
         return
       }
-    }
 
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    const decoded = decoder.decode(bytes).replace(/^\uFEFF/, '')
-    if (!decoded.trim()) {
-      selectedFile.value = null
+      for (let i = 0; i < bytes.byteLength; i++) {
+        if (bytes[i] === 0x00) {
+          selectedFiles.value = []
+          error.value = 'invalid_file'
+          fileErrorDetail.value = 'Binary files are not supported. Please select a UTF-8 text file.'
+          if (input) input.value = ''
+          return
+        }
+      }
+
+      const decoder = new TextDecoder('utf-8', { fatal: true })
+      const decoded = decoder.decode(bytes).replace(/^\uFEFF/, '')
+      if (!decoded.trim()) {
+        selectedFiles.value = []
+        error.value = 'invalid_file'
+        fileErrorDetail.value = 'The selected file contains only whitespace.'
+        if (input) input.value = ''
+        return
+      }
+
+      parsedFiles.push({
+        fileName,
+        byteLength: bytes.byteLength,
+        contentBase64: bytesToBase64(bytes),
+        previewText: decoded,
+      })
+    } catch {
+      selectedFiles.value = []
       error.value = 'invalid_file'
-      fileErrorDetail.value = 'The selected file contains only whitespace.'
+      fileErrorDetail.value = 'File could not be decoded as UTF-8 text.'
       if (input) input.value = ''
       return
     }
-
-    selectedFile.value = {
-      fileName,
-      byteLength: bytes.byteLength,
-      contentBase64: bytesToBase64(bytes),
-      previewText: decoded,
-    }
-  } catch {
-    selectedFile.value = null
-    error.value = 'invalid_file'
-    fileErrorDetail.value = 'File could not be decoded as UTF-8 text.'
-    if (input) input.value = ''
   }
+
+  selectedFiles.value = parsedFiles
+  activeFileIndex.value = 0
 }
 
 async function submit() {
@@ -431,24 +560,42 @@ async function submit() {
   verdict.value = null
   error.value = null
   fileErrorDetail.value = ''
+  missingFilesList.value = []
   try {
-    const requestPayload =
-      inputMode.value === 'file' && selectedFile.value
-        ? {
-            tutorialSlug: props.slug,
-            stepNumber: props.stepNumber,
-            file: {
-              fileName: selectedFile.value.fileName,
-              contentBase64: selectedFile.value.contentBase64,
-            },
-            language: props.language,
-          }
-        : {
-            tutorialSlug: props.slug,
-            stepNumber: props.stepNumber,
-            submittedCode: code.value,
-            language: props.language,
-          }
+    let requestPayload: Record<string, unknown>
+
+    if (inputMode.value === 'file' && selectedFiles.value.length > 0) {
+      if (selectedFiles.value.length === 1 && expectedFiles.value.length === 0) {
+        // Single-file payload shape (Phase 1 backward-compatible contract)
+        requestPayload = {
+          tutorialSlug: props.slug,
+          stepNumber: props.stepNumber,
+          file: {
+            fileName: selectedFiles.value[0].fileName,
+            contentBase64: selectedFiles.value[0].contentBase64,
+          },
+          language: props.language,
+        }
+      } else {
+        // Multi-file payload shape (Phase 2 contract)
+        requestPayload = {
+          tutorialSlug: props.slug,
+          stepNumber: props.stepNumber,
+          files: selectedFiles.value.map((f) => ({
+            path: f.fileName,
+            contentBase64: f.contentBase64,
+          })),
+          language: props.language,
+        }
+      }
+    } else {
+      requestPayload = {
+        tutorialSlug: props.slug,
+        stepNumber: props.stepNumber,
+        submittedCode: code.value,
+        language: props.language,
+      }
+    }
 
     const res = await csrfFetch('/api/codecheck', {
       method: 'POST',
@@ -458,9 +605,6 @@ async function submit() {
     })
 
     if (res.ok) {
-      // 200: structured verdict — but error-shaped bodies also arrive as 200
-      // (e.g. { verdict: 'error', errorReason: 'spec_missing' }). Guard before
-      // casting so we never render an empty strip with 'summary' undefined.
       const body = await res.json()
       if (!body || !['pass', 'partial', 'fail'].includes(body.verdict)) {
         error.value = 'internal'
@@ -468,7 +612,6 @@ async function submit() {
       }
       verdict.value = body as VerdictShape
       error.value = null
-      // Notify the page (tutorial.ts) so it can gate the step's Done button.
       document.dispatchEvent(new CustomEvent('tutorial:codecheck-verdict', {
         detail: {
           slug: props.slug,
@@ -482,6 +625,11 @@ async function submit() {
       const body = await res.json().catch(() => ({}))
       if (body.error === 'too_long') {
         error.value = 'too_long'
+      } else if (body.error === 'too_many_files') {
+        error.value = 'too_many_files'
+      } else if (body.error === 'missing_required_files') {
+        error.value = 'missing_required_files'
+        missingFilesList.value = Array.isArray(body.missingFiles) ? body.missingFiles : []
       } else if (body.error === 'invalid_file') {
         error.value = 'invalid_file'
       } else {
@@ -512,7 +660,7 @@ function reset() {
   verdict.value = null
   error.value = null
   fileErrorDetail.value = ''
-  // code or selectedFile is intentionally kept so the learner can iterate or replace
+  missingFilesList.value = []
   nextTick(() => {
     if (inputMode.value === 'paste') {
       textareaRef.value?.focus()
@@ -614,6 +762,42 @@ function askJoule() {
   margin-bottom: 0.75rem;
 }
 
+.cc__expected-files {
+  margin-bottom: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--sapShell_Background, rgba(0, 0, 0, 0.02));
+  border: 1px solid var(--sapList_BorderColor);
+  border-radius: 0.25rem;
+}
+
+.cc__expected-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--sapTextColor);
+}
+
+.cc__expected-list {
+  margin: 0;
+  padding-left: 1.125rem;
+  font-size: 0.8125rem;
+}
+
+.cc__expected-item {
+  margin-bottom: 0.125rem;
+  color: var(--sapContent_LabelColor);
+}
+
+.cc__expected-item.is-satisfied {
+  color: var(--sapPositiveTextColor, #188918);
+}
+
+.cc__expected-badge {
+  margin-left: 0.375rem;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
 .cc__file-input {
   display: none;
 }
@@ -637,6 +821,31 @@ function askJoule() {
   border: 1px solid var(--sapField_BorderColor, var(--sapList_BorderColor));
   border-radius: 0.25rem;
   overflow: hidden;
+}
+
+.cc__file-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  background: var(--sapShell_Background, rgba(0, 0, 0, 0.04));
+  border-bottom: 1px solid var(--sapField_BorderColor, var(--sapList_BorderColor));
+  flex-wrap: wrap;
+}
+
+.cc__file-tab {
+  padding: 0.25rem 0.5rem;
+  font-family: monospace;
+  font-size: 0.75rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+.cc__file-tab.is-active {
+  font-weight: 600;
+  background: var(--sapList_Background, #fff);
+  border-color: var(--sapField_BorderColor, var(--sapList_BorderColor));
 }
 
 .cc__file-meta {

@@ -14,3 +14,9 @@
 
 - [x] 3.1 Update `hugo-apps/src/code-check/CodeCheck.vue` with **Paste code** / **Choose file** mode toggle, local file selection (`File.arrayBuffer()`), client-side size/UTF-8/NUL/filename validation, read-only preview with filename and formatted byte size, **Replace file** / **Remove** actions, privacy/credentials warning notice, and error message strips for `invalid_file`, `malware_detected`, `encrypted_content`, and `scan_unavailable`.
 - [x] 3.2 Add unit/component or Playwright E2E coverage (`test/e2e/code-check-file-upload.spec.ts`) verifying file selection preview without auto-submit, error strips, and clean submission flow.
+
+## 4. Phase 2: Multi-File Submissions & Expected File Policy (`###Files`)
+
+- [x] 4.1 Extend `scripts/parsers/codecheck.ts`, `scripts/parsers/types.ts`, `db/schema.cds` (`CodeCheckSpecs.files`), `srv/lib/code-check-spec-publish.js`, and `hugo/layouts/partials/codecheck-mount.html` to parse and publish optional `###Files` expectations (`Array<{ path, required }>`).
+- [x] 4.2 Extend `srv/lib/code-check-handler.js`, `srv/lib/code-check-tool.js`, and `srv/lib/code-check-prompt.js` to accept `files: Array<{ path, contentBase64 }>` (up to 5 files, 20 KB total), scan every file fail-closed through BTP Malware Scanning, enforce author-declared required files (`400 missing_required_files`), and format per-file sections (`### File: <path>`) in the AI prompt.
+- [x] 4.3 Extend `hugo-apps/src/code-check/CodeCheck.vue` and `hugo-apps/src/code-check/main.ts` to support selecting up to 5 files, switching preview tabs per file, showing the expected-files checklist, and surfacing `too_many_files` / `missing_required_files` error strips.

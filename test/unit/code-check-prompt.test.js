@@ -182,4 +182,19 @@ describe('code-check prompt builder', () => {
     expect(sys).toMatch(/domain guidance/i);
     expect(sys).toMatch(/never.*quote/i);
   });
+
+  it('formats multi-file submissions with per-file headings (#3367 Phase 2)', () => {
+    const msg = buildUserMessage({
+      goal: 'Create schema and service',
+      language: 'cds',
+      submittedCode: 'fallback',
+      submittedFiles: [
+        { path: 'db/schema.cds', content: 'entity Books { key ID : UUID; }' },
+        { path: 'srv/cat-service.cds', content: 'service CatalogService {}' },
+      ],
+    });
+    expect(msg).toContain("Learner's submission (2 files):");
+    expect(msg).toContain('### File: db/schema.cds');
+    expect(msg).toContain('### File: srv/cat-service.cds');
+  });
 });

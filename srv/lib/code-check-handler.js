@@ -28,6 +28,7 @@ const PER_USER_LIMIT = { count: 30, windowMs: 60 * 60 * 1000 };   // 30 / hour
 const PER_STEP_LIMIT = { count: 5,  windowMs: 5  * 60 * 1000 };   // 5  / 5 min
 
 export const MAX_CODE_BYTES = 20_000;
+export const MAX_SUBMISSION_FILES = 5;
 const MAX_FILENAME_LENGTH = 255;
 
 const STRICT_BASE64_RE =
@@ -89,59 +90,38 @@ function rateLimitResponse(res, arr, now, limit) {
 }
 
 /**
+ * Normalize and validate a relative submission file path (rejects traversal,
+ * leading slashes, NUL bytes, and credential/key filenames).
+ *
+ * @param {string} rawPath
+ * @returns {string|null}
+ */
+export function normalizeSubmissionFilePath(rawPath) {
+  if (typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!trimmed || trimmed.length > MAX_FILENAME_LENGTH) return null;
+  if (trimmed.includes('\0') || trimmed.startsWith('/') || trimmed.includes('..')) return null;
+  if (/^[a-zA-Z]:/.test(trimmed)) return null;
+  if (BLOCKED_FILENAME_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
  * Check whether a filename is safe and not a credential/key artifact.
  *
  * @param {string} fileName
  * @returns {boolean}
  */
 export function isAllowedSubmissionFileName(fileName) {
-  if (typeof fileName !== 'string') return false;
-  const trimmed = fileName.trim();
-  if (!trimmed || trimmed.length > MAX_FILENAME_LENGTH) return false;
-  if (trimmed.includes('\0')) return false;
-  if (BLOCKED_FILENAME_RE.test(trimmed)) return false;
-  return true;
+  return normalizeSubmissionFilePath(fileName) !== null;
 }
 
 /**
- * Reconstruct and validate the submission byte buffer from either
- * `submittedCode` (paste mode) or `file: { fileName, contentBase64 }` (file mode).
- *
- * Returns either:
- *   - `{ ok: true, buffer: Buffer, isFileUpload: boolean, fileName: string|null }`
- *   - `{ ok: false, status: 400, error: 'invalid_body' | 'invalid_file' | 'too_long' }`
+ * Decode and validate a single Base64 file buffer.
  */
-function extractAndValidateSubmissionBytes(body) {
-  const hasCode = body?.submittedCode !== undefined && body?.submittedCode !== null;
-  const hasFile = body?.file !== undefined && body?.file !== null;
-
-  // Must supply exactly one of submittedCode or file
-  if ((hasCode && hasFile) || (!hasCode && !hasFile)) {
-    return { ok: false, status: 400, error: 'invalid_body' };
-  }
-
-  if (hasCode) {
-    if (typeof body.submittedCode !== 'string' || !body.submittedCode.trim()) {
-      return { ok: false, status: 400, error: 'invalid_body' };
-    }
-    const buffer = Buffer.from(body.submittedCode, 'utf8');
-    if (buffer.byteLength > MAX_CODE_BYTES) {
-      return { ok: false, status: 400, error: 'too_long' };
-    }
-    if (buffer.includes(0x00)) {
-      return { ok: false, status: 400, error: 'invalid_file' };
-    }
-    return { ok: true, buffer, isFileUpload: false, fileName: null };
-  }
-
-  // File mode: `{ fileName: string, contentBase64: string }`
-  const { file } = body;
-  if (!file || typeof file !== 'object' || Array.isArray(file)) {
-    return { ok: false, status: 400, error: 'invalid_body' };
-  }
-
-  const { fileName, contentBase64 } = file;
-  if (!isAllowedSubmissionFileName(fileName)) {
+function decodeBase64FileEntry(rawPath, contentBase64) {
+  const safePath = normalizeSubmissionFilePath(rawPath);
+  if (!safePath) {
     return { ok: false, status: 400, error: 'invalid_file' };
   }
   if (typeof contentBase64 !== 'string') {
@@ -164,7 +144,6 @@ function extractAndValidateSubmissionBytes(body) {
     return { ok: false, status: 400, error: 'invalid_file' };
   }
 
-  // Validate fatal UTF-8 decoding and non-empty text
   let decodedPreview;
   try {
     decodedPreview = utf8FatalDecoder.decode(buffer);
@@ -176,11 +155,106 @@ function extractAndValidateSubmissionBytes(body) {
     return { ok: false, status: 400, error: 'invalid_file' };
   }
 
+  return { ok: true, path: safePath, buffer };
+}
+
+/**
+ * Reconstruct and validate the submission byte buffer(s) from exactly ONE of:
+ *   1. `submittedCode` (paste mode)
+ *   2. `file: { fileName, contentBase64 }` (single-file mode)
+ *   3. `files: Array<{ path | fileName, contentBase64 }>` (multi-file mode, 1..5 files)
+ *
+ * Returns either:
+ *   - `{ ok: true, isFileUpload: boolean, entries: Array<{ path: string|null, buffer: Buffer }>, isMultiFile: boolean }`
+ *   - `{ ok: false, status: 400, error: 'invalid_body' | 'invalid_file' | 'too_long' | 'too_many_files' }`
+ */
+function extractAndValidateSubmissionEntries(body) {
+  const hasCode  = body?.submittedCode !== undefined && body?.submittedCode !== null;
+  const hasFile  = body?.file !== undefined && body?.file !== null;
+  const hasFiles = body?.files !== undefined && body?.files !== null;
+
+  const modeCount = Number(hasCode) + Number(hasFile) + Number(hasFiles);
+  if (modeCount !== 1) {
+    return { ok: false, status: 400, error: 'invalid_body' };
+  }
+
+  // Mode 1: Paste code
+  if (hasCode) {
+    if (typeof body.submittedCode !== 'string' || !body.submittedCode.trim()) {
+      return { ok: false, status: 400, error: 'invalid_body' };
+    }
+    const buffer = Buffer.from(body.submittedCode, 'utf8');
+    if (buffer.byteLength > MAX_CODE_BYTES) {
+      return { ok: false, status: 400, error: 'too_long' };
+    }
+    if (buffer.includes(0x00)) {
+      return { ok: false, status: 400, error: 'invalid_file' };
+    }
+    return {
+      ok: true,
+      isFileUpload: false,
+      isMultiFile: false,
+      entries: [{ path: null, buffer }],
+    };
+  }
+
+  // Mode 2: Single file (`file: { fileName, contentBase64 }`)
+  if (hasFile) {
+    const { file } = body;
+    if (!file || typeof file !== 'object' || Array.isArray(file)) {
+      return { ok: false, status: 400, error: 'invalid_body' };
+    }
+    const rawName = file.fileName ?? file.path;
+    const decoded = decodeBase64FileEntry(rawName, file.contentBase64);
+    if (!decoded.ok) return decoded;
+    return {
+      ok: true,
+      isFileUpload: true,
+      isMultiFile: false,
+      entries: [{ path: decoded.path, buffer: decoded.buffer }],
+    };
+  }
+
+  // Mode 3: Multiple files (`files: Array<{ path | fileName, contentBase64 }>`)
+  const { files } = body;
+  if (!Array.isArray(files) || files.length === 0) {
+    return { ok: false, status: 400, error: 'invalid_body' };
+  }
+  if (files.length > MAX_SUBMISSION_FILES) {
+    return { ok: false, status: 400, error: 'too_many_files' };
+  }
+
+  const seenPaths = new Set();
+  const entries = [];
+  let totalBytes = 0;
+
+  for (const item of files) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, status: 400, error: 'invalid_body' };
+    }
+    const rawPath = item.path ?? item.fileName;
+    const decoded = decodeBase64FileEntry(rawPath, item.contentBase64);
+    if (!decoded.ok) return decoded;
+
+    const lowerPath = decoded.path.toLowerCase();
+    if (seenPaths.has(lowerPath)) {
+      return { ok: false, status: 400, error: 'invalid_file' };
+    }
+    seenPaths.add(lowerPath);
+
+    totalBytes += decoded.buffer.byteLength;
+    if (totalBytes > MAX_CODE_BYTES) {
+      return { ok: false, status: 400, error: 'too_long' };
+    }
+
+    entries.push({ path: decoded.path, buffer: decoded.buffer });
+  }
+
   return {
     ok: true,
-    buffer,
     isFileUpload: true,
-    fileName: fileName.trim(),
+    isMultiFile: true,
+    entries,
   };
 }
 
@@ -219,8 +293,6 @@ export function makeCodeCheckHandler(deps = {}) {
 
   return async function codeCheckHandler(req, res) {
     // ── 1. Auth guard (BEFORE body validation: don't reveal field names) ──
-    // Read `cds.context.user` (canonical) with `req.user` fallback so unit
-    // tests that inject a mock `req.user` keep passing without rewiring.
     const user = cds.context?.user || req.user;
     if (!user || !user.id || user.id === 'anonymous') {
       return res.status(401).json({ error: 'unauthenticated' });
@@ -237,7 +309,7 @@ export function makeCodeCheckHandler(deps = {}) {
       return res.status(400).json({ error: 'invalid_body' });
     }
 
-    const extracted = extractAndValidateSubmissionBytes(body);
+    const extracted = extractAndValidateSubmissionEntries(body);
     if (!extracted.ok) {
       return res.status(extracted.status).json({ error: extracted.error });
     }
@@ -254,34 +326,47 @@ export function makeCodeCheckHandler(deps = {}) {
       return rateLimitResponse(res, stepCalls.get(stepKey), now, PER_STEP_LIMIT);
     }
 
-    // ── 4. Fail-closed BTP Malware Scanning gate ──────────────────────────
-    // Only an explicit `status === 'clean'` verdict proceeds. Any malware,
-    // encrypted content, or scanner unavailability halts before AI grading
-    // and before any persistence to CodeCheckSubmissions.
-    let scanOutcome;
-    try {
-      scanOutcome = await scanSubmission(extracted.buffer, {
-        fileName: extracted.fileName,
-        isFileUpload: extracted.isFileUpload,
-      });
-    } catch {
-      return res.status(503).json({ error: 'scan_unavailable' });
+    // ── 4. Fail-closed BTP Malware Scanning gate (every entry scanned) ────
+    // Only an explicit `status === 'clean'` verdict on EVERY entry proceeds.
+    for (const entry of extracted.entries) {
+      let scanOutcome;
+      try {
+        scanOutcome = await scanSubmission(entry.buffer, {
+          fileName: entry.path,
+          isFileUpload: extracted.isFileUpload,
+        });
+      } catch {
+        return res.status(503).json({ error: 'scan_unavailable' });
+      }
+
+      if (!scanOutcome || scanOutcome.status !== 'clean') {
+        if (scanOutcome?.status === 'malware_detected') {
+          return res.status(422).json({ error: 'malware_detected' });
+        }
+        if (scanOutcome?.status === 'encrypted_content') {
+          return res.status(422).json({ error: 'encrypted_content' });
+        }
+        return res.status(503).json({ error: 'scan_unavailable' });
+      }
     }
 
-    if (!scanOutcome || scanOutcome.status !== 'clean') {
-      if (scanOutcome?.status === 'malware_detected') {
-        return res.status(422).json({ error: 'malware_detected' });
-      }
-      if (scanOutcome?.status === 'encrypted_content') {
-        return res.status(422).json({ error: 'encrypted_content' });
-      }
-      return res.status(503).json({ error: 'scan_unavailable' });
-    }
-
-    // ── 5. Decode UTF-8 text from the exact scanned Buffer (byte-identity) ─
+    // ── 5. Decode UTF-8 text from the exact scanned Buffer(s) ─────────────
     let submittedCode;
+    let submittedFiles;
     try {
-      submittedCode = utf8FatalDecoder.decode(extracted.buffer).replace(/^\uFEFF/, '');
+      if (extracted.isMultiFile) {
+        submittedFiles = extracted.entries.map((entry) => ({
+          path: entry.path,
+          content: utf8FatalDecoder.decode(entry.buffer).replace(/^\uFEFF/, ''),
+        }));
+        submittedCode = submittedFiles
+          .map((f) => `// === File: ${f.path} ===\n${f.content}`)
+          .join('\n\n');
+      } else {
+        submittedCode = utf8FatalDecoder
+          .decode(extracted.entries[0].buffer)
+          .replace(/^\uFEFF/, '');
+      }
     } catch {
       return res.status(400).json({ error: 'invalid_file' });
     }
@@ -290,7 +375,7 @@ export function makeCodeCheckHandler(deps = {}) {
     let verdict;
     try {
       verdict = await dispatchCheckCode(
-        { tutorialSlug, stepNumber, submittedCode, language },
+        { tutorialSlug, stepNumber, submittedCode, submittedFiles, language },
         { user, callModel, loadStepText, loadGradingContext }
       );
     } catch {
@@ -301,9 +386,14 @@ export function makeCodeCheckHandler(deps = {}) {
     if (verdict.errorReason === 'disabled') {
       return res.status(503).json({ error: 'disabled' });
     }
+    if (verdict.errorReason === 'missing_required_files') {
+      return res.status(400).json({
+        error: 'missing_required_files',
+        missingFiles: verdict.missingFiles || [],
+      });
+    }
 
     // ── 8. Rate-limit accounting: only on non-error outcomes ──────────────
-    // Transient upstream errors do NOT count against the user's quota.
     if (verdict.verdict !== 'error') {
       record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
       record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
