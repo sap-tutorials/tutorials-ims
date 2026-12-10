@@ -739,3 +739,15 @@ resources:
             applicationConfiguration:
               applicationType: TransactionMaster
               iLMObjectDiscoveryEndPoint: /dpp/retention/iLMObjects
+            dataSubjectRoles:
+              - dataSubjectRoleName: Developer
+                dataSubjectDescription: Developer
+                dataSubjectBaseURL: ~{srv-api/srv-url}
+                dataSubjectBlockingEndPoint: /dpp/retention/dataSubjectBlocking
+                dataSubjectInformationEndPoint: /dpp/retention/dataSubjectInformation
+                dataSubjectsDestroyingEndPoint: /dpp/retention/dataSubjectsDestroying
+            organizationAttributes:
+              - organizationAttributeName: application
+                organizationAttributeDescription: Application
+                organizationAttributeBaseURL: ~{srv-api/srv-url}
+                organizationAttributeValueHelpEndPoint: /dpp/retention/organizationAttributeValues

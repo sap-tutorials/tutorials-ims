@@ -259,6 +259,10 @@ export default class DppRetentionService extends cds.ApplicationService {
       }
     });
 
+    this.on('organizationAttributeValues', () => [{
+      organizationAttributeValue: DEFAULT_ORG_ATTRIBUTE_VALUE,
+      organizationAttributeValueDescription: 'SAP Developer Tutorials',
+    }]);
     this.on('dataSubjectEndOfBusiness', this._onDataSubjectEndOfBusiness.bind(this));
     this.on('dataSubjectOrganizationAttributeValues', this._onDataSubjectOrgAttributeValues.bind(this));
     this.on('dataSubjectLatestRetentionStartDates', this._onDataSubjectLatestRetentionStartDates.bind(this));
