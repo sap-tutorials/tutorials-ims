@@ -125,4 +125,39 @@ describe('fetchSapDevsVideoCorpus', () => {
     const videos = await fetchSapDevsVideoCorpus({ apiKey: 'test-key', sinceIso: null, limit: 2 });
     expect(videos).toHaveLength(2);
   });
+
+  it('prefers maxres then standard then high for thumbnailUrl (#3394)', async () => {
+    _setMockFetcher(async (url) => {
+      if (url.includes('/channels')) return { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU_xyz' } } }] };
+      return {
+        items: [
+          {
+            snippet: {
+              title: 'Has maxres', description: 'd', publishedAt: '2026-12-03T00:00:00Z', channelTitle: 'SAP Developers',
+              resourceId: { videoId: 'vidMax' },
+              thumbnails: {
+                high: { url: 'https://i.ytimg.com/vi/vidMax/hqdefault.jpg' },
+                standard: { url: 'https://i.ytimg.com/vi/vidMax/sddefault.jpg' },
+                maxres: { url: 'https://i.ytimg.com/vi/vidMax/maxresdefault.jpg' },
+              },
+            },
+          },
+          {
+            snippet: {
+              title: 'Has standard only', description: 'd', publishedAt: '2026-12-02T00:00:00Z', channelTitle: 'SAP Developers',
+              resourceId: { videoId: 'vidSd' },
+              thumbnails: {
+                high: { url: 'https://i.ytimg.com/vi/vidSd/hqdefault.jpg' },
+                standard: { url: 'https://i.ytimg.com/vi/vidSd/sddefault.jpg' },
+              },
+            },
+          },
+        ],
+        nextPageToken: null,
+      };
+    });
+    const videos = await fetchSapDevsVideoCorpus({ apiKey: 'test-key', sinceIso: null });
+    expect(videos[0].thumbnailUrl).toBe('https://i.ytimg.com/vi/vidMax/maxresdefault.jpg');
+    expect(videos[1].thumbnailUrl).toBe('https://i.ytimg.com/vi/vidSd/sddefault.jpg');
+  });
 });

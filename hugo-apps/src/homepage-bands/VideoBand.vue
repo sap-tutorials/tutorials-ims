@@ -21,14 +21,66 @@ const recent = ref<VideoItem[]>([]);
 const loading = ref(true);
 const error = ref<string | null>(null);
 
-// YouTube thumbnail sizes: mqdefault=320x180 (clean 16:9), hqdefault=480x360
-// (4:3, letterboxed). Request the size that matches the display box so we don't
-// ship 480x360 for a 96x54 tile (issue #1779 uses-responsive-images). The large
-// featured slot (up to ~690px wide) keeps hqdefault; the small recent tiles use
-// mqdefault. A server-provided item.thumbnail (if any) always wins.
-function thumbUrl(item: VideoItem, quality: 'hqdefault' | 'mqdefault' = 'hqdefault'): string {
-  if (item.thumbnail) return item.thumbnail;
+// YouTube thumbnail sizes:
+// - maxresdefault = 1280x720 (clean 16:9 HD, when uploaded at >=720p)
+// - sddefault     = 640x480  (standard definition fallback)
+// - hqdefault     = 480x360  (4:3, letterboxed)
+// - mqdefault     = 320x180  (clean 16:9, right-sized for 96x54 recent tiles; #1779)
+//
+// Legacy ext.Videos rows in HANA stored hqdefault.jpg unconditionally, so for
+// the ~720px-wide featured slot (#3394) we upgrade standard i.ytimg.com URLs
+// to maxresdefault and step down maxresdefault -> sddefault -> hqdefault if
+// YouTube returns 404 / its 120x90 placeholder JPEG. If the server already
+// resolved sddefault (because maxres was absent in the YouTube API response),
+// start at sddefault to avoid an extra 404 hop. Non-YouTube URLs pass through.
+const FEATURED_QUALITY_CHAIN = ['maxresdefault', 'sddefault', 'hqdefault'] as const;
+const YT_THUMB_RE = /^https:\/\/i\.ytimg\.com\/vi\/[^/]+\/([a-z0-9]+)\.jpg(?:[?#].*)?$/i;
+
+const featuredTierIndex = ref(0);
+
+function initFeaturedTier(item: VideoItem | null) {
+  const m = item?.thumbnail?.match(YT_THUMB_RE);
+  if (m && m[1].toLowerCase() === 'sddefault') {
+    featuredTierIndex.value = 1;
+  } else {
+    featuredTierIndex.value = 0;
+  }
+}
+
+function featuredThumbUrl(item: VideoItem): string {
+  if (item.thumbnail && !YT_THUMB_RE.test(item.thumbnail)) {
+    return item.thumbnail;
+  }
+  const quality = FEATURED_QUALITY_CHAIN[featuredTierIndex.value] ?? 'hqdefault';
   return `https://i.ytimg.com/vi/${item.videoId}/${quality}.jpg`;
+}
+
+function stepDownFeaturedThumb() {
+  if (featuredTierIndex.value < FEATURED_QUALITY_CHAIN.length - 1) {
+    featuredTierIndex.value++;
+  }
+}
+
+function onFeaturedThumbError() {
+  stepDownFeaturedThumb();
+}
+
+function onFeaturedThumbLoad(ev: Event) {
+  const img = ev.target as HTMLImageElement | null;
+  // When a requested tier (e.g. maxresdefault.jpg) does not exist, YouTube's
+  // CDN returns HTTP 404 with a valid 120x90 grey placeholder JPEG. Browsers
+  // that decode the body on 404 fire `load` instead of `error`, so detect the
+  // 120px placeholder and step down the quality chain.
+  if (img && img.naturalWidth > 0 && img.naturalWidth <= 120) {
+    stepDownFeaturedThumb();
+  }
+}
+
+function recentThumbUrl(item: VideoItem): string {
+  if (item.thumbnail && !YT_THUMB_RE.test(item.thumbnail)) {
+    return item.thumbnail;
+  }
+  return `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`;
 }
 
 function watchUrl(videoId: string): string {
@@ -59,9 +111,11 @@ onMounted(async () => {
     if (Array.isArray(body)) {
       const arr = body as VideoItem[];
       featured.value = arr[0] ?? null;
+      initFeaturedTier(featured.value);
       recent.value = applyVideoFilter(arr.slice(1), tags);
     } else {
       featured.value = body.featured ?? null;
+      initFeaturedTier(featured.value);
       recent.value = applyVideoFilter(body.recent ?? [], tags);
     }
   } catch (e: any) {
@@ -115,13 +169,15 @@ onMounted(async () => {
                    and the visible title below; a titled alt here is redundant (axe
                    image-redundant-alt). -->
               <img
-                :src="thumbUrl(featured)"
+                :src="featuredThumbUrl(featured)"
                 alt=""
                 class="hb-video-band__thumb"
                 width="480"
                 height="270"
                 loading="lazy"
                 decoding="async"
+                @error="onFeaturedThumbError"
+                @load="onFeaturedThumbLoad"
               />
               <div class="hb-video-band__play-overlay" aria-hidden="true">&#9654;</div>
             </div>
@@ -159,7 +215,7 @@ onMounted(async () => {
             aria-label="Popular video"
           >Popular</span>
           <img
-            :src="thumbUrl(vid, 'mqdefault')"
+            :src="recentThumbUrl(vid)"
             alt=""
             class="hb-video-band__recent-thumb"
             width="96"
