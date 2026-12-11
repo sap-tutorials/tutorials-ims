@@ -112,6 +112,7 @@ export default defineConfig({
         { text: 'Authors', items: [
           { text: 'Overview',          link: '/authors/' },
           { text: 'Writing tutorials', link: '/authors/writing-tutorials' },
+          { text: 'Single-repo workflow & rules.vr', link: '/authors/single-repo-workflow' },
           { text: 'Product and service names', link: '/authors/product-and-service-name-changes' },
           { text: 'Branch protection & PRs', link: '/authors/branch-protection-and-pull-requests' },
           { text: 'Meta tutorials (QA)', link: '/authors/meta-tutorials' },

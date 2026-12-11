@@ -68,6 +68,7 @@ export const INCLUDED_PRIVATE_REPOS = new Set(['meta-tutorials'])
 
 const PROD_WORKFLOW_PATH = '.github/workflows/notify-tutorials-ims.yml'
 const QA_WORKFLOW_PATH = '.github/workflows/notify-qa.yml'
+const PR_WORKFLOW_PATH = '.github/workflows/tutorial-pr.yml'
 
 // Feature branch used by the PR-on-409 fallback (branch-protected repos that
 // reject a direct commit to the default branch — see #1333). Reused across
@@ -344,6 +345,40 @@ function renderQaTemplate(): string {
   return readFileSync(join(__dirname, '..', '.github', 'workflows', 'notify-qa.yml.template'), 'utf8')
 }
 
+export function renderPrTemplate(): string {
+  return readFileSync(join(__dirname, '..', '.github', 'workflows', 'tutorial-pr.yml.template'), 'utf8')
+}
+
+/**
+ * [#1729] Configure a migrated single-repo tutorial repository to enforce
+ * Squash-and-Merge only (`allow_squash_merge: true`, `allow_merge_commit: false`,
+ * `allow_rebase_merge: false`, `delete_branch_on_merge: true`) so PR branches
+ * never add multi-commit noise to git history.
+ */
+export async function enforceSquashOnlySettings(opts: {
+  repo: string
+  token: string
+  execute: boolean
+}): Promise<{ repo: string; updated: boolean }> {
+  const { repo, token, execute } = opts
+  if (!execute) return { repo, updated: false }
+  const res = await fetch(`${REST_API_BASE}/repos/${ORG}/${repo}`, {
+    method: 'PATCH',
+    headers: authHeaders(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      allow_squash_merge: true,
+      allow_merge_commit: false,
+      allow_rebase_merge: false,
+      delete_branch_on_merge: true,
+    }),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`PATCH repo settings ${repo}: ${res.status} ${detail.slice(0, 200)}`)
+  }
+  return { repo, updated: true }
+}
+
 /** Live org-repo discovery via GraphQL, paginated. */
 export async function listOrgRepos(token: string): Promise<RepoNode[]> {
   const out: RepoNode[] = []
@@ -383,17 +418,26 @@ const isMainModule =
 if (isMainModule) {
   ;(async () => {
     const execute = process.argv.includes('--execute')
+    const enforceSettings = process.argv.includes('--enforce-squash')
     const onlyIdx = process.argv.indexOf('--only')
-    const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : 'both'   // 'qa' | 'prod' | 'both'
-    if (only !== 'qa' && only !== 'prod' && only !== 'both') {
-      throw new Error(`--only must be one of qa|prod|both (got '${only ?? ''}')`)
+    const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : 'both'   // 'qa' | 'prod' | 'pr' | 'both'
+    if (only !== 'qa' && only !== 'prod' && only !== 'pr' && only !== 'both') {
+      throw new Error(`--only must be one of qa|prod|pr|both (got '${only ?? ''}')`)
     }
+    const repoArg = process.argv.find(a => a.startsWith('--repo='))
+    const repoFilter = repoArg
+      ? new Set(repoArg.slice('--repo='.length).split(',').map(s => s.trim()).filter(Boolean))
+      : null
     const token = process.env.GITHUB_TOKEN ?? process.env.TUTORIALS_GITHUB_TOKEN
     if (!token) throw new Error('GITHUB_TOKEN or TUTORIALS_GITHUB_TOKEN required (Contents:write on target repos)')
 
-    console.log(`notify-workflow installer — mode=${execute ? 'EXECUTE' : 'DRY-RUN'} only=${only}`)
+    console.log(`notify-workflow installer — mode=${execute ? 'EXECUTE' : 'DRY-RUN'} only=${only}${repoFilter ? ` repos=${[...repoFilter].join(',')}` : ''}`)
     const repos = await listOrgRepos(token)
-    const { sourceRepos, contributionRepos } = classifyRepos(repos)
+    let { sourceRepos, contributionRepos } = classifyRepos(repos)
+    if (repoFilter) {
+      sourceRepos = sourceRepos.filter(r => repoFilter.has(r))
+      contributionRepos = contributionRepos.filter(r => repoFilter.has(r) || repoFilter.has(r.replace(/-Contribution$/, '')))
+    }
     console.log(`discovered ${sourceRepos.length} source repos, ${contributionRepos.length} -Contribution repos`)
 
     const jobs: Array<{ repo: string; path: string; content: string }> = []
@@ -405,6 +449,10 @@ if (isMainModule) {
       const qa = renderQaTemplate()
       for (const r of contributionRepos) jobs.push({ repo: r, path: QA_WORKFLOW_PATH, content: qa })
     }
+    if (only === 'pr') {
+      const prTpl = renderPrTemplate()
+      for (const r of sourceRepos) jobs.push({ repo: r, path: PR_WORKFLOW_PATH, content: prTpl })
+    }
 
     const tally = newTally()
     for (const j of jobs) {
@@ -413,6 +461,10 @@ if (isMainModule) {
         const res = await installOne({ ...j, token, defaultBranch, execute })
         tally[res.action]++
         console.log(formatRepoLine(j.repo, j.path, res.action, execute, res.prUrl))
+        if (only === 'pr' && enforceSettings) {
+          await enforceSquashOnlySettings({ repo: j.repo, token, execute })
+          console.log(`  ${j.repo} settings: ${execute ? 'SQUASH-ONLY ENFORCED' : 'would-enforce-squash-only'}`)
+        }
       } catch (err) {
         tally.error++
         console.error(`  ${j.repo}: ERROR ${err instanceof Error ? err.message : err}`)

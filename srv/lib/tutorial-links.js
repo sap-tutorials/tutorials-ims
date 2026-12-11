@@ -16,7 +16,24 @@ const EMPTY = {
   mainPreviewUrl: undefined, mainPreviewLabel: undefined,
 };
 
-export function buildTutorialLinks({ status, slug, owner, repo, branch } = {}) {
+// [#1729] Mirror of SINGLE_REPO_RULES_VR_DEFAULT_REPOS / SINGLE_REPO_RULES_VR_REPOS
+// so migrated repos omit the retired `<repo>-Contribution` link on the Admin
+// Lifecycle tab.
+const SINGLE_REPO_DEFAULTS = new Set([]);
+
+export function isSingleRepoMigrated(repo) {
+  if (!repo) return false;
+  const baseRepo = String(repo).replace(/-Contribution$/, '');
+  const rawEnv = String(process.env.SINGLE_REPO_RULES_VR_REPOS || '').trim();
+  if (rawEnv === '*') return true;
+  if (rawEnv.length > 0) {
+    const allowed = new Set(rawEnv.split(',').map((s) => s.trim()).filter(Boolean));
+    if (allowed.has(baseRepo) || allowed.has(repo)) return true;
+  }
+  return SINGLE_REPO_DEFAULTS.has(baseRepo);
+}
+
+export function buildTutorialLinks({ status, slug, owner, repo, branch, singleRepo } = {}) {
   // Non-ACTIVE rows (and rows with no slug) get no links — FE renders the
   // unset DataFieldWithUrl cells as empty. This is the sole ACTIVE gate.
   if (status !== 'ACTIVE' || !slug) return { ...EMPTY };
@@ -36,8 +53,11 @@ export function buildTutorialLinks({ status, slug, owner, repo, branch } = {}) {
     const b = branch || 'main';
     out.sourceRepoUrl = `${GITHUB_BASE}/${o}/${repo}/tree/${b}/tutorials/${slug}`;
     out.sourceRepoLabel = `${o}/${repo}`;
-    out.contribRepoUrl = `${GITHUB_BASE}/${o}/${repo}-Contribution/tree/${b}/tutorials/${slug}`;
-    out.contribRepoLabel = `${o}/${repo}-Contribution`;
+    const migrated = singleRepo !== undefined ? Boolean(singleRepo) : isSingleRepoMigrated(repo);
+    if (!migrated) {
+      out.contribRepoUrl = `${GITHUB_BASE}/${o}/${repo}-Contribution/tree/${b}/tutorials/${slug}`;
+      out.contribRepoLabel = `${o}/${repo}-Contribution`;
+    }
   }
 
   return out;

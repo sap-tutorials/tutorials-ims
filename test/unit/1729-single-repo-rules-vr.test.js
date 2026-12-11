@@ -26,6 +26,7 @@ import {
 import {
   sanitizeRulesVr,
   hydrateRulesVr,
+  synthesizeRulesVrFromStored,
 } from '../../srv/lib/rules-vr-serializer.js';
 import {
   replaceValidationRulesForSlug,
@@ -305,6 +306,15 @@ cds.ql provides fluent query construction in CAP.
     expect(hydrated).toContain("[x] @requires: 'authenticated-user'");
     expect(hydrated).toContain('cds.ql provides fluent query construction in CAP.');
     expect(hydrated).not.toContain(STORED_IN_IMS_SENTINEL);
+
+    // Synthesize from stored HANA rows with no template string required
+    const synthesized = synthesizeRulesVrFromStored({
+      validationRules: sanitized.validationRules,
+      validateAnswerSpecs: sanitized.validateAnswerSpecs,
+    });
+    expect(synthesized).toContain("[x] @requires: 'authenticated-user'");
+    expect(synthesized).toContain('cds.ql provides fluent query construction in CAP.');
+    expect(synthesized).not.toContain(STORED_IN_IMS_SENTINEL);
   });
 
   it('replaceValidationRulesForSlug & Bulk preserve existing HANA correctAnswer when incoming rule is @stored-in-ims', async () => {

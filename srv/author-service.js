@@ -18,6 +18,7 @@ import {
 import {
   sanitizeRulesVr,
   hydrateRulesVr as hydrateRulesVrString,
+  synthesizeRulesVrFromStored,
   STORED_IN_IMS_SENTINEL,
 } from './lib/rules-vr-serializer.js'; // #1729
 import { replaceValidationRulesForSlug } from './lib/validation-rules-publish.js'; // #1729
@@ -440,25 +441,42 @@ export default cds.service.impl(async function () {
     if (!slug || typeof slug !== 'string' || !slug.trim()) {
       return req.reject(400, 'slug must be a non-empty string');
     }
-    if (typeof rulesVrContent !== 'string') {
-      return req.reject(400, 'rulesVrContent must be a string');
+    if (rulesVrContent != null && typeof rulesVrContent !== 'string') {
+      return req.reject(400, 'rulesVrContent must be a string when provided');
     }
 
     const lcSlug = slug.trim().toLowerCase();
-    const { Tutorials, TutorialValidationRules, ValidateAnswerSpecs } =
-      cds.entities('com.sap.developers.ims');
+    const {
+      Tutorials,
+      TutorialValidationRules,
+      ValidateAnswerSpecs,
+      TutorialGradingContext,
+    } = cds.entities('com.sap.developers.ims');
     const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
     if (!tut) {
       return req.reject(404, `Tutorial '${lcSlug}' not found`);
     }
 
-    const [vrRows, aiRows] = await Promise.all([
+    const [vrRows, aiRows, gcRow] = await Promise.all([
       SELECT.from(TutorialValidationRules)
-        .columns('stepNumber', 'questionId', 'correctAnswer')
+        .columns(
+          'stepNumber',
+          'questionId',
+          'questionText',
+          'ruleType',
+          'questionType',
+          'choiceMode',
+          'options',
+          'correctAnswer',
+          'aiGrading',
+        )
         .where({ tutorial_ID: tut.ID }),
       SELECT.from(ValidateAnswerSpecs)
         .columns('stepNumber', 'questionId', 'correctAnswer')
         .where({ tutorial_ID: tut.ID }),
+      TutorialGradingContext
+        ? SELECT.one.from(TutorialGradingContext).columns('context').where({ tutorial_ID: tut.ID })
+        : Promise.resolve(null),
     ]);
 
     const answerMap = new Map();
@@ -473,7 +491,14 @@ export default cds.service.impl(async function () {
       }
     }
 
-    const hydratedContent = hydrateRulesVrString(rulesVrContent, answerMap);
+    const hydratedContent =
+      typeof rulesVrContent === 'string' && rulesVrContent.trim().length > 0
+        ? hydrateRulesVrString(rulesVrContent, answerMap)
+        : synthesizeRulesVrFromStored({
+            validationRules: vrRows,
+            validateAnswerSpecs: aiRows,
+            gradingContext: gcRow?.context ?? null,
+          });
     return {
       hydratedContent,
       foundRules: answerMap.size,
