@@ -9,7 +9,7 @@ import { extractFrontmatter } from './parsers/frontmatter.js'
 import { DirectiveParseError } from './parsers/directives.js'
 import './parsers/directives/register-all.js' // side-effect: registers all content-reuse directives
 import { findUnexpandedDirectives } from './parsers/guard-unexpanded-directives.js'
-import { discoverAllTutorials, fetchGitHubMetaBatch, fetchGitHubMeta, fetchRulesVr, fetchWithRetry, uploadDiscoveryToHana, saveDiscoveryBaseline, buildSnippetDeps, fetchSnippets, fetchHelpTitles, EXCLUDED_REPOS, type DiscoveredTutorial, type DiscoverySource } from './parsers/github.js'
+import { discoverAllTutorials, fetchGitHubMetaBatch, fetchGitHubMeta, fetchRulesVr, fetchWithRetry, uploadDiscoveryToHana, saveDiscoveryBaseline, buildSnippetDeps, fetchSnippets, fetchHelpTitles, isSingleRepoRulesVrEnabled, EXCLUDED_REPOS, type DiscoveredTutorial, type DiscoverySource } from './parsers/github.js'
 import { fetchBuildCatalog, fetchCoCompletions, loadCapCache, saveCapCache, type BrowseFeaturedEntry } from './parsers/cap.js'
 import {
   computeFeedFingerprint,
@@ -20,7 +20,7 @@ import {
   SIDECAR_VERSION,
 } from './lib/content-cache.js'
 import { computePipelineToken } from './lib/pipeline-token.js'
-import { parseRulesVrEnriched, resolveChallengeTargetSteps, collectAiGradedSpecs, collectAllRules } from './parsers/rules.js'
+import { parseRulesVrEnriched, resolveChallengeTargetSteps, collectAiGradedSpecs, collectAllRules, stripPublicValidationAnswers } from './parsers/rules.js'
 import { expandAiAuthoredQuestions, populateAiAuthoredSiblingMaps, isStepSubstantive, type ExpandStats } from './lib/expand-ai-authored.js'
 import { loadAiQuizCache, saveAiQuizCache } from './lib/ai-quiz-cache.js'
 import { seedAiQuizCache, autoDetectPrimaryCacheDir } from './lib/ai-quiz-cache-seed.js'
@@ -372,6 +372,40 @@ export function parseSlugFilter(slug?: string, slugs?: string): Set<string> | nu
  * @returns `valid` (requested ∩ discovered), `dropped` (requested − discovered),
  *          and `fatal` (true iff `valid` is empty)
  */
+export function applySourceOverride(
+  allTutorials: DiscoveredTutorial[],
+  slugFilter: Set<string> | null,
+  sourceRepo?: string,
+  sourceRef?: string,
+): DiscoveredTutorial[] {
+  if (!slugFilter || slugFilter.size === 0) return allTutorials
+  const rawRepo = (sourceRepo ?? '').trim().replace(/^sap-tutorials\//i, '')
+  const rawRef = (sourceRef ?? '').trim()
+  if (!rawRepo && !rawRef) return allTutorials
+  // Strict validation: repo must be alphanumeric/hyphen/underscore/dot; ref must be a safe git ref or 40-hex SHA
+  if (rawRepo && !/^[A-Za-z0-9._-]+$/.test(rawRepo)) return allTutorials
+  if (rawRef && !/^[A-Za-z0-9._/-]+$/.test(rawRef)) return allTutorials
+
+  const result = [...allTutorials]
+  for (const slug of slugFilter) {
+    const idx = result.findIndex(t => t.slug === slug)
+    if (idx >= 0) {
+      result[idx] = {
+        slug,
+        repo: rawRepo || result[idx].repo,
+        branch: rawRef || result[idx].branch,
+      }
+    } else if (rawRepo) {
+      result.push({
+        slug,
+        repo: rawRepo,
+        branch: rawRef || 'main',
+      })
+    }
+  }
+  return result
+}
+
 export function resolveSlugFilter(
   filter: Set<string>,
   discoveredSlugs: Set<string>,
@@ -1083,6 +1117,19 @@ async function main() {
     }
     discoveryMs = performance.now() - discoveryStart
 
+    // [#1729] Single-repo PR-driven QA override: when TUTORIAL_SOURCE_REPO
+    // and/or TUTORIAL_SOURCE_REF are set on a slug-targeted QA build, point the
+    // target slug(s) at that repository and PR ref/SHA before writing the
+    // discovery cache or resolving the slug filter.
+    if (channel !== 'prod' && tutorialSlugFilter) {
+      allTutorials = applySourceOverride(
+        allTutorials,
+        tutorialSlugFilter,
+        process.env.TUTORIAL_SOURCE_REPO,
+        process.env.TUTORIAL_SOURCE_REF,
+      )
+    }
+
     // Persist discovery mapping so --regenerate can resolve image URLs
     const discoveryMap: Record<string, { slug: string; repo: string; branch: string }> = {}
     for (const t of allTutorials) discoveryMap[t.slug] = t
@@ -1739,22 +1786,27 @@ async function main() {
           )
         }
 
-        // [#208] Anti-leak strip: AI-authored text questions had correctAnswer
-        // restored on validationMap so populateAiAuthoredSiblingMaps (above)
-        // could mirror it into correctAnswerByStepAndId, which collectAiGradedSpecs
-        // reads. The reference is now in HANA via the validate-answer sidecar;
-        // the public Hugo frontmatter must NOT carry it. Strip correctAnswer
-        // from any text question with aiAuthored: true.
-        //
-        // (Hand-authored aiGrading: true text questions are already stripped
-        // upstream by parseRulesVrEnriched per #209's existing anti-leak path —
-        // only the AI-authored ones need this extra strip because they took the
-        // scenic route to support both consumers.)
+        // [#1729] On the public prod channel, strip correctAnswer and
+        // correctAnswers from ALL questions in validationMap before Hugo
+        // frontmatter emission so quiz answers never leak into the public page
+        // HTML `<script id="tutorial-data">`. On the QA channel (gated by
+        // Tutorial.Author scope, where srv-qa does not load
+        // TutorialValidationRules), keep client answers intact unless already
+        // stripped at source (e.g. `@stored-in-ims` single-repo rules.vr, which
+        // validates against main CAP's /content/validate-rule).
+        if (channel === 'prod') {
+          stripPublicValidationAnswers(validationMap)
+        } else {
+          for (const [, questions] of validationMap) {
+            for (const q of questions) {
+              if (q.aiAuthored && q.type === QUESTION_TYPE_TEXT) {
+                delete q.correctAnswer
+              }
+            }
+          }
+        }
         for (const [, questions] of validationMap) {
           for (const q of questions) {
-            if (q.aiAuthored && q.type === QUESTION_TYPE_TEXT) {
-              delete q.correctAnswer
-            }
             // [#2345] __videoContext is server-only grader grounding (captured
             // into the validate-answer sidecar above). Strip from every emitted
             // question so the transcript excerpt never lands in public Hugo
@@ -1898,7 +1950,9 @@ async function main() {
         }
       }
 
-      const contribSidecar = buildContributorsSidecar(t.slug, contributors)
+      const contribSidecar = buildContributorsSidecar(t.slug, contributors, {
+        preserveExisting: isSingleRepoRulesVrEnabled(t.repo),
+      })
       if (contribSidecar) {
         writeFileSync(
           join(CACHE_DIR, `${t.slug.toLowerCase()}.contributors.json`),

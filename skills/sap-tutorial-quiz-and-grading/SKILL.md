@@ -11,8 +11,14 @@ for an SAP tutorial.
 
 ## 1. Where `rules.vr` Lives & How It Connects
 
-- **File path:** `sap-tutorials/<repo>-Contribution/tutorials/<slug>/rules.vr`
-  - `rules.vr` ALWAYS lives in the **private `<repo>-Contribution` companion repository**, never in the public `<repo>` or `sap-tutorials/Tutorials` repository. This keeps reference answers, AI grading rubrics, and reference code solutions off the public GitHub repository.
+- **Single-Repo Authoring (`#1729` — migrated topic repos, starting with `developer-advocates`):**
+  - **File path:** `sap-tutorials/<repo>/tutorials/<slug>/rules.vr` (right next to `<slug>.md` in the public repository).
+  - **How answers stay hidden:** All quiz validation (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`, and `ai-judged`) runs **server-side** (`POST /content/validate-rule` and `POST /api/validate-answer`). Reference answers are never shipped in the page HTML.
+  - **Editing on GitHub / PR branch:** Authors mark `[x]` or write `###Match: <answer>` on their PR branch. The repo's `tutorial-pr.yml` workflow (or SAGE via `AuthorService.saveRulesVrAnswers`) pushes the answer to HANA (`TutorialValidationRules` / `ValidateAnswerSpecs`) and rewrites `[x]` → `[ ]` + `@stored-in-ims` on the branch before merge.
+  - **Editing question text later:** Leave `[ ]` and `@stored-in-ims` untouched when only editing question/option wording — the publish pipeline automatically preserves the stored answer in HANA.
+  - **Round-trip viewing/editing:** SAGE and `AuthorService.hydrateRulesVr(slug, rulesVrContent)` hydrate the live `[x]` and `###Match` values from HANA whenever an author wants to view or edit stored answers.
+- **Legacy Dual-Repo Fallback (unmigrated repos):**
+  - `sap-tutorials/<repo>-Contribution/tutorials/<slug>/rules.vr` — `fetchRulesVr()` checks the public `<repo>` first (when enabled) and automatically falls back to `<repo>-Contribution`.
 - **Tutorial frontmatter link:** Set `auto_validation: true` in the tutorial's `<slug>.md` frontmatter whenever a `rules.vr` file is present.
 - **Step numbering:** In `[VALIDATE_N]`, `[AUTOAUTHOR_N]`, `[CODECHECK_N]`, and `[ASSERT_N]`, **`N` is the 1-based step number** (counting `###` H3 headings in `<slug>.md`). Keep `N` in sync if steps are added, removed, or reordered.
 
@@ -22,10 +28,10 @@ for an SAP tutorial.
 
 | Goal | Marker in `rules.vr` | Graded where? |
 |---|---|---|
-| Radio-button quiz (1 correct option) | `[VALIDATE_N]` + `###Rule` = `single-choice` | Client-side |
-| Checkbox quiz (1 or more correct options) | `[VALIDATE_N]` + `###Rule` = `multiple-choice` | Client-side |
-| Exact string / token check (e.g. CLI output, status code) | `[VALIDATE_N]` + `###Rule` = `exact-match` or `alpha-only` | Client-side |
-| Open-ended conceptual or explanation question | `[VALIDATE_N]` + `###Rule` = `exact-match` + `###Grading` = `ai-judged` (or `###Rule` = `regex` / `regex-begins-with`) | Server-side AI Core (`pass` / `partial` / `fail`, answer hidden from browser) |
+| Radio-button quiz (1 correct option) | `[VALIDATE_N]` + `###Rule` = `single-choice` | Server-side deterministic (`POST /content/validate-rule`) |
+| Checkbox quiz (1 or more correct options) | `[VALIDATE_N]` + `###Rule` = `multiple-choice` | Server-side deterministic (`POST /content/validate-rule`) |
+| Exact string / token check (e.g. CLI output, status code) | `[VALIDATE_N]` + `###Rule` = `exact-match` or `alpha-only` | Server-side deterministic (`POST /content/validate-rule`) |
+| Open-ended conceptual or explanation question | `[VALIDATE_N]` + `###Rule` = `exact-match` + `###Grading` = `ai-judged` (or `###Rule` = `regex` / `regex-begins-with`) | Server-side AI Core (`POST /api/validate-answer`, `pass` / `partial` / `fail`) |
 | Auto-generate quizzes from step Markdown at build time | `[AUTOAUTHOR_N]` or `[AUTOAUTHOR_ALL]` (optional `:mcq` or `:text`) | Synthesized at build time |
 | Auto-generate quizzes from a YouTube video transcript | `[AUTOAUTHOR_VIDEO_N url=...]` or `[AUTOAUTHOR_VIDEO_ALL url=...]` | Synthesized at build time |
 | Grade learner-submitted source code against a goal | `[CODECHECK_N]` | Server-side AI Core (`POST /api/codecheck`) |
