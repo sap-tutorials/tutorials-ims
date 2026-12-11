@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T19:13:54.250Z",
+  "generatedAt": "2026-12-11T22:40:32.107Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,110 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3407",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3407,
+      "title": "Single-repo quiz workflow tools and author hydration",
+      "summary": "Authors can now synthesize and hydrate complete quiz validation files directly from stored rules and configure repositories for single-PR authoring and previews.",
+      "category": "Feature",
+      "mergedAt": "2026-12-11T21:06:51Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3407"
+    },
+    {
+      "id": "tutorials-ims#3406",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3406,
+      "title": "Server-side quiz validation and single-repo rules support",
+      "summary": "All tutorial quiz answers are now validated server-side so reference answers stay out of page HTML and authors can manage tutorials and quizzes together in a single repository.",
+      "category": "Feature",
+      "mergedAt": "2026-12-11T20:52:52Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3406"
+    },
+    {
+      "id": "tutorials-ims#3405",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3405,
+      "title": "Draft integrity documentation alignment",
+      "summary": "Platform documentation now reflects the active cascading draft-cleanup configuration used in the administration shell.",
+      "category": "Docs",
+      "mergedAt": "2026-12-11T19:02:19Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3405"
+    },
+    {
+      "id": "tutorials-ims#3404",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3404,
+      "title": "Formatted Markdown release notes for the SAGE extension",
+      "summary": "The SAGE extension download page now renders release notes as formatted Markdown with headings, lists, and code blocks instead of plain text.",
+      "category": "Fix",
+      "mergedAt": "2026-12-10T23:15:59Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3404"
+    },
+    {
+      "id": "tutorials-ims#3403",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3403,
+      "title": "Data retention guide navigation link",
+      "summary": "The data retention provisioning guide is now linked directly in the developer operations sidebar for easier discovery.",
+      "category": "Docs",
+      "mergedAt": "2026-12-10T22:26:27Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3403"
+    },
+    {
+      "id": "tutorials-ims#3401",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3401,
+      "title": "Data privacy retention organization attributes and value help",
+      "summary": "Data privacy retention discovery now exposes organization attributes and value-help options for configuring retention policies.",
+      "category": "Fix",
+      "mergedAt": "2026-12-10T22:05:07Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3401"
+    },
+    {
+      "id": "tutorials-ims#3400",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3400,
+      "title": "Release 1.51.0 promotion",
+      "summary": "Promotes the 1.51.0 release with SAP Naming Center integration, Joule Studio guidance, and opt-in AI practice challenges.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-10T19:27:48Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3400"
+    },
+    {
+      "id": "tutorials-ims#3399",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3399,
+      "title": "Release 1.51.0 preparation and What's New digest refresh",
+      "summary": "Updates the release version metadata and refreshes the weekly What's New digest for version 1.51.0.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-10T19:16:30Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3399"
+    },
     {
       "id": "tutorials-ims#3398",
       "repo": "tutorials-ims",
