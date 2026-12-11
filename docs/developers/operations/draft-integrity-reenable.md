@@ -1,6 +1,6 @@
 # Safely Re-enabling `draft_admin_integrity` on Production
 
-**Status:** IN PROGRESS (build-level proof done; deploy-level pending live HANA) — This runbook documents the SAFE re-enable procedure for `cds.fiori.draft_admin_integrity`. The flag is currently **disabled** (`false` in `package.json`). Re-enable ONLY after all green checks — another outage is unacceptable. This runbook exists so it CAN be done safely when the decision is made; it is NOT an instruction to do it now.
+**Status:** COMPLETED & ENABLED (#2993 — PRs #3136, #3141, #3146; promoted to PROD in #3174 / v1.45.0) — `cds.fiori.draft_admin_integrity: true`, `cds.fiori.draft_orphan_cleanup: true`, and `cds.drafts.deleteStrategy: "dad"` are active in `package.json`, backed by all 46 native `NOT VALIDATED ON DELETE CASCADE` constraints verified on HANA (`verified (46/46)`) and guarded by `test/draft-cascade-build.test.js`, `test/admin-drafts-cascade-gate.test.js`, and `test/hybrid/admin-drafts-dad-reconcile.hybrid.test.js`. This runbook is retained as the operational reference and rollback procedure.
 
 **Context:**
 - Issue #2909: introduced the flag (CAP 10.2) + missing cascade constraints → PROD outage.

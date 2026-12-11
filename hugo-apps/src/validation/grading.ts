@@ -49,6 +49,19 @@ export function isAiGraded(q: ValidationQuestion): boolean {
 }
 
 /**
+ * Returns true iff the question has an inline reference answer on the client
+ * (preview mode or legacy unstripped fixture). When false on a non-AI question
+ * (#1729), Validation.vue grades deterministically on the server via
+ * POST /content/validate-rule.
+ */
+export function hasClientAnswer(q: ValidationQuestion): boolean {
+  if (q.type === 'multiple-choice' && q.choiceMode === 'multiple') {
+    return Array.isArray(q.correctAnswers) && q.correctAnswers.length > 0;
+  }
+  return typeof q.correctAnswer === 'string' && q.correctAnswer.length > 0;
+}
+
+/**
  * Grade an answer set against a question set. Pure: no I/O.
  * Multiple-choice (single): exact equality.
  * Multiple-choice (choiceMode 'multiple'): exact SET match — every option in

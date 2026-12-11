@@ -204,6 +204,11 @@ const ALLOWLIST_ONLY_ON_SRV: Record<string, string> = {
     'Bulk validation-rules sidecar publish (#2463). Same srv-only rationale as the single-slug ' +
     'POST /content/publish-validation-rules above — srv-qa has no ValidationRules entity and no ' +
     'QA reader; the CLI skips both on channel=qa.',
+  'POST /content/validate-rule':
+    'Deterministic quiz validator (#1729) — evaluates non-AI validation questions against ' +
+    'TutorialValidationRules in HANA so reference answers never ship in public HTML. ' +
+    'srv-only for the same reason as POST /content/publish-validation-rules above: srv-qa has ' +
+    'no TutorialValidationRules entity (author preview evaluates rules.vr in-browser).',
   'GET /content/contributor-hashes':
     'Contributor sidecar hash feed (#2464). Public-read like /content/hashes; lets the publish ' +
     'CLI skip unchanged contributor sidecars. srv-only for the same reason as the contributor ' +

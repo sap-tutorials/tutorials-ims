@@ -15,6 +15,13 @@ import {
   lookupNamingTerms,
   auditMarkdownNaming,
 } from './lib/naming/naming-queries.js'; // #3384
+import {
+  sanitizeRulesVr,
+  hydrateRulesVr as hydrateRulesVrString,
+  synthesizeRulesVrFromStored,
+  STORED_IN_IMS_SENTINEL,
+} from './lib/rules-vr-serializer.js'; // #1729
+import { replaceValidationRulesForSlug } from './lib/validation-rules-publish.js'; // #1729
 
 const OS_VALUES = ['Windows', 'macOS', 'Linux', 'BAS'];
 const OS_VARIANTS_LIMIT = 60;             // calls per hour per author
@@ -425,6 +432,148 @@ export default cds.service.impl(async function () {
       latencyMs: res.latencyMs ?? 0,
       promptVersion: res.promptVersion,
       errorReason: res.errorReason ?? null,
+    };
+  });
+
+  // ── Issue #1729: Single-repo rules.vr hydration & answer ingestion ─────────
+  this.on('hydrateRulesVr', async (req) => {
+    const { slug, rulesVrContent } = req.data || {};
+    if (!slug || typeof slug !== 'string' || !slug.trim()) {
+      return req.reject(400, 'slug must be a non-empty string');
+    }
+    if (rulesVrContent != null && typeof rulesVrContent !== 'string') {
+      return req.reject(400, 'rulesVrContent must be a string when provided');
+    }
+
+    const lcSlug = slug.trim().toLowerCase();
+    const {
+      Tutorials,
+      TutorialValidationRules,
+      ValidateAnswerSpecs,
+      TutorialGradingContext,
+    } = cds.entities('com.sap.developers.ims');
+    const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
+    if (!tut) {
+      return req.reject(404, `Tutorial '${lcSlug}' not found`);
+    }
+
+    const [vrRows, aiRows, gcRow] = await Promise.all([
+      SELECT.from(TutorialValidationRules)
+        .columns(
+          'stepNumber',
+          'questionId',
+          'questionText',
+          'ruleType',
+          'questionType',
+          'choiceMode',
+          'options',
+          'correctAnswer',
+          'aiGrading',
+        )
+        .where({ tutorial_ID: tut.ID }),
+      SELECT.from(ValidateAnswerSpecs)
+        .columns('stepNumber', 'questionId', 'correctAnswer')
+        .where({ tutorial_ID: tut.ID }),
+      TutorialGradingContext
+        ? SELECT.one.from(TutorialGradingContext).columns('context').where({ tutorial_ID: tut.ID })
+        : Promise.resolve(null),
+    ]);
+
+    const answerMap = new Map();
+    for (const r of vrRows) {
+      if (r.correctAnswer != null && r.correctAnswer !== STORED_IN_IMS_SENTINEL) {
+        answerMap.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
+      }
+    }
+    for (const s of aiRows) {
+      if (s.correctAnswer != null && s.correctAnswer !== STORED_IN_IMS_SENTINEL) {
+        answerMap.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
+      }
+    }
+
+    const hydratedContent =
+      typeof rulesVrContent === 'string' && rulesVrContent.trim().length > 0
+        ? hydrateRulesVrString(rulesVrContent, answerMap)
+        : synthesizeRulesVrFromStored({
+            validationRules: vrRows,
+            validateAnswerSpecs: aiRows,
+            gradingContext: gcRow?.context ?? null,
+          });
+    return {
+      hydratedContent,
+      foundRules: answerMap.size,
+    };
+  });
+
+  this.on('saveRulesVrAnswers', async (req) => {
+    const { slug, rulesVrContent } = req.data || {};
+    if (!slug || typeof slug !== 'string' || !slug.trim()) {
+      return req.reject(400, 'slug must be a non-empty string');
+    }
+    if (typeof rulesVrContent !== 'string') {
+      return req.reject(400, 'rulesVrContent must be a string');
+    }
+
+    const lcSlug = slug.trim().toLowerCase();
+    const { Tutorials, ValidateAnswerSpecs } = cds.entities('com.sap.developers.ims');
+    const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
+    if (!tut) {
+      return req.reject(404, `Tutorial '${lcSlug}' not found`);
+    }
+
+    const {
+      sanitizedContent,
+      validationRules,
+      validateAnswerSpecs,
+      hadCleartextAnswers,
+    } = sanitizeRulesVr(rulesVrContent);
+
+    const db = cds.db || (await cds.connect.to('db'));
+    await replaceValidationRulesForSlug(db, lcSlug, validationRules);
+
+    if (validateAnswerSpecs.length > 0) {
+      const existingByKey = new Map();
+      if (
+        validateAnswerSpecs.some(
+          (s) => s.correctAnswer === STORED_IN_IMS_SENTINEL,
+        )
+      ) {
+        const existingRows = await SELECT.from(ValidateAnswerSpecs)
+          .columns('stepNumber', 'questionId', 'correctAnswer')
+          .where({ tutorial_ID: tut.ID });
+        for (const r of existingRows) {
+          if (r.correctAnswer != null) {
+            existingByKey.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
+          }
+        }
+      }
+      await cds.tx(async (tx) => {
+        await tx.run(DELETE.from(ValidateAnswerSpecs).where({ tutorial_ID: tut.ID }));
+        await tx.run(
+          INSERT.into(ValidateAnswerSpecs).entries(
+            validateAnswerSpecs.map((s) => ({
+              tutorial_ID: tut.ID,
+              stepNumber: s.stepNumber,
+              questionId: s.questionId,
+              questionText: s.questionText,
+              correctAnswer:
+                s.correctAnswer === STORED_IN_IMS_SENTINEL
+                  ? (existingByKey.get(`${s.stepNumber}:${s.questionId}`) ?? s.correctAnswer)
+                  : s.correctAnswer,
+              ruleType: s.ruleType,
+              aiGrading: Boolean(s.aiGrading),
+              videoContext: null,
+            })),
+          ),
+        );
+      });
+    }
+
+    return {
+      sanitizedContent,
+      savedValidationRules: validationRules.length,
+      savedAiSpecs: validateAnswerSpecs.length,
+      hadCleartextAnswers,
     };
   });
 });

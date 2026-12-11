@@ -113,6 +113,49 @@
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
+  function applyRenderedHtml(target, html) {
+    var safe = window.DOMPurify
+      ? window.DOMPurify.sanitize(String(html), { USE_PROFILES: { html: true } })
+      : String(html);
+    var doc = new DOMParser().parseFromString(safe, 'text/html');
+    clearEl(target);
+    while (doc.body.firstChild) {
+      target.appendChild(doc.body.firstChild);
+    }
+    Array.prototype.forEach.call(target.querySelectorAll('a[href]'), function (a) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    });
+  }
+
+  function renderReleaseNotes(target, rawMarkdown, preRenderedHtml) {
+    var src = String(rawMarkdown || '');
+    if (window.__jouleRender && typeof window.__jouleRender.setMarkdown === 'function' && src) {
+      window.__jouleRender.setMarkdown(target, src);
+      return;
+    }
+    if (window.markdownit && src) {
+      var md = window.markdownit({ html: false, linkify: true, breaks: true });
+      applyRenderedHtml(target, md.render(src));
+      return;
+    }
+    if (preRenderedHtml) {
+      applyRenderedHtml(target, preRenderedHtml);
+      return;
+    }
+    target.textContent = src;
+    if (src && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () {
+        if (window.__jouleRender && typeof window.__jouleRender.setMarkdown === 'function') {
+          window.__jouleRender.setMarkdown(target, src);
+        } else if (window.markdownit) {
+          var md = window.markdownit({ html: false, linkify: true, breaks: true });
+          applyRenderedHtml(target, md.render(src));
+        }
+      }, { once: true });
+    }
+  }
+
   function renderSignInRequired() {
     clearEl(stateEl);
     var wrap = document.createElement('div');
@@ -197,10 +240,10 @@
     }
     stateEl.appendChild(meta);
 
-    if (latest.releaseNotes) {
+    if (latest.releaseNotes || latest.releaseNotesHtml) {
       var notes = document.createElement('div');
       notes.className = 'sage-release-notes';
-      notes.textContent = latest.releaseNotes;
+      renderReleaseNotes(notes, latest.releaseNotes, latest.releaseNotesHtml);
       stateEl.appendChild(notes);
     }
 

@@ -5,6 +5,7 @@ import { csrfFetch } from '@shared/csrf-fetch';
 import PreviewAINotice from './PreviewAINotice.vue';
 import {
   gradeAnswers,
+  hasClientAnswer,
   isAiGraded,
   readPersisted,
   writePersisted,
@@ -235,6 +236,52 @@ async function gradeAi(slug: string, stepNumber: number, questionId: string, sub
   }
 }
 
+/**
+ * [#1729] POST deterministic (non-AI) answers to /content/validate-rule when
+ * reference answers have been stripped from the public HTML.
+ */
+async function gradeServerRule(
+  slug: string,
+  stepNumber: number,
+  questions: ValidationQuestion[],
+  signal?: AbortSignal,
+): Promise<{
+  ok: boolean;
+  correct?: boolean;
+  perQuestion?: Array<{ id: string; correct: boolean }>;
+  errorReason?: string;
+}> {
+  if (props.isPreview) {
+    const local = gradeAnswers(questions, answers.value);
+    return { ok: true, correct: local.correct, perQuestion: local.perQuestion };
+  }
+  const payloadAnswers: Record<string, string | string[]> = {};
+  for (const q of questions) {
+    payloadAnswers[q.id] = answers.value[q.id] ?? (q.choiceMode === 'multiple' ? [] : '');
+  }
+  try {
+    const res = await fetch('/content/validate-rule', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tutorialSlug: slug, stepNumber, answers: payloadAnswers }),
+      signal,
+    });
+    if (res.status === 429) return { ok: false, errorReason: 'rate_limited' };
+    if (!res.ok) return { ok: false, errorReason: 'http_' + res.status };
+    const data = await res.json();
+    return {
+      ok: true,
+      correct: Boolean(data.correct),
+      perQuestion: Array.isArray(data.perQuestion) ? data.perQuestion : [],
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, errorReason: 'aborted' };
+    }
+    return { ok: false, errorReason: 'network' };
+  }
+}
+
 async function onSubmit() {
   // Re-entry guard: defense-in-depth vs synthetic submits (devtools,
   // double-Enter on slow machine, screen reader replay). The :disabled
@@ -258,7 +305,9 @@ async function onSubmit() {
   perQuestionResults.value = {};
   try {
     const aiQs    = props.questions.filter(isAiGraded);
-    const localQs = props.questions.filter(q => !isAiGraded(q));
+    const nonAiQs = props.questions.filter(q => !isAiGraded(q));
+    const localQs = nonAiQs.filter(q => props.isPreview || hasClientAnswer(q));
+    const serverRuleQs = nonAiQs.filter(q => !props.isPreview && !hasClientAnswer(q));
 
     // Local synchronous grading first (cheap, fail-fast). Populate per-question
     // results for both pass and fail — the learner needs to see WHICH local
@@ -268,13 +317,37 @@ async function onSubmit() {
       perQuestionResults.value[r.id] = { verdict: r.correct ? 'pass' : 'fail' };
     }
 
-    // Short-circuit AI grading if ANY local question failed — saves token budget
-    // and protects the per-(user, slug, step) rate limit. Per-question results
-    // for AI questions stay un-set in this branch; the UI shows them as
-    // "not yet graded" (no badge) so the learner can see they weren't graded.
+    // Short-circuit server/AI grading if ANY local question failed — saves token budget
+    // and protects the per-(user, slug, step) rate limit.
     if (!local.correct) {
       result.value = 'incorrect';
       return;
+    }
+
+    // [#1729] Server-side deterministic grading for answer-stripped non-AI questions.
+    if (serverRuleQs.length > 0) {
+      for (const q of serverRuleQs) {
+        perQuestionResults.value[q.id] = { verdict: 'pending' };
+      }
+      const ruleRes = await gradeServerRule(props.slug, props.stepNumber, serverRuleQs, signal);
+      if (signal.aborted) return;
+      if (!ruleRes.ok) {
+        for (const q of serverRuleQs) {
+          perQuestionResults.value[q.id] = {
+            verdict: 'error',
+            errorReason: ruleRes.errorReason,
+          };
+        }
+        result.value = 'incorrect';
+        return;
+      }
+      for (const r of ruleRes.perQuestion ?? []) {
+        perQuestionResults.value[r.id] = { verdict: r.correct ? 'pass' : 'fail' };
+      }
+      if (!ruleRes.correct) {
+        result.value = 'incorrect';
+        return;
+      }
     }
 
     // Initialise AI questions as 'pending' so the per-question template can

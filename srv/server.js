@@ -92,6 +92,7 @@ import { publishValidateAnswerSpecs } from './lib/validate-answer-spec-publish.j
 import { publishChallengeAnswers } from './lib/challenge-answer-publish.js';
 import { publishContributors, publishContributorsBulk, contributorHashesHandler } from './lib/contributors-publish.js';
 import { publishValidationRules, publishValidationRulesBulk, validationRuleHashesHandler } from './lib/validation-rules-publish.js';
+import { checkValidationRuleHandler } from './lib/check-validation-rule-handler.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { resolveTenantSettings } from './lib/runtime-config/tenant-settings.js';
 import { makeValidateAnswerHandler } from './lib/validate-answer-handler.js';
@@ -106,6 +107,7 @@ import { provisionDbUser, resolveDbUser, resolveUserSapId, emailFromUser, pinRes
 import { registerMigrationModeHandler } from './lib/migration-mode.js';
 import { decodeBase64Upload } from './lib/decode-base64-upload.js';
 import { uploadAndUpsertAdvocatePhoto } from './lib/advocate-photo-upsert.js';
+import { renderMarkdown } from './lib/markdown.js';
 import {
   decodeVsixBase64Upload,
   uploadSageReleaseAsset,
@@ -1163,6 +1165,18 @@ cds.on('bootstrap', (app) => {
     publishValidationRulesBulk
   );
 
+  // [#1729] Anonymous deterministic quiz validator for non-AI questions
+  // (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`).
+  // Covered by approuter's anonymous `^/content/(.*)$` route so learners
+  // can validate step quizzes without signing in, while keeping reference
+  // answers out of the public HTML `<script id="tutorial-data">`.
+  const validateRuleIpLimiter = createIpRateLimiter({ windowMs: 60_000, max: 60 });
+  app.post('/content/validate-rule',
+    express.json({ limit: '64kb' }),
+    ipRateLimitMiddleware(validateRuleIpLimiter, { logName: 'validate-rule-rate-limit' }),
+    checkValidationRuleHandler
+  );
+
   // Tutorial feedback bridge. Express handler (rather than letting CAP expose
   // the action over OData) so we can derive the originating client IP from
   // X-Forwarded-For and inject it into req.data via AsyncLocalStorage + a
@@ -1661,6 +1675,7 @@ cds.on('bootstrap', (app) => {
             version: r.version,
             title: r.title || `SAGE ${r.version}`,
             releaseNotes: r.releaseNotes || '',
+            releaseNotesHtml: renderMarkdown(r.releaseNotes),
             isLatest: Boolean(r.isLatest),
             publishedAt: r.publishedAt,
             filename: r.filename || `sage-tutorial-extension-${r.version}.vsix`,

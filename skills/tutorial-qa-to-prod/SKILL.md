@@ -3,15 +3,25 @@ name: tutorial-qa-to-prod
 description: Use when a tutorial author has previewed a tutorial in the QA channel (/tutorials-qa/) and wants to promote it to PROD — copies the tutorial markdown from the private sap-tutorials/<product>-Contribution repo (QA source) to the canonical public sap-tutorials/Tutorials repo (PROD source) and opens a PR in each, cross-linked. Triggers on "promote this tutorial to prod", "copy from QA to PROD", "publish my QA tutorial", "move <slug> from Contribution to Tutorials".
 ---
 
-# Promote a tutorial from QA (Contribution) to PROD (canonical Tutorials)
+# Promote a tutorial from QA to PROD
+
+## Single-Repo Fast Path (#1729 — Migrated Topic Repos, starting with `developer-advocates`)
+
+For repositories migrated to the Single-Repo workflow (where `sap-tutorials/<product>-Contribution` is archived or `.github/workflows/tutorial-pr.yml` is installed on `sap-tutorials/<product>`):
+1. **No cross-repo copy or dual PR is needed.**
+2. The author's open Pull Request on `sap-tutorials/<product>` already drives `/tutorials-qa/<slug>`.
+3. To promote to Production, simply **Squash and Merge** the open PR into `main` (`gh pr merge <PR_NUMBER> --repo sap-tutorials/<product> --squash --delete-branch`).
+
+---
+
+## Legacy Dual-Repo Workflow (Unmigrated `-Contribution` Repos)
 
 An author edits and previews a tutorial in its product-specific
 **`sap-tutorials/<product>-Contribution`** repo, served on the platform's QA
 channel at `/tutorials-qa/<slug>`. Promoting it to PROD means landing the same
-markdown in the **canonical public repo `sap-tutorials/Tutorials`** at the same
-`tutorials/<slug>/<slug>.md` path. Merging the `Tutorials` PR is what the PROD
-content rebuild consumes — the platform auto-discovers `Tutorials` content and
-republishes to the PROD HANA BLOBs.
+markdown in the **canonical public repo `sap-tutorials/<product>` (or `sap-tutorials/Tutorials`)** at the same
+`tutorials/<slug>/<slug>.md` path. Merging the public repo PR is what the PROD
+content rebuild consumes.
 
 The two repos share **no git fork network**, so one cross-repo PR is impossible.
 This skill copies the file once and opens **one PR in each repo**, cross-linked.

@@ -10,7 +10,7 @@ ID: tutorials-ims
 # Bump this on each release you deploy — it's the version shown by `cf mtas`
 # and in the mtar filename (tutorials-ims_<version>.mtar). Deploy is manual:
 # `cd .deploy && mbt build && cf deploy mta_archives/tutorials-ims_<version>.mtar -e ../deploy/<env>.mtaext -f`.
-version: 1.51.0
+version: 1.52.0
 
 # Top-level parameters (overridable per-env via deploy/<env>.mtaext).
 parameters:
@@ -739,3 +739,15 @@ resources:
             applicationConfiguration:
               applicationType: TransactionMaster
               iLMObjectDiscoveryEndPoint: /dpp/retention/iLMObjects
+            dataSubjectRoles:
+              - dataSubjectRoleName: Developer
+                dataSubjectDescription: Developer
+                dataSubjectBaseURL: ~{srv-api/srv-url}
+                dataSubjectBlockingEndPoint: /dpp/retention/dataSubjectBlocking
+                dataSubjectInformationEndPoint: /dpp/retention/dataSubjectInformation
+                dataSubjectsDestroyingEndPoint: /dpp/retention/dataSubjectsDestroying
+            organizationAttributes:
+              - organizationAttributeName: application
+                organizationAttributeDescription: Application
+                organizationAttributeBaseURL: ~{srv-api/srv-url}
+                organizationAttributeValueHelpEndPoint: /dpp/retention/organizationAttributeValues
