@@ -958,6 +958,24 @@ function fallback(): GitHubMeta {
   return { lastCommitSha: '', lastUpdated: '', createdAt: '', contributors: [] }
 }
 
+// [#1729] Repos that have been migrated to single-repo rules.vr authoring
+// (where `tutorials/<slug>/rules.vr` lives directly in the public `<repo>`
+// with secrets stripped to HANA). Controlled via `SINGLE_REPO_RULES_VR_REPOS`
+// (`*` for all repos, or comma-separated repo names) or added to
+// `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` as each topic repo completes migration.
+export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([])
+
+export function isSingleRepoRulesVrEnabled(repo: string): boolean {
+  const baseRepo = repo.replace(/-Contribution$/, '')
+  const rawEnv = (process.env.SINGLE_REPO_RULES_VR_REPOS ?? '').trim()
+  if (rawEnv === '*') return true
+  if (rawEnv.length > 0) {
+    const allowed = new Set(rawEnv.split(',').map(s => s.trim()).filter(Boolean))
+    if (allowed.has(baseRepo) || allowed.has(repo)) return true
+  }
+  return SINGLE_REPO_RULES_VR_DEFAULT_REPOS.has(baseRepo)
+}
+
 export async function fetchRulesVr(slug: string, repo: string, branch: string): Promise<string | null> {
   const cacheFile = join(dirname(CACHE_FILE), `${slug}.rules.vr`)
   // Sidecar holding the ETag of the last-fetched rules.vr blob (issue #1940).
@@ -970,49 +988,65 @@ export async function fetchRulesVr(slug: string, repo: string, branch: string): 
   // otherwise report absence.
   if (!token) return existsSync(cacheFile) ? readFileSync(cacheFile, 'utf-8') : null
 
-  const url = `https://raw.githubusercontent.com/${ORG}/${contribRepo}/${branch}/tutorials/${slug}/rules.vr`
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    'User-Agent': 'tutorials-ims-build',
-  }
+  const candidateRepos =
+    !repo.endsWith('-Contribution') && isSingleRepoRulesVrEnabled(repo)
+      ? [repo, contribRepo]
+      : [contribRepo]
 
-  // [#1940] Revalidate the cache instead of trusting it blindly. The previous
-  // implementation returned the cached `${slug}.rules.vr` whenever the file
-  // existed and NEVER re-checked GitHub — unlike fetchMarkdown, which is
-  // SHA-gated. Because the build cache (`.tutorial-cache/`) is restored across
-  // CI runs, once a slug's rules.vr was cached holding a placeholder answer,
-  // an author's later edit to the puzzle answer/question was never picked up
-  // (the tutorial markdown refreshed; the validation answer did not). Keying on
-  // fetchMarkdown's `lastCommitSha` would not fix it: that SHA tracks the .md
-  // path in the *content* repo, whereas rules.vr lives in the *-Contribution*
-  // repo — a rules-only edit wouldn't bump it. A conditional GET keyed on the
-  // blob's own ETag is content-accurate: any change to rules.vr changes the
-  // ETag, forcing a re-fetch; an unchanged blob returns 304 and reuses cache.
-  const cachedEtag =
+  const cachedRaw =
     existsSync(cacheFile) && existsSync(etagFile) ? readFileSync(etagFile, 'utf-8').trim() : ''
-  if (cachedEtag) headers['If-None-Match'] = cachedEtag
-
-  try {
-    const res = await fetch(url, { headers })
-    // Source unchanged — cached copy is authoritative.
-    if (res.status === 304 && existsSync(cacheFile)) {
-      return readFileSync(cacheFile, 'utf-8')
-    }
-    // rules.vr removed at source — stop serving stale validation.
-    if (res.status === 404) return null
-    // Transient/other error — prefer the cached copy over dropping validation.
-    if (!res.ok) return existsSync(cacheFile) ? readFileSync(cacheFile, 'utf-8') : null
-
-    const content = await res.text()
-    mkdirSync(dirname(cacheFile), { recursive: true })
-    writeFileSync(cacheFile, content, 'utf-8')
-    const etag = res.headers.get('etag')
-    if (etag) writeFileSync(etagFile, etag, 'utf-8')
-    return content
-  } catch {
-    // Network failure — fall back to a cached copy if we have one.
-    return existsSync(cacheFile) ? readFileSync(cacheFile, 'utf-8') : null
+  // ETag sidecar format: either legacy bare `<etag>` (from contribRepo) or
+  // `<sourceRepo>|<etag>` so switching between public and contribution repos
+  // never sends a mismatched ETag.
+  let cachedRepo = contribRepo
+  let cachedEtag = cachedRaw
+  const pipeIdx = cachedRaw.indexOf('|')
+  if (pipeIdx > 0) {
+    cachedRepo = cachedRaw.slice(0, pipeIdx)
+    cachedEtag = cachedRaw.slice(pipeIdx + 1)
   }
+
+  for (let i = 0; i < candidateRepos.length; i++) {
+    const targetRepo = candidateRepos[i]
+    const url = `https://raw.githubusercontent.com/${ORG}/${targetRepo}/${branch}/tutorials/${slug}/rules.vr`
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'tutorials-ims-build',
+    }
+    if (cachedEtag && cachedRepo === targetRepo) {
+      headers['If-None-Match'] = cachedEtag
+    }
+
+    try {
+      const res = await fetch(url, { headers })
+      // Source unchanged — cached copy is authoritative.
+      if (res.status === 304 && existsSync(cacheFile)) {
+        return readFileSync(cacheFile, 'utf-8')
+      }
+      if (res.status === 404) {
+        // Try next candidate repo (e.g. fall back from public repo to -Contribution)
+        continue
+      }
+      // Transient/other error — prefer the cached copy over dropping validation.
+      if (!res.ok) return existsSync(cacheFile) ? readFileSync(cacheFile, 'utf-8') : null
+
+      const content = await res.text()
+      mkdirSync(dirname(cacheFile), { recursive: true })
+      writeFileSync(cacheFile, content, 'utf-8')
+      const etag = res.headers.get('etag')
+      if (etag) {
+        const storedEtag = targetRepo === contribRepo ? etag : `${targetRepo}|${etag}`
+        writeFileSync(etagFile, storedEtag, 'utf-8')
+      }
+      return content
+    } catch {
+      // Network failure — fall back to a cached copy if we have one.
+      return existsSync(cacheFile) ? readFileSync(cacheFile, 'utf-8') : null
+    }
+  }
+
+  // rules.vr removed at all candidate sources — stop serving stale validation.
+  return null
 }
 
 /**

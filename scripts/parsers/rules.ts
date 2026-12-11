@@ -52,6 +52,14 @@ function suffixToTypes(suffix: 'mcq' | 'text' | undefined): AutoAuthorTypes {
 // answer evaluation that matches their original intent.
 const REGEX_RULE_TYPES = new Set(['regex', 'regex-begins-with'])
 
+// [#1729] Sentinel indicating the reference answer is stored in HANA
+// (TutorialValidationRules / ValidateAnswerSpecs) rather than in the public
+// rules.vr file. When present (or when an MCQ block in a public rules.vr has
+// all `[ ]` options unchecked), the parser still emits the question and
+// marks its correctAnswer as `@stored-in-ims` so the publish pipeline
+// preserves the existing HANA answer instead of overwriting it.
+export const STORED_IN_IMS_SENTINEL = '@stored-in-ims'
+
 export function parseRulesVr(content: string): Map<number, ValidationQuestion[]> {
   return parseRulesVrEnriched(content).map
 }
@@ -403,8 +411,8 @@ function parseBlock(
     : QUESTION_TYPE_TEXT
 
   if (type === QUESTION_TYPE_MCQ) {
-    const { options, correctAnswers } = parseChoiceOptions(matchContent)
-    if (!options.length || !correctAnswers.length) return []
+    const { options, correctAnswers, hasStoredSentinel } = parseChoiceOptions(matchContent)
+    if (!options.length || (!correctAnswers.length && !hasStoredSentinel)) return []
 
     // [#1740] Honor the author-declared cardinality. `single-choice` → radio
     // (one correct), `multiple-choice` → checkbox (one-or-more correct). This
@@ -414,6 +422,10 @@ function parseBlock(
     const choiceMode: 'single' | 'multiple' = ruleType === 'multiple-choice' ? 'multiple' : 'single'
     // Single-answer reference. For single-choice we keep the first [X]; the
     // multi-answer set lives in `correctAnswers` and ships instead of this.
+    // [#1729] When no `[x]` is marked and `@stored-in-ims` is present (sanitized
+    // public rules.vr), record the `@stored-in-ims` sentinel in the sibling map
+    // so HANA preserves the stored answer on publish.
+    const hasExplicitAnswer = correctAnswers.length > 0
     const correctAnswer = correctAnswers[0]
 
     // [#238] AI-graded multiple-choice is a footgun: the LLM prompt is
@@ -435,9 +447,10 @@ function parseBlock(
     // public shape. The reference answer ships server-side via
     // ValidateAnswerSpecs and never enters the public Hugo frontmatter /
     // <script id="tutorial-data">.
-    // For non-AI questions the correct answer(s) ship publicly (documented
-    // client-side-grading trade-off) — multi-select carries the full set in
-    // `correctAnswers`; single carries the scalar `correctAnswer`.
+    // For non-AI questions the correct answer(s) stay on the in-memory object
+    // for preview mode (compose.ts) and unit tests, and are stripped by
+    // stripPublicValidationAnswers() in fetch-tutorials.ts before writing
+    // public Hugo frontmatter (#1729).
     const q: ValidationQuestion = {
       id: questionId,
       question,
@@ -446,27 +459,36 @@ function parseBlock(
       choiceMode,
       ...(aiGrading
         ? { aiGrading: true }
-        : choiceMode === 'multiple'
-          ? { correctAnswers }
-          : { correctAnswer }),
+        : !hasExplicitAnswer
+          ? {}
+          : choiceMode === 'multiple'
+            ? { correctAnswers }
+            : { correctAnswer }),
     }
     // Populate sibling maps for EVERY emitted question (AI-graded or not),
     // so downstream consumers have a complete index. AI-graded filtering
     // happens in collectAiGradedSpecs. For multi-select, the sibling map
-    // stores the joined set (newline-delimited) — it is only consumed by the
-    // AI-graded spec collector, which multiple-choice never reaches normally.
+    // stores the joined set (newline-delimited).
     const key = `${stepNum}:${q.id}`
     if (ruleType) ruleTypeByStepAndId.set(key, ruleType)
-    correctAnswerByStepAndId.set(key, correctAnswers.join('\n'))
+    correctAnswerByStepAndId.set(
+      key,
+      hasExplicitAnswer ? correctAnswers.join('\n') : STORED_IN_IMS_SENTINEL,
+    )
     return [q]
   }
 
   if (!matchContent) return []
+  const isStoredSentinel = matchContent === STORED_IN_IMS_SENTINEL
   const q: ValidationQuestion = {
     id: questionId,
     question,
     type,
-    ...(aiGrading ? { aiGrading: true } : { correctAnswer: matchContent }),
+    ...(aiGrading
+      ? { aiGrading: true }
+      : isStoredSentinel
+        ? {}
+        : { correctAnswer: matchContent }),
   }
   const key = `${stepNum}:${q.id}`
   if (ruleType) ruleTypeByStepAndId.set(key, ruleType)
@@ -474,16 +496,21 @@ function parseBlock(
   return [q]
 }
 
-function parseChoiceOptions(content: string): { options: string[]; correctAnswers: string[] } {
+function parseChoiceOptions(content: string): { options: string[]; correctAnswers: string[]; hasStoredSentinel: boolean } {
   const options: string[] = []
   // [#1740] Collect EVERY [X] marker, not just the last one. The pre-fix
   // parser overwrote a single `correctAnswer` on each match, so a
   // multiple-choice block with N correct answers silently kept only the Nth —
   // making the question unanswerable in the single-select widget.
   const correctAnswers: string[] = []
+  let hasStoredSentinel = false
 
   for (const line of content.split('\n')) {
     const trimmed = line.trim()
+    if (trimmed === STORED_IN_IMS_SENTINEL) {
+      hasStoredSentinel = true
+      continue
+    }
     // Correct marker: [x] / [X] / [ x ] — tolerate whitespace inside brackets.
     const correctMatch = trimmed.match(/^\[\s*x\s*\]\s*(.+)$/i)
     if (correctMatch) {
@@ -503,7 +530,7 @@ function parseChoiceOptions(content: string): { options: string[]; correctAnswer
     }
   }
 
-  return { options, correctAnswers }
+  return { options, correctAnswers, hasStoredSentinel }
 }
 
 export { parseCodeCheckBlocks } from './codecheck.js'
@@ -609,4 +636,21 @@ export function collectAiGradedSpecs(
     }
   }
   return specs
+}
+
+/**
+ * [#1729] Strip `correctAnswer` and `correctAnswers` from all questions in
+ * a validationMap before emitting public Hugo frontmatter / `<script id="tutorial-data">`.
+ * Must be called AFTER `collectAiGradedSpecs` and `collectAllRules` have
+ * snapshotted the answers into their server-side sidecar payloads.
+ */
+export function stripPublicValidationAnswers(
+  validationByStep: Map<number, ValidationQuestion[]>,
+): void {
+  for (const [, questions] of validationByStep) {
+    for (const q of questions) {
+      delete q.correctAnswer
+      delete (q as any).correctAnswers
+    }
+  }
 }

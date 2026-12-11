@@ -15,29 +15,45 @@ import cds from '@sap/cds'
 import { hashValidationRules } from './sidecar-hash.js'
 
 const NS = 'com.sap.developers.ims'
+const STORED_IN_IMS_SENTINEL = '@stored-in-ims'
 
 // Chunk sizes match content-publish-session.js conventions.
 const DELETE_IN_CHUNK = 500
 const INSERT_CHUNK = 50
 
+function isStoredSentinel(val) {
+  return typeof val === 'string' && val.trim() === STORED_IN_IMS_SENTINEL
+}
+
 /** Map validation-rule sidecar rows → DB entries for one tutorial. */
-function ruleEntries(tutorialId, rules) {
-  return (rules || []).map((r) => ({
-    tutorial_ID: tutorialId,
-    stepNumber: r.stepNumber,
-    questionId: String(r.questionId).slice(0, 100),
-    questionText: (r.questionText || '').slice(0, 2000),
-    ruleType: (r.ruleType || '').slice(0, 50),
-    questionType: (r.questionType || '').slice(0, 20),
-    choiceMode: r.choiceMode || null,
-    options: r.options || null,
-    correctAnswer: r.correctAnswer ?? null,
-    aiGrading: Boolean(r.aiGrading),
-  }))
+function ruleEntries(tutorialId, rules, existingAnswerByKey = null) {
+  return (rules || []).map((r) => {
+    const qid = String(r.questionId).slice(0, 100)
+    const key = `${r.stepNumber}:${qid}`
+    let correctAnswer = r.correctAnswer ?? null
+    if (isStoredSentinel(correctAnswer)) {
+      correctAnswer = existingAnswerByKey?.get(key) ?? null
+    }
+    return {
+      tutorial_ID: tutorialId,
+      stepNumber: r.stepNumber,
+      questionId: qid,
+      questionText: (r.questionText || '').slice(0, 2000),
+      ruleType: (r.ruleType || '').slice(0, 50),
+      questionType: (r.questionType || '').slice(0, 20),
+      choiceMode: r.choiceMode || null,
+      options: r.options || null,
+      correctAnswer,
+      aiGrading: Boolean(r.aiGrading),
+    }
+  })
 }
 
 /**
  * Core, unit-testable: REPLACE all validation-rule rows for one slug.
+ * [#1729] When a rule's `correctAnswer` is `@stored-in-ims` (sanitized public
+ * rules.vr), preserves the existing stored `correctAnswer` for that
+ * `(stepNumber, questionId)`.
  * @param {object} db   – connected CDS db service (cds.connect.to('db'))
  * @param {string} slug – tutorial slug (case-insensitive)
  * @param {Array}  rules – array of rule objects from the sidecar JSON
@@ -48,7 +64,22 @@ export async function replaceValidationRulesForSlug(db, slug, rules) {
   const tut = await db.run(SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }))
   if (!tut) return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
 
-  const entries = ruleEntries(tut.ID, rules)
+  let existingAnswerByKey = null
+  if ((rules || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
+    const existingRows = await db.run(
+      SELECT.from(TutorialValidationRules)
+        .columns('stepNumber', 'questionId', 'correctAnswer')
+        .where({ tutorial_ID: tut.ID })
+    )
+    existingAnswerByKey = new Map()
+    for (const row of existingRows) {
+      if (row.correctAnswer != null) {
+        existingAnswerByKey.set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer)
+      }
+    }
+  }
+
+  const entries = ruleEntries(tut.ID, rules, existingAnswerByKey)
 
   await cds.tx(async (tx) => {
     await tx.run(DELETE.from(TutorialValidationRules).where({ tutorial_ID: tut.ID }))
@@ -89,9 +120,31 @@ export async function replaceValidationRulesBulk(db, items) {
   const foundIds = [...idBySlug.values()]
   if (foundIds.length === 0) return { ok: true, replaced: 0, notFound }
 
+  // [#1729] Preserve existing correctAnswer when incoming rule carries @stored-in-ims.
+  const existingByTutId = new Map()
+  const needsExistingIds = []
+  for (const [slug, id] of idBySlug) {
+    if ((bySlug.get(slug) || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
+      needsExistingIds.push(id)
+    }
+  }
+  for (let i = 0; i < needsExistingIds.length; i += DELETE_IN_CHUNK) {
+    const chunk = needsExistingIds.slice(i, i + DELETE_IN_CHUNK)
+    const existingRows = await db.run(
+      SELECT.from(TutorialValidationRules)
+        .columns('tutorial_ID', 'stepNumber', 'questionId', 'correctAnswer')
+        .where({ tutorial_ID: { in: chunk } })
+    )
+    for (const row of existingRows) {
+      if (row.correctAnswer == null) continue
+      if (!existingByTutId.has(row.tutorial_ID)) existingByTutId.set(row.tutorial_ID, new Map())
+      existingByTutId.get(row.tutorial_ID).set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer)
+    }
+  }
+
   const allEntries = []
   for (const [slug, id] of idBySlug) {
-    for (const e of ruleEntries(id, bySlug.get(slug))) allEntries.push(e)
+    for (const e of ruleEntries(id, bySlug.get(slug), existingByTutId.get(id))) allEntries.push(e)
   }
 
   await cds.tx(async (tx) => {

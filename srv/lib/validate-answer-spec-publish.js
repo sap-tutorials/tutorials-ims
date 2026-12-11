@@ -20,6 +20,7 @@ import cds from '@sap/cds';
 
 const LOG = cds.log('validate-answer-publish');
 const MAX_FIELD_BYTES = 10_000;
+const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
 
 export async function publishValidateAnswerSpecs(req, res) {
   const { slug, specs, gradingContext } = req.body || {};
@@ -117,21 +118,41 @@ export async function publishValidateAnswerSpecs(req, res) {
         err.status = 404;
         throw err;
       }
+      // [#1729] Preserve existing correctAnswer when incoming spec carries @stored-in-ims
+      // (sanitized public rules.vr where the answer was stripped at PR merge time).
+      const existingByKey = new Map();
+      if (specs.some(s => typeof s.correctAnswer === 'string' && s.correctAnswer.trim() === STORED_IN_IMS_SENTINEL)) {
+        const existingRows = await SELECT.from(ValidateAnswerSpecs)
+          .columns('stepNumber', 'questionId', 'correctAnswer')
+          .where({ tutorial_ID: tut.ID });
+        for (const r of existingRows) {
+          if (r.correctAnswer != null) {
+            existingByKey.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
+          }
+        }
+      }
+
       // REPLACE semantics: drop slug's existing rows, insert the new set.
       // Atomic — if INSERT fails, the DELETE rolls back.
       await DELETE.from(ValidateAnswerSpecs).where({ tutorial_ID: tut.ID });
       if (specs.length) {
         await INSERT.into(ValidateAnswerSpecs).entries(
-          specs.map(s => ({
-            tutorial_ID: tut.ID,
-            stepNumber: s.stepNumber,
-            questionId: s.questionId,
-            questionText: s.questionText,
-            correctAnswer: s.correctAnswer,
-            ruleType: s.ruleType,
-            aiGrading: Boolean(s.aiGrading),
-            videoContext: s.videoContext ?? null,  // [#2345] null for step-sourced quizzes
-          }))
+          specs.map(s => {
+            const isSentinel = typeof s.correctAnswer === 'string' && s.correctAnswer.trim() === STORED_IN_IMS_SENTINEL;
+            const resolvedAnswer = isSentinel
+              ? (existingByKey.get(`${s.stepNumber}:${s.questionId}`) ?? s.correctAnswer)
+              : s.correctAnswer;
+            return {
+              tutorial_ID: tut.ID,
+              stepNumber: s.stepNumber,
+              questionId: s.questionId,
+              questionText: s.questionText,
+              correctAnswer: resolvedAnswer,
+              ruleType: s.ruleType,
+              aiGrading: Boolean(s.aiGrading),
+              videoContext: s.videoContext ?? null,  // [#2345] null for step-sourced quizzes
+            };
+          })
         );
       }
 

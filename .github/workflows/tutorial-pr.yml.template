@@ -1,0 +1,267 @@
+# .github/workflows/tutorial-pr.yml.template — installed into single-repo
+# public tutorial repositories (#1729).
+#
+# Replaces the legacy `<repo>-Contribution` dual-repo workflow with a single
+# PR-driven workflow on the public repo:
+#   1. Detects changed tutorial slug(s) under `tutorials/<slug>/`.
+#   2. If any `tutorials/<slug>/rules.vr` file contains a newly authored
+#      `[x]` choice marker or cleartext `###Match` answer:
+#      - Pushes the secret answer(s) to CAP HANA (`POST /content/publish-validation-rules`
+#        and `POST /content/validate-answer-specs`).
+#      - Rewrites `[x]` -> `[ ]` + `@stored-in-ims` and commits the sanitized
+#        `rules.vr` back to the PR branch so cleartext answers never land on `main`.
+#   3. Dispatches `tutorial-qa-updated` to `sap-tutorials/tutorials-ims` with
+#      `source_repo` and `source_ref` so `/tutorials-qa/<slug>` builds straight
+#      from the PR branch.
+#   4. Posts/updates a sticky PR comment with the direct `/tutorials-qa/<slug>`
+#      preview link(s).
+
+name: Tutorial PR (QA Preview & Quiz Answer Sync)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'tutorials/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  pr-qa-and-rules:
+    # Only run on same-repo branches (forks do not have access to secrets)
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Detect changed tutorial slug(s) and rules.vr files
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=d "$BASE_SHA" "$HEAD_SHA" \
+            | awk -F/ '/^tutorials\//{print $2}' | sort -u)
+          count=$(echo "$changed" | grep -c . || true)
+          SLUG_CAP=20
+          slug=""
+          slugs=""
+          valid=1
+          for s in $changed; do
+            case "$s" in *[!a-z0-9-]* | -* ) valid=0 ;; esac
+          done
+          if [ "$valid" = "1" ] && [ "$count" -ge 1 ] && [ "$count" -le "$SLUG_CAP" ]; then
+            if [ "$count" = "1" ]; then
+              slug="$changed"
+            else
+              slugs=$(echo "$changed" | paste -sd, -)
+            fi
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          echo "slugs=$slugs" >> "$GITHUB_OUTPUT"
+          echo "all_slugs=$(echo "$changed" | paste -sd, -)" >> "$GITHUB_OUTPUT"
+
+      - name: Sync & strip cleartext rules.vr answers to HANA
+        id: sanitize
+        if: ${{ steps.detect.outputs.all_slugs != '' && secrets.CONTENT_API_KEY != '' && secrets.CAP_BASE_URL != '' }}
+        env:
+          ALL_SLUGS: ${{ steps.detect.outputs.all_slugs }}
+          CAP_BASE_URL: ${{ secrets.CAP_BASE_URL }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const SENTINEL = '@stored-in-ims';
+          const REGEX_TYPES = new Set(['regex', 'regex-begins-with']);
+          const slugs = (process.env.ALL_SLUGS || '').split(',').map(s => s.trim()).filter(Boolean);
+          const baseUrl = (process.env.CAP_BASE_URL || '').replace(/\/$/, '');
+          const apiKey = process.env.CONTENT_API_KEY || '';
+
+          function replaceMatch(rawBlock, newBody) {
+            return rawBlock.replace(/(###Match\s*\n)([\s\S]*?)(?=\n###|$)/, `$1${newBody}`);
+          }
+
+          async function run() {
+            let modifiedFiles = 0;
+            for (const slug of slugs) {
+              const rulesPath = path.join('tutorials', slug, 'rules.vr');
+              if (!fs.existsSync(rulesPath)) continue;
+              const raw = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n?/g, '\n');
+              const lines = raw.split('\n');
+              const outLines = [];
+              const validationRules = [];
+              const validateAnswerSpecs = [];
+              const ordByStep = new Map();
+              let curStep = null;
+              let block = [];
+              let hadCleartext = false;
+
+              const flush = () => {
+                if (curStep === null) return;
+                const ord = ordByStep.get(curStep) || 0;
+                ordByStep.set(curStep, ord + 1);
+                const bRaw = block.join('\n');
+                const ruleM = bRaw.match(/###Rule\s*\n([\s\S]*?)(?=###|$)/);
+                const qM = bRaw.match(/###Question\s*\n([\s\S]*?)(?=###|$)/);
+                const mM = bRaw.match(/###Match\s*\n([\s\S]*?)(?=###|$)/);
+                const gM = bRaw.match(/###Grading\s*\n([\s\S]*?)(?=###|$)/);
+                if (!qM || !mM) {
+                  outLines.push(...block);
+                  curStep = null; block = [];
+                  return;
+                }
+                const qid = ord === 0 ? `validate-${curStep}` : `validate-${curStep}-${ord}`;
+                const ruleType = (ruleM?.[1] || '').trim().toLowerCase();
+                const questionText = qM[1].trim();
+                const matchContent = mM[1].trim();
+                const aiGrading = (gM?.[1] || '').trim().toLowerCase() === 'ai-judged' || REGEX_TYPES.has(ruleType);
+                const isMcq = ruleType === 'single-choice' || ruleType === 'multiple-choice';
+                const choiceMode = isMcq ? (ruleType === 'multiple-choice' ? 'multiple' : 'single') : null;
+
+                if (isMcq) {
+                  const opts = [];
+                  const correct = [];
+                  const sanLines = [SENTINEL];
+                  for (const l of matchContent.split('\n')) {
+                    const t = l.trim();
+                    if (!t || t === SENTINEL) continue;
+                    const cm = t.match(/^\[\s*x\s*\]\s*(.+)$/i);
+                    if (cm) { opts.push(cm[1].trim()); correct.push(cm[1].trim()); sanLines.push(`[ ] ${cm[1].trim()}`); continue; }
+                    const im = t.match(/^\[\s*\]\s*(.+)$/);
+                    if (im) { opts.push(im[1].trim()); sanLines.push(`[ ] ${im[1].trim()}`); }
+                  }
+                  if (correct.length > 0) hadCleartext = true;
+                  const ans = correct.length > 0 ? correct.join('\n') : SENTINEL;
+                  outLines.push(...replaceMatch(bRaw, sanLines.join('\n')).split('\n'));
+                  validationRules.push({ stepNumber: curStep, questionId: qid, questionText, ruleType, questionType: 'MCQ', choiceMode, options: JSON.stringify(opts), correctAnswer: aiGrading ? null : ans, aiGrading });
+                } else {
+                  const hasNew = matchContent.length > 0 && matchContent !== SENTINEL;
+                  if (hasNew) hadCleartext = true;
+                  const ans = hasNew ? matchContent : SENTINEL;
+                  outLines.push(...replaceMatch(bRaw, SENTINEL).split('\n'));
+                  validationRules.push({ stepNumber: curStep, questionId: qid, questionText, ruleType, questionType: 'TEXT', choiceMode: null, options: null, correctAnswer: aiGrading ? null : ans, aiGrading });
+                  if (aiGrading) validateAnswerSpecs.push({ stepNumber: curStep, questionId: qid, questionText, correctAnswer: ans, ruleType, aiGrading: true });
+                }
+                curStep = null; block = [];
+              };
+
+              for (const line of lines) {
+                const vm = line.match(/^\[VALIDATE_(\d+)\]\s*$/);
+                if (vm) {
+                  const n = parseInt(vm[1], 10);
+                  if (curStep === null) { curStep = n; block = []; outLines.push(line); }
+                  else if (curStep === n && block.some(l => l.trim().startsWith('###'))) { flush(); outLines.push(line); }
+                  else { flush(); curStep = n; block = []; outLines.push(line); }
+                  continue;
+                }
+                if (/^\[(VALIDATE_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|CODECHECK_\d+|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/.test(line)) {
+                  flush(); outLines.push(line); continue;
+                }
+                if (curStep !== null) block.push(line);
+                else outLines.push(line);
+              }
+              flush();
+
+              if (hadCleartext) {
+                const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+                if (validationRules.length > 0) {
+                  const r = await fetch(`${baseUrl}/content/publish-validation-rules`, {
+                    method: 'POST', headers, body: JSON.stringify({ slug: slug.toLowerCase(), rules: validationRules })
+                  });
+                  if (!r.ok && r.status !== 404) throw new Error(`publish-validation-rules HTTP ${r.status}`);
+                }
+                if (validateAnswerSpecs.length > 0) {
+                  const r = await fetch(`${baseUrl}/content/validate-answer-specs`, {
+                    method: 'POST', headers, body: JSON.stringify({ slug: slug.toLowerCase(), specs: validateAnswerSpecs })
+                  });
+                  if (!r.ok && r.status !== 404) throw new Error(`validate-answer-specs HTTP ${r.status}`);
+                }
+                fs.writeFileSync(rulesPath, outLines.join('\n'), 'utf8');
+                modifiedFiles++;
+                console.log(`Synced & stripped cleartext answers for ${slug}`);
+              }
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `modified=${modifiedFiles}\n`);
+          }
+          run().catch(e => { console.error(e); process.exit(1); });
+          EOF
+
+      - name: Commit sanitized rules.vr back to PR branch
+        if: ${{ steps.sanitize.outputs.modified != '' && steps.sanitize.outputs.modified != '0' }}
+        run: |
+          git config user.name "sap-tutorials-bot"
+          git config user.email "sap-tutorials-bot@users.noreply.github.com"
+          git add 'tutorials/*/rules.vr'
+          git commit -m "chore(rules): sync quiz answers to HANA and strip cleartext (#1729)"
+          git push origin HEAD:${{ github.event.pull_request.head.ref }}
+
+      - name: Mint GitHub App token (when configured)
+        id: app-token
+        if: ${{ secrets.TUTORIALS_DISPATCH_APP_PRIVATE_KEY != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        with:
+          app-id: ${{ vars.TUTORIALS_DISPATCH_APP_ID || '3443326' }}
+          private-key: ${{ secrets.TUTORIALS_DISPATCH_APP_PRIVATE_KEY }}
+          owner: sap-tutorials
+          repositories: tutorials-ims
+
+      - name: Trigger QA Preview Build
+        if: ${{ steps.detect.outputs.slug != '' || steps.detect.outputs.slugs != '' }}
+        env:
+          DISPATCH_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIALS_POC_DISPATCH_TOKEN }}
+          REPO_NAME: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SLUG: ${{ steps.detect.outputs.slug }}
+          SLUGS: ${{ steps.detect.outputs.slugs }}
+        run: |
+          HEAD_CURRENT=$(git rev-parse HEAD)
+          jq -n \
+            --arg repo "$REPO_NAME" \
+            --arg sha "$HEAD_CURRENT" \
+            --arg slug "$SLUG" \
+            --arg slugs "$SLUGS" \
+            '{
+              event_type: "tutorial-qa-updated",
+              client_payload: {
+                repo: $repo,
+                source_repo: $repo,
+                sha: $sha,
+                source_ref: $sha,
+                slug: $slug,
+                slugs: $slugs
+              }
+            }' > payload.json
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${DISPATCH_TOKEN}" \
+            https://api.github.com/repos/sap-tutorials/tutorials-ims/dispatches \
+            -d @payload.json
+
+      - name: Post QA Preview link on PR
+        if: ${{ steps.detect.outputs.all_slugs != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ALL_SLUGS: ${{ steps.detect.outputs.all_slugs }}
+        run: |
+          links=""
+          IFS=',' read -ra ARR <<< "$ALL_SLUGS"
+          for s in "${ARR[@]}"; do
+            [ -z "$s" ] && continue
+            links="${links}- **${s}**: https://developers.sap.com/tutorials-qa/${s}\n"
+          done
+          body=$(printf "<!-- tutorial-qa-preview -->\n### 🔍 QA Preview Triggered\nYour tutorial changes are building for QA preview (~90 seconds):\n%b\n\nOnce verified on QA, click **Squash and Merge** to publish to Production." "$links")
+          existing=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --jq '.[] | select(.body | contains("<!-- tutorial-qa-preview -->")) | .id' | head -n1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$body" >/dev/null
+          fi

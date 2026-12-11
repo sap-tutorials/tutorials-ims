@@ -906,3 +906,57 @@ describe('Validation.vue — #3120 Yellow state template', () => {
     expect(getVm(wrapper).acknowledged).toBe(false)
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #1729 Server-side deterministic grading when correctAnswer is stripped
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Validation.vue — #1729 server-side deterministic rule grading', () => {
+  const STRIPPED_MCQ: ValidationQuestion = {
+    id: 'validate-1',
+    question: 'Which option is right?',
+    type: 'multiple-choice',
+    choiceMode: 'single',
+    options: ['Opt A', 'Opt B'],
+    // correctAnswer stripped per #1729
+  }
+
+  it('calls POST /content/validate-rule when correctAnswer is stripped on non-AI MCQ', async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockFetchResponse({
+        correct: true,
+        perQuestion: [{ id: 'validate-1', correct: true }],
+      }),
+    )
+
+    const wrapper = await submitWithAnswers(
+      [STRIPPED_MCQ],
+      { 'validate-1': 'Opt B' },
+      { slug: 'stripped-test', stepNumber: 1 },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/content/validate-rule')
+    expect(getVm(wrapper).result).toBe('correct')
+    expect(getVm(wrapper).perQuestionResults['validate-1']?.verdict).toBe('pass')
+  })
+
+  it('marks result=incorrect when /content/validate-rule returns correct:false', async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockFetchResponse({
+        correct: false,
+        perQuestion: [{ id: 'validate-1', correct: false }],
+      }),
+    )
+
+    const wrapper = await submitWithAnswers(
+      [STRIPPED_MCQ],
+      { 'validate-1': 'Opt A' },
+      { slug: 'stripped-test', stepNumber: 1 },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getVm(wrapper).result).toBe('incorrect')
+    expect(getVm(wrapper).perQuestionResults['validate-1']?.verdict).toBe('fail')
+  })
+})

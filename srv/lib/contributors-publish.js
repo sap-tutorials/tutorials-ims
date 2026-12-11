@@ -26,6 +26,28 @@ export function githubProfileUrl(login) {
   return login ? `https://github.com/${login}` : null
 }
 
+/**
+ * [#1729] Union incoming git contributors (newest first) with existing stored
+ * contributors in HANA so truncating a repository's git packfile history never
+ * drops historical contributor credits. Deduplicates by case-insensitive login
+ * (falling back to email/name).
+ */
+export function unionContributors(incoming, existing) {
+  const result = []
+  const seen = new Set()
+  for (const list of [incoming || [], existing || []]) {
+    for (const c of list) {
+      if (!c || (!c.login && !c.name && !c.email)) continue
+      const key = String(c.login || c.email || c.name).trim().toLowerCase()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      result.push(c)
+      if (result.length >= 10) return result
+    }
+  }
+  return result
+}
+
 /** Map contributor sidecar rows → DB entries for one tutorial. */
 function contributorEntries(tutorialId, contributors) {
   return (contributors || [])
@@ -47,14 +69,27 @@ function contributorEntries(tutorialId, contributors) {
  * @param {object} db  – connected CDS db service (cds.connect.to('db'))
  * @param {string} slug – tutorial slug (case-insensitive)
  * @param {Array}  contributors – array of {login,name,email,avatarUrl}
+ * @param {object} [opts]
+ * @param {boolean} [opts.preserveExisting=false] – union incoming with existing rows (#1729)
  */
-export async function replaceContributorsForSlug(db, slug, contributors) {
+export async function replaceContributorsForSlug(db, slug, contributors, opts = {}) {
   const { Tutorials, TutorialContributors } = cds.entities(NS)
   const lcSlug = String(slug || '').toLowerCase()
   const tut = await db.run(SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }))
   if (!tut) return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
 
-  const entries = contributorEntries(tut.ID, contributors)
+  let merged = contributors || []
+  const preserveExisting = Boolean(opts.preserveExisting) && merged.length > 0
+  if (preserveExisting) {
+    const existingRows = await db.run(
+      SELECT.from(TutorialContributors)
+        .columns('login', 'name', 'email', 'avatarUrl')
+        .where({ tutorial_ID: tut.ID })
+    )
+    merged = unionContributors(merged, existingRows)
+  }
+
+  const entries = contributorEntries(tut.ID, merged)
 
   await cds.tx(async (tx) => {
     await tx.run(DELETE.from(TutorialContributors).where({ tutorial_ID: tut.ID }))
@@ -70,19 +105,24 @@ export async function replaceContributorsForSlug(db, slug, contributors) {
  * found in Tutorials are reported in `notFound` and skipped (never fatal).
  *
  * @param {object} db
- * @param {Array<{slug:string, contributors:Array}>} items
+ * @param {Array<{slug:string, contributors:Array, preserveExisting?:boolean}>} items
+ * @param {object} [opts]
+ * @param {boolean} [opts.preserveExisting=false]
  * @returns {Promise<{ok:true, replaced:number, notFound:string[]}>}
  */
-export async function replaceContributorsBulk(db, items) {
+export async function replaceContributorsBulk(db, items, opts = {}) {
   const { Tutorials, TutorialContributors } = cds.entities(NS)
   const list = Array.isArray(items) ? items : []
   if (list.length === 0) return { ok: true, replaced: 0, notFound: [] }
 
   // slug (lowercased) → contributors, de-duped (last wins).
   const bySlug = new Map()
+  const preserveBySlug = new Map()
   for (const it of list) {
     if (!it || !it.slug) continue
-    bySlug.set(String(it.slug).toLowerCase(), it.contributors || [])
+    const lc = String(it.slug).toLowerCase()
+    bySlug.set(lc, it.contributors || [])
+    if (it.preserveExisting || opts.preserveExisting) preserveBySlug.set(lc, true)
   }
   const slugs = [...bySlug.keys()]
 
@@ -98,9 +138,34 @@ export async function replaceContributorsBulk(db, items) {
   const foundIds = [...idBySlug.values()]
   if (foundIds.length === 0) return { ok: true, replaced: 0, notFound }
 
+  // [#1729] Union with existing contributors when preserveExisting is set
+  // so shallow/truncated git history never wipes historical contributor rows.
+  const existingByTutId = new Map()
+  const needsPreserveIds = []
+  for (const [slug, id] of idBySlug) {
+    if (preserveBySlug.get(slug)) needsPreserveIds.push(id)
+  }
+  for (let i = 0; i < needsPreserveIds.length; i += DELETE_IN_CHUNK) {
+    const chunk = needsPreserveIds.slice(i, i + DELETE_IN_CHUNK)
+    const existingRows = await db.run(
+      SELECT.from(TutorialContributors)
+        .columns('tutorial_ID', 'login', 'name', 'email', 'avatarUrl')
+        .where({ tutorial_ID: { in: chunk } })
+    )
+    for (const row of existingRows) {
+      if (!existingByTutId.has(row.tutorial_ID)) existingByTutId.set(row.tutorial_ID, [])
+      existingByTutId.get(row.tutorial_ID).push(row)
+    }
+  }
+
   const allEntries = []
   for (const [slug, id] of idBySlug) {
-    for (const e of contributorEntries(id, bySlug.get(slug))) allEntries.push(e)
+    const incoming = bySlug.get(slug) || []
+    const merged =
+      preserveBySlug.get(slug) && incoming.length > 0
+        ? unionContributors(incoming, existingByTutId.get(id) || [])
+        : incoming
+    for (const e of contributorEntries(id, merged)) allEntries.push(e)
   }
 
   await cds.tx(async (tx) => {
@@ -146,7 +211,7 @@ export async function contributorHashesBySlug(db) {
  */
 export async function publishContributors(req, res) {
   try {
-    const { slug, contributors } = req.body || {}
+    const { slug, contributors, preserveExisting } = req.body || {}
     if (!slug || !Array.isArray(contributors)) {
       return res.status(400).json({ error: 'bad_request', detail: 'expected { slug, contributors[] }' })
     }
@@ -159,7 +224,7 @@ export async function publishContributors(req, res) {
     }
 
     const db = await cds.connect.to('db')
-    const result = await replaceContributorsForSlug(db, slug, contributors)
+    const result = await replaceContributorsForSlug(db, slug, contributors, { preserveExisting })
     if (!result.ok) return res.status(404).json(result)
     return res.json(result)
   } catch (e) {

@@ -92,6 +92,7 @@ import { publishValidateAnswerSpecs } from './lib/validate-answer-spec-publish.j
 import { publishChallengeAnswers } from './lib/challenge-answer-publish.js';
 import { publishContributors, publishContributorsBulk, contributorHashesHandler } from './lib/contributors-publish.js';
 import { publishValidationRules, publishValidationRulesBulk, validationRuleHashesHandler } from './lib/validation-rules-publish.js';
+import { checkValidationRuleHandler } from './lib/check-validation-rule-handler.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { resolveTenantSettings } from './lib/runtime-config/tenant-settings.js';
 import { makeValidateAnswerHandler } from './lib/validate-answer-handler.js';
@@ -1162,6 +1163,18 @@ cds.on('bootstrap', (app) => {
     express.json({ limit: '32mb' }),
     contentAuthMiddleware,
     publishValidationRulesBulk
+  );
+
+  // [#1729] Anonymous deterministic quiz validator for non-AI questions
+  // (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`).
+  // Covered by approuter's anonymous `^/content/(.*)$` route so learners
+  // can validate step quizzes without signing in, while keeping reference
+  // answers out of the public HTML `<script id="tutorial-data">`.
+  const validateRuleIpLimiter = createIpRateLimiter({ windowMs: 60_000, max: 60 });
+  app.post('/content/validate-rule',
+    express.json({ limit: '64kb' }),
+    ipRateLimitMiddleware(validateRuleIpLimiter, { logName: 'validate-rule-rate-limit' }),
+    checkValidationRuleHandler
   );
 
   // Tutorial feedback bridge. Express handler (rather than letting CAP expose

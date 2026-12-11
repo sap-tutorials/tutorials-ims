@@ -395,6 +395,12 @@ export function populateAiAuthoredSiblingMaps(
         const key = `${stepNumber}:${q.id}`
         correctAnswerByStepAndId.set(key, correctAnswer)
         ruleTypeByStepAndId.set(key, 'ai-authored')
+      } else if (q.aiAuthored && q.type === 'multiple-choice') {
+        const correctAnswer = q.correctAnswer
+        if (typeof correctAnswer !== 'string' || correctAnswer.length === 0) continue
+        const key = `${stepNumber}:${q.id}`
+        correctAnswerByStepAndId.set(key, correctAnswer)
+        ruleTypeByStepAndId.set(key, 'single-choice')
       }
     }
   }

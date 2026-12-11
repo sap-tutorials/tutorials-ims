@@ -211,6 +211,10 @@ jobs:
           # TUTORIAL_SLUGS together. Passed via env (never the command line) so
           # the payload value can't be re-parsed by the shell.
           TUTORIAL_SLUGS: ${{ github.event.client_payload.slugs }}
+          # [#1729] Single-repo PR-driven QA: optional source repo + PR ref/SHA
+          # override for slug-targeted QA previews from public repos.
+          TUTORIAL_SOURCE_REPO: ${{ github.event.client_payload.source_repo || github.event.client_payload.repo }}
+          TUTORIAL_SOURCE_REF: ${{ github.event.client_payload.source_ref || github.event.client_payload.sha }}
           # (#3348) Distinguish automated repository_dispatch runs from human
           # workflow_dispatch runs so fetch-tutorials exits 0 (instead of 1)
           # when a dispatched slug was deleted/retired from QA discovery.
