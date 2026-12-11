@@ -40,4 +40,11 @@ describe('buildTutorialLinks', () => {
     const out = buildTutorialLinks({ status: 'ACTIVE', slug: null, owner: 'x', repo: 'y', branch: 'main' });
     expect(Object.values(out).every((v) => v === undefined)).toBe(true);
   });
+
+  it('omits contribRepoUrl/Label when singleRepo is true (#1729)', () => {
+    const out = buildTutorialLinks({ ...base, repo: 'developer-advocates', singleRepo: true });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/developer-advocates/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+  });
 });

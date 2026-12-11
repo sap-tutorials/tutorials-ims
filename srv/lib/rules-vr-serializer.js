@@ -291,3 +291,82 @@ export function sanitizeRulesVr(rawRulesVr) {
 export function hydrateRulesVr(sanitizedRulesVr, storedAnswerByStepAndId) {
   return transformRulesVr(sanitizedRulesVr, 'hydrate', storedAnswerByStepAndId).content;
 }
+
+/**
+ * Synthesize a complete hydrated `rules.vr` string from stored
+ * `TutorialValidationRules` + `ValidateAnswerSpecs` + `TutorialGradingContext`
+ * rows when no `rules.vr` template string is passed by the caller (#1729).
+ *
+ * @param {object} params
+ * @param {Array<object>} [params.validationRules]
+ * @param {Array<object>} [params.validateAnswerSpecs]
+ * @param {string|null}   [params.gradingContext]
+ * @returns {string}
+ */
+export function synthesizeRulesVrFromStored({
+  validationRules = [],
+  validateAnswerSpecs = [],
+  gradingContext = null,
+} = {}) {
+  const aiAnswerByKey = new Map();
+  for (const s of validateAnswerSpecs || []) {
+    if (s.correctAnswer != null) {
+      aiAnswerByKey.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
+    }
+  }
+
+  const sortedRules = [...(validationRules || [])].sort(
+    (a, b) => (a.stepNumber - b.stepNumber) || String(a.questionId).localeCompare(String(b.questionId)),
+  );
+
+  const blocks = [];
+  if (typeof gradingContext === 'string' && gradingContext.trim()) {
+    blocks.push(`[GRADING_CONTEXT]\n${gradingContext.trim()}`);
+  }
+
+  for (const r of sortedRules) {
+    const key = `${r.stepNumber}:${r.questionId}`;
+    const answer = r.aiGrading
+      ? (aiAnswerByKey.get(key) ?? r.correctAnswer ?? '')
+      : (r.correctAnswer ?? '');
+    const ruleType = r.ruleType || (r.questionType === 'MCQ' ? (r.choiceMode === 'multiple' ? 'multiple-choice' : 'single-choice') : 'exact-match');
+    const isMcq = r.questionType === 'MCQ' || ruleType === 'single-choice' || ruleType === 'multiple-choice';
+
+    const lines = [
+      `[VALIDATE_${r.stepNumber}]`,
+      '###Rule',
+      ruleType,
+    ];
+    if (r.aiGrading && !REGEX_RULE_TYPES.has(ruleType.toLowerCase())) {
+      lines.push('###Grading', 'ai-judged');
+    }
+    lines.push('###Question', (r.questionText || '').trim(), '###Match');
+
+    if (isMcq) {
+      let opts = [];
+      try {
+        opts = typeof r.options === 'string' ? JSON.parse(r.options) : (Array.isArray(r.options) ? r.options : []);
+      } catch {
+        opts = [];
+      }
+      const correctSet = new Set(
+        String(answer)
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+      for (const opt of opts) {
+        const trimmedOpt = String(opt).trim();
+        const marker = correctSet.has(trimmedOpt) ? '[x]' : '[ ]';
+        lines.push(`${marker} ${trimmedOpt}`);
+      }
+    } else {
+      lines.push(String(answer).trim());
+    }
+
+    lines.push(`[VALIDATE_${r.stepNumber}]`);
+    blocks.push(lines.join('\n'));
+  }
+
+  return blocks.length > 0 ? blocks.join('\n\n') + '\n' : '';
+}
