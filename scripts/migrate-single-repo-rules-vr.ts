@@ -9,9 +9,10 @@
 //   3. Parses + sanitizes `rules.vr` via `sanitizeRulesVr()`:
 //      - `[x]` -> `[ ]` + `@stored-in-ims`
 //      - `###Match` text answer -> `@stored-in-ims`
+//      - `[CODECHECK_N] ###ReferenceSolution` -> `@stored-in-ims` (#3421)
 //   4. When `--push-hana` is set (requires `CAP_BASE_URL` + `CONTENT_API_KEY`),
-//      publishes the extracted `validationRules` and `validateAnswerSpecs` to HANA
-//       BEFORE any sanitized file is committed to Git.
+//      publishes the extracted `validationRules`, `validateAnswerSpecs`, and
+//      `codeCheckSpecs` to HANA BEFORE any sanitized file is committed to Git.
 //   5. When `--write-dir=<local-clone-path>` is set, writes the sanitized
 //      `tutorials/<slug>/rules.vr` files into the local checkout of `<repo>`.
 //
@@ -101,8 +102,10 @@ async function pushAnswersToHana(
   slug: string,
   validationRules: unknown[],
   validateAnswerSpecs: unknown[],
+  codeCheckSpecs: Array<Record<string, unknown>>,
 ): Promise<void> {
   const cleanUrl = baseUrl.replace(/\/$/, '');
+  const lcSlug = slug.toLowerCase();
   const headers = {
     Authorization: `Bearer ${apiKey}`,
     'Content-Type': 'application/json',
@@ -113,9 +116,9 @@ async function pushAnswersToHana(
     const rRes = await fetch(`${cleanUrl}/content/publish-validation-rules`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ slug: slug.toLowerCase(), rules: validationRules }),
+      body: JSON.stringify({ slug: lcSlug, rules: validationRules }),
     });
-    if (!rRes.ok && rRes.status !== 404) {
+    if (!rRes.ok) {
       const body = await rRes.text().catch(() => '');
       throw new Error(`publish-validation-rules failed for ${slug}: ${rRes.status} ${body.slice(0, 200)}`);
     }
@@ -125,11 +128,29 @@ async function pushAnswersToHana(
     const sRes = await fetch(`${cleanUrl}/content/validate-answer-specs`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ slug: slug.toLowerCase(), specs: validateAnswerSpecs }),
+      body: JSON.stringify({ slug: lcSlug, specs: validateAnswerSpecs }),
     });
-    if (!sRes.ok && sRes.status !== 404) {
+    if (!sRes.ok) {
       const body = await sRes.text().catch(() => '');
       throw new Error(`validate-answer-specs failed for ${slug}: ${sRes.status} ${body.slice(0, 200)}`);
+    }
+  }
+
+  if (codeCheckSpecs.length > 0) {
+    const cRes = await fetch(`${cleanUrl}/content/code-check-specs`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        specs: codeCheckSpecs.map((c) => ({ ...c, slug: lcSlug })),
+      }),
+    });
+    if (!cRes.ok) {
+      const body = await cRes.text().catch(() => '');
+      throw new Error(`code-check-specs failed for ${slug}: ${cRes.status} ${body.slice(0, 200)}`);
+    }
+    const cJson = (await cRes.json().catch(() => ({}))) as { skipped?: string[] };
+    if (Array.isArray(cJson.skipped) && cJson.skipped.includes(lcSlug)) {
+      throw new Error(`code-check-specs skipped unknown tutorial slug '${lcSlug}' — publish the tutorial before stripping reference solutions`);
     }
   }
 }
@@ -166,18 +187,26 @@ async function main() {
       sanitizedContent,
       validationRules,
       validateAnswerSpecs,
+      codeCheckSpecs,
       hadCleartextAnswers,
     } = sanitizeRulesVr(rawRules);
 
     if (hadCleartextAnswers) sanitizedCount++;
 
     console.log(
-      `  ✓ ${slug}: ${validationRules.length} rule(s), ${validateAnswerSpecs.length} AI spec(s)` +
+      `  ✓ ${slug}: ${validationRules.length} rule(s), ${validateAnswerSpecs.length} AI spec(s), ${codeCheckSpecs.length} CodeCheck spec(s)` +
       (hadCleartextAnswers ? ' [answers stripped -> @stored-in-ims]' : ' [no cleartext answers]'),
     );
 
     if (!args.dryRun && args.pushHana) {
-      await pushAnswersToHana(baseUrl, apiKey, slug, validationRules, validateAnswerSpecs);
+      await pushAnswersToHana(
+        baseUrl,
+        apiKey,
+        slug,
+        validationRules,
+        validateAnswerSpecs,
+        codeCheckSpecs as Array<Record<string, unknown>>,
+      );
       pushedCount++;
     }
 

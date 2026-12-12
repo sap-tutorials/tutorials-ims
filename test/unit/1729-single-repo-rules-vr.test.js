@@ -27,6 +27,8 @@ import {
   sanitizeRulesVr,
   hydrateRulesVr,
   synthesizeRulesVrFromStored,
+  executeSaveRulesVrAnswers,
+  executeHydrateRulesVr,
 } from '../../srv/lib/rules-vr-serializer.js';
 import {
   replaceValidationRulesForSlug,
@@ -47,10 +49,16 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  const { Tutorials, TutorialValidationRules, ValidateAnswerSpecs, TutorialContributors } =
-    cds.entities('com.sap.developers.ims');
+  const {
+    Tutorials,
+    TutorialValidationRules,
+    ValidateAnswerSpecs,
+    CodeCheckSpecs,
+    TutorialContributors,
+  } = cds.entities('com.sap.developers.ims');
   await DELETE.from(TutorialValidationRules);
   await DELETE.from(ValidateAnswerSpecs);
+  await DELETE.from(CodeCheckSpecs);
   await DELETE.from(TutorialContributors);
   await DELETE.from(Tutorials);
 });
@@ -456,5 +464,77 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
 
     const rows = await db.run(SELECT.from(TutorialContributors).where({ tutorial_ID: tutId }));
     expect(rows.map((r) => r.login)).toEqual(['new-editor', 'founder-author', 'co-author']);
+  });
+});
+
+describe('#3421 — [CODECHECK_N] ###ReferenceSolution sanitization, hydration & DB preservation', () => {
+  it('sanitizeRulesVr strips ###ReferenceSolution to @stored-in-ims, and executeSaveRulesVrAnswers / executeHydrateRulesVr round-trip and preserve on goal edits', async () => {
+    const { Tutorials, CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
+    const tutId = cds.utils.uuid();
+    await db.run(INSERT.into(Tutorials).entries({ ID: tutId, slug: 'codecheck-single-repo', title: 'CC' }));
+
+    const raw = `[CODECHECK_4]
+###Goal
+Define the Books entity with managed aspect.
+
+###Language
+cds
+
+###AllowFileUpload
+true
+
+###Hints
+- Use : managed
+- Mark ID as key
+
+###ReferenceSolution
+entity Books : managed {
+  key ID : Integer;
+  title  : localized String(111);
+}
+`;
+
+    const saved = await executeSaveRulesVrAnswers({
+      slug: 'codecheck-single-repo',
+      rulesVrContent: raw,
+    });
+    expect(saved.hadCleartextAnswers).toBe(true);
+    expect(saved.sanitizedContent).not.toContain('localized String(111)');
+    expect(saved.sanitizedContent).toContain('###ReferenceSolution\n@stored-in-ims');
+    expect(saved.sanitizedContent).toContain('###Goal\nDefine the Books entity with managed aspect.');
+
+    // Subsequent save where author edited ONLY ###Goal while leaving @stored-in-ims intact
+    const editedGoalOnly = saved.sanitizedContent.replace(
+      'Define the Books entity with managed aspect.',
+      'Define the Books entity with : managed and localized title.',
+    );
+    const saved2 = await executeSaveRulesVrAnswers({
+      slug: 'codecheck-single-repo',
+      rulesVrContent: editedGoalOnly,
+    });
+    expect(saved2.hadCleartextAnswers).toBe(false);
+
+    const ccRow = await db.run(
+      SELECT.one.from(CodeCheckSpecs).where({ tutorial_ID: tutId, stepNumber: 4 }),
+    );
+    expect(ccRow.goal).toBe('Define the Books entity with : managed and localized title.');
+    expect(ccRow.referenceSolution).toContain('localized String(111)');
+    expect(ccRow.hasReference).toBe(true);
+
+    // Hydrate both with template and from scratch (empty content)
+    const hydrated = await executeHydrateRulesVr({
+      slug: 'codecheck-single-repo',
+      rulesVrContent: saved2.sanitizedContent,
+    });
+    expect(hydrated.foundRules).toBe(1);
+    expect(hydrated.hydratedContent).toContain('localized String(111)');
+    expect(hydrated.hydratedContent).not.toContain('@stored-in-ims');
+
+    const synthesized = await executeHydrateRulesVr({
+      slug: 'codecheck-single-repo',
+      rulesVrContent: '',
+    });
+    expect(synthesized.hydratedContent).toContain('[CODECHECK_4]');
+    expect(synthesized.hydratedContent).toContain('localized String(111)');
   });
 });

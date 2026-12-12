@@ -12,14 +12,141 @@ export const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
 const NS = 'com.sap.developers.ims';
 const VALIDATE_MARKER = /^\[VALIDATE_(\d+)\]\s*$/;
 const VALIDATE_END_MARKER = /^\[VALIDATE_END_\d+\]\s*$/;
-const ANY_TOP_MARKER = /^\[(VALIDATE_\d+|VALIDATE_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|CODECHECK_\d+|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/;
+const CODECHECK_MARKER = /^\[CODECHECK_(\d+)\]\s*$/;
+const CODECHECK_END_MARKER = /^\[CODECHECK_END_\d+\]\s*$/;
+const ANY_TOP_MARKER = /^\[(VALIDATE_\d+|VALIDATE_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|CODECHECK_\d+|CODECHECK_END_\d+|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/;
 const REGEX_RULE_TYPES = new Set(['regex', 'regex-begins-with']);
+const MAX_CODECHECK_FILES = 5;
 
 function replaceMatchSection(rawBlock, newMatchBody) {
   return rawBlock.replace(
     /(###Match\s*\n)([\s\S]*?)(?=\n###|$)/,
     `$1${newMatchBody}`,
   );
+}
+
+function replaceReferenceSolutionSection(rawBlock, newRefBody) {
+  return rawBlock.replace(
+    /(###ReferenceSolution[^\n]*\n)([\s\S]*?)(?=\n###|$)/,
+    (_, header, existingBody) => {
+      const trailingNewline = existingBody.endsWith('\n') ? '\n' : '';
+      return `${header}${newRefBody}${trailingNewline}`;
+    },
+  );
+}
+
+function extractSection(raw, name) {
+  const re = new RegExp(`###${name}[^\\n]*\\n([\\s\\S]*?)(?=\\n###|$)`);
+  const m = raw.match(re);
+  return m ? m[1].trim() : '';
+}
+
+function normalizeRelativeCodeCheckPath(rawPath) {
+  const normalized = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized || normalized.startsWith('/') || normalized.includes('..') || normalized.includes('\0')) {
+    return null;
+  }
+  return normalized;
+}
+
+function parseCodeCheckFilesSection(rawFiles) {
+  if (!rawFiles) return undefined;
+  const seen = new Set();
+  const out = [];
+  for (const line of rawFiles.split('\n')) {
+    const cleaned = line.replace(/^[-*]\s*/, '').trim();
+    if (!cleaned) continue;
+    let isOptional = false;
+    let pathPart = cleaned;
+    const optMatch = cleaned.match(/^(.*?)\s*\(\s*(optional|required)\s*\)\s*$/i);
+    if (optMatch) {
+      pathPart = optMatch[1].trim();
+      isOptional = optMatch[2].toLowerCase() === 'optional';
+    } else if (cleaned.endsWith('?')) {
+      pathPart = cleaned.slice(0, -1).trim();
+      isOptional = true;
+    }
+    const safePath = normalizeRelativeCodeCheckPath(pathPart);
+    if (!safePath) continue;
+    const lowerKey = safePath.toLowerCase();
+    if (seen.has(lowerKey)) continue;
+    seen.add(lowerKey);
+    out.push({ path: safePath, required: !isOptional });
+    if (out.length >= MAX_CODECHECK_FILES) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseCodeCheckAllowUpload(raw, hasFiles) {
+  if (hasFiles) return true;
+  const allowSection = extractSection(raw, 'AllowFileUpload') || extractSection(raw, 'FileUpload');
+  if (!allowSection) return false;
+  const normalized = allowSection.trim().toLowerCase();
+  return normalized === 'true' || normalized === 'yes' || normalized === '1' || normalized === 'enabled';
+}
+
+function processCodeCheckBlock(lines, stepNumber, mode, storedAnswerMap, storedCodeCheckByStep) {
+  const raw = lines.join('\n');
+  const goal = extractSection(raw, 'Goal');
+  if (!goal) {
+    return { lines, extractedCodeCheckSpec: null };
+  }
+
+  const language = extractSection(raw, 'Language') || null;
+  const hintsRaw = extractSection(raw, 'Hints');
+  const hints = hintsRaw
+    ? hintsRaw
+        .split('\n')
+        .map((l) => l.replace(/^[-*]\s*/, '').trim())
+        .filter(Boolean)
+    : null;
+  const files = parseCodeCheckFilesSection(extractSection(raw, 'Files')) ?? null;
+  const allowFileUpload = parseCodeCheckAllowUpload(raw, Boolean(files && files.length > 0));
+  const hasRefSection = /###ReferenceSolution[^\n]*\n/.test(raw);
+  const refContent = hasRefSection ? extractSection(raw, 'ReferenceSolution') : '';
+
+  if (mode === 'sanitize') {
+    if (!hasRefSection || !refContent) {
+      return {
+        lines,
+        extractedCodeCheckSpec: {
+          stepNumber,
+          goal,
+          language,
+          hints: hints && hints.length > 0 ? hints : null,
+          allowFileUpload,
+          files,
+          referenceSolution: null,
+        },
+      };
+    }
+
+    const hasNewRef = refContent !== STORED_IN_IMS_SENTINEL;
+    const refOut = hasNewRef ? refContent : STORED_IN_IMS_SENTINEL;
+    const rewritten = replaceReferenceSolutionSection(raw, STORED_IN_IMS_SENTINEL);
+    return {
+      lines: rewritten.split('\n'),
+      extractedCodeCheckSpec: {
+        stepNumber,
+        goal,
+        language,
+        hints: hints && hints.length > 0 ? hints : null,
+        allowFileUpload,
+        files,
+        referenceSolution: refOut,
+      },
+    };
+  }
+
+  // mode === 'hydrate'
+  const storedRef =
+    storedCodeCheckByStep?.get(stepNumber) ??
+    storedAnswerMap?.get(`codecheck:${stepNumber}`);
+  if (!hasRefSection || storedRef == null || storedRef === STORED_IN_IMS_SENTINEL) {
+    return { lines, extractedCodeCheckSpec: null };
+  }
+  const rewritten = replaceReferenceSolutionSection(raw, String(storedRef).trim());
+  return { lines: rewritten.split('\n'), extractedCodeCheckSpec: null };
 }
 
 function processValidateBlock(lines, stepNumber, ordinal, mode, storedAnswerMap) {
@@ -162,14 +289,16 @@ function processValidateBlock(lines, stepNumber, ordinal, mode, storedAnswerMap)
   }
 }
 
-function transformRulesVr(content, mode, storedAnswerMap = null) {
+function transformRulesVr(content, mode, storedAnswerMap = null, storedCodeCheckByStep = null) {
   const inputLines = String(content || '').replace(/\r\n?/g, '\n').split('\n');
   const outLines = [];
   const extractedRules = [];
   const extractedAiSpecs = [];
+  const extractedCodeCheckSpecs = [];
   const ordinalByStep = new Map();
 
   let currentValidateStep = null;
+  let currentCodeCheckStep = null;
   let blockLines = [];
 
   const flushValidate = () => {
@@ -190,10 +319,26 @@ function transformRulesVr(content, mode, storedAnswerMap = null) {
     blockLines = [];
   };
 
+  const flushCodeCheck = () => {
+    if (currentCodeCheckStep === null) return;
+    const res = processCodeCheckBlock(
+      blockLines,
+      currentCodeCheckStep,
+      mode,
+      storedAnswerMap,
+      storedCodeCheckByStep,
+    );
+    outLines.push(...res.lines);
+    if (res.extractedCodeCheckSpec) extractedCodeCheckSpecs.push(res.extractedCodeCheckSpec);
+    currentCodeCheckStep = null;
+    blockLines = [];
+  };
+
   for (const line of inputLines) {
     const vMatch = line.match(VALIDATE_MARKER);
     if (vMatch) {
       const stepNum = parseInt(vMatch[1], 10);
+      flushCodeCheck();
       if (currentValidateStep === null) {
         currentValidateStep = stepNum;
         blockLines = [];
@@ -210,19 +355,41 @@ function transformRulesVr(content, mode, storedAnswerMap = null) {
       continue;
     }
 
-    if (VALIDATE_END_MARKER.test(line)) {
+    const ccMatch = line.match(CODECHECK_MARKER);
+    if (ccMatch) {
+      const stepNum = parseInt(ccMatch[1], 10);
       flushValidate();
+      if (currentCodeCheckStep === null) {
+        currentCodeCheckStep = stepNum;
+        blockLines = [];
+        outLines.push(line);
+      } else if (currentCodeCheckStep === stepNum && blockLines.some((l) => l.trim().startsWith('###'))) {
+        flushCodeCheck();
+        outLines.push(line);
+      } else {
+        flushCodeCheck();
+        currentCodeCheckStep = stepNum;
+        blockLines = [];
+        outLines.push(line);
+      }
+      continue;
+    }
+
+    if (VALIDATE_END_MARKER.test(line) || CODECHECK_END_MARKER.test(line)) {
+      flushValidate();
+      flushCodeCheck();
       outLines.push(line);
       continue;
     }
 
     if (ANY_TOP_MARKER.test(line)) {
       flushValidate();
+      flushCodeCheck();
       outLines.push(line);
       continue;
     }
 
-    if (currentValidateStep !== null) {
+    if (currentValidateStep !== null || currentCodeCheckStep !== null) {
       blockLines.push(line);
     } else {
       outLines.push(line);
@@ -230,39 +397,59 @@ function transformRulesVr(content, mode, storedAnswerMap = null) {
   }
 
   flushValidate();
+  flushCodeCheck();
 
   return {
     content: outLines.join('\n'),
     validationRules: extractedRules,
     validateAnswerSpecs: extractedAiSpecs,
+    codeCheckSpecs: extractedCodeCheckSpecs,
   };
 }
 
 export function sanitizeRulesVr(rawRulesVr) {
-  const { content: sanitizedContent, validationRules, validateAnswerSpecs } =
-    transformRulesVr(rawRulesVr, 'sanitize');
+  const {
+    content: sanitizedContent,
+    validationRules,
+    validateAnswerSpecs,
+    codeCheckSpecs,
+  } = transformRulesVr(rawRulesVr, 'sanitize');
   const hadCleartextAnswers =
     validationRules.some(
       (r) => r.correctAnswer && r.correctAnswer !== STORED_IN_IMS_SENTINEL,
     ) ||
     validateAnswerSpecs.some(
       (s) => s.correctAnswer && s.correctAnswer !== STORED_IN_IMS_SENTINEL,
+    ) ||
+    codeCheckSpecs.some(
+      (c) => c.referenceSolution && c.referenceSolution !== STORED_IN_IMS_SENTINEL,
     );
   return {
     sanitizedContent,
     validationRules,
     validateAnswerSpecs,
+    codeCheckSpecs,
     hadCleartextAnswers,
   };
 }
 
-export function hydrateRulesVr(sanitizedRulesVr, storedAnswerByStepAndId) {
-  return transformRulesVr(sanitizedRulesVr, 'hydrate', storedAnswerByStepAndId).content;
+export function hydrateRulesVr(
+  sanitizedRulesVr,
+  storedAnswerByStepAndId,
+  storedCodeCheckByStep = null,
+) {
+  return transformRulesVr(
+    sanitizedRulesVr,
+    'hydrate',
+    storedAnswerByStepAndId,
+    storedCodeCheckByStep,
+  ).content;
 }
 
 export function synthesizeRulesVrFromStored({
   validationRules = [],
   validateAnswerSpecs = [],
+  codeCheckSpecs = [],
   gradingContext = null,
 } = {}) {
   const aiAnswerByKey = new Map();
@@ -333,6 +520,58 @@ export function synthesizeRulesVrFromStored({
     blocks.push(lines.join('\n'));
   }
 
+  const sortedCodeChecks = [...(codeCheckSpecs || [])].sort(
+    (a, b) => (a.stepNumber ?? 0) - (b.stepNumber ?? 0),
+  );
+  for (const cc of sortedCodeChecks) {
+    const lines = [`[CODECHECK_${cc.stepNumber}]`, '###Goal', String(cc.goal || '').trim()];
+    if (cc.language) {
+      lines.push('###Language', String(cc.language).trim());
+    }
+    let filesList = [];
+    try {
+      filesList =
+        typeof cc.files === 'string'
+          ? JSON.parse(cc.files)
+          : Array.isArray(cc.files)
+            ? cc.files
+            : [];
+    } catch {
+      filesList = [];
+    }
+    if (cc.allowFileUpload && filesList.length === 0) {
+      lines.push('###AllowFileUpload', 'true');
+    }
+    if (filesList.length > 0) {
+      lines.push('###Files');
+      for (const f of filesList) {
+        if (!f?.path) continue;
+        lines.push(`- ${f.path}${f.required === false ? ' (optional)' : ''}`);
+      }
+    }
+    let hintsList = [];
+    try {
+      hintsList =
+        typeof cc.hints === 'string'
+          ? JSON.parse(cc.hints)
+          : Array.isArray(cc.hints)
+            ? cc.hints
+            : [];
+    } catch {
+      hintsList = [];
+    }
+    if (hintsList.length > 0) {
+      lines.push('###Hints');
+      for (const h of hintsList) {
+        lines.push(`- ${String(h).trim()}`);
+      }
+    }
+    if (cc.referenceSolution && cc.referenceSolution !== STORED_IN_IMS_SENTINEL) {
+      lines.push('###ReferenceSolution', String(cc.referenceSolution).trim());
+    }
+    blocks.push(lines.join('\n'));
+  }
+
   return blocks.length > 0 ? blocks.join('\n\n') + '\n' : '';
 }
 
@@ -346,6 +585,7 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     Tutorials,
     TutorialValidationRules,
     ValidateAnswerSpecs,
+    CodeCheckSpecs,
     TutorialGradingContext,
   } = cds.entities(NS);
   const { SELECT } = cds.ql;
@@ -357,7 +597,7 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     throw err;
   }
 
-  const [vrRows, aiRows, gcRow] = await Promise.all([
+  const [vrRows, aiRows, ccRows, gcRow] = await Promise.all([
     SELECT.from(TutorialValidationRules)
       .columns(
         'stepNumber',
@@ -374,6 +614,19 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     SELECT.from(ValidateAnswerSpecs)
       .columns('stepNumber', 'questionId', 'correctAnswer')
       .where({ tutorial_ID: tut.ID }),
+    CodeCheckSpecs
+      ? SELECT.from(CodeCheckSpecs)
+          .columns(
+            'stepNumber',
+            'goal',
+            'language',
+            'hints',
+            'allowFileUpload',
+            'files',
+            'referenceSolution',
+          )
+          .where({ tutorial_ID: tut.ID })
+      : Promise.resolve([]),
     TutorialGradingContext
       ? SELECT.one.from(TutorialGradingContext).columns('context').where({ tutorial_ID: tut.ID })
       : Promise.resolve(null),
@@ -391,18 +644,26 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     }
   }
 
+  const codeCheckMap = new Map();
+  for (const cc of ccRows) {
+    if (cc.referenceSolution != null && cc.referenceSolution !== STORED_IN_IMS_SENTINEL) {
+      codeCheckMap.set(cc.stepNumber, cc.referenceSolution);
+    }
+  }
+
   const hydratedContent =
     typeof rulesVrContent === 'string' && rulesVrContent.trim().length > 0
-      ? hydrateRulesVr(rulesVrContent, answerMap)
+      ? hydrateRulesVr(rulesVrContent, answerMap, codeCheckMap)
       : synthesizeRulesVrFromStored({
           validationRules: vrRows,
           validateAnswerSpecs: aiRows,
+          codeCheckSpecs: ccRows,
           gradingContext: gcRow?.context ?? null,
         });
 
   return {
     hydratedContent,
-    foundRules: answerMap.size,
+    foundRules: answerMap.size + codeCheckMap.size,
   };
 }
 
@@ -412,7 +673,8 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
  */
 export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
   const lcSlug = String(slug || '').trim().toLowerCase();
-  const { Tutorials, TutorialValidationRules, ValidateAnswerSpecs } = cds.entities(NS);
+  const { Tutorials, TutorialValidationRules, ValidateAnswerSpecs, CodeCheckSpecs } =
+    cds.entities(NS);
   const { SELECT, INSERT, DELETE } = cds.ql;
 
   const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
@@ -426,6 +688,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     sanitizedContent,
     validationRules,
     validateAnswerSpecs,
+    codeCheckSpecs,
     hadCleartextAnswers,
   } = sanitizeRulesVr(rulesVrContent);
 
@@ -451,6 +714,22 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     for (const row of existingAi) {
       if (row.correctAnswer != null) {
         existingAiByKey.set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer);
+      }
+    }
+  }
+
+  // Preserve existing @stored-in-ims referenceSolution in CodeCheckSpecs (#3421)
+  const existingCcRefByStep = new Map();
+  if (
+    CodeCheckSpecs &&
+    codeCheckSpecs.some((c) => c.referenceSolution === STORED_IN_IMS_SENTINEL)
+  ) {
+    const existingCc = await SELECT.from(CodeCheckSpecs)
+      .columns('stepNumber', 'referenceSolution')
+      .where({ tutorial_ID: tut.ID });
+    for (const row of existingCc) {
+      if (row.referenceSolution != null && row.referenceSolution !== STORED_IN_IMS_SENTINEL) {
+        existingCcRefByStep.set(row.stepNumber, row.referenceSolution);
       }
     }
   }
@@ -500,6 +779,35 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
         })),
       ),
     );
+  }
+
+  if (CodeCheckSpecs) {
+    await db.run(DELETE.from(CodeCheckSpecs).where({ tutorial_ID: tut.ID }));
+    if (codeCheckSpecs.length > 0) {
+      await db.run(
+        INSERT.into(CodeCheckSpecs).entries(
+          codeCheckSpecs.map((c) => {
+            const resolvedRef =
+              c.referenceSolution === STORED_IN_IMS_SENTINEL
+                ? (existingCcRefByStep.get(c.stepNumber) ?? null)
+                : (c.referenceSolution || null);
+            return {
+              tutorial_ID: tut.ID,
+              stepNumber: c.stepNumber,
+              goal: c.goal,
+              language: c.language || null,
+              hints: Array.isArray(c.hints) ? JSON.stringify(c.hints) : null,
+              allowFileUpload: Boolean(
+                c.allowFileUpload || (Array.isArray(c.files) && c.files.length > 0),
+              ),
+              files: Array.isArray(c.files) ? JSON.stringify(c.files) : null,
+              referenceSolution: resolvedRef,
+              hasReference: Boolean(resolvedRef),
+            };
+          }),
+        ),
+      );
+    }
   }
 
   return {

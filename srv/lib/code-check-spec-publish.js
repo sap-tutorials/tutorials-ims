@@ -6,6 +6,11 @@
 
 import cds from '@sap/cds';
 const LOG = cds.log('code-check-publish');
+const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
+
+function isStoredSentinel(val) {
+  return typeof val === 'string' && val.trim() === STORED_IN_IMS_SENTINEL;
+}
 
 export async function codeCheckSpecPublishHandler(req, res) {
   const body = req.body;
@@ -41,14 +46,23 @@ export async function codeCheckSpecPublishHandler(req, res) {
         tutorial_ID: tut.ID, stepNumber: s.stepNumber
       });
 
+      // [#3421] When sanitized single-repo rules.vr carries `@stored-in-ims` under
+      // ###ReferenceSolution, preserve the existing server-stored solution and
+      // never store the literal sentinel string in CodeCheckSpecs.referenceSolution.
+      const resolvedRef = isStoredSentinel(s.referenceSolution)
+        ? (existing && existing.referenceSolution && !isStoredSentinel(existing.referenceSolution)
+            ? existing.referenceSolution
+            : null)
+        : (s.referenceSolution || null);
+
       const fields = {
         goal: s.goal,
         language: s.language || null,
         hints: Array.isArray(s.hints) ? JSON.stringify(s.hints) : null,
         allowFileUpload: Boolean(s.allowFileUpload || (Array.isArray(s.files) && s.files.length > 0)),
         files: Array.isArray(s.files) ? JSON.stringify(s.files) : null,
-        referenceSolution: s.referenceSolution || null,
-        hasReference: Boolean(s.referenceSolution),
+        referenceSolution: resolvedRef,
+        hasReference: Boolean(resolvedRef),
       };
 
       // No DELETE in this loop or anywhere else in this handler — carry-forward

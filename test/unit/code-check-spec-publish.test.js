@@ -317,4 +317,59 @@ describe('hasReference flag', () => {
     });
     expect(row.hasReference).toBe(false);
   });
+
+  it('preserves existing referenceSolution when incoming spec carries @stored-in-ims and only goal/hints changed (#3421)', async () => {
+    await codeCheckSpecPublishHandler(mockReq({
+      specs: [{
+        slug: 'tutorial-alpha',
+        stepNumber: 4,
+        goal: 'Original goal',
+        language: 'cds',
+        hints: ['Hint 1'],
+        referenceSolution: 'entity Books { key ID : Integer; }',
+      }],
+    }), mockRes());
+
+    const res2 = mockRes();
+    await codeCheckSpecPublishHandler(mockReq({
+      specs: [{
+        slug: 'tutorial-alpha',
+        stepNumber: 4,
+        goal: 'Updated goal text',
+        language: 'cds',
+        hints: ['Hint 1', 'Hint 2'],
+        referenceSolution: '@stored-in-ims',
+      }],
+    }), res2);
+    expect(res2.statusCode).toBe(200);
+
+    const { CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
+    const row = await SELECT.one.from(CodeCheckSpecs).where({
+      tutorial_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', stepNumber: 4,
+    });
+    expect(row.goal).toBe('Updated goal text');
+    expect(JSON.parse(row.hints)).toEqual(['Hint 1', 'Hint 2']);
+    expect(row.referenceSolution).toBe('entity Books { key ID : Integer; }');
+    expect(row.hasReference).toBe(true);
+  });
+
+  it('never writes literal @stored-in-ims into CodeCheckSpecs when no prior solution exists (#3421)', async () => {
+    const res = mockRes();
+    await codeCheckSpecPublishHandler(mockReq({
+      specs: [{
+        slug: 'tutorial-beta',
+        stepNumber: 2,
+        goal: 'Brand new spec with sentinel only',
+        referenceSolution: '@stored-in-ims',
+      }],
+    }), res);
+    expect(res.statusCode).toBe(200);
+
+    const { CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
+    const row = await SELECT.one.from(CodeCheckSpecs).where({
+      tutorial_ID: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', stepNumber: 2,
+    });
+    expect(row.referenceSolution).toBeNull();
+    expect(row.hasReference).toBe(false);
+  });
 });

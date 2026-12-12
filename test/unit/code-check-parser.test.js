@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseCodeCheckBlocks } from '../../scripts/parsers/codecheck.js';
+import { parseCodeCheckBlocks, attachCodeCheckSpecs } from '../../scripts/parsers/codecheck.js';
 
 describe('parseCodeCheckBlocks', () => {
   it('extracts a complete block with all sections', () => {
@@ -136,5 +136,36 @@ Create the schema and service projection.
       `[CODECHECK_2]\n###Goal\nUpload a file.\n###AllowFileUpload\ntrue\n`
     ).get(2);
     expect(optedIn.allowFileUpload).toBe(true);
+  });
+
+  it('closes [CODECHECK_N] before sibling [ASSERT_N] / [GRADING_CONTEXT] / [AUTOAUTHOR_*] markers and keeps hasReference=true for @stored-in-ims (#3421)', () => {
+    const input = `[CODECHECK_4]
+###Goal
+Write entity Books.
+
+###Language
+cds
+
+###ReferenceSolution
+@stored-in-ims
+
+[ASSERT_4]
+###Type
+file
+###Path
+db/schema.cds
+###Expect
+exists
+`;
+    const specs = parseCodeCheckBlocks(input);
+    expect(specs.size).toBe(1);
+    const spec = specs.get(4);
+    expect(spec.referenceSolution).toBe('@stored-in-ims');
+
+    const steps = [{ number: 4 }];
+    const sidecar = attachCodeCheckSpecs(steps, specs);
+    expect(steps[0].codeCheck.hasReference).toBe(true);
+    expect(steps[0].codeCheck.referenceSolution).toBeUndefined();
+    expect(sidecar[0].referenceSolution).toBe('@stored-in-ims');
   });
 });
