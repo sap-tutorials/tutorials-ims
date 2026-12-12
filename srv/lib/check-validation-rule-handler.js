@@ -23,6 +23,7 @@
 //     }
 
 import cds from '@sap/cds';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
 
 const NS = 'com.sap.developers.ims';
 const MAX_QUESTIONS_PER_CHECK = 25;
@@ -103,22 +104,31 @@ export async function checkValidationRulesForStep(db, { tutorialSlug, stepNumber
   const tut = await db.run(
     SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }),
   );
+  let rows;
   if (!tut) {
-    return { ok: false, reason: 'tutorial_not_found' };
+    // [#3420] Fall back to staged validation rules so /tutorials-qa/<new-slug>
+    // can grade quizzes on brand-new single-repo tutorials before first publish.
+    const staged = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE);
+    if (staged.length === 0) {
+      return { ok: false, reason: 'tutorial_not_found' };
+    }
+    rows = staged
+      .filter((it) => it.stepNumber === stepNumber && it.payload)
+      .map((it) => it.payload);
+  } else {
+    rows = await db.run(
+      SELECT.from(TutorialValidationRules)
+        .columns(
+          'questionId',
+          'ruleType',
+          'questionType',
+          'choiceMode',
+          'correctAnswer',
+          'aiGrading',
+        )
+        .where({ tutorial_ID: tut.ID, stepNumber }),
+    );
   }
-
-  const rows = await db.run(
-    SELECT.from(TutorialValidationRules)
-      .columns(
-        'questionId',
-        'ruleType',
-        'questionType',
-        'choiceMode',
-        'correctAnswer',
-        'aiGrading',
-      )
-      .where({ tutorial_ID: tut.ID, stepNumber }),
-  );
 
   const ruleByQid = new Map();
   for (const r of rows) {

@@ -13,6 +13,13 @@
 
 import cds from '@sap/cds'
 import { hashValidationRules } from './sidecar-hash.js'
+import {
+  STAGED_ARTIFACT_KINDS,
+  loadStagedItems,
+  loadStagedItemsForSlugs,
+  replaceStagedItems,
+  deleteStagedItems,
+} from './staged-rules-vr-answers.js'
 
 const NS = 'com.sap.developers.ims'
 const STORED_IN_IMS_SENTINEL = '@stored-in-ims'
@@ -58,22 +65,57 @@ function ruleEntries(tutorialId, rules, existingAnswerByKey = null) {
  * @param {string} slug – tutorial slug (case-insensitive)
  * @param {Array}  rules – array of rule objects from the sidecar JSON
  */
-export async function replaceValidationRulesForSlug(db, slug, rules) {
+export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) {
+  const { stageIfMissing = false } = opts
   const { Tutorials, TutorialValidationRules } = cds.entities(NS)
   const lcSlug = String(slug || '').toLowerCase()
   const tut = await db.run(SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }))
-  if (!tut) return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
+  if (!tut) {
+    if (!stageIfMissing) {
+      return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
+    }
+    // [#3420] Stage validation rules keyed by slug until first /content/publish creates Tutorials row.
+    const existingAnswerByKey = new Map()
+    if ((rules || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
+      const stagedExisting = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
+      for (const item of stagedExisting) {
+        if (item.payload?.correctAnswer != null && !isStoredSentinel(item.payload.correctAnswer)) {
+          existingAnswerByKey.set(item.itemKey, item.payload.correctAnswer)
+        }
+      }
+    }
+    const stagedEntries = ruleEntries(null, rules, existingAnswerByKey).map((e) => {
+      const { tutorial_ID: _unused, ...payload } = e
+      return {
+        itemKey: `${e.stepNumber}:${e.questionId}`,
+        stepNumber: e.stepNumber,
+        payload,
+      }
+    })
+    await cds.tx(async (tx) => {
+      await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE, stagedEntries)
+    })
+    return { ok: true, staged: true, slug: lcSlug, count: stagedEntries.length }
+  }
 
   let existingAnswerByKey = null
   if ((rules || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
-    const existingRows = await db.run(
-      SELECT.from(TutorialValidationRules)
-        .columns('stepNumber', 'questionId', 'correctAnswer')
-        .where({ tutorial_ID: tut.ID })
-    )
+    const [existingRows, stagedRows] = await Promise.all([
+      db.run(
+        SELECT.from(TutorialValidationRules)
+          .columns('stepNumber', 'questionId', 'correctAnswer')
+          .where({ tutorial_ID: tut.ID })
+      ),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+    ])
     existingAnswerByKey = new Map()
+    for (const s of stagedRows) {
+      if (s.payload?.correctAnswer != null && !isStoredSentinel(s.payload.correctAnswer)) {
+        existingAnswerByKey.set(s.itemKey, s.payload.correctAnswer)
+      }
+    }
     for (const row of existingRows) {
-      if (row.correctAnswer != null) {
+      if (row.correctAnswer != null && !isStoredSentinel(row.correctAnswer)) {
         existingAnswerByKey.set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer)
       }
     }
@@ -84,8 +126,9 @@ export async function replaceValidationRulesForSlug(db, slug, rules) {
   await cds.tx(async (tx) => {
     await tx.run(DELETE.from(TutorialValidationRules).where({ tutorial_ID: tut.ID }))
     if (entries.length) await tx.run(INSERT.into(TutorialValidationRules).entries(entries))
+    await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
   })
-  return { ok: true, slug: lcSlug, count: entries.length }
+  return { ok: true, staged: false, slug: lcSlug, count: entries.length }
 }
 
 /**
@@ -120,12 +163,34 @@ export async function replaceValidationRulesBulk(db, items) {
   const foundIds = [...idBySlug.values()]
   if (foundIds.length === 0) return { ok: true, replaced: 0, notFound }
 
-  // [#1729] Preserve existing correctAnswer when incoming rule carries @stored-in-ims.
+  // [#1729 / #3420] Preserve existing correctAnswer (from TutorialValidationRules or
+  // StagedRulesVrAnswers for brand-new tutorials publishing for the first time) when
+  // incoming rule carries @stored-in-ims.
   const existingByTutId = new Map()
   const needsExistingIds = []
+  const needsStagedSlugs = []
   for (const [slug, id] of idBySlug) {
     if ((bySlug.get(slug) || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
       needsExistingIds.push(id)
+      needsStagedSlugs.push(slug)
+    }
+  }
+  if (needsStagedSlugs.length > 0) {
+    const stagedBySlug = await loadStagedItemsForSlugs(
+      db,
+      needsStagedSlugs,
+      STAGED_ARTIFACT_KINDS.VALIDATION_RULE
+    )
+    for (const [slug, stagedList] of stagedBySlug) {
+      const tutId = idBySlug.get(slug)
+      if (!tutId) continue
+      if (!existingByTutId.has(tutId)) existingByTutId.set(tutId, new Map())
+      const m = existingByTutId.get(tutId)
+      for (const s of stagedList) {
+        if (s.payload?.correctAnswer != null && !isStoredSentinel(s.payload.correctAnswer)) {
+          m.set(s.itemKey, s.payload.correctAnswer)
+        }
+      }
     }
   }
   for (let i = 0; i < needsExistingIds.length; i += DELETE_IN_CHUNK) {
@@ -136,7 +201,7 @@ export async function replaceValidationRulesBulk(db, items) {
         .where({ tutorial_ID: { in: chunk } })
     )
     for (const row of existingRows) {
-      if (row.correctAnswer == null) continue
+      if (row.correctAnswer == null || isStoredSentinel(row.correctAnswer)) continue
       if (!existingByTutId.has(row.tutorial_ID)) existingByTutId.set(row.tutorial_ID, new Map())
       existingByTutId.get(row.tutorial_ID).set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer)
     }
@@ -147,6 +212,7 @@ export async function replaceValidationRulesBulk(db, items) {
     for (const e of ruleEntries(id, bySlug.get(slug), existingByTutId.get(id))) allEntries.push(e)
   }
 
+  const foundSlugs = [...idBySlug.keys()]
   await cds.tx(async (tx) => {
     for (let i = 0; i < foundIds.length; i += DELETE_IN_CHUNK) {
       const chunk = foundIds.slice(i, i + DELETE_IN_CHUNK)
@@ -156,6 +222,7 @@ export async function replaceValidationRulesBulk(db, items) {
       const batch = allEntries.slice(i, i + INSERT_CHUNK)
       if (batch.length) await tx.run(INSERT.into(TutorialValidationRules).entries(batch))
     }
+    await deleteStagedItems(tx, foundSlugs, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
   })
 
   return { ok: true, replaced: idBySlug.size, notFound }
@@ -204,7 +271,9 @@ export async function publishValidationRules(req, res) {
     }
 
     const db = await cds.connect.to('db')
-    const result = await replaceValidationRulesForSlug(db, slug, rules)
+    const result = await replaceValidationRulesForSlug(db, slug, rules, {
+      stageIfMissing: Boolean(req.body?.stageIfMissing),
+    })
     if (!result.ok) return res.status(404).json(result)
     return res.json(result)
   } catch (e) {

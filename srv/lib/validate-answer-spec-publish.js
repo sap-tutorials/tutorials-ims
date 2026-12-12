@@ -17,13 +17,23 @@
 // question on a re-publish means the author removed it.
 
 import cds from '@sap/cds';
+import {
+  STAGED_ARTIFACT_KINDS,
+  loadStagedItems,
+  replaceStagedItems,
+  deleteStagedItems,
+} from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('validate-answer-publish');
 const MAX_FIELD_BYTES = 10_000;
 const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
 
+function isStoredSentinel(val) {
+  return typeof val === 'string' && val.trim() === STORED_IN_IMS_SENTINEL;
+}
+
 export async function publishValidateAnswerSpecs(req, res) {
-  const { slug, specs, gradingContext } = req.body || {};
+  const { slug, specs, gradingContext, stageIfMissing } = req.body || {};
   if (typeof slug !== 'string' || !slug || !Array.isArray(specs)) {
     return res.status(400).json({ error: 'invalid_body' });
   }
@@ -111,22 +121,83 @@ export async function publishValidateAnswerSpecs(req, res) {
   }
 
   try {
-    await cds.tx(async () => {
+    let wasStaged = false;
+    await cds.tx(async (tx) => {
       const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
       if (!tut) {
-        const err = new Error('tutorial_not_found');
-        err.status = 404;
-        throw err;
+        if (!stageIfMissing) {
+          const err = new Error('tutorial_not_found');
+          err.status = 404;
+          throw err;
+        }
+        // [#3420] Stage AI-graded specs (and optional gradingContext) keyed by slug
+        // until first /content/publish creates the Tutorials row.
+        const stagedByKey = new Map();
+        if (specs.some((s) => isStoredSentinel(s.correctAnswer))) {
+          const prevStaged = await loadStagedItems(
+            tx,
+            lcSlug,
+            STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+          );
+          for (const item of prevStaged) {
+            if (item.payload?.correctAnswer != null && !isStoredSentinel(item.payload.correctAnswer)) {
+              stagedByKey.set(item.itemKey, item.payload.correctAnswer);
+            }
+          }
+        }
+        const stagedSpecs = specs.map((s) => {
+          const itemKey = `${s.stepNumber}:${s.questionId}`;
+          const resolvedAnswer = isStoredSentinel(s.correctAnswer)
+            ? (stagedByKey.get(itemKey) ?? s.correctAnswer)
+            : s.correctAnswer;
+          return {
+            itemKey,
+            stepNumber: s.stepNumber,
+            payload: {
+              stepNumber: s.stepNumber,
+              questionId: s.questionId,
+              questionText: s.questionText,
+              correctAnswer: resolvedAnswer,
+              ruleType: s.ruleType,
+              aiGrading: Boolean(s.aiGrading),
+              videoContext: s.videoContext ?? null,
+            },
+          };
+        });
+        await replaceStagedItems(
+          tx,
+          lcSlug,
+          STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+          stagedSpecs,
+        );
+        if (gradingContext !== undefined) {
+          const gcItems =
+            typeof gradingContext === 'string' && gradingContext.length > 0
+              ? [{ itemKey: 'context', stepNumber: null, payload: { context: gradingContext } }]
+              : [];
+          await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT, gcItems);
+        }
+        wasStaged = true;
+        return;
       }
-      // [#1729] Preserve existing correctAnswer when incoming spec carries @stored-in-ims
-      // (sanitized public rules.vr where the answer was stripped at PR merge time).
+
+      // [#1729 / #3420] Preserve existing correctAnswer (from ValidateAnswerSpecs or
+      // StagedRulesVrAnswers on first publish) when incoming spec carries @stored-in-ims.
       const existingByKey = new Map();
-      if (specs.some(s => typeof s.correctAnswer === 'string' && s.correctAnswer.trim() === STORED_IN_IMS_SENTINEL)) {
-        const existingRows = await SELECT.from(ValidateAnswerSpecs)
-          .columns('stepNumber', 'questionId', 'correctAnswer')
-          .where({ tutorial_ID: tut.ID });
+      if (specs.some((s) => isStoredSentinel(s.correctAnswer))) {
+        const [existingRows, stagedRows] = await Promise.all([
+          SELECT.from(ValidateAnswerSpecs)
+            .columns('stepNumber', 'questionId', 'correctAnswer')
+            .where({ tutorial_ID: tut.ID }),
+          loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+        ]);
+        for (const st of stagedRows) {
+          if (st.payload?.correctAnswer != null && !isStoredSentinel(st.payload.correctAnswer)) {
+            existingByKey.set(st.itemKey, st.payload.correctAnswer);
+          }
+        }
         for (const r of existingRows) {
-          if (r.correctAnswer != null) {
+          if (r.correctAnswer != null && !isStoredSentinel(r.correctAnswer)) {
             existingByKey.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
           }
         }
@@ -137,8 +208,8 @@ export async function publishValidateAnswerSpecs(req, res) {
       await DELETE.from(ValidateAnswerSpecs).where({ tutorial_ID: tut.ID });
       if (specs.length) {
         await INSERT.into(ValidateAnswerSpecs).entries(
-          specs.map(s => {
-            const isSentinel = typeof s.correctAnswer === 'string' && s.correctAnswer.trim() === STORED_IN_IMS_SENTINEL;
+          specs.map((s) => {
+            const isSentinel = isStoredSentinel(s.correctAnswer);
             const resolvedAnswer = isSentinel
               ? (existingByKey.get(`${s.stepNumber}:${s.questionId}`) ?? s.correctAnswer)
               : s.correctAnswer;
@@ -150,27 +221,44 @@ export async function publishValidateAnswerSpecs(req, res) {
               correctAnswer: resolvedAnswer,
               ruleType: s.ruleType,
               aiGrading: Boolean(s.aiGrading),
-              videoContext: s.videoContext ?? null,  // [#2345] null for step-sourced quizzes
+              videoContext: s.videoContext ?? null, // [#2345] null for step-sourced quizzes
             };
-          })
+          }),
         );
       }
+      await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC);
 
       // [#3090] REPLACE the grading context row for this slug (inside the same
       // tx so the whole publish is atomic). On srv-qa (TutorialGradingContext
       // entity absent), skip without throwing — the main publish must succeed.
       if (TutorialGradingContext) {
+        let effectiveGradingContext = gradingContext;
+        if (effectiveGradingContext === undefined) {
+          const stagedGc = await loadStagedItems(
+            tx,
+            lcSlug,
+            STAGED_ARTIFACT_KINDS.GRADING_CONTEXT,
+          );
+          if (stagedGc[0]?.payload?.context) {
+            effectiveGradingContext = stagedGc[0].payload.context;
+          }
+        }
         await DELETE.from(TutorialGradingContext).where({ tutorial_ID: tut.ID });
-        if (typeof gradingContext === 'string' && gradingContext.length > 0) {
+        if (typeof effectiveGradingContext === 'string' && effectiveGradingContext.length > 0) {
           await INSERT.into(TutorialGradingContext).entries({
             tutorial_ID: tut.ID,
-            context: gradingContext,
+            context: effectiveGradingContext,
           });
         }
+        await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
       }
     });
-    LOG.info('validate-answer-spec-publish', { slug: lcSlug, count: specs.length });
-    return res.status(200).json({ ok: true, count: specs.length });
+    LOG.info('validate-answer-spec-publish', { slug: lcSlug, count: specs.length, staged: wasStaged });
+    return res.status(200).json(
+      wasStaged
+        ? { ok: true, staged: true, count: specs.length }
+        : { ok: true, count: specs.length },
+    );
   } catch (err) {
     if (err && err.status === 404) {
       return res.status(404).json({ error: 'tutorial_not_found' });

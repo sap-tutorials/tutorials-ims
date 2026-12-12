@@ -8079,6 +8079,57 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CONTENTMANIFEST"
     },
+    "com.sap.developers.ims.StagedRulesVrAnswers": {
+      "kind": "entity",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "slug": {
+          "key": true,
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "SLUG"
+        },
+        "artifactKind": {
+          "key": true,
+          "type": "cds.String",
+          "length": 30,
+          "@cds.persistence.name": "ARTIFACTKIND"
+        },
+        "itemKey": {
+          "key": true,
+          "type": "cds.String",
+          "length": 120,
+          "@cds.persistence.name": "ITEMKEY"
+        },
+        "stepNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "STEPNUMBER"
+        },
+        "payloadJson": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "PAYLOADJSON"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_STAGEDRULESVRANSWERS"
+    },
     "com.sap.developers.ims.external.TechEdSessions": {
       "kind": "entity",
       "doc": "SAP TechEd 2026 session catalog (issue #2312, Unit F — FOUNDATION).\n\nData acquired from the RainFocus JSON search API behind the SAP TechEd\ncatalog SPA (Berlin flow `te26`, Virtual flow `tev26`) — see\nsrv/lib/teched/README.md for the endpoint + payload contract. These are\nNEW entities (we intentionally do NOT reuse `CommunityEvents`).\n\nDelta-ingest chassis mirrors `CommunityEvents` (external-content.cds):\n  sourceId          — upstream RainFocus id; the re-ingest dedup key\n  slug              — kebab-case stable id (assigned once, reused verbatim)\n  contentHash       — sha256 of source-owned fields only, order-independent\n  lastExtractedHash — KG/embedding crash-safety (populated by a LATER unit)\n  firstSeenAt/lastSeenAt/pinUntil — lifecycle; NEVER overwritten by re-ingest",

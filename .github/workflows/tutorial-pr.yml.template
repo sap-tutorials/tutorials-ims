@@ -5,10 +5,14 @@
 # PR-driven workflow on the public repo:
 #   1. Detects changed tutorial slug(s) under `tutorials/<slug>/`.
 #   2. If any `tutorials/<slug>/rules.vr` file contains a newly authored
-#      `[x]` choice marker or cleartext `###Match` answer:
-#      - Pushes the secret answer(s) to CAP HANA (`POST /content/publish-validation-rules`
-#        and `POST /content/validate-answer-specs`).
-#      - Rewrites `[x]` -> `[ ]` + `@stored-in-ims` and commits the sanitized
+#      `[x]` choice marker, cleartext `###Match` answer, or `[CODECHECK_N]`
+#      `###ReferenceSolution`:
+#      - Pushes the secret answer(s) to CAP HANA (`POST /content/publish-validation-rules`,
+#        `POST /content/validate-answer-specs`, and `POST /content/code-check-specs`
+#        with `stageIfMissing: true` so brand-new tutorials stage answers cleanly).
+#      - ONLY if every publish call succeeded (never on 404/4xx/5xx), rewrites
+#        `[x]` -> `[ ]` + `@stored-in-ims`, `###Match` -> `@stored-in-ims`, and
+#        `###ReferenceSolution` -> `@stored-in-ims`, then commits the sanitized
 #        `rules.vr` back to the PR branch so cleartext answers never land on `main`.
 #   3. Dispatches `tutorial-qa-updated` to `sap-tutorials/tutorials-ims` with
 #      `source_repo` and `source_ref` so `/tutorials-qa/<slug>` builds straight
@@ -93,6 +97,46 @@ jobs:
             return rawBlock.replace(/(###Match\s*\n)([\s\S]*?)(?=\n###|$)/, `$1${newBody}`);
           }
 
+          function replaceReferenceSolution(rawBlock, newBody) {
+            return rawBlock.replace(
+              /(###ReferenceSolution[^\n]*\n)([\s\S]*?)(?=\n###|$)/,
+              (_, header, existingBody) => `${header}${newBody}${existingBody.endsWith('\n') ? '\n' : ''}`,
+            );
+          }
+
+          function extractSection(raw, name) {
+            const m = raw.match(new RegExp(`###${name}[^\\n]*\\n([\\s\\S]*?)(?=\\n###|$)`));
+            return m ? m[1].trim() : '';
+          }
+
+          function parseCodeCheckFiles(rawFiles) {
+            if (!rawFiles) return undefined;
+            const seen = new Set();
+            const out = [];
+            for (const line of rawFiles.split('\n')) {
+              const cleaned = line.replace(/^[-*]\s*/, '').trim();
+              if (!cleaned) continue;
+              let isOptional = false;
+              let pathPart = cleaned;
+              const optMatch = cleaned.match(/^(.*?)\s*\(\s*(optional|required)\s*\)\s*$/i);
+              if (optMatch) {
+                pathPart = optMatch[1].trim();
+                isOptional = optMatch[2].toLowerCase() === 'optional';
+              } else if (cleaned.endsWith('?')) {
+                pathPart = cleaned.slice(0, -1).trim();
+                isOptional = true;
+              }
+              const norm = pathPart.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+              if (!norm || norm.startsWith('/') || norm.includes('..') || norm.includes('\0')) continue;
+              const lk = norm.toLowerCase();
+              if (seen.has(lk)) continue;
+              seen.add(lk);
+              out.push({ path: norm, required: !isOptional });
+              if (out.length >= 5) break;
+            }
+            return out.length > 0 ? out : undefined;
+          }
+
           async function run() {
             let modifiedFiles = 0;
             for (const slug of slugs) {
@@ -103,12 +147,14 @@ jobs:
               const outLines = [];
               const validationRules = [];
               const validateAnswerSpecs = [];
+              const codeCheckSpecs = [];
               const ordByStep = new Map();
               let curStep = null;
+              let curCcStep = null;
               let block = [];
               let hadCleartext = false;
 
-              const flush = () => {
+              const flushValidate = () => {
                 if (curStep === null) return;
                 const ord = ordByStep.get(curStep) || 0;
                 ordByStep.set(curStep, ord + 1);
@@ -157,36 +203,128 @@ jobs:
                 curStep = null; block = [];
               };
 
+              const flushCodeCheck = () => {
+                if (curCcStep === null) return;
+                const bRaw = block.join('\n');
+                const goal = extractSection(bRaw, 'Goal');
+                if (!goal) {
+                  outLines.push(...block);
+                  curCcStep = null; block = [];
+                  return;
+                }
+                const language = extractSection(bRaw, 'Language') || null;
+                const hintsRaw = extractSection(bRaw, 'Hints');
+                const hints = hintsRaw
+                  ? hintsRaw.split('\n').map(l => l.replace(/^[-*]\s*/, '').trim()).filter(Boolean)
+                  : null;
+                const files = parseCodeCheckFiles(extractSection(bRaw, 'Files')) || null;
+                const allowRaw = (extractSection(bRaw, 'AllowFileUpload') || extractSection(bRaw, 'FileUpload')).toLowerCase();
+                const allowFileUpload = Boolean((files && files.length > 0) || ['true', 'yes', '1', 'enabled'].includes(allowRaw));
+                const hasRefSec = /###ReferenceSolution[^\n]*\n/.test(bRaw);
+                const refContent = hasRefSec ? extractSection(bRaw, 'ReferenceSolution') : '';
+
+                if (hasRefSec && refContent) {
+                  const hasNewRef = refContent !== SENTINEL;
+                  if (hasNewRef) hadCleartext = true;
+                  outLines.push(...replaceReferenceSolution(bRaw, SENTINEL).split('\n'));
+                  codeCheckSpecs.push({
+                    slug: slug.toLowerCase(),
+                    stepNumber: curCcStep,
+                    goal,
+                    language,
+                    hints: hints && hints.length > 0 ? hints : null,
+                    allowFileUpload,
+                    files,
+                    referenceSolution: hasNewRef ? refContent : SENTINEL,
+                  });
+                } else {
+                  outLines.push(...block);
+                  codeCheckSpecs.push({
+                    slug: slug.toLowerCase(),
+                    stepNumber: curCcStep,
+                    goal,
+                    language,
+                    hints: hints && hints.length > 0 ? hints : null,
+                    allowFileUpload,
+                    files,
+                    referenceSolution: null,
+                  });
+                }
+                curCcStep = null; block = [];
+              };
+
               for (const line of lines) {
                 const vm = line.match(/^\[VALIDATE_(\d+)\]\s*$/);
                 if (vm) {
                   const n = parseInt(vm[1], 10);
+                  flushCodeCheck();
                   if (curStep === null) { curStep = n; block = []; outLines.push(line); }
-                  else if (curStep === n && block.some(l => l.trim().startsWith('###'))) { flush(); outLines.push(line); }
-                  else { flush(); curStep = n; block = []; outLines.push(line); }
+                  else if (curStep === n && block.some(l => l.trim().startsWith('###'))) { flushValidate(); outLines.push(line); }
+                  else { flushValidate(); curStep = n; block = []; outLines.push(line); }
                   continue;
                 }
-                if (/^\[(VALIDATE_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|CODECHECK_\d+|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/.test(line)) {
-                  flush(); outLines.push(line); continue;
+                const cm = line.match(/^\[CODECHECK_(\d+)\]\s*$/);
+                if (cm) {
+                  const n = parseInt(cm[1], 10);
+                  flushValidate();
+                  if (curCcStep === null) { curCcStep = n; block = []; outLines.push(line); }
+                  else if (curCcStep === n && block.some(l => l.trim().startsWith('###'))) { flushCodeCheck(); outLines.push(line); }
+                  else { flushCodeCheck(); curCcStep = n; block = []; outLines.push(line); }
+                  continue;
                 }
-                if (curStep !== null) block.push(line);
+                if (/^\[(VALIDATE_END_\d+|CODECHECK_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/.test(line)) {
+                  flushValidate(); flushCodeCheck(); outLines.push(line); continue;
+                }
+                if (curStep !== null || curCcStep !== null) block.push(line);
                 else outLines.push(line);
               }
-              flush();
+              flushValidate();
+              flushCodeCheck();
 
               if (hadCleartext) {
+                const lcSlug = slug.toLowerCase();
                 const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
                 if (validationRules.length > 0) {
                   const r = await fetch(`${baseUrl}/content/publish-validation-rules`, {
-                    method: 'POST', headers, body: JSON.stringify({ slug: slug.toLowerCase(), rules: validationRules })
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ slug: lcSlug, rules: validationRules, stageIfMissing: true }),
                   });
-                  if (!r.ok && r.status !== 404) throw new Error(`publish-validation-rules HTTP ${r.status}`);
+                  const bodyText = await r.text().catch(() => '');
+                  if (!r.ok) {
+                    console.error(`::error file=${rulesPath}::Failed to sync validation rules for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
+                    throw new Error(`publish-validation-rules HTTP ${r.status} for ${slug}`);
+                  }
                 }
                 if (validateAnswerSpecs.length > 0) {
                   const r = await fetch(`${baseUrl}/content/validate-answer-specs`, {
-                    method: 'POST', headers, body: JSON.stringify({ slug: slug.toLowerCase(), specs: validateAnswerSpecs })
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true }),
                   });
-                  if (!r.ok && r.status !== 404) throw new Error(`validate-answer-specs HTTP ${r.status}`);
+                  const bodyText = await r.text().catch(() => '');
+                  if (!r.ok) {
+                    console.error(`::error file=${rulesPath}::Failed to sync AI answer specs for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
+                    throw new Error(`validate-answer-specs HTTP ${r.status} for ${slug}`);
+                  }
+                }
+                if (codeCheckSpecs.length > 0) {
+                  const r = await fetch(`${baseUrl}/content/code-check-specs`, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ specs: codeCheckSpecs, stageIfMissing: true }),
+                  });
+                  const bodyText = await r.text().catch(() => '');
+                  if (!r.ok) {
+                    console.error(`::error file=${rulesPath}::Failed to sync CodeCheck reference solutions for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
+                    throw new Error(`code-check-specs HTTP ${r.status} for ${slug}`);
+                  }
+                  let cJson = {};
+                  try { cJson = JSON.parse(bodyText); } catch {}
+                  if (Array.isArray(cJson.skipped) && cJson.skipped.includes(lcSlug)) {
+                    console.error(`::error file=${rulesPath}::Server skipped CodeCheck specs for '${slug}' (tutorial not yet published and staging unsupported). Cleartext answers were NOT stripped.`);
+                    throw new Error(`code-check-specs skipped ${slug}`);
+                  }
                 }
                 fs.writeFileSync(rulesPath, outLines.join('\n'), 'utf8');
                 modifiedFiles++;
