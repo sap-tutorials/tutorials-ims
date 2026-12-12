@@ -257,7 +257,7 @@ How to tell which model a repo is on:
 - **Fork PRs** get no QA preview and no answer sync (no secrets). A maintainer must push the contributor's change to a branch in the repo.
 - **Admin Lifecycle link** only changes after a `tutorials-srv` deploy, not after the `main` promotion alone.
 - **Image compression is manual** and rewrites many files in one PR. A PR over 20 changed slugs sends no QA dispatch (the PR workflow caps at 20 slugs), and the merge fires a broad PROD rebuild; check images afterwards.
-- **SAGE extension support is pending release.** Single-repo support lives in `developer-relations/sage-tutorial-extension` PR #108 (draft). The server endpoints (`POST /author/hydrateRulesVr`, `POST /author/saveRulesVrAnswers` on `AuthorService` and `AuthorSageService`) are deployed; until the extension ships, authors edit `rules.vr` in the GitHub UI or an editor and use the PR flow.
+- **SAGE single-repo support is merged but not yet in a release.** It landed in `developer-relations/sage-tutorial-extension` (PR #108, merged 2026-12-12); the latest published release when this was written (2.1.3) predates it. The server endpoints (`POST /author/hydrateRulesVr`, `POST /author/saveRulesVrAnswers` on `AuthorService` and `AuthorSageService`) are deployed. Until a release containing it is hosted on `/api-docs/sage/`, authors on a migrated repo edit `rules.vr` in the GitHub UI or an editor and use the PR flow. Cut and host a SAGE release before announcing a migrated repo to SAGE users.
 - **Do not delete `<REPO>-Contribution`.** Archive it. The build falls back to it for `rules.vr` and contributor history until the repo is removed from every code path.
 
 ## Related

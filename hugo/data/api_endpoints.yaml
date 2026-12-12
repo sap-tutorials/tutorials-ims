@@ -36,11 +36,11 @@ sections:
         skipDrift: true  # GraphQL endpoint documented on /api-docs/graphql/, not testing-endpoints.md
       - path: "/homepage/*"
         auth: "None"
-        purpose: '<code>HomepageService</code> — the same feed the homepage islands consume (<code>/api/homepage/events</code>, <code>/api/homepage/videos</code>, <code>/api/homepage/communityBlogs</code>, <code>/api/homepage/news</code>, <code>/api/homepage/shelves?verb=&lt;v&gt;</code>, <code>/api/homepage/redirectsActive</code>, <code>/api/alerts</code>).'
+        purpose: '<code>HomepageService</code> — the same feed the homepage islands consume (<code>/homepage/events</code>, <code>/homepage/videos</code>, <code>/homepage/communityBlogs</code>, <code>/homepage/news</code>, <code>/homepage/shelves?verb=&lt;v&gt;</code>, <code>/homepage/redirectsActive</code>, <code>/api/alerts</code>).'
         driftMarkers:
-          - "/api/homepage/events"
-          - "/api/homepage/videos"
-          - "/api/homepage/shelves"
+          - "/homepage/events"
+          - "/homepage/videos"
+          - "/homepage/shelves"
       - path: "/search/*"
         auth: "None"
         purpose: '<code>SearchService</code> — word-boundary search across tutorials, missions, groups, concepts.'

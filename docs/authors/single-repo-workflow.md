@@ -134,17 +134,17 @@ After the bot commit, the same block on your branch reads:
 ```
 
 > [!WARNING]
-> **`[CODECHECK_N]` blocks are not sanitized.** Only `[VALIDATE_N]` answers are synced and stripped. A `###ReferenceSolution` inside `[CODECHECK_N]` stays in `rules.vr` as written, so in a public repo it is readable on GitHub. Do not put anything in a reference solution that you would not publish. The platform itself still keeps the reference solution away from the learner's browser.
+> **`[CODECHECK_N]` blocks are not sanitized.** Only `[VALIDATE_N]` answers are synced and stripped. A `###ReferenceSolution` inside `[CODECHECK_N]` stays in `rules.vr` as written, so in a public repo it is readable on GitHub. Do not put anything in a reference solution that you would not publish (tracked in [#3421](https://github.com/sap-tutorials/tutorials-ims/issues/3421)). The platform itself still keeps the reference solution away from the learner's browser.
 
 > [!WARNING]
-> **Answers are matched by step number and question order.** The stored answer for a question is found by its `[VALIDATE_N]` step number plus its position within that step. If you insert or remove a step and renumber the `[VALIDATE_N]` markers, or reorder questions inside a step, a question can end up pointing at a different stored answer. After renumbering or reordering, mark `[x]` again (or re-type the cleartext `###Match`) for every question that moved.
+> **Answers are matched by step number and question order.** The stored answer for a question is found by its `[VALIDATE_N]` step number plus its position within that step. If you insert or remove a step and renumber the `[VALIDATE_N]` markers, or reorder questions inside a step, a question can end up pointing at a different stored answer. After renumbering or reordering, mark `[x]` again (or re-type the cleartext `###Match`) for every question that moved (tracked in [#3422](https://github.com/sap-tutorials/tutorials-ims/issues/3422)).
 
 > [!NOTE]
 > **Cleartext answers can exist briefly in PR-branch history.** Between your push and the bot's sync commit, and in any earlier commit of the PR, the `[x]` answers are visible in git history of the PR branch. Squash and merge removes them from the default branch. If an answer was committed in cleartext to a **default branch** (for example through a merge that skipped the workflow), tell a maintainer; it is stored in the platform but it is also public in git.
 
 ### 4.3 Brand-new tutorials
 
-The answer sync writes to an existing tutorial record in the platform. For a slug that has never been published, the sync endpoint answers "tutorial not found". The workflow tolerates that response (it only fails on other errors), **but it still rewrites your `rules.vr` to `[ ]` and `@stored-in-ims`**, so the answers would not be stored anywhere. Until this is changed in the workflow, for a brand-new tutorial:
+The answer sync writes to an existing tutorial record in the platform. For a slug that has never been published, the sync endpoint answers "tutorial not found". The workflow tolerates that response (it only fails on other errors), **but it still rewrites your `rules.vr` to `[ ]` and `@stored-in-ims`**, so the answers would not be stored anywhere. Until this is fixed ([#3420](https://github.com/sap-tutorials/tutorials-ims/issues/3420)), for a brand-new tutorial:
 
 - Prefer `[AUTOAUTHOR_*]`, which needs no stored answers, or
 - Publish the tutorial first (a PR without hand-authored `[VALIDATE_N]` questions), then add the quiz in a follow-up PR.
@@ -157,7 +157,7 @@ Check the "Sync & strip cleartext rules.vr answers to HANA" step in the workflow
 | --- | --- |
 | **GitHub.com web UI** | Open the file, click the pencil, edit, and choose "Create a new branch for this commit and start a pull request". Committing to the default branch is blocked. The `rules.vr` you see is the sanitized one; to change an answer, mark `[x]` / type the cleartext as in section 4.2. After the bot commit, the next edit you make in the web UI starts from the bot's version automatically. |
 | **Local Git** | Normal branch, commit, push, PR flow. Run `git pull` (or `git pull --rebase`) after the bot's sync commit before you push again. |
-| **SAGE VS Code extension** | SAGE can show and save the real answers instead of the sanitized file. The backend operations already exist (below). **The extension support is pending release** (work in progress in `developer-relations/sage-tutorial-extension`); until then edit `rules.vr` as in section 4.2. |
+| **SAGE VS Code extension** | SAGE detects single-repo workspaces automatically (a clone of `<repo>` that contains `.github/workflows/tutorial-pr.yml`, or the `sage.singleRepoGroups` setting), shows and saves the real answers instead of the sanitized file, and opens or updates the single PR for QA preview and squash-merge. The support is merged in the extension but ships with the **next SAGE release after 2.1.3**; check the version on `/api-docs/sage/`. With an older version, edit `rules.vr` as in section 4.2. |
 
 SAGE backend operations (available on both `AuthorService`, which requires `Tutorial.Author`, and `AuthorSageService`, which requires a signed-in user):
 

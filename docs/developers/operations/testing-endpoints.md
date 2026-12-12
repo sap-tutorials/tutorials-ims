@@ -347,7 +347,7 @@ Actions below are POST (`/author/<action>`, bare names accepted) unless noted.
 | `auditMarkdownNaming` | both | **Naming Center (#3384).** `{ markdown }` → diagnostics (`kind`, `confidence`, `matchedText`, `replacementText`, line/column/offset) for outdated or incorrect SAP product names |
 | `rebuildContent` | AuthorService (bound on `Tutorials`) | Triggers a content rebuild for the tutorial |
 
-SAGE extension note: support for `hydrateRulesVr` / `saveRulesVrAnswers` is in the extension's draft PR (not yet released); the backend actions are live.
+SAGE extension note: support for `hydrateRulesVr` / `saveRulesVrAnswers` is merged in the extension (PR #108) and ships with the next release after 2.1.3; the backend actions are live.
 
 Admin-side Naming Center operations live on `AdminService` (`/admin`, `Admin` scope): entities `NamingEntries`, `NamingTermMappings`, `NamingImportRuns`, and actions `importNamingWorkbook` (`{ fileBase64, filename, dryRun, force }`) and `linkNamingToConcepts` (`{ dryRun }`). The public glossary feed at `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe naming entries.
 
