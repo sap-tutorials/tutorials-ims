@@ -32,7 +32,7 @@ These exist and are documented, but require elevated XSUAA scopes (`Tutorial.Aut
 
 ## SAGE Tutorial Authoring Extension
 
-**SAGE** is our dedicated Visual Studio Code extension for tutorial authors. It streamlines the entire tutorial lifecycle — workspace setup, repository cloning, front matter editing, real-time validation, high-fidelity live preview, committing to QA, and promoting tutorials to production.
+**SAGE** is our dedicated Visual Studio Code extension for tutorial authors. It streamlines the entire tutorial lifecycle — workspace setup, repository cloning, front matter editing, real-time validation, high-fidelity live preview, quiz-answer editing, QA preview, and promoting tutorials to production.
 
 Signed-in authors (`Tutorial.Author` role) can download the latest `.vsix` extension package directly from this portal and follow the setup & operation guide:
 
