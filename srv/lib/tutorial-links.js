@@ -19,7 +19,7 @@ const EMPTY = {
 // [#1729] Mirror of SINGLE_REPO_RULES_VR_DEFAULT_REPOS / SINGLE_REPO_RULES_VR_REPOS
 // so migrated repos omit the retired `<repo>-Contribution` link on the Admin
 // Lifecycle tab.
-const SINGLE_REPO_DEFAULTS = new Set(['developer-advocates']);
+const SINGLE_REPO_DEFAULTS = new Set(['developer-advocates', 'meta-tutorials']);
 
 export function isSingleRepoMigrated(repo) {
   if (!repo) return false;

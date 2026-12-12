@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTutorialLinks } from '../../srv/lib/tutorial-links.js';
+import { buildTutorialLinks, isSingleRepoMigrated } from '../../srv/lib/tutorial-links.js';
 
 describe('buildTutorialLinks', () => {
   const base = { status: 'ACTIVE', slug: 'my-tut', owner: 'sap-tutorials', repo: 'Tutorials', branch: 'main' };
@@ -46,5 +46,16 @@ describe('buildTutorialLinks', () => {
     expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/developer-advocates/tree/main/tutorials/my-tut');
     expect(out.contribRepoUrl).toBeUndefined();
     expect(out.contribRepoLabel).toBeUndefined();
+  });
+
+  it('omits the retired Contribution link for the meta-tutorials pilot by default (#1729)', () => {
+    expect(isSingleRepoMigrated('meta-tutorials')).toBe(true);
+    expect(isSingleRepoMigrated('meta-tutorials-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'meta-tutorials' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/meta-tutorials/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
 });
