@@ -5,9 +5,163 @@
 // isolated `srv-sage/author-sage-service.js` (via `@tutorials/core` /
 // `core.bundle.mjs`).
 
+import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
 
 export const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
+
+function normalizeTextForFingerprint(s) {
+  return String(s ?? '').slice(0, 2000).trim().replace(/\s+/g, ' ');
+}
+
+function normalizeOptionsForFingerprint(options) {
+  if (!options) return [];
+  let parsed = options;
+  if (typeof options === 'string') {
+    const trimmed = options.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [normalizeTextForFingerprint(trimmed)];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.map((o) => normalizeTextForFingerprint(o));
+}
+
+/**
+ * [#3422] Canonical content fingerprint over normalized `(ruleType, questionText, options)`.
+ * Computed identically from incoming rules/specs and stored DB rows (`TutorialValidationRules`
+ * or `ValidateAnswerSpecs`) with zero schema backfill required.
+ */
+export function computeQuestionFingerprint({ ruleType, questionText, options } = {}) {
+  const canonical = [
+    normalizeTextForFingerprint(ruleType).toLowerCase(),
+    normalizeTextForFingerprint(questionText),
+    normalizeOptionsForFingerprint(options),
+  ];
+  return createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
+}
+
+function isSentinelValue(val) {
+  return typeof val === 'string' && val.trim() === STORED_IN_IMS_SENTINEL;
+}
+
+/**
+ * [#3422] Verify `@stored-in-ims` sentinels against stored rows by content fingerprint,
+ * and detect `[VALIDATE_N]` step-number or question-order changes.
+ *
+ * @param {Array} incomingItems - Incoming rules or AI specs (`{ stepNumber, questionId, ruleType, questionText, options?, correctAnswer }`)
+ * @param {Array} storedRows - Existing stored rows (`{ stepNumber, questionId, ruleType, questionText, options?, correctAnswer }`)
+ * @returns {{
+ *   ok: boolean,
+ *   resolvedAnswerByKey: Map<string, string>,
+ *   mismatches: Array<object>,
+ *   orderChanged: boolean,
+ *   orderChangeSummary: string | null,
+ * }}
+ */
+export function verifyAndResolveSentinelAnswers(incomingItems = [], storedRows = []) {
+  const storedByKey = new Map();
+  const storedKeysByFingerprint = new Map();
+  const storedOrderedKeys = [];
+
+  const sortedStored = [...(storedRows || [])].sort(
+    (a, b) =>
+      (a.stepNumber ?? 0) - (b.stepNumber ?? 0) ||
+      String(a.questionId ?? '').localeCompare(String(b.questionId ?? '')),
+  );
+
+  for (const row of sortedStored) {
+    const qid = String(row.questionId ?? '').slice(0, 100);
+    const key = `${row.stepNumber}:${qid}`;
+    storedOrderedKeys.push(key);
+    if (row.correctAnswer == null || isSentinelValue(row.correctAnswer)) continue;
+    const fp = computeQuestionFingerprint(row);
+    storedByKey.set(key, { row, fingerprint: fp });
+    if (!storedKeysByFingerprint.has(fp)) storedKeysByFingerprint.set(fp, []);
+    storedKeysByFingerprint.get(fp).push(key);
+  }
+
+  const sortedIncoming = [...(incomingItems || [])].sort(
+    (a, b) =>
+      (a.stepNumber ?? 0) - (b.stepNumber ?? 0) ||
+      String(a.questionId ?? '').localeCompare(String(b.questionId ?? '')),
+  );
+  const incomingOrderedKeys = sortedIncoming.map(
+    (it) => `${it.stepNumber}:${String(it.questionId ?? '').slice(0, 100)}`,
+  );
+
+  const movedDescriptions = [];
+  for (const it of sortedIncoming) {
+    const qid = String(it.questionId ?? '').slice(0, 100);
+    const key = `${it.stepNumber}:${qid}`;
+    const fp = computeQuestionFingerprint(it);
+    const priorKeys = storedKeysByFingerprint.get(fp) || [];
+    if (priorKeys.length > 0 && !priorKeys.includes(key)) {
+      movedDescriptions.push(`${priorKeys[0]} -> ${key}`);
+    }
+  }
+
+  const keysChanged =
+    storedOrderedKeys.length > 0 &&
+    storedOrderedKeys.join(',') !== incomingOrderedKeys.join(',');
+  const orderChanged = movedDescriptions.length > 0 || keysChanged;
+  const orderChangeSummary = orderChanged
+    ? movedDescriptions.length > 0
+      ? `Moved question position(s): ${movedDescriptions.join(', ')}`
+      : `Stored question keys [${storedOrderedKeys.join(', ')}] changed to [${incomingOrderedKeys.join(', ')}]`
+    : null;
+
+  const resolvedAnswerByKey = new Map();
+  const mismatches = [];
+
+  for (const it of incomingItems || []) {
+    if (!isSentinelValue(it?.correctAnswer)) continue;
+    const qid = String(it.questionId ?? '').slice(0, 100);
+    const key = `${it.stepNumber}:${qid}`;
+    const incomingFp = computeQuestionFingerprint(it);
+    const stored = storedByKey.get(key);
+    const movedFrom = (storedKeysByFingerprint.get(incomingFp) || []).find((k) => k !== key) ?? null;
+
+    if (!stored) {
+      mismatches.push({
+        stepNumber: it.stepNumber,
+        questionId: qid,
+        reason: movedFrom ? 'step_or_order_changed' : 'missing_stored_answer',
+        movedFrom,
+        detail: movedFrom
+          ? `Question '${qid}' (step ${it.stepNumber}) moved from '${movedFrom}' while still using @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or save via SAGE) to bind the answer to its new step/position.`
+          : `No stored answer found in HANA for '${qid}' (step ${it.stepNumber}). Mark [x] or provide the cleartext ###Match answer.`,
+      });
+      continue;
+    }
+
+    if (stored.fingerprint !== incomingFp) {
+      mismatches.push({
+        stepNumber: it.stepNumber,
+        questionId: qid,
+        reason: movedFrom ? 'reordered_question' : 'question_or_options_changed',
+        movedFrom,
+        detail: movedFrom
+          ? `Question '${qid}' (step ${it.stepNumber}) was reordered from '${movedFrom}' while still using @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or save via SAGE) for all moved questions.`
+          : `Question text or options changed for '${qid}' (step ${it.stepNumber}) while ###Match still uses @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or edit via SAGE) so the stored answer cannot mismatch.`,
+      });
+      continue;
+    }
+
+    resolvedAnswerByKey.set(key, stored.row.correctAnswer);
+  }
+
+  return {
+    ok: mismatches.length === 0,
+    resolvedAnswerByKey,
+    mismatches,
+    orderChanged,
+    orderChangeSummary,
+  };
+}
 
 const NS = 'com.sap.developers.ims';
 const VALIDATE_MARKER = /^\[VALIDATE_(\d+)\]\s*$/;
@@ -692,30 +846,41 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     hadCleartextAnswers,
   } = sanitizeRulesVr(rulesVrContent);
 
-  // Preserve existing @stored-in-ims answers in TutorialValidationRules
-  const existingVrByKey = new Map();
+  // [#3422] Preserve existing @stored-in-ims answers in TutorialValidationRules only when
+  // the normalized question+options fingerprint matches the stored row.
+  let resolvedVrByKey = new Map();
   if (validationRules.some((r) => r.correctAnswer === STORED_IN_IMS_SENTINEL)) {
     const existingVr = await SELECT.from(TutorialValidationRules)
-      .columns('stepNumber', 'questionId', 'correctAnswer')
+      .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'options', 'correctAnswer', 'aiGrading')
       .where({ tutorial_ID: tut.ID });
-    for (const row of existingVr) {
-      if (row.correctAnswer != null) {
-        existingVrByKey.set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer);
-      }
+    const vrCheck = verifyAndResolveSentinelAnswers(
+      validationRules.filter((r) => !r.aiGrading),
+      existingVr.filter((r) => !r.aiGrading),
+    );
+    if (!vrCheck.ok) {
+      const err = new Error(vrCheck.mismatches.map((m) => m.detail).join(' '));
+      err.code = 409;
+      err.mismatches = vrCheck.mismatches;
+      throw err;
     }
+    resolvedVrByKey = vrCheck.resolvedAnswerByKey;
   }
 
-  // Preserve existing @stored-in-ims answers in ValidateAnswerSpecs
-  const existingAiByKey = new Map();
+  // [#3422] Preserve existing @stored-in-ims answers in ValidateAnswerSpecs only when
+  // the normalized question fingerprint matches the stored row.
+  let resolvedAiByKey = new Map();
   if (validateAnswerSpecs.some((s) => s.correctAnswer === STORED_IN_IMS_SENTINEL)) {
     const existingAi = await SELECT.from(ValidateAnswerSpecs)
-      .columns('stepNumber', 'questionId', 'correctAnswer')
+      .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
       .where({ tutorial_ID: tut.ID });
-    for (const row of existingAi) {
-      if (row.correctAnswer != null) {
-        existingAiByKey.set(`${row.stepNumber}:${row.questionId}`, row.correctAnswer);
-      }
+    const aiCheck = verifyAndResolveSentinelAnswers(validateAnswerSpecs, existingAi);
+    if (!aiCheck.ok) {
+      const err = new Error(aiCheck.mismatches.map((m) => m.detail).join(' '));
+      err.code = 409;
+      err.mismatches = aiCheck.mismatches;
+      throw err;
     }
+    resolvedAiByKey = aiCheck.resolvedAnswerByKey;
   }
 
   // Preserve existing @stored-in-ims referenceSolution in CodeCheckSpecs (#3421)
@@ -739,7 +904,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     const key = `${r.stepNumber}:${qid}`;
     let correctAnswer = r.correctAnswer ?? null;
     if (correctAnswer === STORED_IN_IMS_SENTINEL) {
-      correctAnswer = existingVrByKey.get(key) ?? null;
+      correctAnswer = resolvedVrByKey.get(key) ?? null;
     }
     return {
       tutorial_ID: tut.ID,
@@ -771,7 +936,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
           questionText: s.questionText,
           correctAnswer:
             s.correctAnswer === STORED_IN_IMS_SENTINEL
-              ? (existingAiByKey.get(`${s.stepNumber}:${s.questionId}`) ?? s.correctAnswer)
+              ? resolvedAiByKey.get(`${s.stepNumber}:${s.questionId}`)
               : s.correctAnswer,
           ruleType: s.ruleType,
           aiGrading: Boolean(s.aiGrading),

@@ -17,6 +17,7 @@
 // question on a re-publish means the author removed it.
 
 import cds from '@sap/cds';
+import { verifyAndResolveSentinelAnswers } from './rules-vr-serializer.js';
 import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
@@ -33,7 +34,7 @@ function isStoredSentinel(val) {
 }
 
 export async function publishValidateAnswerSpecs(req, res) {
-  const { slug, specs, gradingContext, stageIfMissing } = req.body || {};
+  const { slug, specs, gradingContext, stageIfMissing, dryRun } = req.body || {};
   if (typeof slug !== 'string' || !slug || !Array.isArray(specs)) {
     return res.status(400).json({ error: 'invalid_body' });
   }
@@ -122,6 +123,8 @@ export async function publishValidateAnswerSpecs(req, res) {
 
   try {
     let wasStaged = false;
+    let orderChanged = false;
+    let orderChangeSummary = null;
     await cds.tx(async (tx) => {
       const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
       if (!tut) {
@@ -130,25 +133,39 @@ export async function publishValidateAnswerSpecs(req, res) {
           err.status = 404;
           throw err;
         }
-        // [#3420] Stage AI-graded specs (and optional gradingContext) keyed by slug
-        // until first /content/publish creates the Tutorials row.
-        const stagedByKey = new Map();
-        if (specs.some((s) => isStoredSentinel(s.correctAnswer))) {
-          const prevStaged = await loadStagedItems(
-            tx,
-            lcSlug,
-            STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
-          );
-          for (const item of prevStaged) {
-            if (item.payload?.correctAnswer != null && !isStoredSentinel(item.payload.correctAnswer)) {
-              stagedByKey.set(item.itemKey, item.payload.correctAnswer);
-            }
-          }
+        // [#3420 / #3422] Stage AI-graded specs keyed by slug, verifying fingerprints for @stored-in-ims.
+        const prevStaged = await loadStagedItems(
+          tx,
+          lcSlug,
+          STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+        );
+        const check = verifyAndResolveSentinelAnswers(
+          specs,
+          prevStaged.map((it) => it.payload).filter(Boolean),
+        );
+        orderChanged = check.orderChanged;
+        orderChangeSummary = check.orderChangeSummary;
+        if (!check.ok) {
+          const err = new Error('answer_fingerprint_mismatch');
+          err.status = 409;
+          err.body = {
+            ok: false,
+            error: 'answer_fingerprint_mismatch',
+            slug: lcSlug,
+            orderChanged: check.orderChanged,
+            orderChangeSummary: check.orderChangeSummary,
+            mismatches: check.mismatches,
+            detail: check.mismatches.map((m) => m.detail).join(' '),
+          };
+          throw err;
         }
+        wasStaged = true;
+        if (dryRun) return;
+
         const stagedSpecs = specs.map((s) => {
           const itemKey = `${s.stepNumber}:${s.questionId}`;
           const resolvedAnswer = isStoredSentinel(s.correctAnswer)
-            ? (stagedByKey.get(itemKey) ?? s.correctAnswer)
+            ? check.resolvedAnswerByKey.get(itemKey)
             : s.correctAnswer;
           return {
             itemKey,
@@ -177,31 +194,43 @@ export async function publishValidateAnswerSpecs(req, res) {
               : [];
           await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT, gcItems);
         }
-        wasStaged = true;
         return;
       }
 
-      // [#1729 / #3420] Preserve existing correctAnswer (from ValidateAnswerSpecs or
-      // StagedRulesVrAnswers on first publish) when incoming spec carries @stored-in-ims.
-      const existingByKey = new Map();
-      if (specs.some((s) => isStoredSentinel(s.correctAnswer))) {
-        const [existingRows, stagedRows] = await Promise.all([
-          SELECT.from(ValidateAnswerSpecs)
-            .columns('stepNumber', 'questionId', 'correctAnswer')
-            .where({ tutorial_ID: tut.ID }),
-          loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
-        ]);
-        for (const st of stagedRows) {
-          if (st.payload?.correctAnswer != null && !isStoredSentinel(st.payload.correctAnswer)) {
-            existingByKey.set(st.itemKey, st.payload.correctAnswer);
-          }
-        }
-        for (const r of existingRows) {
-          if (r.correctAnswer != null && !isStoredSentinel(r.correctAnswer)) {
-            existingByKey.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
-          }
-        }
+      // [#1729 / #3420 / #3422] Verify @stored-in-ims sentinels by content fingerprint
+      // against ValidateAnswerSpecs (+ StagedRulesVrAnswers on first publish).
+      const [existingRows, stagedRows] = await Promise.all([
+        SELECT.from(ValidateAnswerSpecs)
+          .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
+          .where({ tutorial_ID: tut.ID }),
+        loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+      ]);
+      const combinedByKey = new Map();
+      for (const st of stagedRows) {
+        if (st.payload) combinedByKey.set(st.itemKey, st.payload);
       }
+      for (const r of existingRows) {
+        combinedByKey.set(`${r.stepNumber}:${r.questionId}`, r);
+      }
+
+      const check = verifyAndResolveSentinelAnswers(specs, [...combinedByKey.values()]);
+      orderChanged = check.orderChanged;
+      orderChangeSummary = check.orderChangeSummary;
+      if (!check.ok) {
+        const err = new Error('answer_fingerprint_mismatch');
+        err.status = 409;
+        err.body = {
+          ok: false,
+          error: 'answer_fingerprint_mismatch',
+          slug: lcSlug,
+          orderChanged: check.orderChanged,
+          orderChangeSummary: check.orderChangeSummary,
+          mismatches: check.mismatches,
+          detail: check.mismatches.map((m) => m.detail).join(' '),
+        };
+        throw err;
+      }
+      if (dryRun) return;
 
       // REPLACE semantics: drop slug's existing rows, insert the new set.
       // Atomic — if INSERT fails, the DELETE rolls back.
@@ -211,7 +240,7 @@ export async function publishValidateAnswerSpecs(req, res) {
           specs.map((s) => {
             const isSentinel = isStoredSentinel(s.correctAnswer);
             const resolvedAnswer = isSentinel
-              ? (existingByKey.get(`${s.stepNumber}:${s.questionId}`) ?? s.correctAnswer)
+              ? check.resolvedAnswerByKey.get(`${s.stepNumber}:${s.questionId}`)
               : s.correctAnswer;
             return {
               tutorial_ID: tut.ID,
@@ -253,15 +282,38 @@ export async function publishValidateAnswerSpecs(req, res) {
         await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
       }
     });
-    LOG.info('validate-answer-spec-publish', { slug: lcSlug, count: specs.length, staged: wasStaged });
+    LOG.info('validate-answer-spec-publish', {
+      slug: lcSlug,
+      count: specs.length,
+      staged: wasStaged,
+      dryRun: Boolean(dryRun),
+    });
+    if (dryRun) {
+      return res.status(200).json({
+        ok: true,
+        dryRun: true,
+        staged: wasStaged,
+        count: specs.length,
+        orderChanged,
+        orderChangeSummary,
+      });
+    }
     return res.status(200).json(
-      wasStaged
-        ? { ok: true, staged: true, count: specs.length }
+      stageIfMissing
+        ? {
+            ok: true,
+            staged: wasStaged,
+            count: specs.length,
+            ...(orderChanged ? { orderChanged, orderChangeSummary } : {}),
+          }
         : { ok: true, count: specs.length },
     );
   } catch (err) {
     if (err && err.status === 404) {
       return res.status(404).json({ error: 'tutorial_not_found' });
+    }
+    if (err && err.status === 409 && err.body) {
+      return res.status(409).json(err.body);
     }
     // Coarse-but-useful reason (#1375): the full stack still goes to the app
     // log via LOG.error, but the response body now carries a short reason so

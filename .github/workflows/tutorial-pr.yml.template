@@ -281,46 +281,50 @@ jobs:
               flushValidate();
               flushCodeCheck();
 
+              const lcSlug = slug.toLowerCase();
+              const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+
+              async function postAndCheck(endpoint, payload, label) {
+                const r = await fetch(`${baseUrl}${endpoint}`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify(payload),
+                });
+                const bodyText = await r.text().catch(() => '');
+                let parsed = {};
+                try { parsed = JSON.parse(bodyText); } catch {}
+                if (parsed.orderChanged) {
+                  console.warn(`::warning file=${rulesPath}::[VALIDATE_N] step numbers or question order changed for '${slug}': ${parsed.orderChangeSummary || 'verify all moved questions carry updated answers'}.`);
+                }
+                if (!r.ok) {
+                  const detail = parsed.detail || bodyText.slice(0, 300);
+                  console.error(`::error file=${rulesPath}::Failed ${label} for '${slug}' (HTTP ${r.status}): ${detail}${hadCleartext ? ' Cleartext answers were NOT stripped.' : ''}`);
+                  throw new Error(`${endpoint} HTTP ${r.status} for ${slug}`);
+                }
+                return parsed;
+              }
+
               if (hadCleartext) {
-                const lcSlug = slug.toLowerCase();
-                const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
                 if (validationRules.length > 0) {
-                  const r = await fetch(`${baseUrl}/content/publish-validation-rules`, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({ slug: lcSlug, rules: validationRules, stageIfMissing: true }),
-                  });
-                  const bodyText = await r.text().catch(() => '');
-                  if (!r.ok) {
-                    console.error(`::error file=${rulesPath}::Failed to sync validation rules for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
-                    throw new Error(`publish-validation-rules HTTP ${r.status} for ${slug}`);
-                  }
+                  await postAndCheck(
+                    '/content/publish-validation-rules',
+                    { slug: lcSlug, rules: validationRules, stageIfMissing: true },
+                    'to sync validation rules',
+                  );
                 }
                 if (validateAnswerSpecs.length > 0) {
-                  const r = await fetch(`${baseUrl}/content/validate-answer-specs`, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({ slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true }),
-                  });
-                  const bodyText = await r.text().catch(() => '');
-                  if (!r.ok) {
-                    console.error(`::error file=${rulesPath}::Failed to sync AI answer specs for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
-                    throw new Error(`validate-answer-specs HTTP ${r.status} for ${slug}`);
-                  }
+                  await postAndCheck(
+                    '/content/validate-answer-specs',
+                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true },
+                    'to sync AI answer specs',
+                  );
                 }
                 if (codeCheckSpecs.length > 0) {
-                  const r = await fetch(`${baseUrl}/content/code-check-specs`, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({ specs: codeCheckSpecs, stageIfMissing: true }),
-                  });
-                  const bodyText = await r.text().catch(() => '');
-                  if (!r.ok) {
-                    console.error(`::error file=${rulesPath}::Failed to sync CodeCheck reference solutions for '${slug}' (HTTP ${r.status}): ${bodyText.slice(0, 300)}. Cleartext answers were NOT stripped.`);
-                    throw new Error(`code-check-specs HTTP ${r.status} for ${slug}`);
-                  }
-                  let cJson = {};
-                  try { cJson = JSON.parse(bodyText); } catch {}
+                  const cJson = await postAndCheck(
+                    '/content/code-check-specs',
+                    { specs: codeCheckSpecs, stageIfMissing: true },
+                    'to sync CodeCheck reference solutions',
+                  );
                   if (Array.isArray(cJson.skipped) && cJson.skipped.includes(lcSlug)) {
                     console.error(`::error file=${rulesPath}::Server skipped CodeCheck specs for '${slug}' (tutorial not yet published and staging unsupported). Cleartext answers were NOT stripped.`);
                     throw new Error(`code-check-specs skipped ${slug}`);
@@ -329,6 +333,24 @@ jobs:
                 fs.writeFileSync(rulesPath, outLines.join('\n'), 'utf8');
                 modifiedFiles++;
                 console.log(`Synced & stripped cleartext answers for ${slug}`);
+              } else if (validationRules.length > 0 || validateAnswerSpecs.length > 0) {
+                // [#3422] Sentinel-only PR edit: run dryRun fingerprint & step-order verification
+                // so renumbered steps, reordered questions, or reworded questions/options that
+                // forgot to re-supply `[x]` / `###Match` fail the PR check before merge.
+                if (validationRules.length > 0) {
+                  await postAndCheck(
+                    '/content/publish-validation-rules',
+                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, dryRun: true },
+                    'validation-rule fingerprint/order check',
+                  );
+                }
+                if (validateAnswerSpecs.length > 0) {
+                  await postAndCheck(
+                    '/content/validate-answer-specs',
+                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, dryRun: true },
+                    'AI-spec fingerprint/order check',
+                  );
+                }
               }
             }
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `modified=${modifiedFiles}\n`);

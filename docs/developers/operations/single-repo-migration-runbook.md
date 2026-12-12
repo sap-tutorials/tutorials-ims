@@ -11,7 +11,7 @@ Decision record: [ADR 0007](../../decisions/0007-single-repo-authoring.md). Auth
 | | Legacy dual-repo (repos not yet migrated) | Single-repo (migrated repos) |
 |---|---|---|
 | Repos per topic | public `<REPO>` (PROD source) + private `<REPO>-Contribution` (QA source, only home of `rules.vr`) | public `<REPO>` only; `<REPO>-Contribution` archived |
-| `rules.vr` | in `-Contribution`, cleartext answers | in `<REPO>` next to `<slug>.md`, answers replaced by the `@stored-in-ims` sentinel; real answers in HANA (`TutorialValidationRules`, `ValidateAnswerSpecs`) |
+| `rules.vr` | in `-Contribution`, cleartext answers | in `<REPO>` next to `<slug>.md`, answers & `###ReferenceSolution` replaced by `@stored-in-ims`; real answers in HANA (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs`, plus `StagedRulesVrAnswers` prior to first publish) |
 | QA preview | push to `-Contribution` default branch fires `notify-qa.yml` | open a same-repo PR; `tutorial-pr.yml` builds `/tutorials-qa/<slug>` from the PR branch |
 | Production | second PR, promote Contribution to public | Squash and Merge the same PR; `notify-tutorials-ims.yml` publishes |
 | Merge methods / history | unchanged | Squash only, auto-delete head branches; `.git` compacted to a one-commit baseline |
@@ -88,7 +88,7 @@ comm -23 repo-slugs.txt hana-contrib-slugs.txt
 
 1. Clone the public repo to a scratch directory (`/tmp/mig-$REPO`). The clone must be of `$DEF_BRANCH`.
 
-2. Dry-run the migration CLI, then run it for real. It lists slugs from the public repo, fetches each `tutorials/<slug>/rules.vr` from `<REPO>-Contribution` (same `--branch` on both repos), runs `sanitizeRulesVr()` (`[x]` becomes `[ ]` + `@stored-in-ims`; text `###Match` becomes `@stored-in-ims`), pushes `validationRules` to `POST /content/publish-validation-rules` and AI specs to `POST /content/validate-answer-specs` **before** writing any file, and only writes into slug directories that exist in `--write-dir`. It also removes `rules.vr`, `**/rules.vr`, `/tutorials/**/rules.vr` lines from `.gitignore`.
+2. Dry-run the migration CLI, then run it for real. It lists slugs from the public repo, fetches each `tutorials/<slug>/rules.vr` from `<REPO>-Contribution` (same `--branch` on both repos), runs `sanitizeRulesVr()` (`[x]` becomes `[ ]` + `@stored-in-ims`; text `###Match` becomes `@stored-in-ims`; `[CODECHECK_N] ###ReferenceSolution` becomes `@stored-in-ims`), pushes `validationRules` to `POST /content/publish-validation-rules`, AI specs to `POST /content/validate-answer-specs`, and CodeCheck specs to `POST /content/code-check-specs` **before** writing any file (failing fast on any HTTP error or skipped slug), and only writes into slug directories that exist in `--write-dir`. It also removes `rules.vr`, `**/rules.vr`, `/tutorials/**/rules.vr` lines from `.gitignore`.
 
    ```bash
    export GITHUB_TOKEN=$(gh auth token)      # must be able to read the private -Contribution repo

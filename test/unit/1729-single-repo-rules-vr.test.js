@@ -345,13 +345,13 @@ cds.ql provides fluent query construction in CAP.
       },
     ]);
 
-    // Subsequent publish from sanitized public rules.vr where author edited questionText
-    // but left answer as @stored-in-ims
-    await replaceValidationRulesForSlug(db, 'preserve-demo', [
+    // Subsequent publish from sanitized public rules.vr where normalized question+options
+    // match (including whitespace normalization) preserves stored answer (#3422)
+    const preserveRes = await replaceValidationRulesForSlug(db, 'preserve-demo', [
       {
         stepNumber: 1,
         questionId: 'validate-1',
-        questionText: 'Updated question text?',
+        questionText: 'Original   question\ntext?',
         ruleType: 'single-choice',
         questionType: 'MCQ',
         choiceMode: 'single',
@@ -360,13 +360,30 @@ cds.ql provides fluent query construction in CAP.
         aiGrading: false,
       },
     ]);
+    expect(preserveRes.ok).toBe(true);
 
     let rows = await db.run(SELECT.from(TutorialValidationRules).where({ tutorial_ID: tutId }));
     expect(rows).toHaveLength(1);
-    expect(rows[0].questionText).toBe('Updated question text?');
     expect(rows[0].correctAnswer).toBe('Opt 2'); // Preserved!
 
-    // Bulk publish also preserves @stored-in-ims
+    // Changing questionText while leaving @stored-in-ims refuses to preserve (#3422)
+    const mismatchRes = await replaceValidationRulesForSlug(db, 'preserve-demo', [
+      {
+        stepNumber: 1,
+        questionId: 'validate-1',
+        questionText: 'Completely different question text?',
+        ruleType: 'single-choice',
+        questionType: 'MCQ',
+        choiceMode: 'single',
+        options: JSON.stringify(['Opt 1', 'Opt 2']),
+        correctAnswer: STORED_IN_IMS_SENTINEL,
+        aiGrading: false,
+      },
+    ]);
+    expect(mismatchRes.ok).toBe(false);
+    expect(mismatchRes.reason).toBe('answer_fingerprint_mismatch');
+
+    // Bulk publish also preserves @stored-in-ims when normalized fingerprint matches
     await replaceValidationRulesBulk(db, [
       {
         slug: 'preserve-demo',
@@ -374,7 +391,7 @@ cds.ql provides fluent query construction in CAP.
           {
             stepNumber: 1,
             questionId: 'validate-1',
-            questionText: 'Bulk updated question text?',
+            questionText: 'Original question text?',
             ruleType: 'single-choice',
             questionType: 'MCQ',
             choiceMode: 'single',
@@ -387,7 +404,7 @@ cds.ql provides fluent query construction in CAP.
     ]);
 
     rows = await db.run(SELECT.from(TutorialValidationRules).where({ tutorial_ID: tutId }));
-    expect(rows[0].questionText).toBe('Bulk updated question text?');
+    expect(rows[0].questionText).toBe('Original question text?');
     expect(rows[0].correctAnswer).toBe('Opt 2');
   });
 });
