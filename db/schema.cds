@@ -1099,6 +1099,20 @@ entity TutorialValidationRules {
       aiGrading    : Boolean default false;
 }
 
+// [#3420] Staging store for single-repo rules.vr secret answers pushed from a
+// PR branch before a brand-new tutorial slug has its `Tutorials` row created
+// by `/content/publish`. Keyed by canonical lowercase `slug`. Promoted into
+// TutorialValidationRules / ValidateAnswerSpecs / CodeCheckSpecs /
+// TutorialGradingContext (and deleted from here) on first publish. Protected
+// by CONTENT_API_KEY Bearer auth; never exposed on OData services.
+entity StagedRulesVrAnswers : managed {
+  key slug         : String(200);
+  key artifactKind : String(30);   // 'VALIDATION_RULE' | 'VALIDATE_ANSWER_SPEC' | 'CODECHECK_SPEC' | 'GRADING_CONTEXT'
+  key itemKey      : String(120);  // '<stepNumber>:<questionId>' | '<stepNumber>' | 'context'
+      stepNumber   : Integer;
+      payloadJson  : LargeString;
+}
+
 // Every learner submission. Drives offline grader-quality evaluation.
 // 'verdict' allows 'error' as a server-side outcome value (the LLM JSON
 // schema only emits 'pass' | 'partial' | 'fail').

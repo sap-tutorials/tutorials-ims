@@ -85,6 +85,22 @@ const probe = String.raw`
         slug: 'sage-owned',
         rulesVrContent: saveVr.body?.sanitizedContent || '',
       });
+      const saveVrOther = await request('/author/saveRulesVrAnswers', 'author', {
+        slug: 'sage-other',
+        rulesVrContent: '[VALIDATE_1]\n###Rule\nsingle-choice\n###Question\nPick A?\n###Match\n[x] A\n[ ] B\n[VALIDATE_1]\n',
+      });
+      const hydrateVrOther = await request('/author/hydrateRulesVr', 'author', {
+        slug: 'sage-other',
+        rulesVrContent: '',
+      });
+      const saveVrUnknown = await request('/author/saveRulesVrAnswers', 'author', {
+        slug: 'sage-nonexistent',
+        rulesVrContent: '',
+      });
+      const hydrateVrUnknown = await request('/author/hydrateRulesVr', 'author', {
+        slug: 'sage-nonexistent',
+        rulesVrContent: '',
+      });
       const anonymous = await request('/author/Tags?$select=ID');
       const unrelated = await request('/admin/Users', 'author');
       process.stdout.write('SAGE_BOOT_RESULT=' + JSON.stringify({ denied,
@@ -93,6 +109,8 @@ const probe = String.raw`
         namingBundleStatus: namingBundle.status, namingBundleEtag: namingBundle.body?.etag,
         saveVrStatus: saveVr.status, saveVrSanitized: saveVr.body?.sanitizedContent,
         hydrateVrStatus: hydrateVr.status, hydrateVrContent: hydrateVr.body?.hydratedContent,
+        saveVrOtherStatus: saveVrOther.status, hydrateVrOtherStatus: hydrateVrOther.status,
+        saveVrUnknownStatus: saveVrUnknown.status, hydrateVrUnknownStatus: hydrateVrUnknown.status,
         anonymousStatus: anonymous.status, unrelatedStatus: unrelated.status
       }) + '\n');
     } finally {
@@ -136,6 +154,10 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
     expect(result.saveVrSanitized).toContain('@stored-in-ims');
     expect(result.hydrateVrStatus).toBe(200);
     expect(result.hydrateVrContent).toContain('[x] A');
+    expect(result.saveVrOtherStatus).toBe(403);
+    expect(result.hydrateVrOtherStatus).toBe(403);
+    expect(result.saveVrUnknownStatus).toBe(404);
+    expect(result.hydrateVrUnknownStatus).toBe(404);
     expect(result.unrelatedStatus).toBe(404);
   });
 });
