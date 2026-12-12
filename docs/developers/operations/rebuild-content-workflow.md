@@ -172,7 +172,7 @@ Compatible with any mode. Admin classifier sets it automatically when classifyin
 
 ### AI quiz authoring
 
-`ai-author-enabled=true` (the default) wakes up the AI generator on tutorials carrying `[AUTOAUTHOR_*]` directives in their `rules.vr`. Requires `AI_AUTHOR_AICORE_SERVICE_KEY` + `CHAT_DEPLOYMENT_ID` secrets. See [ai-author-ci-setup.md](ai-author-ci-setup.md).
+`ai-author-enabled=true` (the default) wakes up the AI generator on tutorials carrying `[AUTOAUTHOR_*]` directives in their `rules.vr` (in the `*-Contribution` repo for legacy dual-repo topics, in the public repo for migrated single-repo topics). Requires `AI_AUTHOR_AICORE_SERVICE_KEY` + `CHAT_DEPLOYMENT_ID` secrets. See [ai-author-ci-setup.md](ai-author-ci-setup.md).
 
 Flip to `false` only to bypass during incident triage. The `mode=catalog-only` path always skips AI authoring regardless of this flag (catalog-only doesn't fetch markdown so there's no `[AUTOAUTHOR_*]` to expand).
 
@@ -181,6 +181,34 @@ Flip to `false` only to bypass during incident triage. The `mode=catalog-only` p
 `publish-concurrency` (default `6`) is the number of `/content/publish/append` batches in flight at once. `publish-batch-size` (default `50`) is slugs per batch. Multiplied gives total in-flight slugs (default 6×50 = 300 — the catalog has ~1400 slugs, so smaller batches just take longer linearly, not exponentially).
 
 Lower if srv hits `HeadersTimeoutError`. Both defaults raised from `4`/`25` to `6`/`50` in #434 PR 2 after 9 stable runs at the prior levels. See #420 for the planned worker_threads change that would unlock higher concurrency.
+
+## QA rebuilds and the tutorial-qa-updated payload
+
+The QA sibling workflow ([.github/workflows/rebuild-content-qa.yml](../../../.github/workflows/rebuild-content-qa.yml), `channel=qa`, publishes to `tutorials-srv-qa`) has two triggers: `workflow_dispatch` (inputs `slug`, `ai-author-build-cap`, `content-cache`, `force-publish`, `allow-revert`) and `repository_dispatch` type `tutorial-qa-updated`. Two senders produce the event (see [qa-channel-bootstrap.md](qa-channel-bootstrap.md)):
+
+- **Legacy dual-repo (repos not yet migrated):** `notify-qa.yml` in each `*-Contribution` repo, on push to the default branch.
+- **Single-repo (migrated repos):** `tutorial-pr.yml` in the public repo, on same-repo PRs that touch `tutorials/**`.
+
+`client_payload` fields the workflow reads:
+
+| Field | Sender | Meaning / use |
+|---|---|---|
+| `repo` | both | `owner/name` of the source repo. Used in the run summary, in author source-error issue routing, and as the fallback for `TUTORIAL_SOURCE_REPO`. |
+| `sha` | both | Commit SHA that triggered the dispatch (push SHA, or PR head SHA). Used to resolve the author for source-error issues and as the fallback for `TUTORIAL_SOURCE_REF`. |
+| `source_repo` | `tutorial-pr.yml` | Repo to build the slug(s) from. Exported as `TUTORIAL_SOURCE_REPO` (`source_repo`, else `repo`). |
+| `source_ref` | `tutorial-pr.yml` | PR head SHA to build from. Exported as `TUTORIAL_SOURCE_REF` (`source_ref`, else `sha`). |
+| `slug` | both | Single changed tutorial. Makes the run slug-targeted (`TUTORIAL_SLUG`, `PUBLISH_SLUG`). |
+| `slugs` | both | Comma-separated list of 2 to 20 changed tutorials (`TUTORIAL_SLUGS`, `PUBLISH_SLUGS`). Senders validate lowercase `[a-z0-9-]`; more than 20, or an invalid name, means neither `slug` nor `slugs` is set and the QA build is full (the PR workflow sends no dispatch at all in that case). |
+| `deleted_slugs` | `notify-qa.yml` | Comma-separated tutorials whose whole directory was removed (max 50). Validated by the receiver; a dispatch that carries only deletions is a no-op on QA (nothing to fetch or publish, #3348). |
+
+PR-sourced QA builds: `fetch-tutorials.ts` calls `applySourceOverride()` when `TUTORIAL_SOURCE_REPO` / `TUTORIAL_SOURCE_REF` are set, the channel is not `prod`, and a slug filter exists. It re-points each filtered slug at that repo and ref (adding the slug if discovery does not know it, which is the normal case for a migrated repo, since QA discovery lists only non-archived `*-Contribution` repos). `TUTORIAL_SOURCE_*` is ignored on the PROD workflow. A full QA rebuild therefore never contains migrated repos' tutorials.
+
+Behaviour worth knowing:
+
+- QA rebuilds are serialized (`concurrency: rebuild-content-qa`, no cancel). A burst of PR pushes queues; each run publishes the head SHA it was given.
+- A slug whose source markdown cannot be fetched is skipped and a `tutorial-source-error` issue is filed on the source repo (author-error path, job stays green); a slug absent from discovery (deleted/retired) is skipped with a notice.
+- QA does not self-heal after a deploy; see [mta-deployment.md](mta-deployment.md) "Mandatory post-deploy content publish after a fingerprint-changing deploy".
+- PROD publish for a migrated repo is unchanged: the Squash and Merge push fires `notify-tutorials-ims.yml` (`tutorial-updated`, payload `repository`, `ref`, `sha`, `environment`, `slug`, `slugs`, `deleted_slugs`), consumed by `rebuild-content.yml`. In that workflow `scripts/parsers/github.ts` (incl. the single-repo repo list) is read from the `main` of `tutorials-ims`.
 
 ## Troubleshooting
 
@@ -269,4 +297,6 @@ See the [orphan-purge design § Rollback](../../superpowers/specs/2026-06-30-orp
 - [github-dispatch-pat-rotation.md](github-dispatch-pat-rotation.md) — PAT rotation procedure
 - [github-app-setup.md](github-app-setup.md) — preferred alternative to PAT
 - [ai-author-ci-setup.md](ai-author-ci-setup.md) — AI quiz authoring secrets
-- [qa-channel-bootstrap.md](qa-channel-bootstrap.md) — the QA sibling workflow (`rebuild-content-qa.yml`)
+- [qa-channel-bootstrap.md](qa-channel-bootstrap.md) — the QA sibling workflow (`rebuild-content-qa.yml`), both QA sources
+- [single-repo-migration-runbook.md](single-repo-migration-runbook.md) — per-repo single-repo migration (#1729)
+- [notify-workflow-install.md](notify-workflow-install.md) — the three notify/PR workflow templates and the installer

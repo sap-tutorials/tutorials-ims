@@ -15,7 +15,7 @@ Privileged access is governed by **BTP Role Collections on SAP-default identitie
 
 How user identity flows from browser to database in the tutorials platform, covering XSUAA configuration, JWT token structure, user resolution, and the differences between the Java IMS and CAP implementations.
 
-The SAP-default headless broker (`/sap-oauth`) uses the existing AppRouter session and SDK-verified provenance to exchange a narrower XSUAA token. Approved native clients (SAGE) use exact callback/resource/scope policies and S256; browser-bound consent and encrypted codes are atomically single-use through separately namespaced Redis markers. Privileged AppRouter entries pin SAP-default; end-user login remains provider-selectable. See the [broker reference](../operations/granite-security-remediation.md#sap-default-oauth-broker-sap-oauth-for-sage).
+The SAP-default headless broker (`/sap-oauth`, disabled unless `SAP_DEFAULT_OAUTH_ENABLED=true`) uses the existing AppRouter session and SDK-verified provenance to exchange a narrower XSUAA token. Approved native clients (SAGE) use exact callback/resource/scope policies and S256; browser-bound consent and encrypted codes are atomically single-use through separately namespaced Redis markers. Privileged AppRouter entries pin SAP-default; end-user login remains provider-selectable. See the [broker reference](../operations/granite-security-remediation.md#sap-default-oauth-broker-sap-oauth-for-sage).
 
 ### Token Flow
 
@@ -38,7 +38,7 @@ Both systems bind to the **same XSUAA service instance** (`xsuaa-imsdev` / `xsua
 |-------|---------|-----------|
 | `Admin` | Full admin access (CRUD, GDPR, notifications) | Internal team |
 | `ContentAuthor` | Create/edit content | Tutorial authors |
-| `Tutorial.Author` | QA channel preview (`/tutorials-qa/*`, `/media-qa/*`) and author service | Tutorial authors |
+| `Tutorial.Author` | QA channel preview (`/tutorials-qa/*`, `/media-qa/*`), the `/author` service (incl. `hydrateRulesVr`/`saveRulesVrAnswers` for single-repo quiz answers, #1729), and the PR-driven QA preview of single-repo topics (authors still need this role to *view* the preview) | Tutorial authors |
 | `Tutorial.PreRelease` | Pre-release channel navigator & `ROLE_GATED` tutorials (`/tutorials-prerelease/*`, `/media-prerelease/*`) | Pre-release reviewers / early-access participants |
 | `DeveloperApp` | Tutorial progress, step completion | End users (developers.sap.com) |
 | `MobileApp` | Mobile app features | SAP Events mobile app |
@@ -368,12 +368,13 @@ The `/auth/user` route in `xs-app.json` has `authenticationType: "xsuaa"`, so th
 
 ### Unauthenticated Endpoints
 
-Two endpoints bypass XSUAA entirely:
+Two endpoints bypass XSUAA entirely, plus a handful of other anonymous routes documented elsewhere (`/content/*`, `/tutorials/*`, `/mcp/*`, ...; see [testing-endpoints.md](../operations/testing-endpoints.md)). One is worth calling out here because it is called by learners rather than CI:
 
 | Endpoint                             | Why Unauthenticated                                                     |
 |--------------------------------------|-------------------------------------------------------------------------|
 | `GET /build/catalog`                 | Called by CI/CD pipeline at build time (no user context)                |
 | `WS /socket.io/`, `/ws/event-stream` | Socket.IO transport + anonymous event stream (kiosk monitors, no login) |
+| `POST /content/validate-rule`        | Anonymous deterministic quiz check (#1729) so learners can validate step quizzes without signing in. Covered by the approuter's anonymous `^/content/(.*)$` route; protected by a per-IP rate limit (60/min), not by identity. It only returns correct/incorrect per question; reference answers never leave HANA. |
 
 These are registered via `cds.on('bootstrap')` (before CDS auth middleware) so they don't require authentication.
 

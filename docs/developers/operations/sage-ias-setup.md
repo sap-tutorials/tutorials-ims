@@ -2,7 +2,9 @@
 
 This runbook provisions a **dedicated IAS public-client instance** (`tutorials-sage-identity`) for the SAGE VS Code extension. SAGE authenticates to IAS via secret-less PKCE (which IAS supports; XSUAA cannot be a public client) and then calls the isolated `srv-sage` backend.
 
-This is a **Tom-run, out-of-band** provisioning step — no `cf` commands are scripted into version control. The resulting `clientid` and IAS tenant URL are needed for Task 6 (live sign-in verification) and for the SAGE extension's `imsAuth.ts` configuration.
+This is a **Tom-run, out-of-band** provisioning step - no `cf` commands are scripted into version control. The resulting `clientid` and IAS tenant URL are needed for Task 6 (live sign-in verification) and for the SAGE extension's `imsAuth.ts` configuration.
+
+> **SAP-default sign-in (1.50.0).** SAGE can also sign in through the SAP-default headless OAuth broker (`/sap-oauth`, enabled per environment by `SAP_DEFAULT_OAUTH_ENABLED: "true"` in `deploy/dev.mtaext` / `deploy/prod.mtaext`). This runbook covers the separate IAS public-client path. Broker policy (approved clients, S256, consent binding): [Granite security remediation](granite-security-remediation.md#sap-default-oauth-broker-sap-oauth-for-sage) and [Authentication](../architecture/authentication.md).
 
 ---
 

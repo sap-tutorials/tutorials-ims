@@ -2,10 +2,11 @@
 
 ## What
 
-This project enforces a worktree-isolation contract for parallel agents via two git hooks under [scripts/git-hooks/](../../../scripts/git-hooks/):
+This project enforces a worktree-isolation contract for parallel agents via git hooks under [scripts/git-hooks/](../../../scripts/git-hooks/):
 
 - **`pre-commit`** — refuses commits to feature branches inside the PRIMARY worktree (`d:/projects/tutorials-poc/`). Forces parallel agents to commit from `.claude/worktrees/<name>/`.
-- **`post-checkout`** — prints a loud warning at the moment a feature branch is checked out in the primary tree, so the offending agent can switch course immediately (before any edits land).
+- **`post-checkout`** - prints a loud warning at the moment a feature branch is checked out in the primary tree, so the offending agent can switch course immediately (before any edits land).
+- **`pre-push`** - runs `npm run static-guards` before a push (interactive terminals only; it exits 0 in non-TTY contexts such as CI). Separately, the Claude Code PreToolUse hook `.claude/hooks/block-full-test-suite.sh` blocks full local test suites for agents (see [Testing guide](testing-guide.md)).
 
 Both hooks auto-bypass when running in any `.claude/worktrees/*` directory. The `main` branch is always exempt from `pre-commit` (intended for human-driven hotfixes).
 

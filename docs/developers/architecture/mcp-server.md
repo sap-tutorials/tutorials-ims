@@ -41,15 +41,15 @@ Internet / MCP client
    │  @cap-js/mcp adapter                │    │  srv-mcp/server.js rewrites    │
    │  Registers each @protocol:          │    │  /mcp-auth/* → /mcp/* onto its │
    │  ['odata','mcp'] service at         │    │  own DeveloperService handlers │
-   │  /mcp/<serviceRoot> (anonymous);    │    │  (the 7 authenticated MCP      │
+   │  /mcp/<serviceRoot> (anonymous);    │    │  (the 11 auth'd MCP     │
    │  /mcp-pat/<root> via PAT middleware;│    │  read/write tools). Hybrid     │
    │  /mcp-admin/* via the compose layer │    │  IAS+XSUAA inbound auth.        │
    └─────────────────────────────────────┘    └────────────────────────────────┘
 ```
 
-**Anonymous route (`/mcp/*`):** No XSUAA round-trip. The approuter's `authenticationType: none` route forwards directly to `srv-api` (the main `tutorials-srv`). Participating services: `SearchService`, `HomepageService`, `KnowledgeGraphService`.
+**Anonymous route (`/mcp/*`):** No XSUAA round-trip. The approuter's `authenticationType: none` route forwards directly to `srv-api` (the main `tutorials-srv`). Participating services: `SearchService`, `HomepageService`, `KnowledgeGraphService` (and `DeveloperService`/`AdminService` mounts, which enforce their own `@requires` and are only usable through the authenticated prefixes).
 
-**Authenticated route (`/mcp-auth/*`):** Served by the **separate `tutorials-srv-mcp` app** (MCP MTA), proxied through the approuter's `srv-mcp-api` destination with `authenticationType: none` at the approuter — the bearer is validated inside the MCP app, not at the approuter. Inbound auth is **hybrid**: an IAS public-PKCE client (primary, for `mcp-remote` clients) with an XSUAA bearer fallback. `srv-mcp/server.js` rewrites `/mcp-auth/*` → `/mcp/*` onto its own `DeveloperService` handlers (the 7 authenticated read/write tools). `HomepageService` authenticated tools are also reachable here.
+**Authenticated route (`/mcp-auth/*`):** Served by the **separate `tutorials-srv-mcp` app** (MCP MTA), proxied through the approuter's `srv-mcp-api` destination with `authenticationType: none` at the approuter — the bearer is validated inside the MCP app, not at the approuter. Inbound auth is **hybrid**: an IAS public-PKCE client (primary, for `mcp-remote` clients) with an XSUAA bearer fallback. `srv-mcp/server.js` rewrites `/mcp-auth/*` → `/mcp/*` onto its own `DeveloperService` handlers (the 11 authenticated read/write tools: 7 progress/step tools plus the 4 author-scoped tools from #3373). `HomepageService` authenticated tools are also reachable here.
 
 **PAT route (`/mcp-pat/*`):** The approuter uses `authenticationType: none` (the PAT is not a XSUAA token — the approuter cannot validate it). The CAP middleware `srv/lib/mcp-pat-middleware.js` intercepts every request before CAP's routing, validates the `Authorization: Bearer pat_...` header against the `PersonalAccessTokens` HANA table (SHA-256 comparison, TTL check), and synthesises a `req.user` object with the matched user's SAP ID and a `tokenSource: 'pat'` marker.
 
@@ -157,8 +157,10 @@ The compose router is registered in `cds.on('bootstrap', ...)` — before CAP's 
 /mcp/search        → @cap-js/mcp adapter   (SearchService, tools only)
 /mcp/homepage      → @cap-js/mcp adapter   (HomepageService, tools only)
 /mcp/graph         → mcp-compose-router.js (KnowledgeGraphService + resources + prompts)
-/mcp-admin/*       → mcp-compose-router.js (admin tools, XSUAA-gated)
+/mcp-admin/*       → mcp-compose-router.js (admin tools incl. #3393 batch curation, XSUAA-gated)
 ```
+
+The PAT tier reaches the same admin mount: `/mcp-pat/admin` (admin-scoped PAT, `PAT_ADMIN_SCOPE_ENABLED`) is rewritten to `/mcp/admin`, so batch-curation tools are usable headlessly. See [reference/mcp-server.md](../reference/mcp-server.md#batch-curation-tools-3393).
 
 ### Fragile seam and fallback
 

@@ -139,9 +139,16 @@ Then re-publish (single-slug via `gh workflow run rebuild-content.yml -f slug=<S
 
 **Both cases:** log what you did. Escape hatches should be visible in the git history — write the SQL as a one-off script under `scripts/` and commit it with a `-fix` prefix, even if you delete the script after running. Future maintainers debugging a similar issue will thank you.
 
+## Retiring tutorials (not a rollback)
+
+Rollback swaps manifests; it does not remove a tutorial. Retiring slugs uses `scripts/publish-content.ts --unpublish-slugs <csv>` (CI-only; driven by the `rebuild-content` deletion lane; history and learner progress are retained, and the slugs are redirected where a target exists).
+
+- **BTP onboarding retirement (#3241).** The manual workflow `.github/workflows/retire-btp-onboarding.yml` ("Retire BTP onboarding tutorials", runs only from `main`, input `environment`: `all` | `dev` | `prod` | `qa`) first verifies via a scoped GitHub App token that `btp-onboarding` and `btp-onboarding-Contribution` no longer contain `tutorials/` or `.github/workflows/`, then unpublishes exactly ten slugs (`btp-ea-onboard-01..07`, `btp-kyma-onb-01..03`) with `PURGE_CAP_ABS=10`. It shares the `rebuild-content-<env>` concurrency group so it never overlaps a publish. Both repos are in `EXCLUDED_REPOS` (`scripts/parsers/github.ts`), so they no longer appear in discovery.
+- **QA deletions (#3348).** When a push to a `*-Contribution` repo removes a whole `tutorials/<slug>/` directory, `notify-qa.yml` sends those slugs as `deleted_slugs` in the `tutorial-qa-updated` payload (a partial delete such as one screenshot does not count). `rebuild-content-qa.yml` validates them; a delete-only dispatch skips fetch/guard/publish, and a slug-targeted run whose slug is absent from QA discovery is treated as retired (a notice, not an author-error issue, and no failing `--slug not found` publish).
+
 ## Related runbooks
 
-- [rebuild-content-workflow.md](rebuild-content-workflow.md) — how the content-publish pipeline is triggered; the `Rollback` section there covers **orphan-purge** rollback (different meaning — reversing a bad soft-delete purge)
+- [rebuild-content-workflow.md](rebuild-content-workflow.md) - how the content-publish pipeline is triggered; the `Rollback` section there covers **orphan-purge** rollback (different meaning — reversing a bad soft-delete purge)
 - [testing-endpoints.md](testing-endpoints.md) — endpoint reference including `/content/publish`, `/content/rollback`, `/content/orphan-purge`
 - [live-probing.md](live-probing.md) — how to probe deployed content endpoints
 - [`docs/superpowers/specs/2026-05-29-publish-content-hardening-design.md`](../../superpowers/specs/2026-05-29-publish-content-hardening-design.md) — the publish-hardening spec that introduced the chunked protocol and the no-revert guard

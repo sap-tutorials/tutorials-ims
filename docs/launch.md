@@ -35,7 +35,7 @@ Read time: ~10 minutes. Skip to the section that matters to you:
 | Quizzes: hand-authored MCQs only. | **Hand-authored MCQs**, **AI-authored quizzes** (opt-in, build-time generated), **AI-graded free-text answers**, and **paste-code AI feedback**. |
 | Progress: completion checkbox per step, that's it. | Step-level progress, profile timeline of "Recent Activity," personalized "what's next" rail driven by embeddings, rotating event-display dashboards. |
 | Joule chat: not integrated. | Joule chat with **step-context FAB** on every tutorial page, RAG over tutorial content, and admin tools that generate analytics queries from natural language. |
-| Author preview: deploy and pray, or ask an admin. | **Dedicated QA channel** at `/tutorials-qa/*` sourced from `*-Contribution` repos. PR opens → preview lands. |
+| Author preview: deploy and pray, or ask an admin. | **Dedicated QA channel** at `/tutorials-qa/*`. PR opens → preview lands (built from the PR branch on single-repo topics; from `*-Contribution` repos on topics not yet migrated). |
 | Admin tools: scattered AEM dialogs + IMS Java UI + spreadsheets. | **Unified Admin Shell** — 50+ Fiori Elements and admin feature apps, theme-switchable, plus a Vue **Analytics Explorer** with ad-hoc SQL over curated views. |
 | Authoring tutorial-side branches: copy/paste two tutorials and pick one in the mission. | **Branched missions** + **step-level branches** with telemetry, freshness lint, and per-user override. |
 | GDPR right-to-be-forgotten: manual SQL across tables. | **`@PersonalData` cascade** with a single anonymize action, audit-logged. |
@@ -195,7 +195,12 @@ This is the single biggest author quality-of-life improvement.
 
 **Before:** You opened a PR. You merged. You waited for the next AEM hourly scheduler. You loaded production. You discovered a typo. You opened another PR.
 
-**After:** Open a PR against an `*-Contribution` repo. The QA channel rebuilds and publishes to `/tutorials-qa/<your-slug>` (XSUAA-gated by the `Tutorial.Author` scope) — usually within a few minutes. You see *exactly* what your reader will see. Then you merge.
+**After:** Open a PR. The QA channel rebuilds and publishes to `/tutorials-qa/<your-slug>` (XSUAA-gated by the `Tutorial.Author` scope) — usually within a couple of minutes. You see *exactly* what your reader will see. Then you merge.
+
+- **Single-repo topics (migrated):** open the PR against the one public topic repo. A PR workflow builds the preview from your PR branch and posts the `/tutorials-qa/<slug>` link as a sticky PR comment. Squash & Merge publishes to production.
+- **Legacy dual-repo topics (not yet migrated):** open the PR against the private `*-Contribution` repo for the QA preview, then promote to the public repo.
+
+See [Single-repo authoring](/authors/single-repo-workflow) for how to tell which model your repo uses; migration status is tracked in [#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729).
 
 > Setup walkthrough: [QA channel bootstrap](/developers/operations/qa-channel-bootstrap).
 
@@ -386,12 +391,12 @@ The publisher uses a **chunked protocol** (begin → append batches → commit) 
 
 Reassurance section. None of the things below changed:
 
-- **Where you author** — same `sap-tutorials` GitHub org, same `-Contribution` private repos, same VS Code extension.
+- **Where you author** — same `sap-tutorials` GitHub org, same VS Code extension. Topics migrated to [single-repo authoring](/authors/single-repo-workflow) use one public repo; the rest still use a public repo plus a private `-Contribution` repo.
 - **How tutorials are reviewed** — PRs into the topical-group repo, repo-group owners review.
 - **The AEM-style frontmatter shape** — `time`, `level`, `description`, `author`, tags. Existing tutorials migrated as-is.
 - **`[ACCORDION-BEGIN]` legacy syntax** — still parsed (V1 parser); new tutorials use the V2 parser via `parser: v2` in frontmatter.
 - **Image hosting** — still `raw.githubusercontent.com`. The platform CDN-fronts and lightboxes them; you don't host them anywhere new.
-- **Validation quiz `rules.vr` files** — still in `*-Contribution` repos, still parsed at build time.
+- **Validation quiz `rules.vr` files** — still parsed at build time. They live in `*-Contribution` repos (legacy dual-repo) or next to the tutorial markdown (single-repo, with answers kept in HANA — see [Single-repo authoring](/authors/single-repo-workflow)).
 - **The public URL shape** — `https://developers.sap.com/tutorials/<slug>` is preserved.
 
 ---
@@ -416,7 +421,7 @@ Things to try first:
 2. Open any tutorial. Hit `f`. That's reader mode.
 3. Toggle the theme via the shellbar — watch the cross-fade.
 4. Click any screenshot inside a tutorial — that's the lightbox. Use `←`/`→` for the gallery.
-5. If you have `Tutorial.Author` access, open a PR on a `-Contribution` repo and watch the `/tutorials-qa/<slug>` URL update.
+5. If you have `Tutorial.Author` access, open a PR (on the topic repo, or a `-Contribution` repo for legacy topics) and watch the `/tutorials-qa/<slug>` URL update.
 
 ---
 

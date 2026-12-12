@@ -1,6 +1,6 @@
 ---
 name: sap-tutorial-quiz-and-grading
-description: Author and maintain SAP tutorial validation files (rules.vr) in sap-tutorials/<repo>-Contribution — including single/multiple-choice quizzes, AI-graded free-text answers (###Grading: ai-judged), build-time AI-generated quizzes ([AUTOAUTHOR_*] and [AUTOAUTHOR_VIDEO_*]), domain [GRADING_CONTEXT], [CODECHECK_N] code grading, and [ASSERT_N] automated verification specs.
+description: Author and maintain SAP tutorial validation files (rules.vr) in sap-tutorials/<repo> (single-repo topics) or sap-tutorials/<repo>-Contribution (topics not yet migrated) — including single/multiple-choice quizzes, AI-graded free-text answers (###Grading: ai-judged), build-time AI-generated quizzes ([AUTOAUTHOR_*] and [AUTOAUTHOR_VIDEO_*]), domain [GRADING_CONTEXT], [CODECHECK_N] code grading, and [ASSERT_N] automated verification specs.
 ---
 
 # SAP Tutorial Quiz, AI Grading & Verification Author (`rules.vr`)

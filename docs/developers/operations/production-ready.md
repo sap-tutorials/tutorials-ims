@@ -11,8 +11,11 @@ These services are skipped during MTA deployment if the service instance doesn't
 | # | MTA Resource Name | BTP Service | Plan | Purpose |
 |---|-------------------|-------------|------|---------|
 | 1 | `tutorials-mail` | User-Provided Service | n/a | Outbound email notifications — contributor stale-content alerts, prize fulfillment, account merge confirmations. Provides SMTP credentials (`mail_host`, `mail_port`, `mail_user`, `mail_password`) consumed by `srv/lib/mail-client.js` via `@sap/xsenv`. |
-| 2 | `tutorials-audit-log` | Audit Log Service (`auditlog`) | `premium` | Compliance logging for `@PersonalData`-annotated entities (Users, UserMetaData, TaskRecords). Captures data access and modification events. |
+| 2 | `tutorials-audit-log` | Audit Log Service (`auditlog`) | `standard` (the only plan the broker offers in this landscape; `mta.yaml` documents that an earlier `premium` value does not exist) | Compliance logging for `@PersonalData`-annotated entities (Users, UserMetaData, TaskRecords). Captures data access and modification events. |
 | 3 | `tutorials-cloud-logging` | SAP Cloud Logging (`cloud-logging`) | `standard` | OpenTelemetry trace/metric export via gRPC. Powers observability dashboards and distributed tracing in production. |
+| 4 | `tutorials-aicore` | SAP AI Core (`aicore`) | `extended` | Joule chat, grading, classifiers, embeddings (see [Joule](../architecture/joule.md)). |
+| 5 | `tutorials-malware-scanner` | SAP BTP Malware Scanning (`malware-scanner`) | `clamav` | Synchronous ClamAV scan of learner file uploads to `POST /api/codecheck` before AI grading (#3367; fail-closed). |
+| 6 | `tutorials-information`, `tutorials-retention` | Data Privacy Integration (`data-privacy-integration-service`) | `data-privacy-internal` | BTP Personal Data Manager (`/dpp/information`) and Data Retention Manager (`/dpp/retention`) (#977). See [NextGen retention provisioning](data-privacy-retention-provisioning.md). |
 
 ---
 
@@ -22,10 +25,13 @@ Navigate to **BTP Cockpit → Subaccount → Entitlements → Configure Entitlem
 
 | Service           | Plan to Add | Quota |
 |-------------------|-------------|-------|
-| Audit Log Service | premium     | 1     |
+| Audit Log Service | standard    | 1     |
 | SAP Cloud Logging | standard    | 1     |
+| SAP AI Core | extended | 1 |
+| SAP BTP Malware Scanning | clamav | 1 |
+| Data Privacy Integration Service | data-privacy-internal | 2 |
 
-> **Note:** The `premium` audit log plan enables the Audit Log Retrieval API. The `oauth2` plan is additionally needed if you want the Audit Log Viewer UI application — that's a separate entitlement.
+> **Note:** The audit log `oauth2` plan is additionally needed if you want the Audit Log Viewer UI application — that's a separate entitlement.
 
 ---
 
@@ -40,8 +46,8 @@ cf target -o <org> -s production
 # 1. Mail (User-Provided Service — no marketplace entitlement needed)
 cf cups tutorials-mail -p '{"mail_host":"smtp.example.com","mail_port":587,"mail_user":"user@example.com","mail_password":"<password>"}'
 
-# 2. Audit Log (premium = includes retrieval API)
-cf create-service auditlog premium tutorials-audit-log
+# 2. Audit Log
+cf create-service auditlog standard tutorials-audit-log
 
 # 3. Cloud Logging (with OTLP ingest enabled)
 cf create-service cloud-logging standard tutorials-cloud-logging -c '{"ingest_otlp":{"enabled":true}}'
@@ -60,7 +66,7 @@ For production deployments, consider removing `optional: true` so a missing serv
   # optional: true  ← remove this line
   parameters:
     service: auditlog
-    service-plan: premium
+    service-plan: standard
 ```
 
 **Option B (recommended):** Use an MTA extension file (`deploy/prod.mtaext`):

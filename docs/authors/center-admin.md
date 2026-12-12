@@ -11,7 +11,7 @@ Operational manual for the developer center administrator — the operator role 
   - GitHub admin in the `sap-tutorials` organization (granted via SAP OSPO)
   - "Tutorials Admin" role collection (scopes: `Admin`, `DisplayApp`, `DeveloperApp`, `Everyone`) — sufficient for day-to-day operations.
   - "Tutorials SuperAdmin" role collection (adds `SuperAdmin` scope) — required for destructive operations such as DB schema changes and publishing/unpublishing missions.
-  - `CONTENT_API_KEY` secret in BTP Credential Store (rotated via `/admin-ui/#secrets`; required for `POST /content/publish` and `POST /content/rollback`)
+  - `CONTENT_API_KEY` secret in BTP Credential Store (rotated via `/admin-ui/#secrets`, which lists tracked secrets, flags missing values, and sets values in the Credential Store; required for `POST /content/publish` and `POST /content/rollback`). In migrated single-repo topics the same key (plus `CAP_BASE_URL`) is also a secret on each tutorial repo, used by the PR workflow's quiz-answer sync; see [secrets-tracking.md](../developers/operations/secrets-tracking.md)
   - Local clone of `tutorials-ims` for emergency operations and rebuilds
 
 ## Layout of this guide
@@ -106,6 +106,10 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
 4. Save. Saving automatically triggers a debounced `catalog-only` rebuild after 60 seconds so the navigator catalog and mission page are regenerated (or trigger **Rebuild Content** manually if needed).
 5. Verify: `GET /build/catalog` returns the mission with the correct slug and all paths populated.
 
+**Mass edit (#3297):** In the **Missions** (and **Groups**) list, select several rows and use **Edit** (mass edit) to change `status`, `experienceTag`, and `published` on all of them in one step. Other fields still need per-record editing.
+
+**Batch curation:** For larger changes (many missions or groups, or composition changes such as adding or reordering path items), use the batch curation action `curate_missions_and_groups` instead of clicking through the UI. It defaults to a dry run that shows a field-level diff, rejects changes while a draft is open in `/admin-ui/` (409), and triggers a catalog-only rebuild on commit. Run it with `npm run admin:curate -- --env <dev|prod> --file changes.json` (add `--commit` to apply) or through the `/mcp-admin` and `/mcp-pat/admin` MCP surfaces. The same mechanism covers homepage shelves (`curate_homepage_shelves`), For-You candidates (`curate_for_you_candidates`), and concepts (`curate_concepts`); see [Homepage architecture](../developers/architecture/homepage.md) and [MCP server](../developers/architecture/mcp-server.md). Do not curate ongoing content by editing seed files.
+
 > **Note — "Group" cards vs. real Groups.** A mission page shows its tutorials in cards under "Groups in this Mission". There are **two** ways a card appears, and they look identical to learners:
 >
 > 1. **Synthetic (path-as-group)** — a Completion Path whose Path Items are all **Tutorial**-type renders as a single card *titled with the path's name* (not a `Groups` record). This is the simplest way to bundle tutorials under one heading, and it's why a mission can look correct on the live page even though the admin shows only **Tutorial**-type Path Items. If you named the path like a group ("Use Joule Work to contextualize and reason"), that path name becomes the card title.
@@ -190,6 +194,8 @@ npx cds bind --exec -- node scripts/setup-dev-data.cjs
 4. Set **Visibility** to `LISTED`, `UNLISTED`, or `ROLE_GATED`, then click **Save**.
 5. Saving automatically triggers a debounced `slug-targeted` content rebuild with `force-cap-refetch=true` (`--force-cap`), which refreshes the CAP catalog cache and updates the published frontmatter (`private: true`), navigator feeds, and sitemaps.
 6. If setting `ROLE_GATED`, ensure intended reviewers are assigned to the **`Tutorials PreRelease`** (DEV) or **`Tutorials PreRelease (Prod)`** (PROD) role collection in the BTP Cockpit (see [xsuaa-role-collection-assignment.md](../developers/operations/xsuaa-role-collection-assignment.md)) and share the gated URL: `<approuter-url>/tutorials-prerelease/` (browse navigator) or `<approuter-url>/tutorials-prerelease/<slug>` (direct link).
+
+**Lifecycle tab links.** For an ACTIVE tutorial the **Lifecycle** section also shows read-only links: **Source Repo (GitHub)**, **Contributions Repo (GitHub)**, **QA Preview** (`/tutorials-qa/<slug>`), and **Live Tutorial** (`/tutorials/<slug>`). The **Contributions Repo** link appears only for repos on the legacy dual-repo model. For a repo migrated to [single-repo authoring](single-repo-workflow.md) it is omitted, because the `<repo>-Contribution` repo is archived; this is also the quickest way to tell which model a repo is on. Which repos count as migrated is decided by `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` in `scripts/parsers/github.ts` (mirrored in `srv/lib/tutorial-links.js`) plus the optional `SINGLE_REPO_RULES_VR_REPOS` environment variable (`*` or a comma-separated list); the rollout is tracked in #1729.
 
 **Related:**
 - [private-tutorials-research.md](../developers/reference/private-tutorials-research.md)
@@ -359,6 +365,27 @@ The pipeline: fetches all tutorials from GitHub → generates Hugo pages → bui
 
 ## Pipeline & operations
 
+### Task: Migrate a topic repo to single-repo authoring (#1729)
+
+- **Interval:** Once per topic repo
+- **Status:** Active (rollout in progress; see #1729 for status and the full step-by-step playbook)
+- **Purpose and Objective:** Replace a `<repo>` + `<repo>-Contribution` pair with one public repo where a PR is the QA preview and squash-merge is production. Author-facing behaviour is in [single-repo-workflow.md](single-repo-workflow.md).
+- **Prerequisites:** Org admin rights on the `sap-tutorials` organization (the history-compaction step needs a temporary bypass of the `Protect default branch (org-wide)` ruleset), `CONTENT_API_KEY` and `CAP_BASE_URL` for the target environment, a local clone of `tutorials-ims`.
+
+**Outline (the issue comment is authoritative; the order matters):**
+
+1. Pre-flight: record contributor hashes through `/content/contributor-hashes` so credits can be verified after history compaction.
+2. Set the `CAP_BASE_URL` and `CONTENT_API_KEY` repo secrets (supply values from a secure store; never echo them to a terminal or commit them).
+3. Sanitize `rules.vr` and push answers to the platform first: `npx tsx scripts/migrate-single-repo-rules-vr.ts --repo=<repo> [--branch=] [--slug=] [--dry-run] [--push-hana] [--write-dir=<clone>]`. Answers are pushed to HANA before sanitized files are written. Open a PR with the sanitized files and recompressed images.
+4. Install the PR workflow and enforce merge settings: `npx tsx scripts/install-notify-workflows.ts --only pr --repo=<repo> --enforce-squash --execute` (dry run by default; installs `tutorial-pr.yml` and sets squash-only merging with automatic head-branch deletion). See [notify-workflow-install.md](../developers/operations/notify-workflow-install.md).
+5. Sync the author skills and the single-repo `AGENTS.md` with `scripts/sync-author-skills-to-repos.sh --repo <repo> --pr`.
+6. Enable the repo on the platform: add it to `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` in `scripts/parsers/github.ts` **and** to `SINGLE_REPO_DEFAULTS` in `srv/lib/tutorial-links.js` through a normal DEV to `main` PR (`rebuild-content.yml` reads `scripts/parsers/github.ts` from `main` at run time). Alternatively set the `SINGLE_REPO_RULES_VR_REPOS` environment variable (`*` or a comma-separated list) for a temporary override.
+7. Prune stale branches, archive `<repo>-Contribution`, and compact the repo history (needs the temporary Org Admin bypass). Tell authors to do a one-time fresh clone. For `Tutorials`, the default branch is also renamed from `master` to `main` at the very end.
+
+Verify afterwards: the tutorial's Lifecycle tab shows no **Contributions Repo** link, a test PR gets the sticky QA preview comment, and a quiz renders and grades on `/tutorials/<slug>`.
+
+---
+
 ### Task: Monitor the publish pipeline
 
 - **Interval:** Daily / after deploys
@@ -484,7 +511,7 @@ Document the result (date, duration, success/fail) in the team's incident log.
 | `Tutorials SuperAdmin` | `SuperAdmin`, `Admin`, `DisplayApp`, `DeveloperApp`, `Everyone` | Elevated operators (publish/unpublish, rollback) |
 | `Tutorials Developer` | `DeveloperApp`, `Everyone` | Internal developer tooling / service accounts |
 | `Tutorials Display` | `DisplayApp`, `Everyone` | Event-monitor screens (read-only) |
-| `Tutorials Author` | `Tutorial.Author`, `Everyone` | Tutorial authors who need access to the QA preview channel (`/tutorials-qa/*`) |
+| `Tutorials Author` | `Tutorial.Author`, `Everyone` | Tutorial authors who need access to the QA preview channel (`/tutorials-qa/*`), the author-scoped SAGE and MCP tools, and the quiz-answer sync/hydrate endpoints used by single-repo authoring |
 
 **Steps:**
 
@@ -495,7 +522,7 @@ Document the result (date, duration, success/fail) in the team's incident log.
 5. Click on **Role Collections** → **Assign Role Collection**.
 6. Select the appropriate role collection from the table above and confirm.
 
-> **Note:** Users assigned `Tutorials Author` gain access to the QA preview channel at `/tutorials-qa/*` only. They cannot create or modify catalog records. For repo group owner registration, see [repo-group-owners.md](repo-group-owners.md).
+> **Note:** Users assigned `Tutorials Author` gain access to the QA preview channel at `/tutorials-qa/*` and the author-scoped APIs (`/author/*`). They cannot create or modify catalog records. In a [single-repo](single-repo-workflow.md) topic, authors still need this role to open the QA preview link that the PR workflow posts, because the PR build is served on `/tutorials-qa/*`. For repo group owner registration, see [repo-group-owners.md](repo-group-owners.md). After assigning the role, the user must log out and back in.
 
 **Related:**
 - [authentication.md](../developers/architecture/authentication.md)
@@ -534,6 +561,8 @@ Document the result (date, duration, success/fail) in the team's incident log.
 
 > **Do not delete the record.** Deletion removes the completion history. Anonymization is the correct GDPR response — PII is removed but the record structure is preserved for analytics.
 
+**Privacy page, GDPR export, and BTP DPI (#977).** `/admin-ui/#privacy` is a wizard for data-subject requests: enter the SAP ID or user UUID (and optional DSR request number), review the user's history, then act. Use **Download Full GDPR Export (JSON)** to export a data subject's personal data before or alongside an erasure (served by `DataPrivacyService`, `exportDataSubject`; the download is a JSON envelope with the personal-data sections found for that user, and the action is recorded in the privacy audit). The same page holds the **BTP Data Privacy Integration (DPI)** settings: the DPI Launchpad URL (`ImsConfig: dpi.launchpad.url`) and **Verify** buttons for the two endpoints the central BTP Manage Personal Data and Retention apps call: `/dpp/information` (`sap.dpp.InformationService`) and `/dpp/retention` (`sap.ilm.RetentionService`). Provisioning notes for the retention service are in [data-privacy-retention-provisioning.md](../developers/operations/data-privacy-retention-provisioning.md).
+
 **Related:**
 
 - [authentication.md](../developers/architecture/authentication.md) — XSUAA, BTP identity, and audit-logging setup
@@ -543,6 +572,38 @@ Document the result (date, duration, success/fail) in the team's incident log.
 
 ## Author support & coordination
 
+### Task: Review and reply to learner feedback (#3149)
+
+- **Interval:** As needed
+- **Status:** Active
+- **Purpose and Objective:** Read the feedback learners leave on tutorials and, where the learner opted in, send a reply without learning who they are.
+- **Prerequisites:** `Tutorials Admin` role collection (scope: `Admin`); authors with `Tutorial.Author` can reply to feedback on tutorials they own.
+
+**Steps:**
+
+1. Open `/admin-ui/` and use the **Feedback** list (`#feedback/list`) or the **Feedback dashboard** (`#feedback/dashboard`) for aggregates.
+2. Open a feedback row. Rows whose learner was signed in and ticked the reply opt-in show **replyEligible**; the learner's identity is never shown.
+3. Run **replyToFeedback** and enter the reply text (up to 2000 characters). The platform looks up the learner's email internally, sends the reply by email through its mail relay, and records the reply, time, and sender on the feedback row. An audit event is written (fail-open).
+4. Use **markFeedbackIrrelevant** (with a reason) to hide feedback that should not count in aggregates; **unmarkFeedbackIrrelevant** reverses it.
+
+**Related:** [testing-endpoints.md](../developers/operations/testing-endpoints.md)
+
+---
+
+### Task: Refresh the SAP Naming Center catalog (#3384)
+
+- **Interval:** When Naming Center publishes a new export
+- **Status:** Active
+- **Purpose and Objective:** Keep the platform's searchable copy of SAP product and service names current. It powers the naming lookup for authors and SAGE, the public `lookup_sap_term` MCP tool, the glossary feed, and Joule search.
+- **Prerequisites:** `Tutorials Admin` role collection (scope: `Admin`); a Naming Center `.xlsx` export.
+
+**Steps:**
+
+1. Call the `importNamingWorkbook` action on `AdminService` with the workbook (base64) and `dryRun: true` to preview inserted, updated, and unchanged counts. Re-run with `dryRun: false` to apply. `force: true` re-updates unchanged rows.
+2. Optionally run `linkNamingToConcepts` (dry run first) to link catalog entries to platform concepts and seed missing concept descriptions and aliases.
+3. From a workstation the equivalent is `npm run seed-naming` (dry run by default, `-- --commit` to apply, `-- --file <export.xlsx>` to read a workbook instead of the committed snapshot).
+
+Imports are keyed on the Naming Center request ID and keep curated overlay fields. Import history is in the `NamingImportRuns` entity. See [product-and-service-name-changes.md](product-and-service-name-changes.md) for the author-facing side.
 ### Task: Handle author support requests
 
 - **Interval:** As needed
@@ -561,6 +622,8 @@ Document the result (date, duration, success/fail) in the team's incident log.
 |---|---|
 | "My tag isn't recognized by the validator" | Import the tag: [Task: Import a new tag from the SAP taxonomy](#task-import-a-new-tag-from-the-sap-taxonomy) |
 | "I can't see my tutorial after merge" | Check the rebuild pipeline — did `rebuild-content.yml` fire? Check the source repo's `dispatch` step in Actions. |
+| "I can't see my QA preview" | **Single-repo repo:** check the PR's `Tutorial PR (QA Preview & Quiz Answer Sync)` run — it does not run for fork PRs, for PRs that touch no `tutorials/**` file, or when more than 20 tutorials changed; also confirm the author holds `Tutorials Author`. **Legacy repo:** check the `-Contribution` repo's `notify-qa` workflow run. See [qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md). |
+| "My quiz answers disappeared / show as unchecked in git" | Expected in a single-repo repo: answers are stored in the platform (`@stored-in-ims`), not in git. See [single-repo-workflow.md](single-repo-workflow.md). |
 | "I need access to the QA preview channel" | Assign `Tutorials Author` role collection in BTP cockpit: [Task: Add a user to the system](#task-add-a-user-to-the-system) |
 | "I need to move a tutorial to a different repo" | Direct to repo group owners: [repo-group-owners.md#task-migrate-a-tutorial-to-another-repository](repo-group-owners.md#task-migrate-a-tutorial-to-another-repository) |
 | "My tutorial has a broken image after merge" | Confirm image path convention in [writing-tutorials.md](writing-tutorials.md) §3.4; if path is correct, trigger a single-slug rebuild |

@@ -5,7 +5,7 @@
 
 ## What it is
 
-A tutorial-wide block in a `-Contribution` `rules.vr` file that supplies
+A tutorial-wide block in a tutorial's `rules.vr` file (public repo for single-repo topics, `-Contribution` repo for legacy dual-repo topics) that supplies
 domain grounding to the AI graders. Without it, graders reason generically
 about a learner's answer. With it, the grader knows the tutorial's domain,
 what a correct submission looks like in that context, and what mistakes

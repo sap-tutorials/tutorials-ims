@@ -96,6 +96,44 @@ button lets admins unlink on behalf of users (e.g. for support tickets:
 "please unlink my account, I made a typo"). Admin-set-on-behalf-of is NOT
 implemented in v1 (the admin can clear, the user re-links).
 
+## Community discussions and feedback channels (#3149)
+
+Separate from profile linking, three pieces connect tutorials to SAP Community
+and to authors:
+
+- **Feedback channels (Phase 1).** The tutorial page and feedback form present
+  three distinct channels: star rating / comment feedback, a pre-filled GitHub
+  issue (`GITHUB_TUTORIALS_ISSUES_URL`), and SAP Community Q&A. Helpers live in
+  `hugo-apps/src/shared/feedback-links.ts`; `looksLikeQuestion()` nudges
+  question-like comments toward Community Q&A, which can answer.
+- **Blind author reply (Phase 2).** A signed-in learner who leaves a comment can
+  tick the opt-in; `POST /api/optInFeedbackReply` (`DeveloperService`,
+  `optInFeedbackReply(submissionId)`) calls `recordFeedbackReplyOptIn()`
+  (`srv/lib/feedback-reply.js`), which writes `TutorialFeedbackRelay`
+  (`feedback -> user`, `allowAuthorReply`, `replyEligible` = user has an email,
+  reply text/timestamp/author). That table is never projected with `user_ID`, so
+  the `TutorialFeedback` rows shown to authors/admins carry only
+  `replyEligible`, `authorReply`, `repliedAt`, `repliedBy`. The bound action
+  `replyToFeedback(replyText)` (`AuthorService` for the tutorial's owner,
+  `AdminService` for admins; `@Core.OperationAvailable: in.replyEligible`) looks
+  up the email server-side, sends the `feedback-reply` template via
+  `mail-client.js`, stores the reply, and emits a `FeedbackReplySent` audit
+  event. Reply text is sanitized and capped at 2000 characters. GDPR erasure
+  deletes the relay row and leaves the anonymous rating/comment intact.
+- **Community thread discovery (Phase 3).** `srv/lib/khoros-discussions.js`
+  resolves a canonical discussion thread for a tutorial, mission, or group from
+  `CommunityThreadLinks` (`targetKind`, `targetSlug`, `communityThreadUrl`;
+  admin-editable on `AdminService`) or from the tutorial frontmatter key
+  `community_thread_url` / `communityThreadUrl` (HTTPS URL on
+  `community.sap.com` or `pages.community.sap.com` only; anything else is
+  dropped by `scripts/parsers/frontmatter.ts`). It also queries Khoros LiQL
+  (`/api/2.0/search`, `KHOROS_API_TOKEN` credstore secret, 15-minute in-memory
+  cache) for active top-level discussions. Mission pages roll up discussions
+  across the mission and its tutorials. Served by anonymous
+  `GET /feedback/community-threads?kind=tutorial|mission&slug=...&title=...`
+  (fail-open: empty thread list plus search/ask URLs on error), rendered by the
+  `CommunityDiscussions.vue` island in `hugo-apps/src/tutorial-rating/`.
+
 ## Tests
 
 | Layer | File | What's covered |

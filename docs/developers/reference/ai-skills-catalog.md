@@ -2,7 +2,7 @@
 
 > **Purpose.** A single index of every *internal AI capability* ("skill") the platform runs — what each does, how it works, what external data/services it touches, and how to operate/maintain it. Each entry links to its deep-dive doc; this page is the map, not a replacement for those.
 >
-> **Scope.** In-product AI features executed by the CAP backend (`srv/`) and build pipeline (`scripts/`). It does **not** cover the Claude Code developer skills under `.claude/skills/`. Two things that *look* like AI but aren't: the **Joule Aurora** background is pure CSS ([joule-aurora.md](../architecture/joule-aurora.md)); **AI consumption** ([ai-consumption.md](ai-consumption.md)) is the SEO/agent-citation policy (`robots.txt`, `llms.txt`, JSON-LD), covered in [§8](#8-ai-agent-consumption-policy-not-an-llm-feature).
+> **Scope.** In-product AI features executed by the CAP backend (`srv/`) and build pipeline (`scripts/`). It does **not** cover the Claude Code developer skills under `.claude/skills/` (contributor tooling) — those are indexed in [§9](#9-agent-skills-on-disk-not-in-product-features). Two things that *look* like AI but aren't: the **Joule Aurora** background is pure CSS ([joule-aurora.md](../architecture/joule-aurora.md)); **AI consumption** ([ai-consumption.md](ai-consumption.md)) is the SEO/agent-citation policy (`robots.txt`, `llms.txt`, JSON-LD), covered in [§8](#8-ai-agent-consumption-policy-not-an-llm-feature).
 
 ## 1. Shared foundation
 
@@ -80,7 +80,7 @@ Build-time / admin-time LLM features that generate or grade content. These are *
 Tags Missions/Groups/Tutorials into the `/browse/` Categories facet: **embedding-similarity first, LLM fallback second**. Source `srv/lib/category-classifier.js` + `categories-after-hooks.js`; backfill `scripts/backfill-categories.cjs`. Data: category `seedDescription` embeddings, junction tables; AI Core `text-embedding-3-small` + LLM fallback. Triggered by after-hook on INSERT/UPDATE (5s debounce), admin "Re-classify (force)", or deploy backfill. **No on/off flag** — tuned by constants (`HIGH_THRESHOLD` 0.32, `AMBIGUITY_GAP` 0.05, `MAX_CATEGORIES` 3, `LLM_TIMEOUT_MS` 8000). Job-lock `categories-classify` prevents concurrent bulk runs; edit seeds + re-embed via `/admin-ui/#categories-display`.
 
 ### 4.2 Free-text grader — [free-text-grader.md](../architecture/free-text-grader.md)
-Server-side LLM grading of `[VALIDATE_N]` text questions marked `###Grading: ai-judged` (3-state: pass/partial/fail), keeping `correctAnswer` off the public wire. Source `srv/lib/validate-answer-*.js`. Runtime: learner `POST /api/validate-answer` (XSUAA, rate-limited **30/hr** + **5/5min** per step → 429). Data: `ValidateAnswerSpecs` (answer/question), `ValidateAnswerSubmissions` (telemetry); AI Core forced tool-call with `redactReferenceLeaks` scrubbing. Toggle `ChatSettings.validateAnswerEnabled` (**false**); disabled → 503, never marks learner wrong. Token spend tracked via seeded Analytics saved queries.
+Server-side LLM grading of `[VALIDATE_N]` text questions marked `###Grading: ai-judged` (3-state: pass/partial/fail), keeping `correctAnswer` off the public wire. Source `srv/lib/validate-answer-*.js`. Runtime: learner `POST /api/validate-answer` (XSUAA, rate-limited **30/hr** + **5/5min** per step → 429). Data: `ValidateAnswerSpecs` (answer/question), `ValidateAnswerSubmissions` (telemetry); AI Core forced tool-call with `redactReferenceLeaks` scrubbing. Toggle `ChatSettings.validateAnswerEnabled` (**false**); disabled → 503, never marks learner wrong. Token spend tracked via seeded Analytics saved queries. *(Deterministic quiz types — `single-choice`, `multiple-choice`, `exact-match`, `alpha-only` — are **not** AI: they are checked by the anonymous `POST /content/validate-rule`, 0 LLM calls, since #1729; see [Testing Endpoints](../operations/testing-endpoints.md#content-persistence-endpoints). On single-repo topics the reference answers for both paths live in HANA, not git.)*
 
 ### 4.3 AI-authored quizzes — [ai-authored-quizzes.md](../architecture/ai-authored-quizzes.md)
 Build-time author opt-in (`[AUTOAUTHOR_*]`): an LLM synthesizes quiz questions from step bodies into normal `ValidationQuestion`s (AI-text answers then flow through the free-text grader). Source `srv/lib/ai-quiz-generator.js` (`PROMPT_VERSION`), `scripts/lib/expand-ai-authored.ts`. Triggered by `npm run fetch-tutorials` / `seed-ai-quizzes` / CI rebuild — **not** a runtime call. Flag graduated & removed 2026-06-13 (#275): **always-on** for non-`catalog-only` rebuilds; build cap `AI_AUTHOR_BUILD_CAP=200`. Cache `.tutorial-cache/<slug>.ai-quiz-cache.json` (invalidate by editing step or bumping `PROMPT_VERSION`; **model-swap does not auto-invalidate**). Pre-go-live: `npm run preflight:ai-quiz-smoke`. CI runbook: [ai-author-ci-setup.md](../operations/ai-author-ci-setup.md).
@@ -93,7 +93,9 @@ Direct `@sap-ai-sdk` call sites registered in the flags registry, each budget- o
 - **News relevance classifier** — `srv/lib/relevance-classifier.js` (#1034). Scores news/blog relevance; budget `newsRelevanceLlmBudgetPerDay` (**100/day**), `newsRelevanceMargin` (0.150). Deliberately bypasses `@cap-js/ai` to avoid the AICore kind-resolution path.
 - **Community blogs classifier** — `COMMUNITY_BLOGS_CLASSIFIER_ENABLED` (**on**, #1033).
 - **OS-variant generator** — `srv/lib/os-variant-generator.js` (LLM-generates OS-specific step variants).
-- **Code-check** — `srv/lib/code-check-llm.js` (also backs the Joule `checkCode` tool).
+- **Code-check** — `srv/lib/code-check-llm.js` (also backs the Joule `checkCode` tool). Opt-in file upload (`###AllowFileUpload` / `###Files`, up to 5 files, 20 KB total, BTP Malware Scanning, fail-closed; #3367) is handled in `srv/lib/code-check-handler.js`.
+- **AI challenge widget** — `[CHALLENGE_*]` directives in `rules.vr` (strictly opt-in, #2441): generation `srv/lib/ai-challenge-spec.js`, grading `POST /api/challenge-grade` (reference answers in `ChallengeAnswers`, published via `/content/challenge-answers`). Kill switch `CHALLENGE_WIDGET_ENABLED` (DB flag `flag.challengeWidget`).
+- **SAP Naming Center (#3384)** — not an LLM feature but a curated terminology catalog (`NamingEntries`, `NamingTermMappings`) imported by an admin from the Naming Center workbook. It feeds `expandQueryWithNaming()` in Joule, the anonymous `lookup_sap_term` MCP tool, `/build/glossary`, KG concept linking, and the author `lookupNaming` / `auditMarkdownNaming` actions. See [Knowledge Graph](../architecture/knowledge-graph.md#sap-naming-center-3384).
 
 ---
 
@@ -111,6 +113,9 @@ Auto-attaches SAP **RPT-1** recommendations to every `@Common.ValueList` field i
 
 ### 5.3 Embeddings & RAG — `srv/lib/embedding-query.js`, `kg/concept-embedding-query.js`, `kg/on-demand-cosine-rank.js`
 1536-dim vectors in HANA. Three uses: (a) Joule RAG `getRelevantSteps` over `TutorialEmbedding` (gated `ragEnabled`; `embeddingTopK` 5, `embeddingMinScore` 0.25); (b) KG concept cosine seeding over `Concepts.EMBEDDINGVEC`; (c) on-demand tutorial ranking. HANA path uses native `COSINE_SIMILARITY` in raw SQL (query vector serialized as a 6-decimal JSON-array literal); SQLite tests fall back to JS cosine. Async embedding pipeline runs after `POST /content/publish` (`setImmediate`), reconciled hourly (`:17`) with a daily orphan cleanup (03:30).
+
+### 5.4 Public semantic search (MCP) — `semantic_search` on `/mcp/search`
+Anonymous text-in/results-out vector search over `tutorials`, `concepts`, `external`, `teched`, or `all`; the server embeds the query and never returns or accepts raw vectors. Gated by `ChatSettings.semanticSearchEnabled` (**false**, 503 when off); fails open to `[]`. Tool reference: [mcp-server.md](mcp-server.md#later-anonymous-tools).
 
 ---
 
@@ -171,6 +176,16 @@ Auto-attaches SAP **RPT-1** recommendations to every `@Common.ValueList` field i
 ## 8. AI-agent consumption policy (not an LLM feature)
 
 For completeness: [ai-consumption.md](ai-consumption.md) documents how the site lets external AI agents **cite** tutorials without permitting training — `robots.txt` bot allowlist (GPTBot, ClaudeBot, PerplexityBot…), `sitemap.xml`, `llms.txt` / `llms-full.txt`, public `AGENTS.md`, per-page JSON-LD (HowTo/Course/…), and `Content-Signal: index=yes, ai-train=no, ai-search=yes` headers from the AppRouter. It is a build/edge concern, not an AI Core consumer.
+
+---
+
+## 9. Agent skills on disk (not in-product features)
+
+Two directories hold Claude Code / agent skills (`SKILL.md` with `name` + `description` frontmatter). They are contributor/author tooling, not code that runs in the platform:
+
+- **`skills/`** — *published* skills in the [SAP AI Skills Library](https://github.com/SAP/ai-skills-library) layout, installable by external agents: `sap-tutorials-content`, `sap-developers-mcp`, `whats-new`, `graphify`, `sap-tutorial-author`, `sap-tutorial-quiz-and-grading`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`, `tutorial-qa-to-prod`. Index and registration steps: `skills/README.md`. `sap-tutorial-quiz-and-grading` still describes `rules.vr` in `*-Contribution` repos in places; on single-repo topics it lives beside the tutorial markdown with answers in HANA (see [Single-Repo Authoring](../../authors/single-repo-workflow.md)).
+- **`.claude/skills/`** — *repo-local* skills for working in `tutorials-ims` itself: the author skills above (mirrored), plus `event-app-space-report`, `provision-tutorial-repo`, `sap-discovery-tutorial-sync`, and the `openspec-*` workflow skills (`openspec-explore`, `-propose`, `-apply-change`, `-archive-change`). `provision-tutorial-repo/templates/` holds the per-repo `AGENTS.md` templates (`AGENTS.source.md`, `AGENTS.contribution.md` for the legacy dual-repo pair, `AGENTS.single-repo.md` for migrated repos).
+- **Distribution to `sap-tutorials/*` repos** — `scripts/sync-author-skills-to-repos.sh` (`--templates`, `--pair <name>`, `--repo <name>` for a single-repo topic, `--all`; `--pr` to open PRs, `--dry-run` to preview) copies `AGENTS.md` and `.claude/skills/` into the tutorial repos.
 
 ---
 

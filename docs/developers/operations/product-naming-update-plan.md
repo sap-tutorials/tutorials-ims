@@ -7,7 +7,9 @@ description: Research and coordinated rollout plan for the approved Tranche 1 an
 
 **Prepared:** 3 December 2026. **Naming status:** Tranche 1 and Tranche 2 are approved and live, as confirmed by the platform owner. **Naming migration status:** research and documentation only; no Developers.sap.com content or catalog data has been updated by this work.
 
-Use the [author naming guide](../../authors/product-and-service-name-changes.md) for all 27 entries and their usage rules. The <a href="/tutorials-ims/downloads/product-naming/product-naming-source-2026-12-03.json" download>source snapshot</a> preserves the workbook columns, source row references, normalized names, first-mention forms, and workbook SHA-256. This snapshot is evidence for a future naming registry; it is not an executable replacement configuration.
+Use the [author naming guide](../../authors/product-and-service-name-changes.md) for all 27 entries and their usage rules.
+
+**Update (#3384, 10 December 2026):** the "versioned naming registry" recommended below now exists as the SAP Naming Center catalog in HANA (`NamingEntries` / `NamingTermMappings`, including the 27 curated tranche rules as `TRANCHE_RENAME` mappings). It drives the glossary feed, `lookup_sap_term` MCP tool, Joule query expansion, the freshness detector's `product-naming` findings, KG concept aliases, and SAGE author diagnostics. See [Knowledge Graph - SAP Naming Center](../architecture/knowledge-graph.md#sap-naming-center-3384). The content-migration status in this plan is otherwise unchanged. The <a href="/tutorials-ims/downloads/product-naming/product-naming-source-2026-12-03.json" download>source snapshot</a> preserves the workbook columns, source row references, normalized names, first-mention forms, and workbook SHA-256. This snapshot is evidence for a future naming registry; it is not an executable replacement configuration.
 
 ## Recommendation
 

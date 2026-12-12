@@ -307,6 +307,23 @@ Emitted via the `sitemapmd` output format. Because Hugo picks a media type's **f
 
 ---
 
+## Additional machine-readable surfaces (beyond the 16 features)
+
+These are served dynamically by the CAP backend (routes in `srv/server.js`, reached through the approuter's anonymous `^/tutorials/(.*)$` and `^/.well-known/(.*)$` routes):
+
+| Surface | URL | Notes |
+| --- | --- | --- |
+| Markdown alternate | `/tutorials/<slug>.md` | Clean source markdown of a tutorial; registered ahead of the HTML wildcard so the `.md` suffix wins |
+| Tutorial model | `/tutorials/<slug>.model.json` | Structured tutorial model (rewrites to `/content/tutorial-model/<slug>`) |
+| Skill bundle | `/tutorials/<slug>/skill` | Installable agent skill zip (`SKILL.md` + `verify.sh` generated from `[ASSERT_N]` specs) |
+| Signed provenance | `/content/tutorials/<slug>/provenance`, `/.well-known/tutorial-provenance/jwks.json` | Ed25519 JWS attesting content hash, source commit, build time, freshness; 404 when `PROVENANCE_ENVELOPE_ENABLED` is off |
+| MCP discovery | `/.well-known/mcp.json` | Zero-auth manifest listing the anonymous `/mcp/search` tools and pointing at the authenticated tier ([MCP Server Tool Reference](mcp-server.md)) |
+| Glossary feed | `/build/glossary` | Public glossary merged with public-safe SAP Naming Center terms (#3384) |
+
+Quiz reference answers are **not** part of any of these surfaces: on `prod` builds `correctAnswer`/`correctAnswers` are stripped from the page's `tutorial-data` JSON and checked server-side (`POST /content/validate-rule`, `POST /api/validate-answer`) — see [Testing Endpoints](../operations/testing-endpoints.md#content-persistence-endpoints).
+
+---
+
 ## Verification
 
 ### Smoke tests

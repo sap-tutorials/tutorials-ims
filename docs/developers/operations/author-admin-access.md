@@ -25,7 +25,7 @@ The `Tutorials Author` role collection grants only:
 | `Tutorials Admin`          | `Admin`, `KnowledgeGraph.Admin`, `DisplayApp`, `DeveloperApp`, `Everyone` |
 
 So a user holding **only** `Tutorials Author` (the QA author-preview role that
-gates `/tutorials-qa/*`) has no `Admin` scope and cannot reach the Admin UI.
+gates `/tutorials-qa/*`, i.e. the preview links in `*-Contribution` pushes and in single-repo PR comments) has no `Admin` scope and cannot reach the Admin UI.
 The code comment at `srv/admin-service.cds` (~line 138) states this explicitly:
 
 > "A Tutorial.Author-only user (without Admin) cannot reach this service …

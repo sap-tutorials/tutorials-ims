@@ -72,6 +72,12 @@ Environment coordinates — the single source of truth (mirrored in
         which **hard-fails** if `hugo/data/explore_bundle.json` is absent.
       - **A green `build:deploy` cannot reproduce the /explore incident.** The
         incident happened only because this step was skipped.
+- [ ] **Automatic extra steps in `npm run deploy`** (no manual action; know them when one fails):
+      Step 1.1 `check-gameboard-url-mtaext.ts` (the env's `deploy/<env>.mtaext` must set a real https `gameboard-url`);
+      Step 2.5 verifies Hugo baked fingerprinted island bundles;
+      Step 2.7 builds the QA author-preview channel (`fetch-tutorials:qa` + `build:qa` into `static/qa`);
+      Step 2.8 builds the pre-release channel (`fetch-tutorials:prerelease` + `build:prerelease` into `static/prerelease`; needs `NODE_AUTH_TOKEN` or `GITHUB_TOKEN` exported, otherwise `/tutorials-prerelease/` ships empty);
+      Step 3.6 verifies the QA navigator shipped in the mtar; Step 4.5 is an advisory pre-swap asset guard.
 
 ```bash
 export CAP_BASE_URL="https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com"

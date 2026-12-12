@@ -13,12 +13,13 @@ sageDownload: true
 
 Key capabilities include:
 
-- **Guided Workspace Setup Wizard** — forks and clones your QA (`-Contribution`) and Production tutorial repositories and authenticates with GitHub and the Tutorials platform.
+- **Guided Workspace Setup Wizard** — clones your tutorial repositories (one repository per topic, or the QA `-Contribution` plus Production pair for topics not yet migrated to single-repo authoring) and authenticates with GitHub and the Tutorials platform.
 - **My Tutorials Sidebar** — combines your assigned tutorials, unpublished drafts, GitHub issues, and active pull requests in one view.
 - **In-Editor Live Preview** — renders a high-fidelity preview of your tutorial inside VS Code, including interactive validation questions (`rules.vr`).
 - **Real-Time Validation** — checks front matter, IMS tags, image filename casing, and code block formatting on every save and surfaces diagnostics in VS Code's **Problems** panel.
 - **Form-Based Front Matter Editor** — search and assign tags, pick a primary tag, and update metadata without hand-editing raw YAML.
-- **One-Click Commit to QA & Promote to Production** — stages and pushes changes to QA and automates the upstream sync and pull request creation for Production.
+- **One-Click QA Preview & Promote to Production** — for single-repo topics, pushes a branch, opens or updates one pull request (which builds the `/tutorials-qa/<slug>` preview) and squash-merges it to publish; for topics not yet migrated, commits to the QA repository and automates the upstream sync and pull request for Production.
+- **Quiz Answer Editing** — in single-repo topics the Validation Rules Studio shows and saves the real quiz answers (stored in the platform, not in git).
 
 ## Prerequisites
 
@@ -57,7 +58,7 @@ Select or create a local folder (for example, `sap-tutorials`) where SAGE will c
 
 ### 2. Select Repository Groups
 
-Each tutorial product area uses a pair of GitHub repositories: a QA repository (`<group>-Contribution`) and a Production repository (`<group>`). Select the repository group(s) you author in and click **Next**.
+Each tutorial product area (repository group) lives in a public repository `<group>`. Topics that have **not yet moved** to single-repo authoring also have a private QA repository (`<group>-Contribution`). SAGE detects which model a group uses: a clone of `<group>` that contains `.github/workflows/tutorial-pr.yml`, a group listed in the `sage.singleRepoGroups` setting, or a `<group>` clone without a `<group>-Contribution` clone. Select the repository group(s) you author in and click **Next**. See [Single-repo authoring](https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/authors/single-repo-workflow.md) for what changes.
 
 ### 3. Sign In to GitHub & the Tutorials Platform
 
@@ -66,7 +67,7 @@ Each tutorial product area uses a pair of GitHub repositories: a QA repository (
 
 ### 4. Complete Setup & Initialize Session
 
-1. Click **Complete Setup**. SAGE will fork the Production repository (if needed) and clone both the QA (`-Contribution`) and Production repositories for each selected group.
+1. Click **Complete Setup**. SAGE will clone the repository for each selected group. For topics not yet migrated it also forks the Production repository (if needed) and clones the QA (`-Contribution`) repository.
 2. Once cloning finishes, **completely close and reopen VS Code**.
 3. Open the SAGE sidebar and click **Initialize your Sage session** if prompted. SAGE will load your assigned tutorials, issues, and pull requests into three sidebar panels: **My Tutorials**, **My GitHub Issues**, and **My Pull Requests**.
 
@@ -79,12 +80,12 @@ Each item in **My Tutorials** displays the tutorial's slug (or title — click t
 - **Left-click** a tutorial to open its Markdown file in the editor.
 - **Right-click** a tutorial to open the context menu:
   - **Preview** — opens the live preview panel inside VS Code
-  - **QA Preview** — opens the tutorial on `/tutorials-qa/<slug>` in your browser
+  - **QA Preview** — opens the tutorial on `/tutorials-qa/<slug>` in your browser (single-repo topics: after your pull request has built it)
   - **Edit Front Matter** — opens the visual YAML front matter editor
-  - **Edit Validation Rules** — opens or creates `rules.vr`
+  - **Edit Validation Rules** — opens or creates `rules.vr` (single-repo topics: the studio fills in the real answers from the platform and saves only the `@stored-in-ims` placeholder to disk)
   - **Reveal in Explorer** — highlights the tutorial folder in the VS Code file tree
-  - **Commit to QA** — stages, commits, and pushes changes to the `-Contribution` repo
-  - **Promote QA to Production** — syncs your Production fork and opens a pull request
+  - **Commit to QA** — stages, commits, and pushes changes to the `-Contribution` repo (topics not yet migrated)
+  - **Promote QA to Production** — single-repo topics: pushes a `tutorial/<slug>-update` branch, opens or updates the single pull request, and offers **Open QA Preview** and **Squash & Merge to Prod**; topics not yet migrated: syncs your Production fork and opens a pull request
   - **Mark as Reviewed** — records a freshness review timestamp for the tutorial
 
 ### In-Editor Live Preview
@@ -111,6 +112,10 @@ Click any diagnostic in the **Problems** panel to jump straight to the offending
 3. Click **Save** to write the updated YAML front matter back to the Markdown file.
 
 ### Committing to QA & Promoting to Production
+
+**Single-repo topics.** Run **Promote QA to Production** on the tutorial. SAGE syncs your quiz answers to the platform, pushes the branch, and opens or updates one pull request on `sap-tutorials/<group>`. The pull request builds the QA preview (`/tutorials-qa/<slug>`, about 90 seconds; a comment with the link is posted on the PR). When it looks right, use **Squash & Merge to Prod**. This needs a SAGE version that includes single-repo support (the release after 2.1.3).
+
+**Topics not yet migrated (legacy dual-repo).**
 
 1. **Commit to QA:** Right-click the tutorial and select **Commit to QA**. Choose the modified files (Markdown, images, `rules.vr`), check **Automatically sync** to push immediately, and click **Commit Changes**.
 2. **Promote QA to Production:** Once verified in QA, right-click the tutorial and select **Promote QA to Production**. SAGE syncs your Production fork with upstream, copies the tutorial files from `-Contribution` to your fork, commits, and opens a pull request against the canonical Production repository for curator review.

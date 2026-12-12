@@ -30,7 +30,7 @@ bulk PROD rebuild** — see "How to get the live number" at the end.
 
 ## Corpus denominators & Opt-In Model (#2441)
 
-- **Strictly author opt-in via `rules.vr`:** Challenge widgets are **never** generated automatically across the entire catalog. Generation runs only for tutorials whose `rules.vr` explicitly includes `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]`, or `[CHALLENGE_ALL]` (optional `:mcq` or `:text` suffix).
+- **Strictly author opt-in via `rules.vr`:** Challenge widgets are **never** generated automatically across the entire catalog. Generation runs only for tutorials whose `rules.vr` (public repo for single-repo topics, `-Contribution` for legacy dual-repo topics) explicitly includes `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]`, or `[CHALLENGE_ALL]` (optional `:mcq` or `:text` suffix).
 - **Recommended default (`[CHALLENGE_CAPSTONE]`):** 1 model call per opted-in tutorial (the final substantive step), ≈ **1,600 tokens/tutorial** cold and **0 tokens** on warm rebuilds via `<slug>.challenge-spec-cache.json`.
 - **Legacy upper-bound reference (if every ~1,400 tutorial opted in on all ~5 substantive steps = ~7,000 steps):**
 
