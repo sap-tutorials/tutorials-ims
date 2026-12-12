@@ -122,9 +122,11 @@ export {
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } from './naming-queries.js';
-// rules-vr-ops.js (#1729 single-repo rules.vr hydration & save for srv + srv-sage)
+// rules-vr-ops.js (#1729 / #3421 / #3422 single-repo rules.vr hydration & save for srv + srv-sage)
 export {
   STORED_IN_IMS_SENTINEL,
+  computeQuestionFingerprint,
+  verifyAndResolveSentinelAnswers,
   sanitizeRulesVr,
   hydrateRulesVr,
   synthesizeRulesVrFromStored,

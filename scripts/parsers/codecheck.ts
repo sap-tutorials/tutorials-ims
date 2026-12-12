@@ -1,7 +1,7 @@
 import type { CodeCheckFileExpectation, CodeCheckSpec, PublicCodeCheckSpec } from './types.js'
 
 const CODECHECK_MARKER = /^\[CODECHECK_(\d+)\]\s*$/
-const ANY_MARKER = /^\[(VALIDATE|CODECHECK)_\d+\]\s*$/
+const ANY_MARKER = /^\[(VALIDATE_\d+|VALIDATE_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|CODECHECK_\d+|CODECHECK_END_\d+|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/
 const MAX_EXPECTED_FILES = 5
 
 export function parseCodeCheckBlocks(content: string): Map<number, CodeCheckSpec> {

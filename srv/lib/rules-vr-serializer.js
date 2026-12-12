@@ -13,6 +13,8 @@ try {
 
 export const {
   STORED_IN_IMS_SENTINEL,
+  computeQuestionFingerprint,
+  verifyAndResolveSentinelAnswers,
   sanitizeRulesVr,
   hydrateRulesVr,
   synthesizeRulesVrFromStored,

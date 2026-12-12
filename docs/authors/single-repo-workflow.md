@@ -51,7 +51,7 @@ branch  ->  edit <slug>.md + rules.vr  ->  open PR  ->  bot sync commit (git pul
 1. **Create a branch** from the latest default branch of the topic repo.
 2. **Edit** `tutorials/<slug>/<slug>.md`, images in the same folder, and (if the tutorial has a quiz) `tutorials/<slug>/rules.vr`. Put `auto_validation: true` in the frontmatter whenever a `rules.vr` exists.
 3. **Open a PR** against the default branch. The workflow runs on `opened`, `synchronize`, and `reopened`, and only when files under `tutorials/**` changed.
-4. **Quiz answer sync (only if you wrote answers).** If your PR contains a new `[x]` option or a cleartext `###Match`, the workflow sends the answers to the platform and then commits `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` back to your PR branch as `sap-tutorials-bot`. That commit rewrites `[x]` to `[ ]` and the answer text to `@stored-in-ims`. **Run `git pull` before your next push**, or your push is rejected as non-fast-forward.
+4. **Quiz & CodeCheck answer sync (only if you wrote answers).** If your PR contains a new `[x]` option, a cleartext `###Match`, or a `[CODECHECK_N]` `###ReferenceSolution`, the workflow sends the secrets to the platform (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs` — or stages them for brand-new tutorials) and, only after all sync calls succeed, commits `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` back to your PR branch as `sap-tutorials-bot`. That commit rewrites `[x]` to `[ ]` and replaces the answer / reference-solution body with `@stored-in-ims`. **Run `git pull` before your next push**, or your push is rejected as non-fast-forward. If you edited `rules.vr` without supplying new cleartext answers, the workflow still runs a read-only fingerprint and step-order check against HANA so renumbered or reworded questions cannot silently bind to the wrong stored answer.
 5. **QA preview.** The workflow dispatches a QA build of the PR head commit and posts (or updates) one sticky comment on the PR with a link to `https://developers.sap.com/tutorials-qa/<slug>` for each changed tutorial. The build takes about 90 seconds. Every push to the PR refreshes the same comment and rebuilds the preview.
 6. **Review and merge.** A reviewer approves the PR (see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Use **Squash and merge**; it is the only merge method enabled on migrated repos, and the PR branch is deleted automatically. Merging to the default branch triggers the production rebuild of `/tutorials/<slug>`.
 
@@ -71,12 +71,13 @@ A local `tutorials-ims` dev server (`npm run fetch-tutorials` + `npm run dev`, s
 
 ### 4.1 What is stored where
 
-On the default branch of a migrated repo, `rules.vr` never contains a correct answer:
+On the default branch of a migrated repo, `rules.vr` never contains a correct answer or reference solution:
 
 - Multiple-choice and single-choice options are all written `[ ]`, and the first line under `###Match` is the sentinel `@stored-in-ims`.
 - Text and AI-judged questions have `@stored-in-ims` as their `###Match` body.
+- `[CODECHECK_N]` blocks with a `###ReferenceSolution` have `@stored-in-ims` as their `###ReferenceSolution` body (#3421).
 
-The real answers live in the platform database (`TutorialValidationRules`, and `ValidateAnswerSpecs` for AI-judged questions). When the tutorial is published and a rule carries `@stored-in-ims` (or only `[ ]` options), the platform keeps the answer it already has for that question; it does not overwrite it with a blank.
+The real answers live in the platform database (`TutorialValidationRules`, `ValidateAnswerSpecs` for AI-judged questions, and `CodeCheckSpecs` for code checks). When the tutorial is published and a rule carries `@stored-in-ims` (or only `[ ]` options), the platform verifies that the normalized question + options fingerprint still matches the stored question (#3422) and keeps the stored answer; it never overwrites it with a blank or silently binds it to a different question.
 
 Learners are graded on the server. In production builds the correct answers are removed from the page's embedded `tutorial-data`:
 
@@ -91,15 +92,16 @@ Do all of this **on your PR branch**, never directly on the default branch.
 
 | What you want to do | What to write in `rules.vr` |
 | --- | --- |
-| Edit the **wording** of a question or option, fix a typo | Change the text only. Leave every `[ ]` and the `@stored-in-ims` line as they are. The stored answer is kept. If you reword an option that is a correct answer, also see "Change the answer" below, because the stored answer is matched to the option text. |
+| Edit the **wording** of a `[VALIDATE_N]` question or option, or **renumber / reorder** questions | Whenever you change question text, option text/order, `[VALIDATE_N]` step numbers, or question order within a step, **also mark `[x]` on the correct option(s) (or re-type the cleartext `###Match` answer)** — or edit via SAGE, which hydrates and re-saves answers automatically. Leaving `@stored-in-ims` after changing a question or moving its step fails the PR check (`answer_fingerprint_mismatch`) so an answer can never silently attach to the wrong question (#3422). |
 | Add a **new multiple-choice question** | Write the `[VALIDATE_N]` block with `###Rule` `single-choice` or `multiple-choice` and mark the correct option(s) `[x]`. The bot stores the answer and rewrites to `[ ]` + `@stored-in-ims`. |
 | **Change the answer** of an existing choice question | Mark `[x]` on the correct option(s). For `multiple-choice` mark **all** correct options, not just the one you changed: the set of `[x]` options replaces the stored set. |
 | Add or change an **exact-match / alpha-only** answer | Replace `@stored-in-ims` under `###Match` with the cleartext answer. |
 | **AI-judged** free-text question | `###Rule` `exact-match`, `###Grading` `ai-judged`, and the reference answer as cleartext under `###Match`. It is stored server-side and never reaches the page. Do not combine `ai-judged` with a choice rule. |
 | **Regex** rule (`regex`, `regex-begins-with`) | Written like an AI-judged question: the cleartext reference goes under `###Match`; the platform grades it with the AI grader and stores the reference server-side. |
 | Generate questions at build time | Add `[AUTOAUTHOR_N]`, `[AUTOAUTHOR_ALL]`, or the `[AUTOAUTHOR_VIDEO_*]` forms. Nothing secret is stored in git, so there is nothing to sync. This is the recommended default for new tutorials in #1729; hand-authored `[VALIDATE_N]` questions remain fully supported and always win over `[AUTOAUTHOR_*]` for the same step. |
-| Grade pasted code | Add a `[CODECHECK_N]` block (and optionally `###AllowFileUpload` / `###Files`). See the warning below. |
-| Add domain guidance for the AI grader | One `[GRADING_CONTEXT]` block per `rules.vr`. |
+| Grade pasted code | Add a `[CODECHECK_N]` block (and optionally `###AllowFileUpload` / `###Files` / `###ReferenceSolution`). `###ReferenceSolution` is synced to `CodeCheckSpecs` in HANA and rewritten to `@stored-in-ims` on your PR branch (#3421); editing only `###Goal` or `###Hints` later preserves the stored reference solution. |
+| Add domain guidance for the AI grader | One `[GRADING_CONTEXT]` block per `rules.vr` (guidance only — never put literal answers in `[GRADING_CONTEXT]`, as it stays cleartext in git). |
+| Add executable verification steps | `[ASSERT_N]` (`cmd` / `http` / `file`). Stays cleartext in `rules.vr` by design because it compiles into the downloadable `verify.sh` bundle. |
 | Add an interactive challenge | `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]`, or `[CHALLENGE_ALL]` (opt-in only). |
 | **Remove** a question | Delete its block. The platform replaces the stored question set for the tutorial with the file's contents when it is published. |
 | **No quiz** | Do not create `rules.vr`, and omit `auto_validation`. |
@@ -133,23 +135,19 @@ After the bot commit, the same block on your branch reads:
 [ ] @readonly
 ```
 
-> [!WARNING]
-> **`[CODECHECK_N]` blocks are not sanitized.** Only `[VALIDATE_N]` answers are synced and stripped. A `###ReferenceSolution` inside `[CODECHECK_N]` stays in `rules.vr` as written, so in a public repo it is readable on GitHub. Do not put anything in a reference solution that you would not publish (tracked in [#3421](https://github.com/sap-tutorials/tutorials-ims/issues/3421)). The platform itself still keeps the reference solution away from the learner's browser.
-
-> [!WARNING]
-> **Answers are matched by step number and question order.** The stored answer for a question is found by its `[VALIDATE_N]` step number plus its position within that step. If you insert or remove a step and renumber the `[VALIDATE_N]` markers, or reorder questions inside a step, a question can end up pointing at a different stored answer. After renumbering or reordering, mark `[x]` again (or re-type the cleartext `###Match`) for every question that moved (tracked in [#3422](https://github.com/sap-tutorials/tutorials-ims/issues/3422)).
+> [!NOTE]
+> **Fingerprint & step-order protection (#3422).** Stored `[VALIDATE_N]` answers are verified against a normalized fingerprint of `(ruleType, questionText, options)` at `(stepNumber, questionId)`. If a PR renumbers `[VALIDATE_N]` steps, reorders questions within a step, or changes question/option wording while leaving `@stored-in-ims`, the PR check fails with an actionable message telling you which question moved or changed so you can re-mark `[x]` / re-supply `###Match` (or save via SAGE). When you renumber steps **and** supply the updated answers, the workflow emits an informational warning confirming the order change and syncs the new positions.
 
 > [!NOTE]
 > **Cleartext answers can exist briefly in PR-branch history.** Between your push and the bot's sync commit, and in any earlier commit of the PR, the `[x]` answers are visible in git history of the PR branch. Squash and merge removes them from the default branch. If an answer was committed in cleartext to a **default branch** (for example through a merge that skipped the workflow), tell a maintainer; it is stored in the platform but it is also public in git.
 
 ### 4.3 Brand-new tutorials
 
-The answer sync writes to an existing tutorial record in the platform. For a slug that has never been published, the sync endpoint answers "tutorial not found". The workflow tolerates that response (it only fails on other errors), **but it still rewrites your `rules.vr` to `[ ]` and `@stored-in-ims`**, so the answers would not be stored anywhere. Until this is fixed ([#3420](https://github.com/sap-tutorials/tutorials-ims/issues/3420)), for a brand-new tutorial:
+You can author a brand-new tutorial (`tutorials/<new-slug>/<new-slug>.md`) **and** its hand-authored `rules.vr` (`[VALIDATE_N]`, `[CODECHECK_N]`, or `[AUTOAUTHOR_*]`) in a **single PR** (#3420):
 
-- Prefer `[AUTOAUTHOR_*]`, which needs no stored answers, or
-- Publish the tutorial first (a PR without hand-authored `[VALIDATE_N]` questions), then add the quiz in a follow-up PR.
-
-Check the "Sync & strip cleartext rules.vr answers to HANA" step in the workflow run if you are unsure what was stored. Also expect that a quiz in the QA preview of a not-yet-published slug cannot be graded, because grading reads the platform's stored rules.
+- When the slug has not been published yet, the PR sync stages your answers in `StagedRulesVrAnswers` keyed by `<new-slug>`, and **only strips cleartext from `rules.vr` after every sync call succeeds** (any HTTP error leaves your cleartext untouched on the branch and fails the step loudly).
+- Deterministic quizzes on `/tutorials-qa/<new-slug>` grade against those staged rules during QA preview.
+- When you **Squash and merge**, the first production publish creates the `Tutorials` record, promotes the staged answers into `TutorialValidationRules` / `ValidateAnswerSpecs` / `CodeCheckSpecs`, and cleans up the staging rows automatically.
 
 ## 5. Editing: GitHub web UI, local Git, SAGE
 
@@ -159,10 +157,10 @@ Check the "Sync & strip cleartext rules.vr answers to HANA" step in the workflow
 | **Local Git** | Normal branch, commit, push, PR flow. Run `git pull` (or `git pull --rebase`) after the bot's sync commit before you push again. |
 | **SAGE VS Code extension** | SAGE detects single-repo workspaces automatically (a clone of `<repo>` that contains `.github/workflows/tutorial-pr.yml`, or the `sage.singleRepoGroups` setting), shows and saves the real answers instead of the sanitized file, and opens or updates the single PR for QA preview and squash-merge. The support is merged in the extension but ships with the **next SAGE release after 2.1.3**; check the version on `/api-docs/sage/`. With an older version, edit `rules.vr` as in section 4.2. |
 
-SAGE backend operations (available on both `AuthorService`, which requires `Tutorial.Author`, and `AuthorSageService`, which requires a signed-in user):
+SAGE backend operations (available on both `AuthorService`, which requires `Tutorial.Author`, and `AuthorSageService`, which requires a signed-in user; both enforce tutorial ownership via `MyTutorialsView`, with `Admin` bypass on `AuthorService` — #3423):
 
-- `POST /author/hydrateRulesVr` with `{ slug, rulesVrContent }` returns `{ hydratedContent, foundRules }`: the sanitized file with `[x]` / `###Match` filled in from the platform, so you can edit the real answers. It returns 404 if the slug is unknown.
-- `POST /author/saveRulesVrAnswers` with `{ slug, rulesVrContent }` returns `{ sanitizedContent, savedValidationRules, savedAiSpecs, hadCleartextAnswers }`: it stores the answers and gives back the sanitized content to commit.
+- `POST /author/hydrateRulesVr` with `{ slug, rulesVrContent }` returns `{ hydratedContent, foundRules }`: the sanitized file with `[x]` / `###Match` / `###ReferenceSolution` filled in from the platform, so you can edit the real answers. Returns 404 if the slug is unknown, 403 if you do not own the tutorial.
+- `POST /author/saveRulesVrAnswers` with `{ slug, rulesVrContent }` returns `{ sanitizedContent, savedValidationRules, savedAiSpecs, hadCleartextAnswers }`: it stores the answers (verifying question fingerprints on `@stored-in-ims` entries) and gives back the sanitized content to commit. Returns 404 if unknown, 403 if non-owner, 409 on sentinel fingerprint mismatch.
 
 See [sage-extension-migration.md](../developers/reference/sage-extension-migration.md) and [author-service.md](../developers/architecture/author-service.md) for the service details.
 
@@ -177,7 +175,7 @@ If you do not have write access, you can fork the repo and open a PR for Markdow
 
 ## 7. What happens to answers and history
 
-- **Answers.** They are stored in the platform database and survive rebuilds, merges, and rollbacks of the Markdown. Production rebuilds keep them as long as the question is still in `rules.vr` with the same step number and position.
+- **Answers.** They are stored in the platform database and survive rebuilds, merges, and rollbacks of the Markdown. Production rebuilds keep them when `@stored-in-ims` matches the stored normalized `(ruleType, questionText, options)` fingerprint at `(stepNumber, questionId)`.
 - **Sync timing.** The sync runs when you push the PR, not when you merge. The platform's answer store is updated at PR time, so a changed answer takes effect for any grading that reads the store before the PR is merged.
 - **Contributor credits and dates.** Historic contributors and creation dates are pinned in the platform (`TutorialContributors`, `TutorialMeta`), and new commits add to them. Migration compacts the repo's git history to one baseline commit, so `git log` / `git blame` of migrated repos show the baseline for older lines; the credits on the tutorial page are not affected.
 - **Images.** Images are re-compressed once during migration. Keep using relative paths and the slug folder.
@@ -192,12 +190,12 @@ If you do not have write access, you can fork the repo and open a PR for Markdow
 | `/tutorials-qa/<slug>` returns 403 | You do not hold `Tutorial.Author`, or your session predates the grant | Request the role ([README](README.md#requesting-qa-channel-access)); log out and back in. |
 | My push is rejected (non-fast-forward) | The bot committed the answer sync to your branch | `git pull --rebase`, then push. If `rules.vr` conflicts, keep the sanitized version (`[ ]` + `@stored-in-ims`): the answers are already stored. Re-mark `[x]` only for edits you made after the sync. |
 | Bot commit never appears though I added `[x]` | The workflow skipped or failed the sync step | Open the run and read the "Sync & strip" step. If it says `CAP_BASE_URL or CONTENT_API_KEY unset`, the repo secrets are missing and the answers were **not** stored and **not** stripped: ask a maintainer to set them before you merge. |
-| The workflow is red at "Sync & strip" | The platform returned an error other than "not found" | Re-run the failed job. If it persists, report it with the run link. |
+| The workflow is red at "Sync & strip" | Either a question/step was renumbered, reordered, or reworded while still carrying `@stored-in-ims` (`HTTP 409 answer_fingerprint_mismatch`), or the platform returned an error (cleartext answers were left untouched) | Read the `::error` annotation on `rules.vr`. For a 409 mismatch, mark `[x]` / write the cleartext `###Match` answer for the moved or edited question (or save via SAGE) and push again. For transient 5xx errors, re-run the failed job. |
 | The workflow is red at the QA dispatch step | The dispatch token or GitHub App is not configured for the repo | Ask a maintainer to check the repo's dispatch secrets. |
-| My answers show `[ ]` in my local file | Expected. The default branch never has cleartext answers. | Mark `[x]` again if you need to change an answer (section 4.2). |
+| My answers show `[ ]` in my local file | Expected. The default branch never has cleartext answers. | Mark `[x]` again if you need to change an answer (section 4.2), or open the tutorial in SAGE to hydrate answers locally. |
 | A quiz question is missing from the preview | A choice question with neither `[x]` nor the `@stored-in-ims` line is dropped | Restore the `@stored-in-ims` line (or mark the correct option `[x]`). |
-| Quiz says the answer is wrong after a step was renumbered | Stored answers are keyed by step number and position | Re-mark `[x]` / re-type the `###Match` answers for the moved questions (section 4.2). |
-| Quiz cannot be graded in the preview of a new tutorial | The platform has no stored rules for a slug that has never been published | See [section 4.3](#_4-3-brand-new-tutorials). |
+| PR check warns/fails after a step was renumbered or a question was edited | Stored answers verify the question+options fingerprint at `(stepNumber, questionId)` (#3422) | Re-mark `[x]` / re-type the `###Match` answers for the moved or edited questions (section 4.2), or save via SAGE. |
+| AI-judged or CodeCheck grading unavailable on a brand-new tutorial's QA preview | Deterministic `[VALIDATE_N]` quizzes grade against staged answers in QA (#3420), whereas AI/CodeCheck endpoints on `tutorials-srv` require the `Tutorials` row created at first merge | Verify deterministic quizzes on QA; AI-judged and CodeCheck staged specs promote automatically on Squash and merge. |
 | "Merge blocked" / approval keeps disappearing | A PR needs at least one approval from someone other than the last pusher, and a new push (including the bot's sync commit) can clear earlier approvals | Ask for review after the bot commit has landed and avoid further pushes. See [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md). |
 | Only "Squash and merge" is offered | By design on migrated repos | Use it. |
 | `git pull` reports unrelated histories | You are using a clone made before the repo's history was compacted | Make a fresh clone (section 2). |

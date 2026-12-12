@@ -14,9 +14,9 @@ for an SAP tutorial.
 - **Single-Repo Authoring (`#1729` — migrated topic repos, starting with `developer-advocates`):**
   - **File path:** `sap-tutorials/<repo>/tutorials/<slug>/rules.vr` (right next to `<slug>.md` in the public repository).
   - **How answers stay hidden:** All quiz validation (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`, and `ai-judged`) runs **server-side** (`POST /content/validate-rule` and `POST /api/validate-answer`). Reference answers are never shipped in the page HTML.
-  - **Editing on GitHub / PR branch:** Authors mark `[x]` or write `###Match: <answer>` on their PR branch. The repo's `tutorial-pr.yml` workflow (or SAGE via `AuthorService.saveRulesVrAnswers`) pushes the answer to HANA (`TutorialValidationRules` / `ValidateAnswerSpecs`) and rewrites `[x]` → `[ ]` + `@stored-in-ims` on the branch before merge.
-  - **Editing question text later:** Leave `[ ]` and `@stored-in-ims` untouched when only editing question/option wording — the publish pipeline automatically preserves the stored answer in HANA.
-  - **Round-trip viewing/editing:** SAGE and `AuthorService.hydrateRulesVr(slug, rulesVrContent)` hydrate the live `[x]` and `###Match` values from HANA whenever an author wants to view or edit stored answers.
+  - **Editing on GitHub / PR branch:** Authors mark `[x]`, write `###Match: <answer>`, or write `###ReferenceSolution` (under `[CODECHECK_N]`) on their PR branch. The repo's `tutorial-pr.yml` workflow (or SAGE via `AuthorService.saveRulesVrAnswers`) pushes the secrets to HANA (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs`) and rewrites `[x]` → `[ ]` + `@stored-in-ims`, `###Match` → `@stored-in-ims`, and `###ReferenceSolution` → `@stored-in-ims` on the branch before merge (#3421).
+  - **Editing question or goal text later:** Leave `@stored-in-ims` untouched when editing `[CODECHECK_N]` goal/hints; for `[VALIDATE_N]` questions, re-mark `[x]` or write the cleartext `###Match` (or edit via SAGE) whenever you change question wording, options, or step order (#3422).
+  - **Round-trip viewing/editing:** SAGE and `AuthorService.hydrateRulesVr(slug, rulesVrContent)` hydrate the live `[x]`, `###Match`, and `###ReferenceSolution` values from HANA whenever the tutorial's owner (or an `Admin` on `AuthorService`) wants to view or edit stored answers (#3423).
 - **Legacy Dual-Repo Fallback (unmigrated repos):**
   - `sap-tutorials/<repo>-Contribution/tutorials/<slug>/rules.vr` — `fetchRulesVr()` checks the public `<repo>` first (when enabled) and automatically falls back to `<repo>-Contribution`.
 - **Tutorial frontmatter link:** Set `auto_validation: true` in the tutorial's `<slug>.md` frontmatter whenever a `rules.vr` file is present.
@@ -169,7 +169,7 @@ with technical node types.
 
 ## 6. AI Code Checks (`[CODECHECK_N]`)
 
-Lets learners paste code in step `N` and get structured AI feedback (`pass` / `partial` / `fail`, suggestions, and correct aspects). `###ReferenceSolution` stays server-side in `CodeCheckSpecs` and never reaches the browser.
+Lets learners paste code in step `N` and get structured AI feedback (`pass` / `partial` / `fail`, suggestions, and correct aspects). `###ReferenceSolution` stays server-side in `CodeCheckSpecs`: in single-repo topics it is stripped to `@stored-in-ims` on PR branches so it is neither readable on GitHub `main` nor shipped to the browser (#3421).
 
 ```text
 [CODECHECK_3]

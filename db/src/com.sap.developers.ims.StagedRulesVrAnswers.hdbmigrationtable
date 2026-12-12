@@ -1,0 +1,13 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_StagedRulesVrAnswers (
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  slug NVARCHAR(200) NOT NULL,
+  artifactKind NVARCHAR(30) NOT NULL,
+  itemKey NVARCHAR(120) NOT NULL,
+  stepNumber INTEGER,
+  payloadJson NCLOB,
+  PRIMARY KEY(slug, artifactKind, itemKey)
+)
