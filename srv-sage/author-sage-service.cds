@@ -166,4 +166,23 @@ service AuthorSageService {
   action lookupNaming(query : String, limit : Integer) returns array of NamingLookupItem;
 
   action auditMarkdownNaming(markdown : LargeString) returns array of NamingDiagnosticItem;
+
+  // ── Issue #1729: Single-repo rules.vr hydration & answer ingestion ─────────
+  action hydrateRulesVr(
+    slug           : String,
+    rulesVrContent : LargeString
+  ) returns {
+    hydratedContent : LargeString;
+    foundRules      : Integer;
+  };
+
+  action saveRulesVrAnswers(
+    slug           : String,
+    rulesVrContent : LargeString
+  ) returns {
+    sanitizedContent     : LargeString;
+    savedValidationRules : Integer;
+    savedAiSpecs         : Integer;
+    hadCleartextAnswers  : Boolean;
+  };
 }
