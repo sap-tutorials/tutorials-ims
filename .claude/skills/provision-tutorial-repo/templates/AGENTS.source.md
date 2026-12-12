@@ -20,8 +20,9 @@ repository should follow the rules below and load the specialized skills in `.cl
    - Each tutorial lives at `tutorials/<slug>/<slug>.md` (or `tutorials/<slug>.md`) with its images in `tutorials/<slug>/`.
    - The filename (without `.md`) is the canonical **slug** (`/tutorials/<slug>`). Slugs MUST be lowercase (`[a-z0-9-]`) and unique across the `sap-tutorials` org.
    - Reference images using **relative paths** (`![alt](001-step.png)`), never raw `https://github.com/...` URLs.
-2. **Never commit `rules.vr` to this public repository:**
-   - Quiz validation files (`rules.vr`), reference answers, and AI grading specs belong exclusively in the private companion repository (`sap-tutorials/<repo>-Contribution/tutorials/<slug>/rules.vr`).
+2. **`rules.vr` location (Single-Repo vs. Legacy Dual-Repo):**
+   - **Migrated Single-Repo repositories** (carrying `.github/workflows/tutorial-pr.yml`, such as `developer-advocates`): `tutorials/<slug>/rules.vr` lives in this public repository with answers stored in HANA (`@stored-in-ims`); PR branches sync & strip `[x]` / `###Match` answers automatically.
+   - **Unmigrated Dual-Repo repositories:** Quiz validation files (`rules.vr`) live in the private companion repository (`sap-tutorials/<repo>-Contribution/tutorials/<slug>/rules.vr`) until that topic repository is migrated.
 3. **Branch protection — always open a PR:**
    - Direct pushes to the default branch (`main`/`master`) are blocked by org rulesets. Always create a feature branch and open a pull request.
 4. **Frontmatter & tag validation (`parser: v2`):**
