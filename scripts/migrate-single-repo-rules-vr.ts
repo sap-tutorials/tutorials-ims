@@ -18,7 +18,7 @@
 // Usage:
 //   npx tsx scripts/migrate-single-repo-rules-vr.ts --repo=developer-advocates [--dry-run] [--push-hana] [--write-dir=/path/to/developer-advocates]
 
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { sanitizeRulesVr } from '../srv/lib/rules-vr-serializer.js';
 
@@ -188,6 +188,27 @@ async function main() {
         mkdirSync(dirname(outPath), { recursive: true });
         writeFileSync(outPath, sanitizedContent, 'utf-8');
         writtenCount++;
+      }
+    }
+  }
+
+  if (!args.dryRun && args.writeDir) {
+    // [#1729] Legacy public repos contain `rules.vr` in `.gitignore` from the
+    // dual-repo era. Remove that ignore line so sanitized `rules.vr` files are
+    // tracked in Git under single-repo authoring.
+    const gitignorePath = join(args.writeDir, '.gitignore');
+    if (existsSync(gitignorePath)) {
+      const rawIgnore = readFileSync(gitignorePath, 'utf-8');
+      const cleanedIgnore = rawIgnore
+        .split(/\r?\n/)
+        .filter((line) => {
+          const trimmed = line.trim();
+          return trimmed !== 'rules.vr' && trimmed !== '**/rules.vr' && trimmed !== '/tutorials/**/rules.vr';
+        })
+        .join('\n');
+      if (cleanedIgnore !== rawIgnore) {
+        writeFileSync(gitignorePath, cleanedIgnore, 'utf-8');
+        console.log('[migrate-1729] Removed legacy `rules.vr` entry from .gitignore');
       }
     }
   }
