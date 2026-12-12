@@ -68,12 +68,17 @@ jobs:
 
       - name: Sync & strip cleartext rules.vr answers to HANA
         id: sanitize
-        if: ${{ steps.detect.outputs.all_slugs != '' && secrets.CONTENT_API_KEY != '' && secrets.CAP_BASE_URL != '' }}
+        if: ${{ steps.detect.outputs.all_slugs != '' }}
         env:
           ALL_SLUGS: ${{ steps.detect.outputs.all_slugs }}
           CAP_BASE_URL: ${{ secrets.CAP_BASE_URL }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: |
+          if [ -z "${CAP_BASE_URL:-}" ] || [ -z "${CONTENT_API_KEY:-}" ]; then
+            echo "CAP_BASE_URL or CONTENT_API_KEY unset — skipping HANA answer sync."
+            echo "modified=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           node - <<'EOF'
           const fs = require('node:fs');
           const path = require('node:path');
@@ -204,7 +209,7 @@ jobs:
 
       - name: Mint GitHub App token (when configured)
         id: app-token
-        if: ${{ vars.USE_GITHUB_APP == 'true' || secrets.TUTORIALS_APP_PRIVATE_KEY != '' || secrets.TUTORIALS_DISPATCH_APP_PRIVATE_KEY != '' }}
+        if: ${{ vars.USE_GITHUB_APP == 'true' }}
         continue-on-error: true
         uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
         with:
