@@ -115,6 +115,47 @@ isolated nodes.
 `activityTaskSlug`, `activityTaskType`, plus `embedding`/`embeddingVec` for the
 semantic-search `external` corpus (backfilled by `freshness-corpus-embedding`).
 
+## SAP Naming Center (#3384)
+
+The official SAP Naming Center catalog (approved product / service / technology
+/ AI-agent names) is stored in HANA and used to keep concept names, search, the
+glossary, Joule, MCP, and author tooling aligned with brand-approved terminology.
+Schema: `db/naming.cds`.
+
+| Entity | Purpose |
+|--------|---------|
+| `NamingEntries` | One row per Naming Center request (`requestId`, `canonicalName`, `approvedAbbreviation`, `definition`, `formerlyKnownAs`, author-only guidance fields, parsed rule flags). Editorial overlay columns (`isGlossaryTerm`, `isInLocalBundle`, `shortTooltip`, `publicDocsUrl`, `concept`, embeddings) survive re-imports. |
+| `NamingTermMappings` | Flattened lookup of trigger terms (`DEPRECATED_NAME`, `TRANCHE_RENAME`, `INCORRECT_TERM`, `INCORRECT_PHRASE`, `APPROVED_ABBR`, `CANONICAL_NAME`) with `replacementText` and `confidence` (`HIGH` / `CONTEXTUAL`). |
+| `NamingImportRuns` | Audit trail of imports (source file SHA-256, inserted / updated / unchanged counts). |
+
+**Ingest.** Delta upsert keyed on `requestId` (`srv/lib/naming/naming-sync.js`),
+skipping rows whose `contentHash` is unchanged. Three entry points:
+
+- Admin UI / OData: `AdminService.importNamingWorkbook(fileBase64, filename, dryRun, force)` (upload the Naming Center `.xlsx` export; `@requires: 'Admin'`).
+- CLI: `npm run seed-naming` (`scripts/seed-naming.cjs`; dry-run by default, `--commit` to write, `--file <export.xlsx>` to read a workbook, `--write-snapshot` to regenerate `data/naming/naming-center-snapshot.json.gz`). Without `--file` it loads the committed snapshot.
+- Read-only admin entities `NamingEntries`, `NamingTermMappings`, `NamingImportRuns` on `AdminService`.
+
+**Visibility boundary.** Public surfaces get only the public projection
+(`projectPublicNamingEntry` in `packages/core/naming-queries.js`: canonical
+name, slug, type, category, abbreviation, descriptors, trademark, sanitized
+definition, former names, tooltip, docs URL). Author / Admin / SAGE surfaces
+use `projectAuthorNamingEntry`, which adds usage guidance, incorrect terms,
+naming history, `brandUrl`, and PPMS number.
+
+**Consumers.**
+
+| Surface | How |
+|---------|-----|
+| KG concepts | `AdminService.linkNamingToConcepts(dryRun)` (`linkConceptsToNaming`) matches active `Concepts` to entries by slug, canonical name, abbreviation, or term mapping; sets `NamingEntries.concept`, aligns `Concepts.name` to the canonical name, seeds a `DRAFT` description from the public definition when the concept has none (never overwrites an existing or `APPROVED` one), and inserts `ConceptAliases` with `source = 'NAMING_CENTER'` so search resolves old names and acronyms. |
+| Glossary | Anonymous `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe entries flagged `isGlossaryTerm` (`buildGlossaryFeed`). |
+| MCP | Anonymous `SearchService` function `lookup_sap_term(query, limit)` (public-safe fields only; resolves outdated names via term mappings). |
+| Joule | `expandQueryWithNaming()` expands legacy names before `searchTutorials` / `getRelevantSteps` retrieval; see [Joule](./joule.md). |
+| Freshness detector | `scanProductNaming()` adds `category: 'product-naming'` findings from HIGH-confidence rules (fail-open). |
+| Authors / SAGE | `AuthorService` and `AuthorSageService` expose `getNamingBundle(etag)` (ETag-cached rule bundle for the fast local linter), `lookupNaming(query, limit)`, and `auditMarkdownNaming(markdown)`; scope `Tutorial.Author`. |
+
+For the approved-name rename program itself, see
+[Product naming update plan](../operations/product-naming-update-plan.md).
+
 ## Sidebar integration (Phase 5 / #850)
 
 `SidebarPanel.vue` and `ExpandedPanel.vue` are data-driven since #850. Adding a
@@ -127,7 +168,7 @@ No per-type `v-if` / `v-else-if` branches are needed — the sidebar reads
 
 ## Concept-page layout sections
 
-Sections in `hugo/layouts/concepts/single.html` append in priority order:
+Sections in `srv/lib/templates/concept-detail.ejs` (server-rendered by CAP) append in priority order:
 
 | # | Section | data-kg-section | Phase |
 |---|---------|----------------|-------|

@@ -116,6 +116,8 @@ Branch groups and skip-runs compose freely — a tutorial can have several of ea
 ## Testing your conditions with the debug override {#debug-override}
 
 > **Audience:** authors with `Tutorial.Author` or `Admin` scope.
+>
+> **Where do `/tutorials-qa/<slug>` pages come from?** In a migrated single-repo topic, the link posted by the PR workflow (build from your PR branch). In a repo not yet migrated, from the `*-Contribution` repo. The debug override works the same on both.
 
 When you write a `[BRANCH_BEGIN ... condition="profile.deployment == 'cloud'"]` directive, you need a way to test both arms of the branch without changing your own learning preferences in `/me/`. The `?profile.<field>=<value>` query parameter does exactly that.
 

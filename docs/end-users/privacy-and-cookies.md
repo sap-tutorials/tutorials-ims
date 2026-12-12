@@ -31,7 +31,11 @@ You'll see the banner the first time you visit. Your choice is remembered for fu
 
 Open the cookie settings link in the page footer to change your category choices at any time.
 
-To delete your account or request anonymization of your history, contact SAP support. Anonymization removes your sign-in and completion history; it can't be undone.
+To request a copy of the personal data we hold about you, or to delete your account / request anonymization of your history, contact SAP support. A platform administrator can produce a JSON export of your data (sign-in identifiers, completions, preferences, and other records linked to your account); this is handled by people, not a self-service button. Anonymization removes your sign-in and completion history; it can't be undone.
+
+If you only want to combine two accounts of your own, use [Merge account history](me-page.md#merging-history-from-another-account) instead.
+
+Feedback comments are shown to tutorial authors without your name or email. If you opt in to a blind email reply, the platform relays the reply to you; the author never sees your address.
 
 ## SAP corporate privacy policy
 

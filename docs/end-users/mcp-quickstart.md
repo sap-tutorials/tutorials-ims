@@ -19,23 +19,28 @@ Three CDS services are mounted under `/mcp/*` using `@cap-js/mcp@1.1.1` over the
 
 | Service | Mount | Curated tools |
 | --- | --- | --- |
-| SearchService | `/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `search_events`, `search_channels` |
+| SearchService | `/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term` |
 | HomepageService | `/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
-| KnowledgeGraphService | `/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next` |
+| KnowledgeGraphService | `/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_learning_path` (plus `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community`) |
 
 One-liners:
 
-- **`search_tutorials`** — full-text search across published tutorials.
-- **`list_missions`** — enumerate curated learning missions.
-- **`get_mission`** — fetch a mission's ordered tutorial list by slug.
-- **`get_tutorial`** — fetch a single tutorial's metadata and rendered steps.
-- **`search_events`** — search the public SAP community events catalog (CodeJams, Devtoberfest, TechEd, user groups) by text, type, and region.
-- **`search_channels`** — search the public external-channels catalog (SAP and community YouTube channels, blogs, podcasts, feeds) by text, category, platform, and owner scope.
-- **`get_recent_news`** — recent SAP Developer News episodes shown on the homepage.
-- **`get_recent_videos`** — recent SAP Developers YouTube videos shown on the homepage.
-- **`get_news_detail`** — full article body for one news item, fetched by its URL (complements `get_recent_news`).
-- **`kg_prerequisites`** — concepts you should already know before this tutorial.
-- **`kg_what_to_learn_next`** — recommended follow-on tutorials from the knowledge graph.
+- **`search_tutorials`** - full-text search across published tutorials.
+- **`list_missions`** - enumerate curated learning missions.
+- **`get_mission`** - fetch a mission's ordered tutorial list by slug.
+- **`get_tutorial`** - fetch a single tutorial's metadata and rendered steps.
+- **`get_tutorial_step`** - one step of a tutorial as markdown (default) or HTML; optional `variants` picks a branch such as `{"runtime":"java"}`.
+- **`search_events`** - search the public SAP community events catalog (CodeJams, Devtoberfest, TechEd, user groups) by text, type, and region.
+- **`search_teched`** - search the public TechEd session catalog by text, venue, and track.
+- **`search_channels`** - search the public external-channels catalog (SAP and community YouTube channels, blogs, podcasts, feeds) by text, category, platform, and owner scope.
+- **`semantic_search`** - meaning-based search over tutorials, concepts, and external content (you send text only; may be switched off by the operators).
+- **`lookup_sap_term`** - look up the current official SAP product or service name, abbreviation, and rename history from the SAP Naming Center, even from an outdated name.
+- **`get_recent_news`** - recent SAP Developer News episodes shown on the homepage.
+- **`get_recent_videos`** - recent SAP Developers YouTube videos shown on the homepage.
+- **`get_news_detail`** - full article body for one news item, fetched by its URL (complements `get_recent_news`).
+- **`kg_prerequisites`** - concepts you should already know before this tutorial.
+- **`kg_what_to_learn_next`** - recommended follow-on tutorials from the knowledge graph.
+- **`kg_learning_path`** - ordered prerequisite path toward a tutorial, mission, or group goal.
 
 Full parameter reference: [docs/developers/reference/mcp-server.md](../developers/reference/mcp-server.md).
 
@@ -245,11 +250,17 @@ On first connection `mcp-remote` opens a browser tab for consent (PKCE, no clien
 | `get_my_missions` | Your mission progress |
 | `get_my_events` | Your registered upcoming events |
 | `get_my_completed_steps` | Completed step numbers for a specific tutorial |
-| `get_tutorial_step` | Full HTML content of a tutorial step |
+| `get_tutorial_step` | Content of a tutorial step (markdown by default, or HTML) |
 | `complete_step` | Mark a step done |
 | `reset_tutorial_progress` | Reset all progress on a tutorial |
 | `get_my_recommended_tutorials` | Persona-ranked tutorial recommendations |
 | `get_my_recommended_missions` | Persona-ranked mission recommendations |
+| `get_my_owned_tutorials` | Tutorials you author or own, with review-freshness (authors) |
+| `get_my_tutorial_feedback` | Learner ratings and comments for a tutorial you own (authors; no learner identity) |
+| `check_slug_available` | Check whether a new tutorial slug is free (authors) |
+| `search_taxonomy_tags` | Look up valid tag values for tutorial frontmatter (authors) |
+
+The four author tools only return data for tutorials you own; asking for someone else's tutorial feedback is rejected.
 
 > **Mint a PAT:** open [`/me/tokens/`](/me/tokens/) (self-service — any signed-in user with the **Tutorials MCP Users** role collection) and use **Create token**. The token is shown once at mint time — copy it immediately.
 

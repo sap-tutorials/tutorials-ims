@@ -14,7 +14,30 @@ Design: [#996 plan](../../superpowers/plans/2026-07-05-996-graphql-support.md)
 
 ## AppRouter
 
-Routes `/graphql` (`xsuaa`) and `/graphql/public` (`none`, DUAL_MOUNT only) declared **before** the `/graph/` regex in `approuter/xs-app.json`.
+Routes declared **before** the `/graph/` regex in `approuter/xs-app.json`:
+
+| Path | Approuter auth | Notes |
+|---|---|---|
+| `/graphql` | `xsuaa` | Authenticated endpoint (`KnowledgeGraphService`, `SearchService`, `DeveloperService`); GraphiQL enabled |
+| `/graphql/public` | none | Anonymous endpoint (`KnowledgeGraphService`, `SearchService` only); GraphiQL off |
+| `/graphql/schema.graphql` | none | Public SDL download (served from `srv/graphql/schema.graphql`, built into `gen/srv/`) |
+| `/graphql/_plugin` | blocked | Rewritten to `/404-not-found`; also returns 404 from CAP (`blockInternalGraphQLAdapter`). The plugin's internal collect-all mount must never be reachable |
+| `/graphql-pat` | none (PAT checked in CAP) | Headless access with an admin-scoped PAT (`Authorization: Bearer pat_...`); rewritten to `/graphql`. Inert (404) unless the `PAT_ADMIN_SCOPE_ENABLED` flag is on |
+
+## Access Boundary (#3330)
+
+`@cap-js/graphql` follows raw `db/` associations and ignores `@cds.api.ignore`, so a service projection can leak data through traversal even when the target entity is not exposed. `srv/lib/graphql-public-services.cjs` therefore hands the plugin a **filtered copy of the model** (the real services, handlers, `@requires`/`@restrict` and the database are untouched):
+
+- **Principal registry kept out of GraphQL** - `VerifiedPrincipals`, `PrincipalRoleGrants`, and `PrincipalErasureDecisions` are removed, along with any view projecting from them and any association targeting them.
+- **Private DB entities** - `UserIdentities`, `UserMetaData`, `PrizeRecords`, `AccomplishmentRecords`, `DeveloperEnvironmentTabs`, `DeveloperEnvironmentLinks`, `TutorialMeta`, `TutorialRepositories`, `MyTutorialsByUserId`, and `EventLogo` are removed from the GraphQL model (not reachable as roots or by traversal).
+- **`Users` allowlist** - only `ID`, `displayName`, `githubLogin`, `khorosLogin`, `khorosAvatarUrl`, `pictureUrl`, `authoredTutorials`, `tutorialContributions` stay reachable (for bylines). `sapId`, `email`, `uuid`, names, `khorosId`, audit columns, and all compositions are removed; `anonymizedAt` is hidden everywhere.
+- **`Events.taskRecords`** is hidden: the per-user row scoping on `TaskRecords` (#1232) only fires when `TaskRecords` is the query root, so traversal from `Events` would bypass it.
+
+When adding an entity that carries PII or per-user data, add it to `PRIVATE_DB_ENTITIES` (or `PRIVATE_ASSOCIATIONS`) in that file and extend `test/unit/graphql-schema-shape.test.js`.
+
+## Public endpoint guard
+
+`/graphql/public` evaluates `srv/lib/graphql-guard.js` per request: a selection depth cap and a field-count (complexity) cap, plus a block on `__schema`/`__type` introspection in PROD. It is gated by the `INPUT_VALIDATION_ENABLED` flag (default OFF) and fails open on any error. The authenticated `/graphql` endpoint is not guarded this way.
 
 ## Contract Enforcement
 
@@ -35,7 +58,7 @@ Routes `/graphql` (`xsuaa`) and `/graphql/public` (`none`, DUAL_MOUNT only) decl
 
 ## Safety Limits
 
-v1 posture: **bare minimum**. No depth limit, no cost limit, no persisted queries, introspection on everywhere. Revisit if abuse observed — adding `graphql-depth-limit` + `graphql-query-complexity` is a config-only change.
+v1 posture: **bare minimum on the authenticated endpoint**. No depth limit, no cost limit, no persisted queries, introspection on. The anonymous `/graphql/public` endpoint has a flag-gated depth/complexity guard and PROD introspection block (see [Public endpoint guard](#public-endpoint-guard)). Revisit the authenticated endpoint if abuse is observed.
 
 ## When Adding a New Service to the GraphQL Surface
 

@@ -4,6 +4,10 @@ How to write, preview, and publish tutorials on the SAP Developers tutorial plat
 
 This document describes the **current** authoring workflow and flags **planned improvements** in §11 below. If you have edit access to a repo under the [`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization, you are the audience.
 
+> [!IMPORTANT]
+> **Two authoring models coexist while repos are migrated one at a time ([#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729)).**
+> A migrated repo uses the **single-repo model**: one public repo, your PR is the QA preview, and squash-merging it publishes. Every other repo is still on the **legacy dual-repo model** with a private `<topic>-Contribution` companion for QA. Writing the Markdown (§3) is identical in both; the quiz files, the preview, and the publish steps differ. Sections that differ are marked **single-repo** or **legacy dual-repo**. To find out which model you are on, see [Which authoring model is my repo on?](README.md#which-authoring-model-is-my-repo-on). The complete single-repo guide is [single-repo-workflow.md](single-repo-workflow.md).
+
 ---
 
 ## 1. The big picture
@@ -15,34 +19,103 @@ sap-tutorials/<repo>/   ──▶   tutorials-ims CI               ──▶ dev
    *.md + images               (fetch → Hugo → publish)            /tutorials/<slug>
 ```
 
-You never touch the rendering pipeline, the Hugo site, or the database. You write Markdown in a tutorial repo, open a pull request, and after it is merged the platform takes over.
+You never touch the rendering pipeline, the Hugo site, or the database. You write Markdown in a tutorial repo, open a pull request, and after it is merged the platform takes over. In a migrated repo the pull request also gives you a QA preview before you merge.
 
 ---
 
 ## 2. Where tutorials live
 
-Tutorials are stored in repos under the [`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization. Each repo holds one tutorial set (typically grouped by product or topic). A single Markdown file in that repo represents one tutorial and becomes one URL on the platform.
+Tutorials are stored in repos under the [`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization. Each repo holds one tutorial set (typically grouped by product or topic). Each tutorial has its own folder under `tutorials/`, and the Markdown file inside it represents one tutorial and becomes one URL on the platform.
 
 Naming convention:
 
 | File | Becomes |
 |------|---------|
-| `sap-tutorials/abap-core-development/tutorials/abap-cloud-ui-from-interface.md` | `/tutorials/abap-cloud-ui-from-interface` |
+| `sap-tutorials/abap-core-development/tutorials/abap-cloud-ui-from-interface/abap-cloud-ui-from-interface.md` | `/tutorials/abap-cloud-ui-from-interface` |
 | `sap-tutorials/abap-core-development/tutorials/abap-cloud-ui-from-interface/001-find-interface.png` | image referenced from the tutorial |
+| `sap-tutorials/abap-core-development/tutorials/abap-cloud-ui-from-interface/rules.vr` | optional quiz file for the tutorial (see below) |
 
-The filename (without `.md`) becomes the **slug** — the public URL segment. Slugs must be unique across the entire `sap-tutorials` org.
+The folder name and Markdown filename (without `.md`) are the **slug** — the public URL segment. Slugs are lowercase letters, digits, and hyphens, and must be unique across the entire `sap-tutorials` org. Use the slug and the tutorial title consistently with the current product names; see [Product and service name changes](product-and-service-name-changes.md) before you name or title a tutorial.
 
 ### Quiz / validation files
 
-If your tutorial has a quiz, validation rules live in a parallel `<repo>-Contribution` repo (private) under the same org as a `rules.vr` file with the same slug. The platform fetches it automatically when the build runs.
+If your tutorial has a quiz, it lives in a `rules.vr` file with the same slug, and the platform fetches it automatically when the build runs. Where that file lives depends on your repo's authoring model:
 
-You can also have the platform **generate** quiz questions for you at build time with an `[AUTOAUTHOR_*]` directive in `rules.vr` (see the [AUTOAUTHOR live example](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials/use-autoauthor-to-generate-quiz-questions)):
+- **Single-repo (migrated repos):** `tutorials/<slug>/rules.vr` sits in the same public repo, next to `<slug>.md`, and you change it in the same PR. Correct answers are **not** kept in git on the default branch: choice options are written `[ ]` and answers are the marker `@stored-in-ims`, because the real answers are stored in the platform database. You still mark `[x]` or type a cleartext answer on your PR branch when you add or change one, and an automated commit on the PR moves it into the platform and strips it from the file. The full rules, a "what do I write" table, and the troubleshooting guide are in [single-repo-workflow.md](single-repo-workflow.md).
+- **Legacy dual-repo (repos not yet migrated):** `rules.vr` lives only in the parallel private `<repo>-Contribution` repo under the same org, at `tutorials/<slug>/rules.vr`, with cleartext answers.
+
+In either model, set `auto_validation: true` in the tutorial's frontmatter when a `rules.vr` exists. The directives below are written the same way in both models, and apply in all repos.
+
+> [!NOTE]
+> In **every** repo (migrated or not), production pages no longer ship correct answers for `single-choice`, `multiple-choice`, `exact-match`, and `alpha-only` questions in the page. The browser sends the learner's answers to the platform, which checks them on the server (no sign-in and no AI call for these types). `ai-judged` answers are graded by the AI grader. The VS Code preview and the QA channel still grade locally where the answer is in the file. See [validation-widget.md](../developers/architecture/validation-widget.md).
+
+You can also have the platform **generate** quiz questions for you at build time with an `[AUTOAUTHOR_*]` directive in `rules.vr` (see the [AUTOAUTHOR live example](https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com/tutorials/use-autoauthor-to-generate-quiz-questions)). For new tutorials in a migrated repo this is the recommended starting point, because nothing secret needs to be stored; hand-authored `[VALIDATE_N]` questions remain fully supported:
 
 - `[AUTOAUTHOR_3]` / `[AUTOAUTHOR_ALL]` — generate questions from the step's text (add `:mcq` or `:text` to restrict the type).
 - `[AUTOAUTHOR_VIDEO_3 url=https://youtu.be/…]` / `[AUTOAUTHOR_VIDEO_ALL url=https://youtu.be/…]` — generate questions from a **YouTube video's transcript** instead of the step text. Use the per-step form to quiz on the video referenced by one step, or the `_ALL` form for one quiz covering the whole tutorial's video. Add `:mcq` / `:text` the same way.
-- `[CHALLENGE_CAPSTONE]` / `[CHALLENGE_3]` / `[CHALLENGE_ALL]` — **opt in** to an interactive `json-render` Challenge Widget (scenario prose + MCQ and/or AI-graded free-text; add `:mcq` or `:text` to restrict the node type). Challenge widgets are strictly opt-in and only generated for tutorials/steps that declare a `[CHALLENGE_*]` directive in `rules.vr`.
+- `[CHALLENGE_CAPSTONE]` / `[CHALLENGE_3]` / `[CHALLENGE_ALL]` — **opt in** to an interactive `json-render` Challenge Widget (scenario prose + MCQ and/or AI-graded free-text; add `:mcq` or `:text` to restrict the node type). Challenge widgets are strictly opt-in and only generated for tutorials/steps that declare a `[CHALLENGE_*]` directive in `rules.vr`; a tutorial without one never gets a widget. `[CHALLENGE_CAPSTONE]` (the final substantive step) is the cheapest choice.
 
 A hand-authored `[VALIDATE_N]` question for a step always wins over any `[AUTOAUTHOR_*]` directive for that step — the generated questions are opt-in *extra* coverage, never an override. If a video has no captions the generated quiz is simply skipped; your build still succeeds.
+
+#### Hand-authored questions (`[VALIDATE_N]`)
+
+`N` is the 1-based step number (count the `###` headings in the tutorial); keep it in sync when you add, remove, or reorder steps. Each block has a `###Rule`, a `###Question`, and a `###Match`:
+
+```
+[VALIDATE_2]
+###Rule
+single-choice
+
+###Question
+Which annotation restricts a CAP service to signed-in users?
+
+###Match
+[ ] @restrict
+[x] @requires: 'authenticated-user'
+[ ] @readonly
+[VALIDATE_2]
+```
+
+| `###Rule` | Learner sees | `###Match` holds |
+|---|---|---|
+| `single-choice` | Radio buttons | Options, one marked `[x]` |
+| `multiple-choice` | Checkboxes | Options, one or more marked `[x]` |
+| `exact-match` | Text box | The expected text (compared case-insensitively) |
+| `alpha-only` | Text box | The expected text (the server check ignores everything except letters and digits) |
+
+Several blocks for the same step are allowed. For free-text questions that should be graded by AI instead of exact comparison, add `###Grading` with the value `ai-judged` and put a reference answer under `###Match`; do not combine `ai-judged` with a choice rule. The legacy rule types `regex` and `regex-begins-with` are also routed to the AI grader. Reference answers for AI-graded questions are stored server-side and never sent to the browser.
+
+> [!IMPORTANT]
+> **How you write the `[x]` / `###Match` answers depends on your repo's model.** In a **legacy dual-repo** topic you write cleartext answers in the `-Contribution` repo's `rules.vr` and that is all. In a **migrated single-repo** topic you write them on your PR branch, an automated commit moves them into the platform and replaces them with `[ ]` and `@stored-in-ims`, and you leave those markers alone when you only edit wording. Follow [single-repo-workflow.md § Quiz answers and `rules.vr`](single-repo-workflow.md#_4-quiz-answers-and-rules-vr) for the single-repo procedure.
+
+#### AI code check (`[CODECHECK_N]`)
+
+A `[CODECHECK_N]` block lets the reader paste code for step `N` and get structured AI feedback (`pass`, `partial`, or `fail`, with suggestions). `###Goal` is required; `###Language`, `###Hints`, and `###ReferenceSolution` are optional. The reference solution stays server-side and is never sent to the browser. See the [CODECHECK live example](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code).
+
+By default a code check shows only a paste box. To let readers upload files instead, opt in explicitly:
+
+```
+[CODECHECK_4]
+###Goal
+Define the Books entity in db/schema.cds and expose it read-only in srv/cat-service.cds.
+###Language
+cds
+###AllowFileUpload
+true
+###Files
+- db/schema.cds (required)
+- srv/cat-service.cds (required)
+- srv/cat-service.js (optional)
+```
+
+- `###AllowFileUpload` (`true`) enables upload of UTF-8 text files with no fixed file list. `###Files` lists up to 5 expected relative paths, each marked `(required)` or `(optional)`, and turns upload on automatically; the reader sees a checklist of expected files.
+- The total size of the submission is limited to 20 KB. Uploaded files are scanned with SAP BTP Malware Scanning before grading, and a submission is rejected if the scan cannot be completed.
+- Without `###AllowFileUpload` or `###Files` a code check is paste-only, and the server refuses file uploads for it.
+- In a single-repo topic, `[CODECHECK_N]` blocks are **not** stripped by the answer sync, so a `###ReferenceSolution` stays in the file and is readable in the public repo. Do not put anything there you would not publish.
+
+#### Automated step assertions (`[ASSERT_N]`)
+
+`[ASSERT_N]` blocks (types `cmd`, `http`, or `file`) define machine-checkable results for a step; the platform compiles them into the `verify.sh` of the tutorial's downloadable skill. They are optional and unrelated to the reader-facing quiz.
 
 #### Focusing the AI grader on your tutorial's domain
 
@@ -94,7 +167,7 @@ author_profile: https://github.com/janedoe
 | `primary_tag` | Yes | One tag from the platform taxonomy — drives categorization. |
 | `tags` | Yes | Array. First tag should be `tutorial>beginner`, `tutorial>intermediate`, or `tutorial>advanced`. |
 | `time` | Yes | Estimated minutes to complete. Integer. |
-| `auto_validation` | No | Set `true` if the tutorial has quiz rules in the `-Contribution` repo. |
+| `auto_validation` | No | Set `true` if the tutorial has a `rules.vr` quiz file (in `tutorials/<slug>/` for migrated single-repo topics, in the `-Contribution` repo for legacy dual-repo topics). |
 | `author_name`, `author_profile` | Recommended | Shown on the tutorial page. |
 | `video` | No | Optional intro video shown as a styled player at the top of the steps. See [§3.2.1 Adding a video](#_3-2-1-adding-a-video). |
 | `variables` | No | Array of substituted values — either per-reader (e.g. a workshop group number the reader fills in) or author-fixed (`value:`, optionally `display: false` to hide). The platform substitutes them live throughout the tutorial. See [§3.7 Personalize with variables](#_3-7-personalize-with-variables). |
@@ -139,6 +212,8 @@ Immediately after the frontmatter:
 > Only include a single contiguous set of bullet points in the Prerequisites
 > section, and don't include any normal paragraphs. Otherwise the rendered
 > version may be unpredictable and not what you intend.
+
+To link to another tutorial from the body, **Prerequisites**, or **You will learn**, you can use a bare slug as the link target, for example `[Create a trial account](hana-cloud-mission-trial-2)`; it resolves to `/tutorials/hana-cloud-mission-trial-2`. The target must be a lowercase slug with no slash, dot, or `#`; any other target is left as written. Links inside code fences are never rewritten. To link to a **mission** or **group** instead, use the smart links `:mission[slug]` and `:group[slug]` described in [Content reuse and references](content-reuse-and-references.md).
 
 #### 3.2.1 Adding a video
 
@@ -827,23 +902,44 @@ If you use a directive name that isn't registered, the text is left as-is (rende
 
 ## 4. The author workflow today
 
+The steps depend on your repo's authoring model (see the note at the top of this page and [Which authoring model is my repo on?](README.md#which-authoring-model-is-my-repo-on)). In both models an org-wide ruleset blocks direct pushes to the default branch of the public repos, so every change goes through a reviewed pull request.
+
+### 4.1 Single-repo (migrated repos)
+
 ```text
-1. Fork or branch in sap-tutorials/<repo>
-2. Add or edit a .md file under tutorials/
-3. Commit any new images in the slug-named folder
-4. Open a PR against main
-5. Get ≥ 1 approving review, then merge (direct pushes to main are blocked — see below)
+1. Branch from main in sap-tutorials/<repo> (or fork, if you have no write access)
+2. Edit tutorials/<slug>/<slug>.md, images, and rules.vr in the same folder
+3. Open ONE PR against main
+4. The PR workflow syncs any new quiz answers (git pull after its commit) and posts a
+   QA preview link: /tutorials-qa/<slug>  (~90 s)
+5. Get ≥ 1 approving review, check the preview, then Squash and merge
 6. Merge to main → repo dispatch event → tutorials-ims CI
 7. CI re-fetches your tutorial, rebuilds Hugo, publishes to HANA
 8. Live at developers.sap.com/tutorials/<your-slug> within a few minutes
 ```
 
+Details, the `rules.vr` answer rules, and troubleshooting: [single-repo-workflow.md](single-repo-workflow.md).
+
+### 4.2 Legacy dual-repo (repos not yet migrated)
+
+```text
+1. Fork or branch in sap-tutorials/<repo>-Contribution (private) — the QA source and the only home of rules.vr
+2. Add or edit a .md file under tutorials/ (and rules.vr for quizzes)
+3. Commit any new images in the slug-named folder
+4. Open a PR against main of the -Contribution repo and merge it → preview at /tutorials-qa/<slug>
+5. When the QA preview is good, apply the same change to the public sap-tutorials/<repo> in a second PR
+6. Get ≥ 1 approving review on the public PR, then merge (direct pushes to main are blocked — see below)
+7. Merge to main → repo dispatch event → tutorials-ims CI
+8. CI re-fetches your tutorial, rebuilds Hugo, publishes to HANA
+9. Live at developers.sap.com/tutorials/<your-slug> within a few minutes
+```
+
 > [!IMPORTANT]
-> Since September 2026, an org-wide OSPO ruleset **blocks direct pushes to `main`**. Every change —
-> even a typo fix — must go through a reviewed pull request. Full rules and step-by-step
+> Since September 2026, an org-wide OSPO ruleset **blocks direct pushes to `main`** on the public repos. Every change —
+> even a typo fix — must go through a reviewed pull request. The private `-Contribution` repos are exempt from the review requirement. Full rules and step-by-step
 > branch/fork/PR instructions: [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md).
 
-The notification step (6) is wired by adding a small workflow file to your tutorial repo — see [tutorial-repo-dispatch.yml](tutorial-repo-dispatch.yml). Org admins typically handle this once per repo.
+The notification step (merge → dispatch) is wired by adding a small workflow file to your tutorial repo — see [tutorial-repo-dispatch.yml](tutorial-repo-dispatch.yml). Org admins typically handle this once per repo; migrated repos get theirs during migration.
 
 ---
 
@@ -869,15 +965,17 @@ A `GITHUB_TOKEN` environment variable with `repo:read` scope is recommended; wit
 
 ## 5.1 Previewing on the QA channel
 
-The QA channel is a deployed author-preview environment separate from production. It renders content sourced exclusively from `*-Contribution` repos at `/tutorials-qa/*`, gated by the `Tutorial.Author` BTP scope.
+The QA channel is a deployed author-preview environment separate from production, served at `/tutorials-qa/*` and gated by the `Tutorial.Author` BTP scope. Where its content comes from depends on your repo's authoring model.
 
-Key points:
-
-- **What it shows** — only content from your `<repo>-Contribution` repo (the private companion that holds quiz rules and draft tutorial content). It is not a copy of the production channel.
-- **Access requirement** — you must hold the `Tutorial.Author` role collection in the BTP subaccount. To request it, post in the **Tutorial Authors** channel in Microsoft Teams or email **[thomas.jung@sap.com](mailto:thomas.jung@sap.com)** — see [Requesting QA channel access](README.md#requesting-qa-channel-access) for what to include.
+- **What it shows**
+  - **Single-repo (migrated repos):** the QA page for a tutorial is built **from your pull request branch**. Opening or updating a PR triggers a QA build of the changed tutorial(s), and the PR workflow posts a sticky comment with the `/tutorials-qa/<slug>` link(s) (about 90 seconds). The preview covers up to 20 changed tutorials per PR. See [single-repo-workflow.md](single-repo-workflow.md).
+  - **Legacy dual-repo (repos not yet migrated):** only content from your `<repo>-Contribution` repo (the private companion that holds quiz rules and draft tutorial content) is shown. It is not a copy of the production channel.
+- **Access requirement** — in both models you must hold the `Tutorial.Author` role collection in the BTP subaccount to *view* QA pages. To request it, post in the **Tutorial Authors** channel in Microsoft Teams or email **[thomas.jung@sap.com](mailto:thomas.jung@sap.com)** — see [Requesting QA channel access](README.md#requesting-qa-channel-access) for what to include. Log out and back in after it is granted, or `/tutorials-qa/*` keeps returning 403.
 - **Setup** — the one-time infrastructure setup (CI secrets, dispatch-token distribution, HDI binding, role-collection creation) is documented in [../developers/operations/qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md). You do not need to repeat this; it is done once per environment.
 - **Local dev server** — your local `npm run dev` does **not** use any QA flag. The QA flag (`hugo.qa.toml`) only applies to the deployed QA build. Running locally is always sufficient for layout and step rendering checks.
-- **Triggering a QA rebuild** — push a change to the `*-Contribution` repo. The same repo-dispatch mechanism used for production fires a QA-specific CI workflow that fetches from `-Contribution` repos only, builds with the QA Hugo config, and publishes to the QA HANA instance.
+- **Triggering a QA rebuild**
+  - **Single-repo:** push to your PR branch (from a branch in the repo, not a fork; fork PRs get no preview).
+  - **Legacy dual-repo:** push a change to the `*-Contribution` repo. The same repo-dispatch mechanism used for production fires a QA-specific CI workflow that fetches from `-Contribution` repos only, builds with the QA Hugo config, and publishes to the QA HANA instance.
 - **URL pattern** — `https://<approuter>/tutorials-qa/<your-slug>` (requires `Tutorial.Author` scope; access is denied to unauthenticated users).
 
 ---
@@ -897,6 +995,8 @@ Run through this before opening your PR:
 - [ ] Inline HTML is avoided (or limited to allowed tags only).
 - [ ] If you used `OPTION` blocks, each `BEGIN` has a matching `END`.
 - [ ] If you declared `variables:`, every `{{var:<name>}}` token references a declared `name`, and typing a value updates prose, inline code, **and** fenced code blocks (copy-paste one command to confirm your value is baked in).
+- [ ] Product and service names follow [Product and service name changes](product-and-service-name-changes.md), and any `<repo>-Contribution` / legacy-only instruction you followed matches your repo's authoring model.
+- [ ] If the tutorial has a quiz: `auto_validation: true` is set, each `[VALIDATE_N]` step number matches the current step order, and (single-repo) you left `[ ]` / `@stored-in-ims` untouched unless you meant to change an answer.
 - [ ] Tutorial renders cleanly in `npm run dev` with no warnings.
 
 ---
@@ -919,6 +1019,11 @@ If the build fails, the dispatch run will be red in the `tutorials-ims` GitHub A
 - Missing image referenced from Markdown
 - Unbalanced `OPTION` blocks or HTML tags
 - Slug collision with an existing tutorial
+- (Single-repo) A tutorial folder name that is not lowercase `[a-z0-9-]`, so no QA preview was started for it
+
+### Single-repo repos: what is different
+
+The table above describes the production publish after merge. In a migrated repo you also get the PR workflow described in [single-repo-workflow.md](single-repo-workflow.md), which starts the QA preview of your PR branch before you merge.
 
 ---
 
@@ -926,7 +1031,7 @@ If the build fails, the dispatch run will be red in the `tutorials-ims` GitHub A
 
 ### Quick edits
 
-Open a reviewed PR against `main` of the source repo (direct pushes to `main` are blocked — see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Once merged, the pipeline picks it up automatically — no manual step.
+Open a reviewed PR against `main` of the source repo (direct pushes to `main` are blocked — see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). In a migrated single-repo topic, check the QA preview on the PR and **Squash and merge**; in a legacy dual-repo topic, apply the change to the `-Contribution` repo first and then the public repo. Once merged, the pipeline picks it up automatically — no manual step.
 
 ### Rollback
 
@@ -947,7 +1052,10 @@ _This section number is reserved for future use. See §11 for known gaps._
 | "Is my Markdown structured correctly?" | Open a draft PR; a [repo group owner](repo-group-owners.md) can review a draft PR and flag issues |
 | "Why didn't my change appear on production?" | Check the `tutorials-ims` GitHub Actions runs; look for the failed dispatch |
 | "How do I add a new tag / category?" | See [Center Admin](center-admin.md) § "Import a new tag" — taxonomy is centrally managed |
-| "I need a preview before merging" | Run locally per §5, or request QA channel access (§5.1) — see [../developers/operations/qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md) (Tutorial.Author scope required) |
+| "I need a preview before merging" | Single-repo: open a PR and use the QA preview link in the PR comment ([single-repo-workflow.md](single-repo-workflow.md)). Legacy dual-repo: merge to the `-Contribution` repo and open `/tutorials-qa/<slug>`. Either way, request QA channel access (§5.1) — see [../developers/operations/qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md) (Tutorial.Author scope required). You can always run locally per §5 |
+| "My PR has no QA preview comment", "my push was rejected after the bot commit", "my quiz answers show `[ ]`" | See the troubleshooting table in [single-repo-workflow.md](single-repo-workflow.md#_8-troubleshooting) |
+| "`/tutorials-qa/` returns 403" | You need the `Tutorial.Author` role and a fresh login — [Requesting QA channel access](README.md#requesting-qa-channel-access) |
+| "Which authoring model is my repo on?" | [README](README.md#which-authoring-model-is-my-repo-on) |
 | Anything else | Platform team channel (internal) |
 
 ---
@@ -959,9 +1067,10 @@ These items summarize what is in place today vs. what remains on the roadmap.
 | Area | Current state |
 |-----|---------------|
 | Editorial review gate | PR review **required** by the OSPO ruleset (≥ 1 approval before merge) — see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md) |
-| Approval / sign-off workflow | GitHub PR review + QA channel preview (`/tutorials-qa/*`) before promotion to production |
-| Author preview deploys | Dedicated QA channel (`/tutorials-qa/<slug>`) sourced from `*-Contribution` repos (§5.1) + in-editor Sage preview |
-| VS Code authoring extension | **Shipped** — [Sage VS Code extension](../developers/reference/sage-extension-migration.md) supports setup, authoring, live preview, OS-variant generation, and publishing |
+| Approval / sign-off workflow | GitHub PR review + QA channel preview (`/tutorials-qa/*`) before production. Single-repo: the PR is the preview and squash-merge publishes; legacy dual-repo: promotion from `-Contribution` to the public repo |
+| Author preview deploys | Dedicated QA channel (`/tutorials-qa/<slug>`): built from the PR branch in single-repo topics, sourced from `*-Contribution` repos in legacy dual-repo topics (§5.1) + in-editor Sage preview |
+| VS Code authoring extension | **Shipped** — [Sage VS Code extension](../developers/reference/sage-extension-migration.md) supports setup, authoring, live preview, OS-variant generation, and publishing. Showing and saving single-repo quiz answers in the extension is pending release (backend ready) |
+| Single-repo authoring (#1729) | Rolling out topic by topic — see [single-repo-workflow.md](single-repo-workflow.md) and [#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729) for status |
 | Reporting / analytics for authors | Available to platform admins via `/analytics-ui/` and headless PAT APIs; self-service author views are planned |
 | Tag taxonomy & bulk import | **Shipped** — bulk CSV/JSON import in `/admin-ui/#tags` plus automated Semaphore tag sync (`/admin-ui/#semaphoreConfig`) |
 | Per-tutorial refresh & rollback | Single-slug refresh via `rebuild-content.yml -f slug=<slug>`; manifest rollback via `POST /content/rollback` ([content-rollback.md](../developers/operations/content-rollback.md)) |
@@ -978,5 +1087,7 @@ If any of these items become a blocker for your work, open an issue on the proje
 - [tutorial-repo-dispatch.yml](tutorial-repo-dispatch.yml) — the GitHub Action your repo needs in order to trigger rebuilds
 - [repo-group-owners.md](repo-group-owners.md) — for repo owners reviewing your PRs
 - [center-admin.md](center-admin.md) — for taxonomy, tag onboarding, and rollback
-- [../developers/operations/qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md) — author-preview channel
+- [qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md) — author-preview channel
+- [single-repo-workflow.md](single-repo-workflow.md) — authoring in a migrated single-repo topic (PR = QA preview, quiz answers)
+- [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md) — branches, forks, and PRs under the OSPO ruleset
 - [Use Variables to Personalize Your Tutorials](https://developers.sap.com/tutorials/use-variables-in-tutorials) — self-demonstrating walkthrough of the `variables:` feature (§3.7)

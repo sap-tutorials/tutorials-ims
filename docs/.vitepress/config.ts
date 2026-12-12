@@ -226,6 +226,7 @@ export default defineConfig({
           { text: 'MTA deployment',            link: '/developers/operations/mta-deployment' },
           { text: 'Activity badges redirects', link: '/developers/operations/activity-badges-redirect' },
           { text: 'Notify workflow install',   link: '/developers/operations/notify-workflow-install' },
+          { text: 'Single-repo migration runbook', link: '/developers/operations/single-repo-migration-runbook' },
           { text: 'Phase 4 code-check eval',   link: '/developers/operations/phase-4-codecheck-eval' },
           { text: 'Postmortems', collapsed: true, items: [
             { text: 'Overview',                  link: '/postmortems/' },
@@ -258,7 +259,8 @@ export default defineConfig({
             { text: '0003 — Public Hugo, lazy login',    link: '/decisions/0003-public-hugo-lazy-login' },
             { text: '0004 — JWT-only identity',          link: '/decisions/0004-jwt-only-identity' },
             { text: '0005 — bootstrap vs served split',  link: '/decisions/0005-bootstrap-vs-served-split' },
-            { text: '0006 — Authorship vs. ownership semantics', link: '/decisions/0006-authorship-vs-ownership-semantics' }
+            { text: '0006 — Authorship vs. ownership semantics', link: '/decisions/0006-authorship-vs-ownership-semantics' },
+            { text: '0007 — Single-repo authoring',      link: '/decisions/0007-single-repo-authoring' }
           ]},
           { text: '@cap-js/ai plugin',         link: '/developers/reference/cap-ai-plugin' },
           { text: 'Adding a verb (checklist)', link: '/developers/reference/adding-a-verb' },

@@ -68,15 +68,49 @@ the learner can keep trying without state.
 failures (private mode, quota exceeded) — both return null/silently
 on error.
 
-## Anti-leak: documented trade-off
+## Anti-leak: server-side validation (#1729)
 
-The widget grades client-side, which means the `correctAnswer` field
-ships in the public `<script id="tutorial-data">` JSON. This is a
-known trade-off; it's been there since the rules.vr loader was written.
+Reference answers are **not** shipped to learners. On `channel=prod` builds
+`stripPublicValidationAnswers()` (`scripts/parsers/rules.ts`, called from
+`scripts/fetch-tutorials.ts`) deletes `correctAnswer` / `correctAnswers`
+from every question before the Hugo frontmatter and the public
+`<script id="tutorial-data">` JSON are written. This applies to **all**
+repos, migrated to single-repo authoring or not. The answers live in HANA
+(`TutorialValidationRules` for deterministic types, `ValidateAnswerSpecs`
+for AI-judged) and are written there from sidecars by the publish step.
 
-Server-side AI grading (issue #209) addresses this for any text question
-the author marks with `###Grading: ai-judged`. Multiple-choice and plain
-exact-match text questions stay client-side.
+Grading routes per question:
+
+| Question | Where graded |
+|---|---|
+| `single-choice`, `multiple-choice`, `exact-match`, `alpha-only` | Anonymous `POST /content/validate-rule` (`srv/lib/check-validation-rule-handler.js`). Body `{ tutorialSlug, stepNumber, answers }`, response `{ correct, perQuestion: [{ id, correct }] }`. No sign-in, no LLM call. Limits: 25 questions per call, 5000 chars per answer, 64 KB body, 60 requests/minute per IP (HTTP 429, surfaced as `rate_limited`). |
+| `###Grading: ai-judged` text | `POST /api/validate-answer` (free-text grader, see [free-text-grader.md](./free-text-grader.md)). |
+| Any question that still carries a client answer | Local `gradeAnswers()` in the browser. |
+
+`Validation.vue` decides per question with `hasClientAnswer()`
+(`grading.ts`): if the question has no `correctAnswer` / `correctAnswers`
+and the widget is not in preview mode, it is sent to `/content/validate-rule`;
+local failures short-circuit before any server call. In **author preview**
+(`isPreview`, the VS Code preview), grading stays local and instant. The
+**QA channel** (`/tutorials-qa/*`) builds keep client answers unless the source
+`rules.vr` is already sanitized (`@stored-in-ims`), in which case the widget
+falls back to `/content/validate-rule` like production (the call is routed by the approuter to the main srv, so it returns `tutorial_not_found` for a brand-new slug that has not been published to prod HANA yet). `/content/validate-rule`
+is served by the main `tutorials-srv` only (it reads `TutorialValidationRules`;
+`srv-qa` has no such entity, see `scripts/check-srv-qa-route-drift.ts`).
+
+The endpoint is a `POST`, so it is not edge-cached; see [cdn-caching.md](./cdn-caching.md).
+For how answers get into HANA and what `@stored-in-ims` means, see
+[build.md](./build.md#single-repo-rules-vr-handling-1729) and
+[ADR 0007](../../decisions/0007-single-repo-authoring.md).
+
+Residual trade-off: a determined learner can still probe `/content/validate-rule`
+by brute force; the per-IP rate limit and the all-or-nothing per-step result
+bound that, they do not eliminate it.
+
+## Related opt-in widgets
+
+- **Challenge widgets (#2441)** are strictly author opt-in: they are generated only for tutorials whose `rules.vr` contains `[CHALLENGE_N]`, `[CHALLENGE_CAPSTONE]` or `[CHALLENGE_ALL]` (optional `:mcq` / `:text`). Authors can preview them on demand with `AuthorService.generateChallengePreview`. Grading is disabled in preview. Sizing: [challenge-widget-cost-sizing.md](../reference/challenge-widget-cost-sizing.md).
+- **CodeCheck file upload (#3367)** is opt-in per `[CODECHECK_N]` block: `###AllowFileUpload` (or a `###Files` list of up to 5 expected files, which implies it). Submissions are capped at 5 files and 20,000 bytes in total and every file passes a fail-closed BTP Malware Scanning gate before grading (`srv/lib/code-check-handler.js`).
 
 ## Adding a new question type
 
@@ -86,9 +120,12 @@ To add (say) a "match this regex" question type:
    to include a new `type: 'regex'` case.
 2. Update `gradeAnswers` to handle the new type. Add a unit test in
    `test/unit/validation-grading.test.js`.
-3. Add a `<template v-else-if="q.type === 'regex'">` branch in
+3. If the type is deterministic, add it to `evaluateDeterministicRule()` in
+   `srv/lib/check-validation-rule-handler.js` so it is graded server-side
+   once answers are stripped.
+4. Add a `<template v-else-if="q.type === 'regex'">` branch in
    `Validation.vue` rendering the appropriate input.
-4. Update the parser at `scripts/parsers/rules.ts` to emit the new type.
+5. Update the parser at `scripts/parsers/rules.ts` to emit the new type.
 
 For AI-graded variants, see issue #209's design at
 `docs/superpowers/specs/2026-06-04-209-free-text-grader-design.md`.

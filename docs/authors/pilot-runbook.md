@@ -17,12 +17,12 @@ PR 6 ships the user-facing learning-preferences panel + the author/admin debug o
 **Author readiness:**
 
 - The author can write `[BRANCH_BEGIN ... condition="..."]` directives (see [branched-tutorials.md](./branched-tutorials.md)).
-- The author has access to the QA channel and can run `npm run fetch-tutorials:qa` locally.
+- The author has access to the QA channel (`Tutorial.Author` scope). On repos not yet migrated they can also run `npm run fetch-tutorials:qa` locally, which reads the `*-Contribution` repos only; on migrated single-repo topics QA content comes from the PR build instead.
 - The author has set their own learning preferences at `/me/` so they have a non-null profile to test against.
 
 ## Phase 2: QA pilot
 
-Author writes branches in their fork, pushes to a `*-Contribution` repo, and tests via the QA channel.
+Author writes branches in their fork, pushes to a `*-Contribution` repo, and tests via the QA channel. (Legacy dual-repo.) In a migrated single-repo topic the author instead opens a PR against the public repo from a branch in that repo (fork PRs get no preview); the PR workflow builds `/tutorials-qa/<slug>` and posts the link — see [single-repo-workflow.md](single-repo-workflow.md).
 
 **Debug override** (see [Testing your conditions with the debug override](./branching-cookbook.md#debug-override) for the full syntax):
 

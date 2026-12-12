@@ -1,6 +1,6 @@
 # External Channels Subsystem
 
-This document covers the **P1 foundation** of the external-channels subsystem: the `Channels` source-of-truth entity, re-ingest CLI, `/build/channels` feed, `/channels` Hugo directory page, and `promote-channels` verb-lane fill. P2–P4 work (editorial collections, topic crosswalk, community submissions) are out of scope here and tracked separately.
+This document covers the external-channels subsystem: the `Channels` source-of-truth entity, re-ingest CLI, `/build/channels` feed, `/channels` Hugo directory page, `promote-channels` verb-lane fill, and the later phases that have since shipped (editorial collections, topic crosswalk, community submissions, health radar, atlas, media-diet). The [Later phases](#later-phases-p2-p4-and-companions) section summarises those; the sections above it describe the P1 foundation in detail.
 
 ---
 
@@ -130,11 +130,20 @@ npm run promote-channels
 
 ---
 
-## P1 scope / deferred to P2–P4
+## Later phases (P2-P4) and companions
 
-Items explicitly **not** in this subsystem yet:
+These shipped after the P1 foundation described above. This section is a map, not a spec; the CDS in `db/channels.cds` and the listed files are authoritative.
 
-- **P2 — Editorial `ChannelCollections`:** curated groupings (e.g., "Getting Started", "CAP ecosystem") with their own Hugo/island surface
-- **P3 — `ChannelTopicMap` crosswalk:** per-topic bands on `/topics/<name>` pages wiring channels relevant to each topic
-- **P4 — `ChannelSubmissions`:** community submission form + moderation loop
-- **Nightly link-health extension:** the existing link-health job already knows how to check URLs; wiring it to `Channels.url` / `linkStatus` is a follow-up, not yet implemented. P1 already filters `BROKEN` channels out of the feed so stale data is not surfaced to users.
+| Phase / surface | Data | Build feed → page | Notes |
+|---|---|---|---|
+| **P2 editorial collections** | `ChannelCollections` + `ChannelCollectionItems` (`isPublished`, `authoringStatus` BLANK→AI_SEEDED→REVIEWED) | `GET /build/channel-collections` → `scripts/fetch-channel-collections.ts` (`npm run fetch-channel-collections`, wired into `build:all`) | Admin projections `AdminService.ChannelCollections` / `ChannelCollectionItems` |
+| **P3 topic crosswalk** | `ChannelTopicMap` (unique per `(channel, topicTag)`, `relevance` 0-100; only `REVIEWED` rows are used) | Feeds the topic-tag edges in `/build/channel-atlas` and the per-channel detail pages rendered by the publish `render-channels` phase; seed with `npm run seed-channel-topic-map` | Admin projection `AdminService.ChannelTopicMap` |
+| **P4 community submissions** | `ChannelSubmissions` (`kind` ADD/EDIT/REMOVE, `status` PENDING/APPROVED/REJECTED) | Submit via `ChannelSubmissionService` at `/channel-submissions` (`authenticated-user`, insert-only, XSUAA at the approuter; island `hugo-apps/src/channel-submit`) | EDIT/REMOVE require a `targetChannel` (400 otherwise). Moderators use bound `approve(note)` / `reject(note)` actions on `AdminService.ChannelSubmissions` |
+| **Health radar** | derived from `Channels` | `GET /build/channels-stats` → `npm run fetch-channels-stats` → `/channels/health/` (island `channels-health`) | Uses only reliably populated fields; excludes `linkStatus` / `lastChecked` |
+| **Atlas** | derived | `GET /build/channel-atlas` → `npm run fetch-channel-atlas`; app `app/channel-atlas` (`npm run build:channel-atlas`) served at `/channel-atlas-ui/` and `/channels/atlas` | Part of `build:all` |
+| **Per-channel detail** | `Channels` + crosswalk | `GET /build/channel-detail/:slug` and `GET /content/channel-detail/:slug` (HANA-served page at `/channels/<slug>`, rendered by the publish `render-channels` phase as `channel-<slug>` BLOBs) | The approuter excludes `health`, `media-diet`, `crosswalk`, and `atlas` from the `<slug>` route |
+| **Media diet** | learner completions | `/channels/media-diet/`; `GET /api/media-diet/export` (anonymous OPML / bookmarks / JSON) and `GET /api/media-diet/my-picks` (signed-in, derived from completions) | island `hugo-apps/src/media-diet` |
+
+MCP: the public `search_channels` tool ([MCP Server Tool Reference](mcp-server.md)) searches the same published channels.
+
+**Still open (unverified):** I found no job wiring the nightly link-health check (`srv/jobs/homepage-link-health.js` covers homepage shelves) to `Channels.url` / `linkStatus`. `/build/channels` filters `BROKEN` rows, but status is only as fresh as admin edits.

@@ -102,6 +102,19 @@ When setting up a new environment (e.g. after a fresh MTA deploy to a new subacc
 
 ---
 
+## Bulk changes: batch curation
+
+For many changes at once (or for an AI agent doing the curation), use the `curate_for_you_candidates` batch action instead of editing rows one at a time. Operations are `upsert`, `patch`, and `deactivate`. It defaults to a dry run that shows a field-level diff, validates `personaTags` against the persona vocabulary, and rejects any batch that would leave a required persona cohort with fewer than 3 active candidates.
+
+```bash
+npm run admin:curate -- --env dev --file changes.json            # preview the diff
+npm run admin:curate -- --env dev --file changes.json --commit   # apply
+```
+
+The same action is available to AI agents through the `/mcp-admin` and `/mcp-pat/admin` MCP surfaces. Use this path, not edits to `scripts/seed-for-you-candidates.cjs`, for ongoing curation: the seed file only bootstraps an empty database. See [Homepage architecture](../developers/architecture/homepage.md).
+
+---
+
 ## Cross-references
 
 - Architecture: [docs/developers/architecture/homepage-personalization.md](../developers/architecture/homepage-personalization.md)

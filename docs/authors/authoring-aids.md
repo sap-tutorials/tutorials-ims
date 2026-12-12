@@ -4,6 +4,8 @@ Three lightweight tools for annotating tutorial source during development and re
 They are design to be non-destructive: the annotations are stripped (or rendered as callouts) at
 publish time, so readers never see them and they cannot change page structure.
 
+> "QA" here means the `/tutorials-qa/` channel. In a migrated [single-repo](single-repo-workflow.md) topic that is the build from your PR branch; in a repo not yet migrated it is the build from the `*-Contribution` repo. Author notes and `:::qa-only` blocks behave the same on both, and are removed or hidden once the change reaches production.
+
 ---
 
 ## 1. Author Notes (`%% … %%`)
@@ -116,8 +118,14 @@ replacement, and a link to the relevant documentation.
 |---------|-----------|-------------|
 | `cf push … --hostname <h>` | cf CLI v8 | `routes:` block in `manifest.yml` |
 | `cf push … --no-hostname` | cf CLI v8 | `no-route: true` in `manifest.yml` |
+| `cf push … --no-route` | cf CLI v8 | `no-route: true` in `manifest.yml` |
+| `cf map-route … --hostname`, `cf create-route … --hostname` | cf CLI v8 | Hostname as part of the positional argument (`<hostname>.<domain>`) |
 | `cds serve --in-memory` | `@sap/cds` 7 | `cds watch` |
+| `cds run` | `@sap/cds` 6 | `cds watch` |
 | `npm install --save` | npm 5 | `npm install <package>` (flag is now the default) |
+| `npm install -g @sap/cds` | `@sap/cds-dk` 7 | `npm install -g @sap/cds-dk` |
+
+The authoritative list is `scripts/lint-rules/data/cli-deprecations.json`; this table is a summary.
 
 Shell fences with these language identifiers are scanned: `bash`, `sh`, `shell`, `console`,
 `terminal`, `powershell`, `cmd`. Prompt prefixes (`$ `, `PS> `, `> `, `# `) are stripped before
@@ -142,5 +150,4 @@ To resolve:
    a non-shell fence language (`text` or `diff`) so the rule does not scan it, and add an inline
    author note explaining the exception.
 
-The lint runs automatically as part of `npm run build:all`. Pass `--strict` to make findings
-fail the build with a non-zero exit code.
+The lint runs automatically in the `rebuild-content.yml` and `rebuild-content-qa.yml` workflows as a non-blocking step (it uploads a JSON report), not as part of `npm run build:all`. Run it yourself with `npm run fetch-tutorials` followed by `npm run lint:tutorial-markdown` (it scans the whole `.tutorial-cache/` and writes `.tutorial-cache/lint-report.json`; add `-- --channel qa` for the QA cache). Pass `--strict` to exit non-zero on any finding.

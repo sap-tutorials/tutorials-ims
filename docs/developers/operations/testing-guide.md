@@ -20,6 +20,8 @@ Six Vitest projects defined in [vitest.config.ts](../../../vitest.config.ts) —
 
 `npm run test:all` runs the full matrix under `cds bind --exec` (so hybrid + hybrid-qa get real bindings).
 
+> **Agents and local runs:** the full in-process suites (`npm test`, `test:all`, `test:a11y`, bare `vitest run`) are blocked locally by the agent hook `.claude/hooks/block-full-test-suite.sh` - they peg the machine and run in CI instead. Run scoped tests (`npm test -- <file-or-pattern>`, `npx vitest run <path>`); `test:smoke`, `test:e2e`, and `test:hybrid` are allowed. Wrap noisy runs in `scripts/quiet-run.sh` / `scripts/quiet-run.ps1`.
+
 #### Hybrid write safety
 
 `test/hybrid/_guard.js` (and the `hybrid-qa` setup file) check `ALLOW_HYBRID_WRITES=true` before any INSERT/UPDATE/DELETE. Test data is prefixed with `__TEST__` and removed in `afterAll`. The guard exists because hybrid suites hit the same DEV HDI that powers the deployed app — a leaked write is a real write.
@@ -27,9 +29,9 @@ Six Vitest projects defined in [vitest.config.ts](../../../vitest.config.ts) —
 #### Layout
 
 - `test/unit/`, `test/lib/`, `test/jobs/`, `test/parsers/`, `test/integration/`, `test/srv-qa/` — picked up by `unit` (also pulls `srv/**/__tests__/`, `scripts/__tests__/`, and `app/analytics-explorer/src/**/__tests__/`)
-- `test/hybrid/` — 17 hybrid suites
+- `test/hybrid/` — ~190 hybrid suites
 - `test/hybrid-qa/` — QA-channel parity
-- `test/smoke/` — 26 smoke suites; CI runs them automatically after deploy via [.github/workflows/deploy.yml](../../../.github/workflows/deploy.yml)
+- `test/smoke/` — ~87 smoke suites; CI runs them automatically after deploy via [.github/workflows/deploy.yml](../../../.github/workflows/deploy.yml)
 - `test/a11y/` — Lighthouse CI config + summary script
 - `test/e2e/` — Playwright admin-UI smoke specs (sixth project, #1338); see [`test/e2e/README.md`](../../../test/e2e/README.md)
 - `test/fixtures/` — Shared fixture data (no test files)

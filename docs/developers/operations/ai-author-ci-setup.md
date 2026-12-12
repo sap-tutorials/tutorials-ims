@@ -36,7 +36,9 @@ For CI we use path 3, plus a `VCAP_SERVICES` env that carries the
 to authenticate against the SAP AI Hub).
 
 That means **two GitHub secrets** to set up + a **one-line PR per
-pilot tutorial** in its `*-Contribution` repo.
+pilot tutorial** in the tutorial's `rules.vr` (in its `*-Contribution` repo for
+legacy dual-repo topics, in the public repo for migrated single-repo topics, see
+[single-repo-migration-runbook.md](single-repo-migration-runbook.md)).
 
 ## One-time setup (Tom only)
 
@@ -151,23 +153,27 @@ hardcoded fallback is the same string today.)
 ## Per-pilot setup (any author)
 
 To get AI questions to actually generate for a tutorial, the directive
-must be in the upstream `*-Contribution` repo's `rules.vr`. Worktree-local
+must be in the tutorial's upstream `rules.vr`. Worktree-local
 edits to `.tutorial-cache/<slug>.rules.vr` work for ad-hoc local seeding
 but get wiped on every CI rebuild (the cache is rebuilt from the upstream
 repo).
 
 For each pilot tutorial:
 
-1. Find the matching `*-Contribution` repo. Naming convention: the
-   tutorial's source repo + `-Contribution` (e.g.
-   `abap-core-development` → `abap-core-development-Contribution`).
+1. Find the repo that holds its `rules.vr`:
+   - **Legacy dual-repo (topic not yet migrated):** the tutorial's source repo + `-Contribution` (e.g.
+     `abap-core-development` → `abap-core-development-Contribution`).
+   - **Single-repo (topic migrated, see [#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729)):** the public repo itself (e.g. `developer-advocates`); there is no `-Contribution` twin.
 2. Locate `tutorials/<slug>/rules.vr` in that repo. Create one if it
    doesn't exist.
 3. Add `[AUTOAUTHOR_ALL]` (or per-step `[AUTOAUTHOR_N]`) on its own line.
    Existing `[VALIDATE_N]` blocks always win — they override AI for
-   that step.
+   that step. The `[AUTOAUTHOR_*]` directives carry no answers and are untouched by the
+   `@stored-in-ims` sanitizing of single-repo `rules.vr`; `[AUTOAUTHOR_ALL]` is the recommended default for new tutorials.
 4. Open a PR. Once merged, the next CI rebuild will generate AI
    questions for every step that doesn't have hand-authored content.
+   On a single-repo PR the QA preview (`/tutorials-qa/<slug>`) is built from the PR branch
+   (`rebuild-content-qa.yml`, which has the same AI-authoring step), so the generated questions can be checked before merging.
 
 ## Triggering an AI-author rebuild
 
@@ -235,7 +241,7 @@ AI authoring is always-on, but the design still leaves an easy escape
 hatch. Pick the level of disablement you need:
 
 1. **Per-tutorial:** remove the `[AUTOAUTHOR_*]` directive in the
-   tutorial's `*-Contribution` repo's `rules.vr`. Next rebuild stops
+   tutorial's `rules.vr` (`*-Contribution` repo for legacy dual-repo, the public repo for single-repo). Next rebuild stops
    generating for that tutorial.
 2. **Whole catalog (no code change):** set the `AI_AUTHOR_AICORE_SERVICE_KEY`
    repo secret to empty. The orchestration SDK fails fast on the first
@@ -250,7 +256,7 @@ hatch. Pick the level of disablement you need:
 |---|---|
 | `::error::AI_AUTHOR_AICORE_SERVICE_KEY secret is unset or empty` | Step 3 wasn't done — or the secret was emptied as a deliberate kill-switch (see "Kill-switch" section above). |
 | `::error::AI_AUTHOR_AICORE_SERVICE_KEY is not valid JSON` | Secret was set with the outer `{ "credentials": ... }` wrapper instead of just the inner block. Re-run step 2 with the `jq '.credentials'` extraction. |
-| Workflow runs but no AI questions appear in tutorials | (a) The pilot tutorial's `*-Contribution` repo doesn't have `[AUTOAUTHOR_*]` directive yet. (b) `[VALIDATE_*]` blocks already cover every step (precedence rule). |
+| Workflow runs but no AI questions appear in tutorials | (a) The pilot tutorial's `rules.vr` (`*-Contribution` repo, or the public repo once migrated) doesn't have an `[AUTOAUTHOR_*]` directive yet. (b) `[VALIDATE_*]` blocks already cover every step (precedence rule). |
 | `[ai-quiz-generator] - generateQuiz upstream error: Request failed with status code 401` | Service key rotated but secret wasn't updated. |
 | `[ai-quiz-generator] - generateQuiz upstream error: Request failed with status code 400` | Either deployment ID mismatched the model in `tutorials-aicore`, or `ChatSettings.MODELNAME` was set to something the deployment doesn't serve. |
 | `[ai-author] expanded directives ... 0 cache miss, 0 cache hit, 0 errors` | Either no tutorials have AUTOAUTHOR directives yet, or the cache hit before the LLM was needed (re-run with cache wiped: `--regenerate` flag). |

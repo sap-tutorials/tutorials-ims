@@ -24,7 +24,7 @@ This page lists all major endpoints exposed by the application for manual testin
 
 ## QA Channel — Author Preview (XSUAA-gated)
 
-The QA channel is a separate author-preview surface backed by a dedicated CAP app (`tutorials-srv-qa`) and HDI container (`tutorials-hana-qa`). All routes require the **`Tutorial.Author`** XSUAA scope.
+The QA channel is a separate author-preview surface backed by a dedicated CAP app (`tutorials-srv-qa`) and HDI container (`tutorials-hana-qa`). All routes require the **`Tutorial.Author`** XSUAA scope (and the `sap.default` identity origin).
 
 | URL | Description | Auth |
 |-----|-------------|------|
@@ -32,8 +32,25 @@ The QA channel is a separate author-preview surface backed by a dedicated CAP ap
 | `/tutorials-qa/_nav.json` | Navigation metadata for QA-channel tutorials | XSUAA + `Tutorial.Author` |
 | `/tutorials-qa/search/...` | QA-channel search (rewrites to `/qa/search/...`) | XSUAA + `Tutorial.Author` |
 | `/qa-search/...` | Direct QA-search alias (rewrites to `/search/...`) | XSUAA + `Tutorial.Author` |
+| `/tutorial-navigator-qa/` | QA copy of the tutorial navigator page | XSUAA + `Tutorial.Author` |
 
 > **Bootstrap:** the role collection **"Tutorials Author"** must be assigned via BTP cockpit; users must log out / back in for the new scope to appear in their JWT. Until then, `/tutorials-qa/*` returns 403.
+
+**Where QA content comes from.** `rebuild-content-qa.yml` (triggered by the `tutorial-qa-updated` repository dispatch) builds into the QA channel (`fetch-tutorials --channel qa`, which sets `ONLY_CONTRIBUTION_REPOS=true`):
+
+- **Single-repo topics (migrated, #1729):** the `tutorial-pr.yml` workflow in the topic repo dispatches `tutorial-qa-updated` with `source_repo` and `source_ref` (the PR head SHA). The workflow maps these to `TUTORIAL_SOURCE_REPO` / `TUTORIAL_SOURCE_REF`, so the slug(s) build straight from the PR branch of the public repo. The override is honoured only on a non-prod channel with a slug filter.
+- **Legacy dual-repo topics (not yet migrated):** QA discovery enumerates only the private `<topic>-Contribution` repos, and `notify-qa.yml` in those repos fires the dispatch.
+
+See [Single-Repo Authoring](../../authors/single-repo-workflow.md) and [QA Channel Bootstrap](qa-channel-bootstrap.md).
+
+### Pre-release channel (role-gated)
+
+| URL | Description | Auth |
+|-----|-------------|------|
+| `/tutorials-prerelease/{slug}` | `ROLE_GATED` pre-release tutorials (rewrites to `/content/tutorials-prerelease/{slug}`) | XSUAA + `Tutorial.PreRelease` |
+| `/tutorials-prerelease/_nav.json` | Navigation metadata for pre-release tutorials | XSUAA + `Tutorial.PreRelease` |
+
+See [Private & Pre-Release Tutorials](../reference/private-tutorials-research.md).
 
 ---
 
@@ -162,10 +179,11 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | `/admin/exports/$metadata` | ExportsService OData metadata | XSUAA + `Admin` |
 | `/admin/exports/` | ExportsService — `exportLegacyData(format)` action | XSUAA + `Admin` |
 | `/admin/data-privacy/$metadata` | DataPrivacyService OData metadata | XSUAA + `Admin` |
-| `/admin/data-privacy/` | DataPrivacyService — `exportDataSubject(userId)` (accepts `ID`, `uuid`, or `sapId`), `getDpiConfig()`, `setDpiLaunchpadUrl(launchpadUrl)` | XSUAA + `Admin` |
-| `/dpp/information/$metadata` | `sap.dpp.InformationService` OData V4 metadata for BTP DPI Personal Data Manager | XSUAA + `PersonalDataManagerUser` / `Admin` |
-| `/dpp/information/` | `sap.dpp.InformationService` — read-only projections of `Users` + 11 `DataSubjectDetails` entities | XSUAA + `PersonalDataManagerUser` / `Admin` |
-| `/dpp/retention/iLMObjects` | `sap.ilm.RetentionService` — BTP DPI Data Retention Manager ILM object discovery + blocking/destruction callbacks | XSUAA + `DataRetentionManagerUser` / `Admin` |
+| `/admin/data-privacy/` | DataPrivacyService — `exportDataSubject(userId)` (accepts `ID`, `uuid`, or `sapId`; returns the GDPR Art. 15 JSON export), `getDpiConfig()`, `setDpiLaunchpadUrl(launchpadUrl)` | XSUAA + `Admin` |
+| `/dpp/information/$metadata` | `sap.dpp.InformationService` OData V4 metadata for BTP DPI Personal Data Manager (#977) | Service: `PersonalDataManagerUser` / `Admin`. Approuter route: XSUAA + `Admin`, `sap.default` origin |
+| `/dpp/information/` | `sap.dpp.InformationService` — read-only projections of `Users` + 11 `DataSubjectDetails` entities (`UserMetaData`, `UserLearningPreferences`, `TaskRecords`, `CodeCheckSubmissions`, `ValidateAnswerSubmissions`, `AuthorAiRequests`, `PrizeRecords`, `AccomplishmentRecords`, `DeveloperEnvironmentTabs`, `DeveloperEnvironmentLinks`, `SessionFavorites`) | same as above |
+| `/dpp/retention/` | `sap.ilm.RetentionService` (REST protocol) — a bare `GET` is rewritten to `/dpp/retention/iLMObjects` (ILM object discovery); also serves `organizationAttributeValues`, `i18n-files/i18n.properties`, and the `dataSubject*` blocking/destruction/end-of-residence/information callbacks that BTP DPI Data Retention Manager invokes | Service: `DataRetentionManagerUser` / `Admin`. Approuter route: XSUAA + `Admin`, `sap.default` origin |
+| `/author/` | AuthorService (tutorials-srv) — author-scoped tutorial operations; see [AuthorService actions](#authorservice-and-authorsageservice-actions) | XSUAA + `Tutorial.Author` |
 | `/display/$metadata` | DisplayService OData metadata | XSUAA |
 | `/display/` | DisplayService — read-only data for event dashboards | XSUAA |
 | `/drawings/$metadata` | DrawingService OData metadata | XSUAA + `Admin` |
@@ -194,13 +212,14 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | `/build/repo-catalog` | GET | Slug-keyed `DiscoveredTutorial` map (third-tier discovery fallback) | None |
 | `/build/repo-catalog` | POST | Write the discovered-tutorial baseline (CI-as-canonical-writer) | Bearer (`CONTENT_API_KEY`) |
 | `/build/concepts` | GET | Published Knowledge-Graph concepts (slug, name, description, teaches/requires/requiredBy/relatedTo). Shares `buildConceptsPayload` with the CAP concept-render pipeline (`GET /content/concepts-index` list page + the `POST /content/publish/render-concepts` detail phase, #1327). | None |
-| `/graph/publishConcept` | POST | Admin action — sets `publishedAt` + `publishedBy` on a Concept | XSUAA + `KnowledgeGraph.Admin` |
-| `/graph/unpublishConcept` | POST | Admin action — clears `publishedAt` + `publishedBy` on a Concept | XSUAA + `KnowledgeGraph.Admin` |
+| `/graph/Concepts(<ID>)/KnowledgeGraphService.publishConcept` | POST | Bound action — sets `publishedAt` + `publishedBy` on a Concept | XSUAA + `KnowledgeGraph.Admin` |
+| `/graph/Concepts(<ID>)/KnowledgeGraphService.unpublishConcept` | POST | Bound action — clears `publishedAt` + `publishedBy` on a Concept | XSUAA + `KnowledgeGraph.Admin` |
 | `/graph/explore-data` | GET | Bulk graph JSON for the `/explore/` page (nodes + edges + generatedAt; 5-min LRU cache) | None |
 | `/graph/path` | GET | Shortest path between two tutorial/concept slugs (`?from=<slug>&to=<slug>`). 400 on same-slug. Extracted from Phase 2 Joule tool. | None |
 | `/api/advocates` | GET | Public list of active developer advocates (sorted by lastName, topics + links denormalized, ETag + `max-age=60, stale-while-revalidate=600`) | None |
 | `/api/advocates/:slug/photo[?size=thumb]` | GET | Photo bytes (256-WebP default, 64-WebP with `?size=thumb`) served from HANA `AdvocatePhotos`. ETag is the sha256, `max-age=86400`. 404 when the advocate has no photo or slug is unknown. | None |
-| `/feedback/submit` | POST | Tutorial feedback form (rate-limited; submitter IP hashed via `SUBMISSION_SALT_SECRET`) | None |
+| `/feedback/submit` | POST | Tutorial feedback form (rate-limited; submitter IP hashed via `SUBMISSION_SALT_SECRET`). Optional `allowAuthorReply` (honoured only for signed-in callers with a non-empty comment) records a blind email-reply relay for the author (#3149); response `{ submissionId }`. The authenticated `POST /api/optInFeedbackReply` (`DeveloperService.optInFeedbackReply`, body `{ submissionId }` → `{ replyEligible }`) binds a recently submitted item after the fact. Authors reply via the `AuthorService`/`AdminService` bound action `TutorialFeedback.replyToFeedback`, available only on rows with `replyEligible` | None |
+| `/feedback/community-threads` | GET | SAP Community (Khoros) discussion threads for a tutorial or mission: `?kind=tutorial\|mission&slug=<slug>&title=<title>` → `{ canonicalThreadUrl, threads[], searchUrl, askUrl, … }`. 5-min public cache; fails open to an empty thread list (#3149) | None |
 | `/chat/stream` | POST | Joule chat streaming endpoint (Server-Sent Events) | XSUAA |
 | `/a2a` | POST | A2A JSON-RPC 2.0 endpoint (`message/send`, `message/stream`, `tasks/get`, `tasks/cancel`) for central Joule consumption (#1220); machine-to-machine. Skill via `metadata.skillId`, defaults to conversational `tutorial-chat`. Enable/config via `/admin-ui/#joule` (ChatSettings `a2aEnabled`). Agent card at `/.well-known/agent-card.json`. | IAS (client-credentials) |
 | `/.well-known/agent-card.json` | GET | A2A Agent Card — public discovery document (5 skills, streaming, IAS security scheme). Base URL + token URL from `/admin-ui/#joule` (ChatSettings). | None |
@@ -217,13 +236,13 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | `/drawings/draw(eventId=<legacyId>)` | GET | OData function — select one random winner and return their contact info. Returns `{ winner: { displayName, email } \| null, eligibleCount }`. Server-side winner selection; returns PII. | XSUAA + `Admin` |
 | `/api/alerts` | GET | Active alerts with audience=ALL. 60 s cache. | None |
 | `/api/alerts/me` | GET | ALL + AUTHENTICATED + ADMIN (if admin). 30 s private cache. | XSUAA |
-| `/api/homepage/events` | GET | 3-4 upcoming events (merged from DB + events calendar). 60 s cache. | None |
-| `/api/homepage/videos` | GET | @sapdevs video feed (Developer News + recent uploads). 15-min cache; requires `YOUTUBE_API_KEY`. | None |
-| `/api/homepage/communityBlogs` | GET | SAP Community blog RSS feed (latest posts). 30-min cache. | None |
-| `/api/homepage/news` | GET | SAP News headlines RSS feed. 30-min cache. | None |
-| `/api/homepage/shelves?verb=<v>` | GET | All active `HomepageShelves` entries for one verb (`LEARN`\|`BUILD`\|`INTEGRATE`\|`OPERATE`\|`AI`\|`CONNECT`). 5-min cache. | None |
-| `/api/homepage/redirectsActive` | GET | Active `LegacyRedirects` rows (approuter-only consumer; refreshes hourly). | None |
-| `/api/homepage/recordRedirectHits` | POST | Idempotent batch hit counter for legacy redirects (approuter-only writer). Body: `{ hits: [{ id, count }] }`. | None |
+| `/homepage/events` | GET | 3-4 upcoming events (merged from DB + events calendar). 60 s cache. | None |
+| `/homepage/videos` | GET | @sapdevs video feed (Developer News + recent uploads). 15-min cache; requires `YOUTUBE_API_KEY`. | None |
+| `/homepage/communityBlogs` | GET | SAP Community blog RSS feed (latest posts). 30-min cache. | None |
+| `/homepage/news` | GET | SAP News headlines RSS feed. 30-min cache. | None |
+| `/homepage/shelves?verb=<v>` | GET | All active `HomepageShelves` entries for one verb (`LEARN`\|`BUILD`\|`INTEGRATE`\|`OPERATE`\|`AI`\|`CONNECT`). 5-min cache. | None |
+| `/homepage/redirectsActive` | GET | Active `LegacyRedirects` rows (approuter-only consumer; refreshes hourly). | None |
+| `/homepage/recordRedirectHits` | POST | Idempotent batch hit counter for legacy redirects (approuter-only writer). Body: `{ hits: [{ id, count }] }`. | None |
 | `/build/homepage-shelves` | GET | All `HomepageShelves` entries keyed by verb (Hugo build-time only; bakes `hugo/data/homepage_shelves.json`). Payload includes `tagline` / `whyItMatters` / `authoringStatus` (#759). | None |
 | `/build/verb-definitions` | GET | All `VerbDefinitions` rows (6 verbs) — labels, icons, taglines, "why it matters" copy for the homepage verb-spine flip tiles (#759). Bakes `hugo/data/verb_definitions.json`. | None |
 | `/build/shelf-definitions` | GET | All `ShelfDefinitions` rows (4 shelf categories: `LEARN` / `START` / `REFERENCE` / `COMMUNITY`) — taglines + "why it matters" copy for verb sub-page shelf headers (#759). Bakes `hugo/data/shelf_definitions.json`. | None |
@@ -249,6 +268,22 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | `/content/publish/abort` | POST | Discard an open session. Idempotent. | Bearer (`CONTENT_API_KEY`) |
 | `/content/code-check-specs` | POST | AI code-check spike (issue #171). Upserts `CodeCheckSpecs` rows from `*.codecheck.json` sidecars produced by `fetch-tutorials`. Body: `{ specs: [{ slug, stepNumber, goal, language?, hints?, referenceSolution? }] }`. Carry-forward semantics (no DELETE on absent specs). Server-only — `referenceSolution` never reaches the client. | Bearer (`CONTENT_API_KEY`) |
 | `/content/rollback` | POST | Revert to previous manifest version | Bearer (`CONTENT_API_KEY`) |
+| `/content/validate-rule` | POST | **Server-side quiz check for deterministic rules** (#1729): `single-choice`, `multiple-choice`, `exact-match`, `alpha-only`. Body `{ tutorialSlug, stepNumber, answers: { <questionId>: string \| string[] } }` → `200 { correct, perQuestion: [{ id, correct }] }`. Compares against `TutorialValidationRules.correctAnswer` in HANA, so reference answers can be stripped from the public `<script id="tutorial-data">`. 0 LLM calls. Limits: 1-25 questions per call, 5000 chars per answer (400 `invalid_body` / `too_long`); 404 `tutorial_not_found`; 429 per-IP (60/min). AI-judged questions still use `POST /api/validate-answer`. Mounted in `srv/server.js`; handler `srv/lib/check-validation-rule-handler.js`. | None (anonymous, IP-rate-limited) |
+| `/content/publish-validation-rules` | POST | REPLACE-per-slug write of `TutorialValidationRules`. Body `{ slug, rules[] }`. Rules carrying the `@stored-in-ims` sentinel (or `[ ]`-only MCQ options) **preserve the existing HANA `correctAnswer`** rather than overwriting it (single-repo model). 404 when the tutorial is unknown, 409 `entity_not_in_model`. Called by `publish-content` and by the single-repo PR workflow (answer sync). | Bearer (`CONTENT_API_KEY`) |
+| `/content/publish-validation-rules-bulk` | POST | Bulk form of the above: `{ items: [{ slug, rules[] }] }` (up to 32 MB body) | Bearer (`CONTENT_API_KEY`) |
+| `/content/validate-answer-specs` | POST | REPLACE-per-slug write of `ValidateAnswerSpecs` (AI-judged reference answers) plus optional `gradingContext`. Body `{ slug, specs[], gradingContext? }`; `@stored-in-ims` reference answers preserve the existing HANA value; 400 `invalid_spec` / `too_long` / `duplicate_spec_key`; 404 unknown slug | Bearer (`CONTENT_API_KEY`) |
+| `/content/validation-rule-hashes` | GET | `{ slug: hash }` feed of `TutorialValidationRules` sidecar hashes so `publish-content` can skip unchanged slugs; fails soft to `{}` | None |
+| `/content/publish-contributors` | POST | REPLACE-per-slug write of `TutorialContributors`. Body `{ slug, contributors[], preserveExisting? }`; `preserveExisting` unions with stored historic contributors so git history can be compacted after migration (#1729) | Bearer (`CONTENT_API_KEY`) |
+| `/content/publish-contributors-bulk` | POST | Bulk form: `{ items: [{ slug, contributors[] }] }` | Bearer (`CONTENT_API_KEY`) |
+| `/content/contributor-hashes` | GET | `{ slug: hash }` feed of `TutorialContributors` sidecar hashes; also the pre-flight check used when migrating a repo to single-repo authoring; fails soft to `{}` | None |
+| `/content/challenge-answers` | POST | REPLACE-per-slug write of `ChallengeAnswers` (challenge-widget free-text reference answers, `[CHALLENGE_*]` in `rules.vr`, #2441). Graded via `POST /api/challenge-grade` | Bearer (`CONTENT_API_KEY`) |
+| `/content/assert-specs` | POST | Upserts `[ASSERT_N]` automated-verification specs from `rules.vr` (carry-forward; absent specs are not deleted) | Bearer (`CONTENT_API_KEY`) |
+| `/content/source-hashes`, `/content/excluded-slugs`, `/content/manifest/snippet-deps` | GET | Build/CI helper feeds: source-markdown hashes (drift workflow), DELETED/INACTIVE slugs to skip, and the snippet→dependent-slugs map | None |
+| `/content/orphan-purge`, `/content/pipeline-log`, `/content/quarantine-events` | POST | CI-only batch soft-delete of orphaned slugs, pipeline failure log ingest, and quarantine event ingest | Bearer (`CONTENT_API_KEY`) |
+| `/api/validate-answer` | POST | AI grader for `ai-judged` free-text answers (reference answer loaded server-side from `ValidateAnswerSpecs`; per-user rate limit) | XSUAA (via `/api/*`) |
+| `/api/challenge-grade` | POST | AI grader for challenge-widget free-text nodes | XSUAA (via `/api/*`) |
+
+> Single-repo quiz-answer flow (#1729): on a PR branch the topic repo's `tutorial-pr.yml` posts `[x]` / cleartext answers to `/content/publish-validation-rules` and `/content/validate-answer-specs`, then commits the sanitized `rules.vr` (`[ ]` + `@stored-in-ims`) back. Public builds on the `prod` channel strip `correctAnswer`/`correctAnswers` from the page (`stripPublicValidationAnswers()`), so learners are graded through `/content/validate-rule` and `/api/validate-answer`. Author preview and the QA channel keep local grading. See [Single-Repo Authoring](../../authors/single-repo-workflow.md).
 
 ### Chunked publish protocol
 
@@ -287,6 +322,37 @@ curl -sX POST http://localhost:4004/content/publish/abort \
 
 ---
 
+## AuthorService and AuthorSageService actions
+
+Two services share the `/author` path but run in different apps and with different auth:
+
+| Service | App / MTA | Auth |
+|---------|-----------|------|
+| `AuthorService` | `tutorials-srv` (main MTA), approuter route `^/author/(.*)$` | XSUAA scope `Tutorial.Author` (`sap.default` origin) |
+| `AuthorSageService` | `tutorials-srv-sage` (`tutorials-sage` MTA, `mta-sage.yaml`), used by the SAGE VS Code extension | IAS token, `@requires: 'authenticated-user'` + in-handler ownership checks |
+
+Actions below are POST (`/author/<action>`, bare names accepted) unless noted.
+
+| Action | Services | Description |
+|--------|----------|-------------|
+| `isSlugAvailable` | both | `{ slug }` → boolean; UX hint, not a lock |
+| `reviewTutorial`, `snoozeTutorial` | both | Review-freshness; ownership-gated (403 when not the owner) |
+| `toggleMonitor` | AuthorService | Watch / unwatch a tutorial (idempotent) |
+| `generateOsVariants` | AuthorService | AI OS-variant generation (see the REST table above) |
+| `generateChallengePreview` | AuthorService | On-demand AI challenge-widget preview for `[CHALLENGE_*]` authoring (#2441) |
+| `hydrateRulesVr` | both | **Single-repo (#1729).** `{ slug, rulesVrContent }` → `{ hydratedContent, foundRules }`. Fills `[x]` / `###Match` answers into a sanitized `rules.vr` from `TutorialValidationRules` / `ValidateAnswerSpecs` so the author sees real answers locally. 400 on a missing slug, 404 unknown tutorial |
+| `saveRulesVrAnswers` | both | **Single-repo (#1729).** `{ slug, rulesVrContent }` → `{ sanitizedContent, savedValidationRules, savedAiSpecs, hadCleartextAnswers }`. Writes cleartext answers to HANA (existing answers are kept where the incoming rule has `@stored-in-ims`) and returns the sanitized content (`[ ]` + sentinel) to write to disk. On AuthorSageService the ownership check is enforced when `PROVIDER_PRINCIPAL_MODE` is `capture` or `strict` |
+| `getNamingBundle` (function, `GET`) | both | **Naming Center (#3384).** `?etag=` → `{ etag, notModified, generatedAt, rulesCount, entriesCount, rules[], entries[] }`; the rule/entry bundle the SAGE extension caches for offline naming linting |
+| `lookupNaming` | both | **Naming Center (#3384).** `{ query, limit }` → matches with canonical name, abbreviation, former names, usage guidance, and term mappings (author view; the public MCP `lookup_sap_term` returns a public-safe subset) |
+| `auditMarkdownNaming` | both | **Naming Center (#3384).** `{ markdown }` → diagnostics (`kind`, `confidence`, `matchedText`, `replacementText`, line/column/offset) for outdated or incorrect SAP product names |
+| `rebuildContent` | AuthorService (bound on `Tutorials`) | Triggers a content rebuild for the tutorial |
+
+SAGE extension note: support for `hydrateRulesVr` / `saveRulesVrAnswers` is in the extension's draft PR (not yet released); the backend actions are live.
+
+Admin-side Naming Center operations live on `AdminService` (`/admin`, `Admin` scope): entities `NamingEntries`, `NamingTermMappings`, `NamingImportRuns`, and actions `importNamingWorkbook` (`{ fileBase64, filename, dryRun, force }`) and `linkNamingToConcepts` (`{ dryRun }`). The public glossary feed at `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe naming entries.
+
+---
+
 ## Hosted MCP Server
 
 The CAP backend serves a hosted [Model Context Protocol](https://modelcontextprotocol.io) surface via the `@cap-js/mcp` adapter (tools-only) plus a custom compose router (`srv/lib/mcp-compose-router.js`) that adds resources + prompts on the RP-bearing mounts. Each CDS service is mounted separately at `/mcp/<svc>` — there is **no** aggregate `/mcp` root. End-user connection guide: [docs/end-users/mcp-quickstart.md](../../end-users/mcp-quickstart.md); parameter reference: [docs/developers/reference/mcp-server.md](../reference/mcp-server.md).
@@ -295,36 +361,38 @@ The CAP backend serves a hosted [Model Context Protocol](https://modelcontextpro
 
 | Mount | Service | Curated tools | Auth (at mount) |
 |-------|---------|---------------|------|
-| `/mcp/search` | SearchService | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial` | None (anonymous) |
-| `/mcp/graph` | KnowledgeGraphService | `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community` (+ resources + prompts) | None (anonymous) |
-| `/mcp/homepage` | HomepageService | `get_my_recommended_tutorials`, `get_my_recommended_missions` | `authenticated-user` |
-| `/mcp/api` | DeveloperService | `get_my_tutorials`, `get_my_missions`, `get_my_events`, `get_my_completed_steps`, `get_tutorial_step`, `complete_step`, `reset_tutorial_progress` | `authenticated-user` |
-| `/mcp/admin` | AdminService | `merge_concepts`, `promote_community_to_mission`, `trigger_rebuild`, `publish_content` (+ resources + prompts) | `Admin` + per-action scope |
+| `/mcp/search` | SearchService | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term` (SAP Naming Center, #3384) | None (anonymous) |
+| `/mcp/graph` | KnowledgeGraphService | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_learning_path`, `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community` (+ resources + prompts) | None (anonymous) |
+| `/mcp/homepage` | HomepageService | `get_recent_news`, `get_recent_videos`, `get_news_detail` (anonymous); `get_my_recommended_tutorials`, `get_my_recommended_missions` (`authenticated-user`) | Mixed (per tool) |
+| `/mcp/api` | DeveloperService | `get_my_tutorials`, `get_my_missions`, `get_my_events`, `get_my_completed_steps`, `get_tutorial_step`, `complete_step`, `reset_tutorial_progress`; author-scoped (#3373): `get_my_owned_tutorials`, `get_my_tutorial_feedback`, `check_slug_available`, `search_taxonomy_tags` | `authenticated-user` |
+| `/mcp/admin` | AdminService | `merge_concepts`, `promote_community_to_mission`, `trigger_rebuild`, `publish_content`; batch curation (#3393): `curate_homepage_shelves`, `curate_for_you_candidates`, `curate_missions_and_groups`, `curate_concepts`, `list_homepage_shelves`, `list_for_you_candidates`, `get_mission_or_group_detail` (+ resources + prompts) | `Admin` + per-action scope |
 
 `describe` and `query` are auto-generated on every mount by `@cap-js/mcp`. Each service also serves resources (`tutorial://<slug>`, `mission://<slug>`, `concept://<id>`) and prompts (`prompts/list`) where the compose router is mounted (`/mcp/graph`, `/mcp/admin`).
 
 ### Auth-tier route prefixes (approuter → srv rewrite)
 
-The approuter (`approuter/xs-app.json`) fronts three additional prefixes that `srv/server.js` rewrites onto the real `/mcp/*` mounts:
+The approuter (`approuter/xs-app.json`) fronts additional prefixes that `srv/server.js` rewrites onto the real `/mcp/*` mounts:
 
 | Public prefix | Approuter auth | Rewrites to | Purpose |
 |---------------|----------------|-------------|---------|
 | `/mcp/*` | none (csrf off) | (direct) | Anonymous read tier — public services |
-| `/mcp-pat/*` | none (csrf off) | `/mcp/*` | PAT tier — requires `Bearer pat_...` (else JSON-RPC 401) |
-| `/mcp-auth/*` | xsuaa, scope `Tutorial.MCP` | `/mcp/*` | OAuth/JWT tier — forwards the user JWT |
-| `/mcp-admin/*` | xsuaa, scope `Tutorial.MCP` | `/mcp/admin/*` | Phase 3 admin-curation tools |
+| `/mcp-pat/*` | none (csrf off) | `/mcp/*` | PAT tier — requires `Bearer pat_...` (else JSON-RPC 401). `/mcp-pat/admin` reaches the admin tools with an admin-scoped PAT |
+| `/mcp-auth/*` | none at approuter (bearer validated in the app) | `/mcp/*` | OAuth/JWT tier — served by the separate `tutorials-srv-mcp` app (`srv-mcp-api` destination, `tutorials-mcp` MTA), not `tutorials-srv` |
+| `/mcp-admin/*` | xsuaa, scope `Tutorial.MCP` | `/mcp/admin/*` | Phase 3 admin tools incl. #3393 batch curation |
+| `/admin-pat/*`, `/graphql-pat` | none (PAT checked in CAP) | `/admin/*`, `/graphql` | Headless admin OData / GraphQL with an `admin`-scoped PAT; inert (404) unless `PAT_ADMIN_SCOPE_ENABLED` is on |
 
-Kill switches: `MCP_AUTH_ENABLED=false` → `/mcp-auth/*` + `/mcp-pat/*` return 503. `MCP_PHASE3_ENABLED=false` or `MCP_ADMIN_TOOLS_ENABLED=false` → `/mcp-admin/*` returns 503. Transport is Streamable HTTP (MCP protocol 2025-06); clients negotiate JSON vs SSE via `Accept`.
+Kill switches: `MCP_AUTH_ENABLED=false` → `/mcp-auth/*` + `/mcp-pat/*` return 503 (the flag is read by the app that serves each prefix). `MCP_PHASE3_ENABLED=false` or `MCP_ADMIN_TOOLS_ENABLED=false` → `/mcp-admin/*` returns 503. Transport is Streamable HTTP (MCP protocol 2025-06); clients negotiate JSON vs SSE via `Accept`.
 
 ### Personal Access Tokens (PAT)
 
 | URL | Method | Description | Auth |
 |-----|--------|-------------|------|
 | `/pats` | GET | `PatService` — list the caller's own PATs (`MyPATs`, row-scoped to `user.email = $user.id`) | XSUAA (`authenticated-user`) |
-| `/pats/mintPAT` | POST | Mint a PAT: `mintPAT(name, scopes, ttlDays)` → `{ ID, token, prefix, expiresAt }`. Plaintext token returned **once**; server stores only a SHA-256 hash. Scopes: `read` (read tools) / `write` (allows `complete_step`, `reset_tutorial_progress`). | XSUAA (`authenticated-user`) |
+| `/pats/mintPAT` | POST | Mint a PAT: `mintPAT(name, scopes, ttlDays)` → `{ ID, token, prefix, expiresAt }`. Plaintext token returned **once**; server stores only a SHA-256 hash. Scopes: `read` (read tools) / `write` (allows `complete_step`, `reset_tutorial_progress`) / `admin` (headless `/admin-pat/*`, `/graphql-pat`, `/mcp-pat/admin`; requires the live Admin role and `PAT_ADMIN_SCOPE_ENABLED`; max TTL 90 days). | XSUAA (`authenticated-user`) |
+| `/pats/patCapabilities()` | GET | Capability probe for the mint UI: `{ adminScopeAvailable }` | XSUAA (`authenticated-user`) |
 | `/pats/MyPATs(<ID>)/PatService.revokePAT` | POST | Bound action — revoke one of the caller's PATs | XSUAA (`authenticated-user`) |
 
-PATs are recognized by `srv/lib/mcp-pat-middleware.js` (SHA-256 hash lookup, 60 s cache) on the `/mcp-pat/*` prefix. Minting is surfaced in the Admin UI at `/admin-ui/#pats` for users in the `Tutorials MCP Users` role collection. An expired or revoked PAT returns 401. Write tools reject PATs lacking the `write` scope with 403.
+PATs are recognized by `srv/lib/mcp-pat-middleware.js` (SHA-256 hash lookup, 60 s cache) on the `/mcp-pat/*` prefix. Minting is surfaced at `/me/tokens/` (and in the Admin UI at `/admin-ui/#pats`) for users in the `Tutorials MCP Users` role collection. An expired or revoked PAT returns 401. Write tools reject PATs lacking the `write` scope with 403.
 
 ---
 
@@ -413,7 +481,8 @@ Implementation: [srv/lib/kg/joule-tool-find-path.js](../../../srv/lib/kg/joule-t
 |-----|--------|-------------|------|
 | `/login` | GET | Triggers XSUAA login redirect | XSUAA |
 | `/login/callback` | GET | OAuth2 callback (handled by AppRouter) | XSUAA |
-| `/admin/rebuild` | POST | Hot-reload static content (tar.gz upload) | Bearer (`REBUILD_API_KEY`) |
+
+> The former `POST /admin/rebuild` (tar.gz static content push, `REBUILD_API_KEY`) was retired in #1659 Phase C.4 — content rebuilds publish to HANA only via `rebuild-content.yml`; the approuter serves static assets from the MTA droplet.
 
 ---
 
@@ -426,10 +495,12 @@ The application defines its roles in [xs-security.json](xs-security.json). Endpo
 | `$XSAPPNAME.Admin` | "Tutorials Admin" | `/admin-ui/`, `/analytics-ui/`, `/_dev`, `/admin/*` OData, `/admin/embeddings/stats` |
 | `$XSAPPNAME.SuperAdmin` | "Tutorials SuperAdmin" | `promote_community_to_mission`, `publish_content` (emergency), other SuperAdmin-gated admin actions |
 | `$XSAPPNAME.MobileApp` | "Tutorials Scanner" | `/scanner-ui/`, `/scanner-vue/` |
-| `$XSAPPNAME.Tutorial.Author` | "Tutorials Author" | `/tutorials-qa/*`, `/qa-search/*`, `/author/generateOsVariants`, `trigger_rebuild` |
-| `$XSAPPNAME.KnowledgeGraph.Admin` | "Tutorials Admin" | `/graph/publishConcept`, `/graph/unpublishConcept`, `merge_concepts` |
+| `$XSAPPNAME.Tutorial.Author` | "Tutorials Author" | `/tutorials-qa/*`, `/qa-search/*`, `/author/*` (AuthorService actions, `/hcql/author`), `/community/khoros/eventRegs/*`, `trigger_rebuild`, `curate_missions_and_groups`; QA preview also needs the `sap.default` identity origin |
+| `$XSAPPNAME.Tutorial.PreRelease` | "Tutorials PreRelease" | `/tutorials-prerelease/*`, `/content/tutorials-prerelease/*`, `/media-prerelease/*` |
+| `$XSAPPNAME.KnowledgeGraph.Admin` | "Tutorials Admin" (via the `Admin` role template) | `publishConcept` / `unpublishConcept`, `merge_concepts`, `curate_concepts` |
+| `$XSAPPNAME.PersonalDataManagerUser` / `$XSAPPNAME.DataRetentionManagerUser` | "Tutorials Admin" (via the `Admin` role template) | `/dpp/information`, `/dpp/retention` (BTP DPI service callbacks; the approuter route additionally requires `Admin`) |
 | `$XSAPPNAME.Tutorial.API` | "Tutorials API Consumer" | `/graphql` (authenticated GraphQL over `DeveloperService`) |
-| `$XSAPPNAME.Tutorial.MCP` | "Tutorials MCP Users" | `/mcp-auth/*`, `/mcp-admin/*` (hosted MCP OAuth/JWT tiers); PAT minting at `/admin-ui/#pats` |
+| `$XSAPPNAME.Tutorial.MCP` | "Tutorials MCP Users" | `/mcp-admin/*` (approuter route scope) and the `/mcp-auth/*` OAuth tier; PAT minting at `/me/tokens/` |
 | _(authenticated-user)_ | _(any logged-in user)_ | `/api/*`, `/display/*`, `/chat/*`, `/pats`, `/mcp-pat/*` |
 
 ---

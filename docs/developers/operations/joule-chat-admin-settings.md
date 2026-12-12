@@ -1,15 +1,20 @@
 # Joule Chat — Admin Settings Runbook
 
-A how-to for the **Tutorial Grounding (RAG)** panel in the Joule Chat Settings tile.
+A how-to for the model selection and **Tutorial Grounding (RAG)** panels in the Joule Chat Settings tile.
 
 ## Where to find it
 
-Admin UI → **Joule Chat Settings** tile → **Tutorial Grounding (RAG)** panel.
+Admin UI → **Joule Chat Settings** tile (`/admin-ui/#joule`) → model fields at the top, **Tutorial Grounding (RAG)** panel below.
 
 ## Settings reference
 
+Model fields are validated server-side against the SAP AI Core catalog plus live-discovered models; an unknown ID is rejected with HTTP 400. See [Joule architecture - 3-tier model routing](../architecture/joule.md#_3-tier-model-routing-and-validation-3349).
+
 | Setting | What it does | Recommended |
 |---------|-------------|-------------|
+| Primary / Chat Model (`modelName`) | Model for interactive Joule chat; also the fallback for the other two tiers. Chosen from a validated SAP AI Core dropdown. | `gpt-6.1-terra` (default; blank = default) |
+| Reasoning / Grading Model (`reasoningModelName`) | Override for Code Check, free-text / challenge grading, freshness detector, AI quiz authoring, explainers, OS-variant generation. Blank = inherit primary. | blank, or `gpt-6.1-sol` |
+| Batch / Classification Model (`batchModelName`) | Override for high-volume background jobs (KG concept extraction, blog / news / category classifiers, community labels). Blank = inherit primary. | blank, or `gpt-6-luna` |
 | Enable Vector Grounding (`ragEnabled`) | Master switch. When off, the `getRelevantSteps` chat tool is not registered. | On in DEV; on in PROD once seeded |
 | Embedding Model (`embeddingModel`) | AI Core model used for both indexing and query embeddings. | `text-embedding-3-small` |
 | Top K Steps (`embeddingTopK`) | Max number of step matches the tool returns per query. | `4` |

@@ -72,8 +72,9 @@ Runbooks and operational references. Read these when you need to deploy, test, r
 
 - [Rebuild Content Workflow](operations/rebuild-content-workflow.md) — `catalog-only`, `slug-targeted`, and `full` rebuild modes + admin auto-trigger
 - [Content Rollback](operations/content-rollback.md) — rolling back `ContentManifest` versions via `/content/rollback`
-- [QA Channel Bootstrap](operations/qa-channel-bootstrap.md) — author-preview channel (`/tutorials-qa/*`) setup and operation
+- [QA Channel Bootstrap](operations/qa-channel-bootstrap.md) — author-preview channel (`/tutorials-qa/*`) setup and operation (PR-driven previews on single-repo topics, `*-Contribution` sources for the rest)
 - [Notify Workflow Install](operations/notify-workflow-install.md) — installing `notify-tutorials-ims.yml` across `sap-tutorials` source repos
+- [Single-Repo Authoring (#1729)](../authors/single-repo-workflow.md) — PR = QA preview, Squash & Merge = production, quiz answers in HANA; rolling out topic-by-topic (see the issue for status)
 - [Tutorial Markdown Lint](operations/tutorial-markdown-lint.md) — running and extending `npm run lint:tutorial-markdown`
 - [Content Moderation Runbook](operations/content-moderation-runbook.md) — moderating external news, blog, and channel feeds
 - [Product Naming Update Plan](operations/product-naming-update-plan.md) — rolling out SAP product and service rename tranches
@@ -171,7 +172,7 @@ Deep-dive technical references, gotcha catalogs, and Architecture Decision Recor
 - [AI Skills Catalog](reference/ai-skills-catalog.md) — index of every internal AI capability, its data sources, and feature flags
 - [AI-Friendly Consumption](reference/ai-consumption.md) — `llms.txt`, `llms-full.txt`, `sitemap.md`, JSON-LD, and `Content-Signal` headers
 - [`@cap-js/ai` Plugin](reference/cap-ai-plugin.md) — RPT-1 ValueList recommendations in Fiori Elements admin apps
-- [Grading Context](reference/grading-context.md) — `[GRADING_CONTEXT]` domain-grounding blocks in `rules.vr`
+- [Grading Context](reference/grading-context.md) — `[GRADING_CONTEXT]` domain-grounding blocks in `rules.vr` (answers themselves live in HANA on single-repo topics — see [Single-Repo Authoring](../authors/single-repo-workflow.md))
 - [Challenge Widget Cost Sizing](reference/challenge-widget-cost-sizing.md) — token and cost model for interactive AI challenges
 - [Generative UI Research](reference/generative-ui-research.md) — MCP Apps and `json-render` challenge-widget evaluation
 

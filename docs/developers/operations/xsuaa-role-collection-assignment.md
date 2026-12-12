@@ -27,6 +27,8 @@ Defined in [xs-security.json](../../../xs-security.json) (and `xs-security-prod.
 
 User needs to log out and log back in for the JWT to pick up the new scope.
 
+> **Single-repo authors:** on migrated repos the QA preview link posted on a PR (`https://developers.sap.com/tutorials-qa/<slug>`) is still gated by `Tutorial.Author`, so every author who opens PRs needs the `Tutorials Author` role collection, exactly as for the legacy `-Contribution` flow. Fork contributors get no preview.
+
 ## Assignment via `btp` CLI
 
 ```bash
@@ -56,7 +58,7 @@ Snapshot the output before Phase A1 ships so you know which users need re-granti
 
 1. **Snapshot current QA-preview access** (users who need `Tutorials Author` explicitly). Because the auto-grant currently satisfies the gate, the current `Tutorials Author` role-collection membership is likely near-empty — real active QA authors need to be identified from GitHub activity or asked directly.
 
-   Suggested query: check who has recently opened PRs against `*-Contribution` repos in the sap-tutorials GitHub org. Cross-reference with SAP IDP e-mails.
+   Suggested query: check who has recently opened PRs against `*-Contribution` repos (legacy dual-repo) or against migrated single-repo topic repos (PRs there get a `/tutorials-qa/<slug>` preview link) in the sap-tutorials GitHub org. Cross-reference with SAP IDP e-mails.
 
 2. **Assemble the initial grant list.** In practice this is: the QA-content authoring team, the tutorials-ims maintainer team, anyone who has used `/tutorials-qa/*` recently. When in doubt, err on the side of granting — a false-positive grant is low-cost; a missed grant blocks legitimate work.
 

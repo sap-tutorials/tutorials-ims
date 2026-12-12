@@ -10,6 +10,20 @@ Operational manual for owners of a tutorial repository in the [`sap-tutorials`](
   - Optional: `Tutorial.Author` BTP role-collection scope for the QA author-preview channel — request from a [Center Admin](center-admin.md)
   - Local clone of [`tutorials-ims`](https://github.com/sap-tutorials/tutorials-ims) for reviewing renders before merge
 
+## Know your repo's authoring model
+
+Repos are migrating one at a time from the legacy dual-repo model (public repo + private `<repo>-Contribution`) to the [single-repo model](single-repo-workflow.md) (#1729; see the issue for current rollout status). Several tasks below differ between the two, and are marked **Single-repo** or **Legacy dual-repo**. You are on the single-repo model if your repo has `.github/workflows/tutorial-pr.yml`, `<repo>-Contribution` is archived, and the admin UI's Tutorial **Lifecycle** tab no longer shows a `-Contribution` link for your tutorials.
+
+What changes for you as an owner on a migrated repo:
+
+- One PR per change. The PR build is the QA preview; the preview link is posted by the **Tutorial PR (QA Preview & Quiz Answer Sync)** workflow as a sticky comment (marker `<!-- tutorial-qa-preview -->`). Open it before approving.
+- Squash-and-merge is the only merge method and publishes to production. Merged branches are deleted automatically.
+- Quiz answers are not in git on `main`: `rules.vr` shows `[ ]` options and `@stored-in-ims` for reference answers. If a PR adds or changes an answer, the bot pushes a `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` commit as `sap-tutorials-bot` to the PR branch. Review that commit like any other: it should only rewrite `rules.vr` files, turning `[x]` into `[ ]` and answer text into `@stored-in-ims`. Reviewers should re-approve after it lands if the approval was dismissed.
+- Fork PRs get no QA preview and no answer sync. If you want a fork contribution previewed, push it to a branch in the repo.
+- Contributors need a one-time fresh clone after the repo's history is compacted.
+
+See [branch-protection-and-pull-requests.md §10](branch-protection-and-pull-requests.md) for the rules and behaviour in detail.
+
 ## Canonical owner registry
 
 `sap-tutorials/tutorial-checker/data/repository.owner.json` is the canonical list of repository group owners. It is a CircleCI-era artifact that survives in the new system because it is the only place the owner-name → SAP-email mapping is held; the [Center Admin](center-admin.md) cross-references it with the `Accounts` records in the admin UI.
@@ -23,6 +37,8 @@ If you change role, update this file (Task: Designate or change a repository gro
 - **Status:** Active
 - **Purpose and Objective:** When a tutorial PR merges to `main`, trigger a rebuild of the published site so the change goes live within minutes.
 - **Prerequisites:** GitHub admin on the source repo; `sap-tutorials-builder` GitHub App installed (preferred) or `TUTORIALS_DISPATCH_TOKEN` secret obtained from a [Center Admin](center-admin.md).
+
+> **Single-repo repos:** the production notify workflow (`notify-tutorials-ims.yml`) is the same file described here. Migration adds a second workflow, `tutorial-pr.yml` (installed with `install-notify-workflows.ts --only pr`); ask a [Center Admin](center-admin.md) rather than wiring it by hand. `tutorial-pr.yml` additionally needs the repo secrets `CAP_BASE_URL` and `CONTENT_API_KEY`, set by the operator during migration; never commit them.
 
 1. Copy [`docs/authors/tutorial-repo-dispatch.yml`](tutorial-repo-dispatch.yml) from `tutorials-ims` into your repo at `.github/workflows/notify-tutorials-ims.yml` (or use the automated installer in [notify-workflow-install.md](../developers/operations/notify-workflow-install.md)).
 2. Configure authentication on the source repo (Settings → Secrets and variables → Actions):
@@ -54,6 +70,8 @@ Review checklist (verify each PR before merge):
 - [ ] Code fences carry a language tag.
 - [ ] If `OPTION` blocks are used, every `BEGIN` has a matching `END`.
 - [ ] The slug (filename without `.md`) does not collide with any existing tutorial across the org. If unsure, search the `sap-tutorials` org for the slug.
+- [ ] **Single-repo:** the QA preview comment is present and the `/tutorials-qa/<slug>` page renders. Any `rules.vr` change keeps `[ ]` and `@stored-in-ims` for unchanged questions, and the bot's sync commit (if any) touches only `rules.vr`.
+- [ ] **Legacy dual-repo:** quiz changes were made in the matching `-Contribution` repo, not here.
 
 For larger or higher-risk changes, render locally:
 
@@ -117,7 +135,8 @@ When an author proposes a new tutorial or set of tutorials:
 1. Open a PR in the source repo that deletes:
    - The tutorial's `.md` file under `tutorials/`.
    - The slug-named image folder alongside it.
-   - Any `rules.vr` file with the same slug in the matching `-Contribution` repo (separate PR).
+   - **Single-repo:** the tutorial's `rules.vr` in the same slug folder (same PR). The stored answers remain in the platform until the slug is retired.
+   - **Legacy dual-repo:** any `rules.vr` file with the same slug in the matching `-Contribution` repo (separate PR).
 2. Mention "retires `<slug>`" in the PR description and link any successor tutorial.
 3. Merge after review.
 4. The publish pipeline marks the slug `RETIRED` in the next manifest. Hugo no longer builds the page.
@@ -166,7 +185,9 @@ When an author proposes a new tutorial or set of tutorials:
 Handle locally:
 - "How do I structure a step?" / "Why doesn't my image render?" — point at [writing-tutorials.md](writing-tutorials.md).
 - "My PR was rejected by the linter" — review the validation error in the PR check.
-- "Can I add a quiz?" — direct to the `*-Contribution` repo for `rules.vr`.
+- "Can I add a quiz?" — **Single-repo:** yes, add `tutorials/<slug>/rules.vr` in the same PR as the Markdown (mark `[x]` or write `###Match` on the PR branch; the bot syncs the answers). **Legacy dual-repo:** direct to the `*-Contribution` repo for `rules.vr`. See [single-repo-workflow.md](single-repo-workflow.md) and the quiz authoring tutorials in [meta-tutorials.md](meta-tutorials.md).
+- "My PR has a bot commit I didn't make" — the quiz answer sync commit (`chore(rules): sync quiz answers…`); tell the author to `git pull` before pushing again.
+- "My fork PR has no preview" — fork PRs get no QA build or answer sync; push the change to a branch in the repo.
 
 Forward to a [Center Admin](center-admin.md):
 - Tag taxonomy questions or new-tag requests.

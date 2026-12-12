@@ -22,13 +22,17 @@ The auto-generated tool shapes (`describe`, `query`) are documented at <https://
 
 ## Base URLs
 
-MCP is mounted at `/mcp/<service-@path>`. Three services expose MCP in this project:
+MCP is mounted per service (object-form `@protocol` with an explicit `mcp` path; always served over Streamable HTTP). Five services expose MCP in this project:
 
-| Service                 | MCP endpoint                    | Auth |
-| ---                     | ---                             | --- |
-| `SearchService`         | `/mcp/search`                   | Public |
-| `HomepageService`       | `/mcp/homepage`                 | Public (per-function overrides may apply) |
-| `KnowledgeGraphService` | `/mcp/graph`                    | Public (admin actions carry their own `@requires`) |
+| Service                 | MCP endpoint (srv)  | Public prefix                         | Auth |
+| ---                     | ---                 | ---                                   | --- |
+| `SearchService`         | `/mcp/search`       | `/mcp/search`                         | Public |
+| `HomepageService`       | `/mcp/homepage`     | `/mcp/homepage`; `/mcp-auth/homepage`, `/mcp-pat/homepage` for the personalised tools | Public (per-function `@requires: 'authenticated-user'` on `get_my_recommended_*`) |
+| `KnowledgeGraphService` | `/mcp/graph`        | `/mcp/graph`                          | Public (admin actions carry their own `@requires`) |
+| `DeveloperService`      | `/mcp/api`          | `/mcp-auth/api` (OAuth), `/mcp-pat/api` (PAT) | `authenticated-user` |
+| `AdminService`          | `/mcp/admin`        | `/mcp-admin/*` (XSUAA + `Tutorial.MCP`) | `Admin` + per-tool scope |
+
+The approuter exposes `/mcp/*` and `/mcp-pat/*` anonymously (the PAT is checked inside CAP), `/mcp-auth/*` anonymously at the approuter (bearer validated in the separate `tutorials-srv-mcp` app), and `/mcp-admin/*` with XSUAA. See [MCP Server Architecture](../architecture/mcp-server.md) for the route-to-backend map.
 
 Local: `http://localhost:4004/mcp/search`.
 DEV: `https://tutorials-approuter-dev.cfapps.eu10-005.hana.ondemand.com/mcp/search`.
@@ -407,7 +411,7 @@ Handler at `srv/knowledge-graph-service.js:1376` also re-uses `neighborhood()` a
 
 ## Tier 2 curated tools
 
-Three additional anonymous tools extend the public MCP surface with the community-events catalog, the external-channels catalog, and full news-article bodies. All are `@requires: 'any'`.
+Additional anonymous tools extend the public MCP surface with the community-events catalog, TechEd sessions, the external-channels catalog, semantic search, SAP naming lookup, learning paths, and full news-article bodies. All are `@requires: 'any'`. `search_events`, `search_channels` and `get_news_detail` are documented below; the newer tools are summarised in [Later anonymous tools](#later-anonymous-tools).
 
 ### `search_events`
 
@@ -555,6 +559,19 @@ Server-fetches with an 8s timeout and a 1-hour read-through cache keyed by URL. 
 
 ---
 
+### Later anonymous tools
+
+Declared in `srv/search-service-mcp.cds` and `srv/knowledge-graph-service-mcp.cds`; the CDS doc-comments are the authoritative argument descriptions (they become the MCP tool descriptions).
+
+| Tool | Endpoint | Args | Notes |
+|---|---|---|---|
+| `search_teched` | `/mcp/search` | `query?`, `venue?` (`BERLIN`\|`VIRTUAL`), `track?`, `limit?` (max 50) | TechEd 2026 session catalog (see [TechEd Sessions](teched.md)), soonest first |
+| `semantic_search` | `/mcp/search` | `query`, `corpus?` (`tutorials` default \| `concepts` \| `external` \| `teched` \| `all`), `topK?`, `minScore?` | Text-only: the server embeds the query and returns scored references (`slug`, `title`, `stepNumber`, `snippet`, `score`, `url`, `contentType`); never raw vectors, never accepts a caller vector. Returns 503 unless `ChatSettings.semanticSearchEnabled`; fails open (`[]`) on retrieval errors |
+| `lookup_sap_term` | `/mcp/search` | `query`, `limit?` (max 50, default 10) | SAP Naming Center lookup (#3384): canonical name, approved abbreviation, public definition, and `formerlyKnownAs` history, resolving outdated names (e.g. "SAP CPI"). Returns only public-safe fields — never author-only brand guidance. The same catalog drives `/build/glossary`, Joule RAG, and the author naming actions on `AuthorService` |
+| `kg_learning_path` | `/mcp/graph` | `goal`, `goal_type` (`tutorial`\|`mission`\|`group`\|`next-best`) | Ordered prerequisite chain toward a goal; `personalized` is true when the caller's completions were used |
+
+---
+
 ## Auto tools (all services)
 
 Every MCP-enabled service also exposes:
@@ -562,7 +579,7 @@ Every MCP-enabled service also exposes:
 - **`describe`** — no arguments; returns the CSN slice for this service (entities + actions + functions + types).
 - **`query`** — arguments `entity` (required), `select?`, `where?`, `top?`, `skip?`; runs a CQN `SELECT` against a queryable entity in scope. Shapes are documented at <https://cap.cloud.sap/docs/guides/protocols/mcp>.
 
-Because `cds.mcp.per_action_tool: true` is set on this project, every action and function in each MCP-enabled service is also a first-class tool — not just the eight curated names listed above. For example, `SearchService.getFacets` is reachable as an MCP tool at `/mcp/search`, and `KnowledgeGraphService.neighborhood` at `/mcp/graph`. Curated tools are the ones with LLM-friendly signatures, snake_case names, and doc-comments intended for tool descriptions; the rest are available but were not shaped for MCP-first consumption. Admin actions on `KnowledgeGraphService` (`runSparql`, `mergeConcepts`, `vetoConcept`, `triggerGraphRebuild`, `publishAllConcepts`) remain gated by `@requires: 'KnowledgeGraph.Admin'` when invoked via MCP.
+Because `cds.mcp.per_action_tool: true` is set on this project, every action and function in each MCP-enabled service is also a first-class tool — not just the curated names listed above. For example, `SearchService.getFacets` is reachable as an MCP tool at `/mcp/search`, and `KnowledgeGraphService.neighborhood` at `/mcp/graph`. Curated tools are the ones with LLM-friendly signatures, snake_case names, and doc-comments intended for tool descriptions; the rest are available but were not shaped for MCP-first consumption. Admin actions on `KnowledgeGraphService` (`runSparql`, `mergeConcepts`, `vetoConcept`, `triggerGraphRebuild`, `publishAllConcepts`) remain gated by `@requires: 'KnowledgeGraph.Admin'` when invoked via MCP.
 
 ---
 
@@ -690,7 +707,7 @@ Phase 2 adds nine authenticated tools across two services: seven on `DeveloperSe
 
 ### 13. `get_tutorial_step`
 
-**Purpose.** Full HTML slice of a tutorial step. Available on both the anonymous (`/mcp/search`) and authenticated (`/mcp-auth/api`) routes — authenticated callers also emit a `tokenSource`-tagged metric.
+**Purpose.** One step of a tutorial, as token-efficient markdown (default) or sliced HTML. Available on both the anonymous (`/mcp/search`) and authenticated (`/mcp-auth/api`, `/mcp-pat/api`) routes — authenticated callers also emit a `tokenSource`-tagged metric.
 
 **Endpoint.** `/mcp/search`, `/mcp-auth/api`, or `/mcp-pat/api`  **Auth.** None required (anonymous mount), or `@requires: 'authenticated-user'` (authenticated mount).
 
@@ -698,17 +715,22 @@ Phase 2 adds nine authenticated tools across two services: seven on `DeveloperSe
 | --- | --- | --- | --- |
 | `slug` | `String` | yes | Tutorial slug. |
 | `stepNumber` | `Integer` | yes | 1-based step number. |
+| `format` | `String` | no | `'markdown'` (default; source markdown matching `/tutorials/<slug>.md`) or `'html'` (sliced HTML). |
+| `variants` | `String` | no | JSON-encoded preference map, e.g. `{"runtime":"java"}`. For `format='markdown'`, OPTION blocks tagged with a matching `sync=` key return only the preferred variant. Unknown keys are ignored. |
 
 **Return shape.**
 
 ```jsonc
 {
-  "slug":       "string",
-  "stepNumber": 1,
-  "stepTitle":  "string",
-  "html":       "string (HTML fragment, gzip-decoded from HANA BLOB)",
-  "textLength": 0,
-  "totalSteps": 0
+  "slug":          "string",
+  "stepNumber":    1,
+  "stepTitle":     "string",
+  "content":       "string (markdown or HTML fragment, per contentFormat)",
+  "contentFormat": "markdown | html",
+  "textLength":    0,
+  "totalSteps":    0,
+  "timeMinutes":   5,      // only when the step heading declares {time=…} and format='markdown'
+  "optional":      false   // only when the step heading declares {optional} and format='markdown'
 }
 ```
 
@@ -771,7 +793,9 @@ Delegates to the existing `completeStep` action — the same audit trail fires f
 
 ---
 
-### 18. `get_my_owned_tutorials` (Phase 4 — Author)
+### 18. `get_my_owned_tutorials` (Phase 4 — Author, #3373)
+
+> Items 18-21 are the author-scoped tools added in #3373 on `DeveloperService`. They require only `authenticated-user` at the service level; ownership is enforced inside the handler (`get_my_tutorial_feedback` returns 403 for tutorials the caller does not own). They are reachable at `/mcp-auth/api` and `/mcp-pat/api`; they are not tied to the `Tutorial.Author` XSUAA scope.
 
 **Purpose.** Lists the tutorials authored or owned by the signed-in user (matching `MyOwnedTutorials` priority signals 1, 3, and 4), including review-freshness metadata (`daysSinceReview`, `needsReview` when >= 120 days or unreviewed) and source repository name.
 
@@ -848,7 +872,7 @@ Notes:
 
 ## Phase 3 admin tools (`/mcp-admin/*`, XSUAA-gated)
 
-These tools are mounted under `/mcp-admin/*` by `srv/lib/mcp-compose-router.js`. They require a valid XSUAA bearer with the scopes listed below — the approuter enforces XSUAA on `/mcp-admin/*`.
+These tools are mounted under `/mcp-admin/*` by `srv/lib/mcp-compose-router.js`. They require a valid XSUAA bearer with the scopes listed below — the approuter enforces XSUAA (scope `Tutorial.MCP`) on `/mcp-admin/*`.
 
 > **All admin tools also require the service-level `Admin` scope** (CAP ANDs it with the per-tool scope shown). A caller with `Tutorial.MCP` + `Tutorial.Author` but without `Admin` will receive a 403 from the service layer.
 
@@ -860,6 +884,26 @@ These tools are mounted under `/mcp-admin/*` by `srv/lib/mcp-compose-router.js`.
 | `publish_content` | `SuperAdmin` | In-process `POST /content/publish` (emergency lever; requires `CONTENT_API_KEY` configured — returns 503 otherwise) |
 
 > `publish_content` requires **SuperAdmin** (not `Tutorial.Author`) because it is an emergency lever that bypasses the normal CI validation path. Prefer `trigger_rebuild` for routine content updates.
+
+### Batch curation tools (#3393)
+
+Four write tools and three read helpers on `AdminService` (`srv/admin-service-mcp.cds`) let operators and AI agents curate homepage and catalog content in bulk. They are the supported path for ongoing curation of `HomepageShelves`, `HomepageForYouCandidates`, `Missions`/`Groups`, and `Concepts`; the seed files (`homepage-shelves-defaults.js`, `seed-for-you-candidates.cjs`, `seed-sapphire-2026-concepts.js`) are cold-start fixtures only.
+
+| Tool | Per-tool scope (in addition to service-level `Admin`) | Operations (`ops[].op`) |
+|---|---|---|
+| `curate_homepage_shelves` | `Admin` | `upsert`, `patch`, `deactivate`; `allowOverwriteReviewed?` |
+| `curate_for_you_candidates` | `Admin` | `upsert`, `patch`, `deactivate` |
+| `curate_missions_and_groups` | `Admin` or `Tutorial.Author` | `create`, `patchMetadata`, `setHierarchy`, `addItems`, `removeItems` |
+| `curate_concepts` | `Admin` or `KnowledgeGraph.Admin` | `upsert`, `patch`, `publish`, `unpublish`, `retire`; `allowOverwriteReviewed?` |
+| `list_homepage_shelves` / `list_for_you_candidates` / `get_mission_or_group_detail` | `Admin` (detail: `Admin` or `Tutorial.Author`) | read-only inspection before curating |
+
+All four `curate_*` tools **default to `dryRun: true`** and return `{ dryRun, summary, diffs[] }` with field-level before/after snapshots and `humanEditedWarning` flags. Commits validate input, protect REVIEWED/APPROVED copy unless `allowOverwriteReviewed` is set, write `BtpAuditLog` entries, and trigger a catalog-only rebuild. `curate_missions_and_groups` rejects with 409 when an active Fiori Elements draft exists for the target.
+
+The same actions are reachable three ways:
+
+- MCP over `/mcp-admin/*` (XSUAA, `Tutorial.MCP` + `Admin`).
+- MCP over `/mcp-pat/admin` with an admin-scoped PAT (the PAT tier rewrites to the `/mcp/admin` mount; the `admin` scope is offered at `/me/tokens/` only to holders of the Tutorials Admin role, and only when `PAT_ADMIN_SCOPE_ENABLED` is on).
+- CLI: `npm run admin:curate -- --env <dev|prod|local> --file changes.json` (dry run) and `... --commit` to apply. The spec file is JSON or YAML keyed by action (`homepageShelves`, `forYouCandidates`, `missionsAndGroups`, `concepts`, or the full `curate_*` names); see `scripts/admin-curate.cjs`.
 
 ---
 

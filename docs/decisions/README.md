@@ -43,6 +43,7 @@ Never renumber; never delete. Deprecated ADRs stay, so the trail is intact.
 | [0004](0004-jwt-only-identity.md) | JWT-only identity on CAP (no SCI profile enrichment) | Accepted | 2026-04-28 | [IMS CAP rewrite spec](../superpowers/specs/2026-04-28-ims-cap-rewrite-design.md), [authentication](../developers/architecture/authentication.md) |
 | [0005](0005-bootstrap-vs-served-split.md) | `bootstrap` vs. `served` route/plugin split | Accepted | 2026-04-28 | [design-decisions §CAP runtime](../developers/reference/design-decisions.md) |
 | [0006](0006-authorship-vs-ownership-semantics.md) | Authorship vs. ownership vs. contribution semantics | Accepted | 2026-07-01 | [#862](https://github.com/sap-tutorials/tutorials-ims/issues/862), [spec](../superpowers/specs/2026-07-01-862-my-owned-tutorials-design.md) |
+| [0007](0007-single-repo-authoring.md) | Single-repo tutorial authoring with HANA-held quiz answers | Accepted | 2026-12-12 | [#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729), [migration runbook](../developers/operations/single-repo-migration-runbook.md), [author guide](../authors/single-repo-workflow.md) |
 
 ## See also
 

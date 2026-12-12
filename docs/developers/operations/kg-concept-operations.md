@@ -55,7 +55,9 @@ curl -s https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.
 # → concepts count should jump by the number of newly-published rows.
 ```
 
-## Recipe 2 — seed a hand-curated concept the extractor doesn't know yet
+## Recipe 2 - seed a hand-curated concept the extractor doesn't know yet
+
+> **Ongoing curation (#3393):** for new batches use the `AdminService` batch action `curate_concepts(ops, dryRun, allowOverwriteReviewed)` (via `/mcp-admin`, `/mcp-pat/admin`, or `npm run admin:curate -- --env <dev|prod> --file changes.json [--commit]`) instead of writing another seed script. It defaults to `dryRun: true`, returns a field-level diff, flags human-edited rows (`humanEditedWarning`; preserved unless `allowOverwriteReviewed`), records `BtpAuditLog` attribution, and triggers a debounced catalog rebuild on commit. See [Homepage - mass-curation](../architecture/homepage.md#cold-bootstrap-seed-files-vs-ongoing-adminservice-mass-curation-3393). The seed script below is a cold-start fixture only (empty DBs / new spaces).
 
 Use case: SAP announces a new term (Sapphire announcement, new product) that isn't yet in enough tutorials for the LLM extractor to reliably surface it. You want it in the KG *now* so the widget, `/explore/concepts/`, and Joule tools can reference it.
 

@@ -193,6 +193,14 @@ of asset requests.
 - **Mutating / freshness-sensitive:** `/content/publish/*`, `/content/rollback`,
   `/content/hashes`, `/content/source-hashes`, `/admin/rebuild`, `/feedback/*`,
   `/api/ui-event`, `/puzzle-api/check`, `/petoberfest-api/*/upload`.
+- **Anonymous quiz validation (#1729):** `POST /content/validate-rule` is
+  `authenticationType: none` (it falls under the approuter's `^/content/(.*)$`
+  route) but is a `POST` whose answer depends on the request body and the live
+  `TutorialValidationRules` rows. It is not on the allow-list above, and the
+  handler sets no `Cache-Control`, so default-deny applies: **never cache or
+  key it at the edge**. Abuse is bounded at the origin by a per-IP limiter
+  (60 req/min, HTTP 429), not by the CDN. The `/content/tutorials/*` HTML it
+  accompanies stays cacheable because the reference answers are no longer in it.
 - **Runtime-served, intentionally near-real-time:** `/api/alerts` — alerts are
   cache-bust-on-save with an intended up-to-60s admin→visitor delay (see
   [tutorials-ims-gotchas.md](../reference/tutorials-ims-gotchas.md)). Do **not**

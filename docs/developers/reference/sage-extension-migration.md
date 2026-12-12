@@ -3,7 +3,7 @@
 **Subject:** [`sage-tutorial-extension`](https://github.com/sap-tutorials/sage-tutorial-extension) (codename "Sage") — VS Code extension for SAP Developer Tutorial authors.
 **Question:** What does Sage need from a backend, what does `tutorials-ims` already provide, and what's the gap to fully retire its local SQLite cache and the legacy IMS dependency?
 **Source repo analyzed:** `D:/projects/sage-tutorial-extension` at the time of writing (Sage v0.10.7+).
-**Last updated:** 2026-05-25.
+**Last updated:** 2026-05-25 (see the 2026-12-12 update at the end for single-repo endpoints and `AuthorSageService`).
 
 > **Status (2026-05-25):** All backend gaps identified below — both hard (1–3) and soft (6–8) — were closed in [PR #54](https://github.com/sap-tutorials/tutorials-ims/pull/54) on `feature/sage-backend-gaps`. Gaps 4 and 5 were always Sage-side repoint work (no backend change). The remaining work is now entirely in the Sage extension. See each gap section for the implementation pointer.
 
@@ -179,3 +179,18 @@ The strategic question worth answering before writing code is whether SQLite sta
 - QA channel context (where the preview endpoint lives): [docs/developers/operations/qa-channel-bootstrap.md](../operations/qa-channel-bootstrap.md).
 - Tutorials-poc CAP services: [`srv/admin-service.cds`](../../../srv/admin-service.cds), [`srv/author-service.cds`](../../../srv/author-service.cds), [`srv/server.js`](../../../srv/server.js).
 - Schema: [`db/schema.cds`](../../../db/schema.cds).
+
+---
+
+## Update 2026-12-12: single-repo quiz answers, `AuthorSageService`, hosted releases
+
+This page's original gap analysis (2026-05) is closed. Later changes relevant to Sage:
+
+- **Single-repo hydrate/save endpoints (#1729).** For tutorials in a repo migrated to single-repo authoring ([ADR 0007](../../decisions/0007-single-repo-authoring.md)), `rules.vr` on disk holds only the sentinel (`[ ]` options, `@stored-in-ims` answers). Two author actions expose the HANA-held answers:
+  - `POST /author/hydrateRulesVr` `{ slug, rulesVrContent }` returns `{ hydratedContent, foundRules }`: the sanitized file with `[x]` / `###Match` answers filled in from `TutorialValidationRules` / `ValidateAnswerSpecs`, so the author can edit them in the editor. 404 if the slug is unknown.
+  - `POST /author/saveRulesVrAnswers` `{ slug, rulesVrContent }` returns `{ sanitizedContent, savedValidationRules, savedAiSpecs, hadCleartextAnswers }`: pushes cleartext answers to HANA (existing answers are preserved for sentinel entries) and returns the sanitized text to write to disk.
+  - Both exist on `AuthorService` (scope `Tutorial.Author`, `tutorials-srv`) and on `AuthorSageService` (below). The intended extension behaviour is to hydrate on open and write only the sentinel to disk on save, and to auto-detect a single-repo workspace.
+- **`AuthorSageService` (`tutorials-srv-sage`, separate `tutorials-sage` MTA).** Isolated author surface defined in `srv-sage/author-sage-service.cds`, `@requires: 'authenticated-user'` (SAGE tokens are IAS / SAP-default OAuth tokens without XSUAA scopes). It exposes only `MyOwnedTutorials`, `Tags`, `isSlugAvailable`, `reviewTutorial`, `snoozeTutorial`, the Naming Center operations (`getNamingBundle`, `lookupNaming`, `auditMarkdownNaming`, #3384) and the two rules.vr actions. In `capture`/`strict` principal modes, `saveRulesVrAnswers` additionally asserts tutorial ownership. See [author-service.md](../architecture/author-service.md#sage-surface-authorsageservice).
+- **Sign-in.** SAGE signs in through the SAP-default OAuth broker (`/sap-oauth`, enabled by `SAP_DEFAULT_OAUTH_ENABLED`); see [authentication.md](../architecture/authentication.md).
+- **Hosted releases (#3344).** Extension `.vsix` releases are managed in the Admin UI (`SageReleases`, `/admin-ui/#sageReleases`) and served for download to authenticated authors on `/api-docs/sage/`.
+- **Pending.** The extension-side support for single-repo (workspace auto-detection, hydrate on open, sentinel-only save) is in `developer-relations/sage-tutorial-extension` PR #108 (draft). It is **not yet released**; see the [single-repo author workflow](../../authors/single-repo-workflow.md) for what authors should do in the meantime.

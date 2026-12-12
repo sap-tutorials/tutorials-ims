@@ -79,6 +79,7 @@ The authoring and rendering pipeline is **unchanged**. A private tutorial is sti
 - Separate deployed app `tutorials-srv-qa` + separate HDI container `tutorials-hana-qa`, same codebase, CDS namespace `com.sap.developers.ims.qa`, separate publish key `CONTENT_API_KEY_QA`. Handlers instantiated per-namespace via `createContentHandlers({ namespace, apiKeyEnv })` (`content-store.js:2319`).
 - Gate is **entirely at the approuter**: `xs-app.json` `/tutorials-qa/*` routes are `authenticationType: "xsuaa"` + `"scope": "$XSAPPNAME.Tutorial.Author"`, destination `srv-qa-api`. Access = assign the **"Tutorials Author"** role collection (`xs-security.json`).
 - **Fit:** proves "same render pipeline, different channel, XSUAA-scope-gated at the edge." A private *event lane* could clone it: new prefix (`/tutorials-private/*`) → new scope (`Tutorial.Private`) → new namespace/app. **Coarse** — one scope = the whole channel, not per-tutorial or per-account.
+- **Source note (#1729):** QA content is built from `-Contribution` repos for legacy dual-repo topics, or from a PR branch (`TUTORIAL_SOURCE_REPO`/`TUTORIAL_SOURCE_REF`) for single-repo topics; the gate above is unchanged either way.
 
 ### 3. SAGE preview backend — the fine "per-identity gate" template (closest precedent)
 

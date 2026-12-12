@@ -58,6 +58,10 @@ references fail the build when the corresponding catalog is available; without
 a catalog the link text falls back to the slug. These links do not show tutorial
 completion status.
 
+### Bare-slug Markdown links
+
+A plain Markdown link whose destination is just a tutorial slug, for example `[Get started](hana-cloud-tutorial-1)`, is rewritten to `/tutorials/hana-cloud-tutorial-1` in the tutorial body, the Prerequisites section, and the You will learn list (#2752). The destination must be lowercase letters, digits, and hyphens only (no slash, `#`, `?`, or file extension). Prefer `:tutorial[...]` in new content, which also shows completion status; this rule keeps older tutorials' links working.
+
 ### :note — SAP Note link
 
 ```

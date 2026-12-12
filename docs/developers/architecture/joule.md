@@ -199,7 +199,7 @@ LLM chat backed by SAP AI Core's **Orchestration Service** via
                     (deployment: scenario=orchestration)
                                   │
                                   ▼
-                          gpt-4.1 (or env override)
+                          gpt-6.1-terra (or ChatSettings / env override)
 ```
 
 ### Data Model
@@ -264,7 +264,7 @@ Per [`@sap-ai-sdk/orchestration` 2.10.0](https://www.npmjs.com/package/@sap-ai-s
 new OrchestrationClient(
   {
     promptTemplating: {
-      model:  { name: 'gpt-4.1' },           // or env CHAT_MODEL_NAME
+      model:  { name: 'gpt-6.1-terra' },     // resolved via resolveChatLlmSettings()
       prompt: {
         template: [{ role: 'system', content: <system prompt> }],
         tools:    [SEARCH_TUTORIALS_TOOL],
@@ -426,6 +426,7 @@ Feature flag and tuning knobs live in `ChatSettings` (admin UI):
 - The embedding pipeline runs automatically after `POST /content/publish` completes. It upserts embeddings for changed slugs via `setImmediate` to avoid blocking the publish response.
 - Hourly reconciliation cron (minute `:17`) re-embeds steps if their `contentHash` has changed, and fills in any missing rows.
 - Daily cleanup at 03:30 removes stale embeddings for tutorials no longer in the active manifest.
+- **Product-name expansion (#3384).** Before retrieval, both tools run the learner's text through `expandQueryWithNaming()` (`packages/core/naming-queries.js`), which maps legacy or unapproved names ("SAP CPI", "SAP Cloud Platform Integration Suite") to the current canonical name using the SAP Naming Center tables (see [Knowledge Graph](./knowledge-graph.md#sap-naming-center-3384)). `getRelevantSteps` searches with the expanded query; `searchTutorials` substitutes the canonical name only when the whole query is exactly one legacy term. Fail-open: any error uses the raw query.
 
 #### Operations
 
@@ -487,9 +488,21 @@ service.
 Select the model in `/admin-ui/#joule` from the validated SAP AI Core dropdowns (**Primary / Chat Model**, **Reasoning / Grading Model**, and **Batch / Classification Model**), or set `CHAT_MODEL_NAME` (and optionally `CHAT_REASONING_MODEL_NAME` / `CHAT_BATCH_MODEL_NAME`) on `tutorials-srv` (e.g. `gpt-6.1-terra`, `gpt-6.1-sol`, `gemini-4-hydrogen`). The orchestration deployment routes to whatever model name we pass — no redeploy of AI Core needed. Default is `gpt-6.1-terra`.
 
 ```
-cf set-env tutorials-srv CHAT_MODEL_NAME gpt-4.1
+cf set-env tutorials-srv CHAT_MODEL_NAME gpt-6.1-sol
 cf restart tutorials-srv
 ```
+
+##### 3-tier model routing and validation (#3349)
+
+`packages/core/chat-settings-resolver.js` (`resolveChatLlmSettings({ useCase })`) is the single resolution point for every AI call. Each tier checks the `ChatSettings` column, then the env var, then falls through to the primary chat model; the primary model finally falls back to `DEFAULT_MODEL_NAME` (`gpt-6.1-terra`). `deploymentId` has no fallback and throws with a diagnostic.
+
+| Tier (`useCase`) | `ChatSettings` column | Env var | Used by |
+|------------------|-----------------------|---------|---------|
+| `chat` (default) | `modelName` | `CHAT_MODEL_NAME` | Interactive Joule chat; fallback for the other tiers |
+| `reasoning` | `reasoningModelName` | `CHAT_REASONING_MODEL_NAME` | Code Check, free-text and challenge grading, freshness detector, AI quiz/challenge authoring, explainers, OS-variant generation |
+| `batch` | `batchModelName` | `CHAT_BATCH_MODEL_NAME` | KG concept extraction, community blog / news relevance classifiers, category classifier, community labels, channels |
+
+The admin Joule Settings dropdowns are fed by `AdminService.ChatSettings/availableModels()`, which merges the curated catalog in `packages/core/ai-model-catalog.js` (labels, tier, per-model `supportsTemperature`, token prices) with live `@sap-ai-sdk/ai-api` discovery (10-minute cache, fail-open to the curated list when no AI Core binding is present). A `before` handler on `ChatSettings` rejects (HTTP 400) any `modelName` / `reasoningModelName` / `batchModelName` / `embeddingModel` not in that list; blank values are stored as `null` (inherit / server default). OpenAI 5.x/6.x models ignore `temperature` (the parameter is omitted from the orchestration call).
 
 ### Failure Modes
 
