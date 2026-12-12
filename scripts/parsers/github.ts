@@ -963,7 +963,9 @@ function fallback(): GitHubMeta {
 // with secrets stripped to HANA). Controlled via `SINGLE_REPO_RULES_VR_REPOS`
 // (`*` for all repos, or comma-separated repo names) or added to
 // `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` as each topic repo completes migration.
-export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([])
+export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
+  'developer-advocates',
+])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
   const baseRepo = repo.replace(/-Contribution$/, '')
