@@ -432,7 +432,22 @@ export default cds.service.impl(async function () {
     };
   });
 
-  // ── Issue #1729: Single-repo rules.vr hydration & answer ingestion ─────────
+  // ── Issue #1729 / #3423: Single-repo rules.vr hydration & answer ingestion ─
+  async function resolveOwnedTutorialOrReject(req, rawSlug) {
+    const lcSlug = rawSlug.trim().toLowerCase();
+    const { Tutorials: DbTutorials } = cds.entities('com.sap.developers.ims');
+    const tut = await SELECT.one.from(DbTutorials).columns('ID').where({ slug: lcSlug });
+    if (!tut) {
+      req.reject(404, `Tutorial '${lcSlug}' not found`);
+      return null;
+    }
+    if (!req.user?.is?.('Admin') && !(await assertOwnership(tut.ID, req.user))) {
+      req.reject(403, 'Not the owner of this tutorial');
+      return null;
+    }
+    return lcSlug;
+  }
+
   this.on('hydrateRulesVr', async (req) => {
     const { slug, rulesVrContent } = req.data || {};
     if (!slug || typeof slug !== 'string' || !slug.trim()) {
@@ -441,10 +456,13 @@ export default cds.service.impl(async function () {
     if (rulesVrContent != null && typeof rulesVrContent !== 'string') {
       return req.reject(400, 'rulesVrContent must be a string when provided');
     }
+    const lcSlug = await resolveOwnedTutorialOrReject(req, slug);
+    if (!lcSlug) return;
     try {
-      return await executeHydrateRulesVr({ slug, rulesVrContent });
+      return await executeHydrateRulesVr({ slug: lcSlug, rulesVrContent });
     } catch (err) {
       if (err.code === 404) return req.reject(404, err.message);
+      if (err.code === 409) return req.reject(409, err.message);
       throw err;
     }
   });
@@ -457,10 +475,13 @@ export default cds.service.impl(async function () {
     if (typeof rulesVrContent !== 'string') {
       return req.reject(400, 'rulesVrContent must be a string');
     }
+    const lcSlug = await resolveOwnedTutorialOrReject(req, slug);
+    if (!lcSlug) return;
     try {
-      return await executeSaveRulesVrAnswers({ slug, rulesVrContent });
+      return await executeSaveRulesVrAnswers({ slug: lcSlug, rulesVrContent });
     } catch (err) {
       if (err.code === 404) return req.reject(404, err.message);
+      if (err.code === 409) return req.reject(409, err.message);
       throw err;
     }
   });
