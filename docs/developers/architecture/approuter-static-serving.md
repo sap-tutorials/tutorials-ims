@@ -27,7 +27,7 @@ Currently latent (prod runs 1/1 most of the time), but it activates under load e
 
 ## Constraints
 
-- **No object store** is entitled/bound today. Resources: HANA, XSUAA, destination, auditlog, cloud-logging, aicore, credstore, autoscaler, alert-notification.
+- **No object store** is entitled/bound today. Resources: HANA, XSUAA, identity, destination, auditlog, cloud-logging, aicore, credstore, autoscaler, alert-notification, redis-cache, malware-scanner, data-privacy-integration-service.
 - The approuter **already binds `srv-api`** (the CAP backend) and `tutorials-credstore`.
 - The app already has **HANA** and a **WebSocket** channel (`@cap-js-community/websocket` on `/ws/*`); tutorial HTML is already served dynamically from HANA BLOBs via CAP.
 - Content-refresh cadence must stay fast (no full redeploy per tutorial edit).

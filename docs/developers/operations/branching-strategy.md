@@ -36,24 +36,25 @@ hotfix/*  ──PR (admin-bypass)──▶ main ──deploy──▶ PROD ─�
 ## The three flows
 
 ### Feature
-1. Branch from `DEV`: `git fetch origin && git switch -c feat/<topic> origin/DEV`.
-2. Open a PR **targeting `DEV`** (change the base — the repo default is `main`).
+1. Branch from fresh `origin/DEV`: `git fetch origin && git switch -c feat/<topic> origin/DEV`.
+2. Open a PR **targeting `DEV`** (change the base — the repo default is `main`; never default feature PRs to `main`).
 3. Cheap CI runs automatically: `unit-tests` (in-memory SQLite) plus the
    path-filtered guards (`cds-build-staging-check`, `srv-qa-cp-list-check`,
    `schema-drift-check`, …). These are advisory on `DEV` — nothing is a
    *required* status check there.
 4. **Squash-merge** into `DEV`. The branch auto-deletes on merge.
-5. Deploy `DEV` to DEV CF when you want (`npm run deploy -- --env dev`).
+5. Deploy and test fresh `origin/DEV` on DEV CF (`npm run deploy -- --env dev`, or the deploy-watcher tool). Code review is not a substitute for DEV verification.
 
 ### Release (DEV → main)
-1. Open a **consolidated release PR** `DEV → main` when a batch is ready for
+1. Only after the work is deployed to and verified on DEV, open a **consolidated
+   promotion PR** `DEV → main` when a batch is ready for
    PROD.
 2. Use a **merge commit** (not squash). This keeps `DEV` an ancestor of `main`
    so the two never permanently diverge — a squash here would make `DEV` show as
    "unmerged" forever and the next release PR would replay the whole diff.
 3. `main` protection requires 1 approval + conversation resolution. Solo
    maintainers merge via **admin bypass** (see below).
-4. Deploy `main` to PROD (`npm run deploy -- --env prod`) — follow the
+4. Deploy `main` to PROD (`npm run deploy -- --env prod`) only after approval - follow the
    [Deploy Checklist](./deploy-checklist.md).
 
 ### Hotfix (urgent PROD fix)
@@ -113,9 +114,19 @@ integration stays fast.
   (any base) **and** on push to `main` **and** `DEV`.
 - Heavy suites (`smoke`, `e2e`, `load-test`) run post-deploy or on a schedule —
   never on PRs, so `DEV` PRs stay fast.
-- `docs-deploy` publishes this docs site on **push to `main`** only. A doc
-  change merged to `DEV` therefore goes live only after the next release PR
-  reaches `main`.
+- `docs-deploy` publishes this docs site on **push to `DEV`** (paths: `docs/**`,
+  the workflow itself, `package.json`, `package-lock.json`) or manual dispatch.
+  A doc change is therefore live as soon as it merges to `DEV`.
+- **Workflow hardening (#3211).** Every `uses:` in `.github/workflows/*` (and the
+  notify templates the installer copies into other repos) is pinned to a full
+  40-character commit SHA, with the release tag in a trailing comment; local
+  actions and `docker://...@sha256:` digests are the only other allowed forms.
+  `scripts/check-workflow-pins.cjs` enforces this and runs in `static-guards`
+  on every PR. Pin updates arrive as grouped weekly Dependabot PRs
+  (`github-actions` ecosystem, `target-branch: DEV`); review the upstream
+  release before merging one. Pinning does not by itself imply SAP approval of
+  the Action. The QA dispatch in `notify-qa.yml.template` uses a native
+  GitHub API call rather than a third-party dispatch Action.
 
 ## Repo hygiene
 

@@ -4,7 +4,7 @@ Operator runbook for the anonymous Model Context Protocol surface at `/mcp/*`. T
 
 Adapter: [`@cap-js/mcp@1.1.1`](https://www.npmjs.com/package/@cap-js/mcp) — cds10-compatible; registers itself under `cds.protocols.mcp` so no `protocols` block is needed in project `package.json`.
 Approuter route: `/mcp/*` → `srv-api`, `authenticationType: none`, `csrfProtection: false`. The parallel `/mcp-auth/*` prefix is the **authenticated** surface, routed to the separate `tutorials-srv-mcp` app (MCP MTA) via the `srv-mcp-api` destination — see [Phase 2 — the authenticated surface](#phase-2-the-authenticated-surface-shipped).
-Services participating: `SearchService`, `HomepageService`, `KnowledgeGraphService` — each declares `@protocol: ['odata', ..., 'mcp']`. **Never** use the `@mcp` single-protocol shortcut alone: it replaces the default OData mount (same trap as [[cap-graphql-shortcut-replaces-odata]]).
+Services participating (anonymous tier): `SearchService`, `HomepageService`, `KnowledgeGraphService` — each declares object-form `@protocol: [{ kind: 'odata', path: … }, 'graphql', { kind: 'mcp', path: '/mcp/<svc>' }]`. `DeveloperService` (`/mcp/api`) and `AdminService` (`/mcp/admin`) also carry MCP mounts but every tool on them is gated, so they are only usable through `/mcp-auth`, `/mcp-pat`, or `/mcp-admin`. **Never** use the `@mcp` single-protocol shortcut alone: it replaces the default OData mount (same trap as [[cap-graphql-shortcut-replaces-odata]]).
 
 ## TL;DR
 
@@ -300,14 +300,19 @@ Effective scope requirement per tool:
 | `promote_community_to_mission` | `Tutorial.MCP` | `Admin` | `SuperAdmin` |
 | `publish_content` | `Tutorial.MCP` | `Admin` | `SuperAdmin` |
 | `trigger_rebuild` | `Tutorial.MCP` | `Admin` | `Tutorial.Author` |
+| `curate_homepage_shelves`, `curate_for_you_candidates`, `list_homepage_shelves`, `list_for_you_candidates` | `Tutorial.MCP` | `Admin` | `Admin` |
+| `curate_missions_and_groups`, `get_mission_or_group_detail` | `Tutorial.MCP` | `Admin` | `Admin` or `Tutorial.Author` |
+| `curate_concepts` | `Tutorial.MCP` | `Admin` | `Admin` or `KnowledgeGraph.Admin` |
+
+The `curate_*` batch tools (#3393) default to `dryRun: true` and are also reachable through `/mcp-pat/admin` (admin-scoped PAT, `PAT_ADMIN_SCOPE_ENABLED`) and the CLI `npm run admin:curate -- --env <dev|prod|local> --file <spec> [--commit]`. Tool semantics: [MCP Server Tool Reference](../reference/mcp-server.md#batch-curation-tools-3393).
 
 > **A caller with `Tutorial.MCP` + `Tutorial.Author` but without `Admin` will receive a 403 from the service layer.** The `Admin` scope must be granted in addition to any per-tool scope.
 
 - `Tutorial.MCP` — required for all `/mcp-admin/*` access (enforced by approuter).
 - `Admin` — required by `AdminService` at the service level (ANDed with per-tool scope).
-- `KnowledgeGraph.Admin` — `merge_concepts`.
-- `SuperAdmin` — `promote_community_to_mission`, `publish_content`.
-- `Tutorial.Author` — `trigger_rebuild`.
+- `KnowledgeGraph.Admin` - `merge_concepts`, `curate_concepts` (alternative to `Admin`).
+- `SuperAdmin` - `promote_community_to_mission`, `publish_content`.
+- `Tutorial.Author` - `trigger_rebuild`, `curate_missions_and_groups`, `get_mission_or_group_detail` (alternative to `Admin`).
 
 `publish_content` also requires `CONTENT_API_KEY` to be configured at runtime — the tool returns 503 if the env var is absent. Prefer `trigger_rebuild` (GitHub workflow dispatch) for all routine content updates.
 

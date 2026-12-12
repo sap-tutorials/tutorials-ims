@@ -1,7 +1,7 @@
 # AI-authored quizzes (issue #208)
 
 AI-authored quizzes are a build-time author opt-in: an author drops an
-`[AUTOAUTHOR_*]` directive into a `-Contribution` `rules.vr` file, and
+`[AUTOAUTHOR_*]` directive into the tutorial's `rules.vr` file (in the public repo for single-repo topics, in the `-Contribution` repo for legacy dual-repo topics), and
 the fetch pipeline calls an LLM to synthesize the question(s) from the
 step body. Output is a regular [`ValidationQuestion`](./validation-widget.md)
 shape, indistinguishable at runtime from a hand-authored
@@ -17,7 +17,7 @@ admin-driven flag, same eval-then-graduate spike playbook.
 ## End-to-end flow
 
 ```text
-Author writes [AUTOAUTHOR_N] (or [AUTOAUTHOR_ALL]) in a -Contribution rules.vr
+Author writes [AUTOAUTHOR_N] (or [AUTOAUTHOR_ALL]) in rules.vr (single-repo: public repo; legacy: -Contribution)
   → scripts/parsers/rules.ts emits a placeholder ValidationQuestion with
     aiAuthored: true (and the directive's :mcq / :text type suffix)
     → scripts/lib/expand-ai-authored.ts walks placeholders during fetch
@@ -39,6 +39,21 @@ For AI text questions:
 The expansion happens between parse and frontmatter-emit. By the time
 Hugo runs, AI questions are just questions — no special template
 codepath, no runtime LLM call for the question body.
+
+### Answers and single-repo authoring (#1729)
+
+`[AUTOAUTHOR_*]` is the recommended default for new tutorials in the
+single-repo model (see [ADR 0007](../../decisions/0007-single-repo-authoring.md)):
+the directive carries no secret, the LLM generates question **and**
+answer at build time, and the answer goes straight to HANA, so nothing
+private touches git and no `@stored-in-ims` sentinel is needed. On
+`channel=prod` builds `stripPublicValidationAnswers()` removes
+`correctAnswer`/`correctAnswers` from every question in the public
+`<script id="tutorial-data">`, including AI-authored MCQs, whose
+selections are checked by the anonymous `POST /content/validate-rule`
+(see [validation widget](./validation-widget.md)). AI free-text questions
+keep using `POST /api/validate-answer`. Hand-authored questions can be
+mixed with directives in the same `rules.vr`.
 
 ## Directive syntax + precedence
 
@@ -157,7 +172,7 @@ npm run seed-ai-quizzes
 1. **Pick 5 – 10 pilot slugs** from the catalog covering a mix of
    technologies and tutorial lengths.
 2. **Add `[AUTOAUTHOR_*]` directives** to each pilot's `rules.vr` in
-   the matching `*-Contribution` repo. Mix per-step and tutorial-wide
+   the matching `rules.vr` (public repo for single-repo topics, `*-Contribution` repo for legacy dual-repo topics). Mix per-step and tutorial-wide
    to exercise both precedence paths.
 3. **Run the seed pass** (above) to populate `.tutorial-cache/<slug>.ai-quiz-cache.json`.
 4. **Verify caches were written:**

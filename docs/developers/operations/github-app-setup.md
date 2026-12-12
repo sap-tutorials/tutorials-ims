@@ -40,7 +40,7 @@ These run once. Estimated time: 15 minutes.
      - `Contents`: **Read-only** (Phase 3 note: bump to **Read and write** only if you migrate `TUTORIALS_POC_DISPATCH_TOKEN` — needed for `repository_dispatch`)
      - `Metadata`: **Read-only** (auto-selected)
      - `Actions`: **Read and write** (runtime `workflow_dispatch` from the CAP app — Phase 2)
-     - `Issues`: **Read and write** (#2384 — lets the QA rebuild file a per-tutorial "source error" issue on the triggering `-Contribution` repo, assigned to / @-mentioning the author, when a tutorial's markdown is missing/misnamed. The default job `GITHUB_TOKEN` is scoped to `tutorials-ims` only and **cannot** write issues cross-repo, so this must come from the App.)
+     - `Issues`: **Read and write** (#2384 — lets the QA rebuild file a per-tutorial "source error" issue on the triggering source repo (`-Contribution` for legacy dual-repo, the public repo for single-repo PR builds), assigned to / @-mentioning the author, when a tutorial's markdown is missing/misnamed. The default job `GITHUB_TOKEN` is scoped to `tutorials-ims` only and **cannot** write issues cross-repo, so this must come from the App.)
      - everything else: **No access**
    - **Organization permissions:** all No access
    - **Account permissions:** all No access
@@ -61,7 +61,7 @@ At the top of the App's settings page: **App ID:** `XXXXXXX`. Copy this number.
 2. Click **Install** next to `sap-tutorials`.
 3. Choose either:
    - **All repositories** (simpler; covers public tutorials + private `*-Contribution` repos automatically as new ones are added), **or**
-   - **Only select repositories** → pick every public tutorial repo plus every `*-Contribution` private repo.
+   - **Only select repositories** → pick every public tutorial repo plus every `*-Contribution` private repo that is still in use (legacy dual-repo). Migrated single-repo topics only need their public repo.
 4. Click **Install**.
 5. After installation, the URL contains `/installations/<INSTALLATION_ID>`. Copy this number.
 
@@ -151,9 +151,9 @@ Verify: trigger an admin save (fires a debounced `workflow_dispatch`) and
 confirm `rebuild-content` ran; check srv logs for `[github-app-token]` warnings
 (none expected on success). Roll back with `cf set-env tutorials-srv USE_GITHUB_APP false && cf restart tutorials-srv` — the PAT path resumes.
 
-## Part 4 — Contribution-repo migration (Phase 3)
+## Part 4 — Contribution-repo migration (Phase 3) (legacy dual-repo)
 
-Each `*-Contribution` repo fires `repository_dispatch` at `tutorials-ims` via
+Applies to topics **not yet migrated** to single-repo authoring (#1729). Each `*-Contribution` repo fires `repository_dispatch` at `tutorials-ims` via
 `notify-qa.yml`. To migrate off `TUTORIALS_POC_DISPATCH_TOKEN`:
 
 1. Ensure the App is **installed on the Contribution repo** and holds
@@ -167,13 +167,42 @@ Each `*-Contribution` repo fires `repository_dispatch` at `tutorials-ims` via
 
 Roll out per-repo; each is independent.
 
+### PR workflow dispatch (single-repo)
+
+Migrated repos replace `notify-qa.yml` with `.github/workflows/tutorial-pr.yml`
+(template [`.github/workflows/tutorial-pr.yml.template`](../../../.github/workflows/tutorial-pr.yml.template)).
+It fires `tutorial-qa-updated` at `tutorials-ims` from the **public** repo on
+same-repo pull requests, so the same credential rules apply, but on the public
+repo instead of `*-Contribution`:
+
+| Need | Where | Detail |
+|---|---|---|
+| Dispatch credential | public repo Actions secrets/variables | Preferred: repo variable `USE_GITHUB_APP=true` plus `TUTORIALS_APP_ID` + `TUTORIALS_APP_PRIVATE_KEY` secrets. The template also accepts `vars.TUTORIALS_DISPATCH_APP_ID` / `secrets.TUTORIALS_DISPATCH_APP_PRIVATE_KEY` and has a built-in default App ID. The minted token is scoped to the `tutorials-ims` repository (`repositories: tutorials-ims`). The mint step is `continue-on-error`, so a failure silently falls through to the PAT. |
+| PAT fallback | public repo Actions secrets | `TUTORIALS_POC_DISPATCH_TOKEN`, then `TUTORIALS_DISPATCH_TOKEN` (first non-empty wins). Needs write access to `tutorials-ims` for `repository_dispatch`, same as the PROD notify PAT ([github-dispatch-pat-rotation.md](github-dispatch-pat-rotation.md)). |
+| App permission | App settings | **Contents: Read and write** on `tutorials-ims` (what `repository_dispatch` requires). No new App permission was added for the PR flow. |
+| App installation | org installation | Must include the migrated public repo (it already does under "All repositories"; with a selected-repo installation add the repo). |
+| Workflow token | set in the workflow file | `permissions: contents: write, pull-requests: write` on the job `GITHUB_TOKEN`: used to push the sanitized `rules.vr` commit to the PR branch (as `sap-tutorials-bot`) and to create/update the sticky preview comment. The repo's Actions settings must allow workflow `GITHUB_TOKEN` write permissions. |
+| Quiz-answer sync | public repo Actions secrets | `CAP_BASE_URL` + `CONTENT_API_KEY` (the PROD srv URL and content API key). Not an App concern; when unset the sync is skipped and the preview still builds. |
+
+Limits: the workflow runs only for PRs from branches in the same repository
+(`head.repo.full_name == github.repository`); fork PRs have no secrets and
+get no dispatch or preview. It sends a dispatch only when the PR changes 1 to
+20 tutorials with valid lowercase slugs; with more, or an invalid directory name,
+the PR still gets the answer sync but no QA build.
+
+Verify: open a PR in the migrated repo and confirm a `Rebuild Content (QA)` run
+appears in `tutorials-ims` Actions with the payload's `source_repo` set. Roll
+back the credential the same way as the Phase 3 steps above.
+
 ## Part 5 — Grant Issues:RW for per-tutorial source-error issues (#2384)
 
 When a slug-targeted QA rebuild can't fetch a tutorial's source markdown
 (missing/misnamed file — e.g. `tutorials/<slug>/architecture.md` instead of the
 required `<slug>.md`), `rebuild-content-qa.yml` **skips that slug, keeps the job
-green**, and files a per-tutorial issue on the **triggering `-Contribution`
-repo**, assigned to / @-mentioning the tutorial's author. That cross-repo issue
+green**, and files a per-tutorial issue on the **triggering source repo**
+(the `*-Contribution` repo for legacy dual-repo pushes; the public repo named in the
+payload's `repo` for PR-driven single-repo builds),
+assigned to / @-mentioning the tutorial's author. That cross-repo issue
 write needs the App to hold **Issues: Read and write** — the default job
 `GITHUB_TOKEN` is scoped to `tutorials-ims` only.
 
@@ -188,8 +217,8 @@ For an **already-registered** App (the usual case — the App exists from Parts
    installation token still lacks Issues — the workflow step self-warns and the
    job stays green, but no author issue is filed.
 
-The App installation must already cover the `-Contribution` repos (Part 1.4 /
-Part 4 install "All repositories" or the specific Contribution repos). No token
+The App installation must already cover the source repos (Part 1.4 /
+Part 4 install "All repositories" or the specific repos). No token
 or secret changes are needed — the workflow files the issue with the existing
 `TUTORIALS_APP_*` token, gated on `vars.USE_GITHUB_APP == 'true'`.
 
@@ -218,7 +247,7 @@ main backend, QA backend, and approuter already bind `tutorials-credstore`;
 GitHub Actions secrets alone do not configure these runtime processes.
 
 The installation must cover each tutorial repository and each private
-`*-Contribution` repository whose assets are served. With a selected-repository
+`*-Contribution` repository (legacy dual-repo only; archived after migration) whose assets are served. With a selected-repository
 installation, add new Contribution repositories before their first QA publish.
 With an all-repositories installation, new repositories are covered automatically.
 Image tokens are still restricted to **one source repository per token** through
@@ -322,7 +351,7 @@ No code change needed.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `Resource not accessible by integration` on a `*-Contribution` repo | App not installed on that repo | Re-run install (1.4), pick "All repositories" or add the missing repo to the selected list |
+| `Resource not accessible by integration` on a source repo (`*-Contribution` or a migrated public repo) | App not installed on that repo | Re-run install (1.4), pick "All repositories" or add the missing repo to the selected list |
 | `Bad credentials` on GraphQL | Private key pasted incorrectly (missing BEGIN/END lines, line endings mangled) | Re-paste the `.pem` exactly as downloaded; GitHub's secret editor preserves newlines correctly when pasted whole |
 | `app-token` step is skipped even after activation | `USE_GITHUB_APP` variable name typo, or value is not exactly `true` | The check is `vars.USE_GITHUB_APP == 'true'` — must be lowercase string |
 | Rate limit errors after migration | App installation rate limit (5000 req/hr) shared with other workflows | Unlikely with current build cadence; check if other workflows now use the same install |

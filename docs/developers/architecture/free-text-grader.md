@@ -5,9 +5,12 @@ The free-text grader is an AI-backed extension of the
 `[VALIDATE_N]` text question with `###Grading: ai-judged` (or uses the
 `regex` rule type, which auto-routes to AI grading), the answer is
 graded server-side by an LLM with the correctAnswer kept off the wire.
-Local-first questions (multiple-choice, plain text equality) keep
-client-side grading and continue to ship `correctAnswer` in the
-public page JSON.
+Deterministic questions (`single-choice`, `multiple-choice`, `exact-match`,
+`alpha-only`) no longer ship `correctAnswer` in the public page JSON
+either since #1729: they are checked by the anonymous, LLM-free
+`POST /content/validate-rule` (see [validation widget](./validation-widget.md)).
+Client-side grading remains only in author preview (and for QA builds whose
+source still contains cleartext answers).
 
 This grader is the production hardening of the issue #205 code-check
 spike — it reuses the same prompt-redaction layer, the same per-user
@@ -16,7 +19,7 @@ rate-limit pattern, and the same admin-driven feature flag wiring.
 ## End-to-end flow
 
 ```text
-Author writes [VALIDATE_N] block in a -Contribution rules.vr
+Author writes [VALIDATE_N] block in rules.vr (single-repo: public repo; legacy dual-repo: -Contribution)
   → ###Grading: ai-judged directive (or rule type === 'regex')
     → scripts/parsers/rules.ts strips correctAnswer from public frontmatter
       → fetch-tutorials writes .tutorial-cache/<slug>.validate-answer.json sidecar
@@ -156,8 +159,9 @@ submissions produce low-quality verdicts. Author guidance: only use
   (for offline analysis) but no LLM call is made — no token spend.
 
 See the [tutorial authoring guide](../../authors/writing-tutorials.md) for the
-complete `[VALIDATE_N]` syntax. The author preview at `/tutorials-qa/`
-is the recommended way to verify a new question type before
+complete `[VALIDATE_N]` syntax. For single-repo topics the author preview at `/tutorials-qa/<slug>`
+is built from the PR branch; for legacy dual-repo topics it is built from the
+`-Contribution` repo. It is the recommended way to verify a new question type before
 publishing — the QA srv has its own `validateAnswerEnabled` flag and
 its own `ValidateAnswerSpecs` table.
 

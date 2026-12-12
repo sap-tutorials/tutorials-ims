@@ -118,12 +118,28 @@ The workbook includes editorial residue. This guide handles it as follows:
 
 These are source clarifications, not indications that the tranches are awaiting approval. The naming owner should reconcile the contradictory examples in the workbook/Naming Center.
 
+## Checking names with platform tools
+
+The platform keeps a searchable copy of the SAP Naming Center catalog (canonical names, approved abbreviations, public definitions, and historical renames; #3384). It is broader than the 27 entries above, which remain the authoritative guidance for the BTP and SAP Business AI Platform renames. Use the tools below as a lookup aid, not a replacement for the Naming Center.
+
+| Tool | Who can use it | What it does |
+| --- | --- | --- |
+| `lookupNaming` action on `AuthorService` (`/author`) | Authors (`Tutorial.Author`) | Looks up a term and returns the canonical name and author-facing guidance |
+| `auditMarkdownNaming` action on `AuthorService` | Authors (`Tutorial.Author`) | Takes tutorial Markdown and returns naming diagnostics for outdated terms, skipping protected ranges such as code |
+| `getNamingBundle` function on `AuthorService` | Authors (`Tutorial.Author`) | Returns the naming rule bundle, with ETag support, for editor tooling |
+| `lookup_sap_term` MCP tool on `/mcp/search` | Anyone (public) | Returns public-safe entries only; author-only guidance is never exposed |
+| `GET /build/glossary` | Anyone (public) | Glossary feed that merges the site glossary with public-safe Naming Center entries |
+
+Joule's tutorial search also maps a query that is exactly a known older name to the current canonical name.
+
+Center admins refresh the catalog with the `importNamingWorkbook` action on `AdminService` (upload a Naming Center `.xlsx` export; supports dry run) or, from a workstation, `npm run seed-naming` (dry run by default; `-- --commit` to apply). The importer is idempotent and keyed on the Naming Center request ID, so curated overlay fields survive re-imports. The `linkNamingToConcepts` action links catalog entries to platform concepts. For the content-wide rollout plan across all page families, see the [product naming update plan](../developers/operations/product-naming-update-plan.md).
+
 ## Author review checklist
 
 1. Identify the entry and variant your content describes, and use its approved full name at first mention.
 2. Review all reader-visible text, metadata, quizzes, links, and media in your content. Use permitted short forms consistently.
 3. Check quoted screen labels and runnable instructions against the product. Preserve working technical identifiers and existing public URLs.
-4. For tutorial changes, edit the upstream repository, follow the [normal pull request process](branch-protection-and-pull-requests.md), and [preview the tutorial](writing-tutorials.md). For other pages, send the change to the page or catalog owner through its normal editorial workflow.
+4. For tutorial changes, edit the upstream repository, follow the [normal pull request process](branch-protection-and-pull-requests.md), and [preview the tutorial](writing-tutorials.md) (in a [single-repo](single-repo-workflow.md) topic the PR itself gives you the QA preview). Remember `rules.vr` quiz wording: in a migrated repo edit question and option text only and leave `[ ]` and `@stored-in-ims` as they are. For other pages, send the change to the page or catalog owner through its normal editorial workflow.
 5. Ask a reviewer to check the product variant, capitalization, first mention, and instructions. After publication, verify the public page and its linked assets. Record any historical or externally controlled wording that must remain, with a reason.
 
 ## Message authors can share

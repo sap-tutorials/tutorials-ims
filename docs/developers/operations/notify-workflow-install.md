@@ -1,31 +1,57 @@
 # Installing the notify → rebuild workflows
 
-> **Audience:** the `tutorials-ims` maintainer. This doc covers how the two
+> **Audience:** the `tutorials-ims` maintainer. This doc covers how the three
 > "notify" workflows get installed into the org's other repos, how to add
 > them to newly-created repos, and how the installer stays safe to re-run.
 
 ## What these workflows do
 
-Two workflows in *other* `sap-tutorials` repos fire `repository_dispatch` at
+Workflows in *other* `sap-tutorials` repos fire `repository_dispatch` at
 `tutorials-ims` to trigger content rebuilds:
 
 | Workflow (in the other repo) | Installed into | Fires event | Consumed by |
 | --- | --- | --- | --- |
-| `.github/workflows/notify-tutorials-ims.yml` | every **tutorial source repo** | `tutorial-updated` | `rebuild-content.yml` (PROD content) |
-| `.github/workflows/notify-qa.yml` | every **`*-Contribution` repo** | `tutorial-qa-updated` | `rebuild-content-qa.yml` (QA preview) |
+| `.github/workflows/notify-tutorials-ims.yml` | every **tutorial source repo** (public, non-`-Contribution`), in both models | `tutorial-updated` | `rebuild-content.yml` (PROD content) |
+| `.github/workflows/notify-qa.yml` | every **`*-Contribution` repo** (legacy dual-repo only) | `tutorial-qa-updated` | `rebuild-content-qa.yml` (QA preview) |
+| `.github/workflows/tutorial-pr.yml` | every **migrated single-repo** public repo (`--only pr`, by hand per repo) | `tutorial-qa-updated` (with `source_repo` + `source_ref`) | `rebuild-content-qa.yml` (QA preview from the PR branch) |
+
+Which templates a repo needs depends on its model (see
+[single-repo-migration-runbook.md](single-repo-migration-runbook.md); live
+rollout status in [#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729)):
+
+| Model | Public repo `<repo>` | `<repo>-Contribution` |
+| --- | --- | --- |
+| Legacy dual-repo (not yet migrated) | `notify-tutorials-ims.yml` | `notify-qa.yml` |
+| Single-repo (migrated) | `notify-tutorials-ims.yml` + `tutorial-pr.yml` | archived; the installer skips it, `notify-qa.yml` is dormant |
 
 Templates (source of truth, edit these):
 - PROD: [`docs/authors/tutorial-repo-dispatch.yml`](../../authors/tutorial-repo-dispatch.yml)
-- QA: [`.github/workflows/notify-qa.yml.template`](../../../.github/workflows/notify-qa.yml.template)
+- QA (legacy): [`.github/workflows/notify-qa.yml.template`](../../../.github/workflows/notify-qa.yml.template)
+- PR QA preview + quiz-answer sync (single-repo): [`.github/workflows/tutorial-pr.yml.template`](../../../.github/workflows/tutorial-pr.yml.template)
 
-Both authenticate via the `sap-tutorials-builder` GitHub App (installation
+All three authenticate via the `sap-tutorials-builder` GitHub App (installation
 token) with a classic-PAT fallback — see [github-app-setup.md](github-app-setup.md).
 
 ## The installer
 
 `scripts/install-notify-workflows.ts` (`npm run install-notify-workflows`)
-discovers the org's repos live, classifies them (source vs `*-Contribution`),
-and installs the right template into each.
+discovers the org's repos live and classifies them: every non-archived,
+non-fork, non-excluded repo whose name does **not** end in `-Contribution` is a
+"source repo"; `*-Contribution` repos are the other class. The `--only` flag
+picks which template goes to which class:
+
+| `--only` | Template | Installed into |
+| --- | --- | --- |
+| `prod` | `notify-tutorials-ims.yml` | all source repos |
+| `qa` | `notify-qa.yml` | all (non-archived) `*-Contribution` repos |
+| `pr` | `tutorial-pr.yml` | all source repos |
+| `both` (default) | PROD + QA templates | source repos / `-Contribution` repos |
+
+> **`--only pr` does not know which repos are migrated.** The classifier works
+> by name, so without `--repo=<name>` it would install `tutorial-pr.yml` into
+> every source repo, including unmigrated ones. **Always pass `--repo=`** with
+> `--only pr`. `--only pr` is also not part of `both`. `--repo=a,b` filters source
+> repos by name and `*-Contribution` repos by name or base name.
 
 ### It is idempotent — safe to re-run any time
 
@@ -47,16 +73,26 @@ template changes.
 ```bash
 npm run install-notify-workflows              # DRY-RUN: reports per-repo decision, writes nothing
 npm run install-notify-workflows -- --execute # commits directly to each repo's default branch
-npm run install-notify-workflows -- --only qa     # only the QA / *-Contribution set
+npm run install-notify-workflows -- --only qa     # only the QA / *-Contribution set (legacy dual-repo)
 npm run install-notify-workflows -- --only prod   # only the PROD / source-repo set
+npm run install-notify-workflows -- --only pr --repo=<repo>                    # tutorial-pr.yml into one migrated repo
+npm run install-notify-workflows -- --only pr --repo=<repo> --enforce-squash   # ...and enforce Squash-only settings
 ```
+
+`--enforce-squash` is honoured only together with `--only pr`. With `--execute`
+it PATCHes each matched repo to `allow_squash_merge=true`,
+`allow_merge_commit=false`, `allow_rebase_merge=false`,
+`delete_branch_on_merge=true` (dry-run only prints `would-enforce-squash-only`).
+Repo-settings changes need repo Administration permission on the token, in
+addition to Contents: write.
 
 Auth: set `GITHUB_TOKEN` (or `TUTORIALS_GITHUB_TOKEN`) to a token with
 **Contents: write** on the target repos. The App private key isn't used here —
 this is an operator-run script; a PAT or `gh auth token` is simplest. Apply
 mechanism is a **direct commit to the default branch** (no PR), per the #1154
 rollout decision — merge-to-main on the *source* content is the review gate;
-these notify workflows are infrastructure.
+these notify workflows are infrastructure. Repos that require PRs (the org
+ruleset does) are handled by the fallback below.
 
 ### Branch-protected repos: automatic PR fallback (#1333)
 
@@ -97,16 +133,22 @@ npm run install-notify-workflows -- --execute    # install it (existing repos sk
 ```
 
 The new repo is picked up automatically because the installer lists the org
-every run. Repos named in `EXCLUDED_REPOS` (`tutorials-ims`, `sandbox`,
-`sandbox-Contribution`) are always skipped; archived / disabled / fork repos
+every run. A brand-new repo created from the single-repo template additionally
+needs `tutorial-pr.yml` (`--only pr --repo=<name>`); it never needs a
+`-Contribution` twin or `notify-qa.yml`. Repos named in `EXCLUDED_REPOS` (`tutorials-ims`, `sandbox`,
+`sandbox-Contribution`, `btp-onboarding`, `btp-onboarding-Contribution`, `.github`,
+`tutorial-actions`, `tutorial-ci`) are always skipped; archived / disabled / fork repos
 are ignored.
 
 > **Enabling App auth per repo:** after the workflow file lands, set the repo
 > variable `USE_GITHUB_APP=true` and add the `TUTORIALS_APP_ID` +
-> `TUTORIALS_APP_PRIVATE_KEY` Actions secrets so the notify workflow mints an
+> `TUTORIALS_APP_PRIVATE_KEY` Actions secrets so the workflow mints an
 > App token instead of the PAT fallback. Until then it uses the legacy PAT
 > (`TUTORIALS_DISPATCH_TOKEN` for source repos, `TUTORIALS_POC_DISPATCH_TOKEN`
-> for Contribution repos).
+> for Contribution repos; `tutorial-pr.yml` tries `TUTORIALS_POC_DISPATCH_TOKEN`
+> first, then `TUTORIALS_DISPATCH_TOKEN`). `tutorial-pr.yml` also needs the
+> `CAP_BASE_URL` and `CONTENT_API_KEY` secrets for the quiz-answer sync (skipped
+> with a log line when unset); see [qa-channel-bootstrap.md](qa-channel-bootstrap.md#step-5a-install-the-pr-qa-workflow-into-migrated-public-repos-single-repo).
 
 ## Environment routing (source repos)
 
@@ -127,7 +169,8 @@ digest. Local actions remain relative paths. The static guard
 node scripts/check-workflow-pins.cjs
 ```
 
-parses all workflow YAML, both notify templates, and local composite-action
+parses all workflow YAML, the notify templates (`notify-qa.yml.template`,
+`tutorial-pr.yml.template`, `docs/authors/tutorial-repo-dispatch.yml`), and local composite-action
 definitions. It runs in the existing static-guards CI job and rejects tags,
 branches, abbreviated SHAs, and unresolved expressions in references.
 
@@ -136,13 +179,11 @@ Actions weekly and opens grouped PRs against `DEV`.
 Review the upstream release and commit before merging a pin update. Dependabot
 does not discover the notify templates in their current locations: when updating
 checkout or create-github-app-token, copy the reviewed SHA and version comment
-into both templates in the same PR. Also review the QA template's
-`peter-evans/repository-dispatch` release during that weekly maintenance; resolve
-its release tag in the owning repository and pin the resulting full commit SHA.
-For major-version changes, review inputs and runner requirements as well.
+into every template that references them in the same PR. For major-version changes, review inputs and runner requirements as well.
 
 After template changes merge, use the installer dry-run to inventory drift and
-the intended source/Contribution repository scope. Deliver the changed references
+the intended source/Contribution repository scope (for `tutorial-pr.yml`, scope
+with `--repo=` to the migrated repos). Deliver the changed references
 through feature-branch PRs in those repositories and verify their default-branch
 files after merge. The installer's `--execute` mode attempts direct default-branch
 writes, so it is not the PR rollout mechanism. Keep `tutorials-ims` excluded;

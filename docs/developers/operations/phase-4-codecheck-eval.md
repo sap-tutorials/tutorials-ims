@@ -10,7 +10,7 @@ graduate / iterate / shelve decision.
 
 - PR #205 deployed to DEV (verify: `curl -s https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com/health`).
 - `cf login` to the `tutorial-system / dev` space.
-- 1-2 pilot authors lined up (each owning a `*-Contribution` repo).
+- 1-2 pilot authors lined up (each owning a tutorial repo: a `*-Contribution` repo for legacy dual-repo topics, or the public repo for migrated single-repo topics).
 
 ## 1. Enable the flag in DEV
 
@@ -21,7 +21,7 @@ In `/admin-ui/#joule-settings`, set `ChatSettings.codeCheckEnabled = true`.
 
 - Choose 3+ steps total across 1-2 pilots (acceptance criterion is ≥3 steps).
 - Pick code-heavy steps where the author has a clear reference solution.
-- Author adds `[CODECHECK_N]` blocks per the spike spec § "rules.vr CODECHECK block".
+- Author adds `[CODECHECK_N]` blocks per the spike spec § "rules.vr CODECHECK block". File upload is opt-in per block: add `###AllowFileUpload` or `###Files` (up to 5 expected files, 20 KB total, malware-scanned, fail-closed) if the pilot step should accept uploads; without either it stays paste-only, also server-side on `POST /api/codecheck`. See the quiz-and-grading skill (`skills/sap-tutorial-quiz-and-grading/SKILL.md`, section 6.1). `[CODECHECK_N]` blocks are plain directives, unaffected by the single-repo `@stored-in-ims` sanitizing, and live in the same `rules.vr` in either repo model.
 - Trigger `rebuild-content.yml` (full or per-slug). Confirm the mount div is published:
 
   ```bash
@@ -42,7 +42,7 @@ in the 30 `code` strings, using the per-row `_hint` for coverage guidance.
 
 The harness POSTs each submission to `/api/codecheck` over HTTP — same path
 an in-app learner hits. Mint a token first per
-[QA channel bootstrap → Mint a token](./qa-channel-bootstrap.md#mint-a-token)
+[QA channel bootstrap → Lint-Token Setup](./qa-channel-bootstrap.md#lint-token-setup-pr-5-author-observability)
 (or paste a user JWT pulled from an interactive session).
 
 ```bash

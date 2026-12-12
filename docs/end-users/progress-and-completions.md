@@ -14,7 +14,9 @@ A tutorial is marked complete when you do both of these:
 - Reach the final step
 - Pass the validation quiz at the end, on tutorials that have one
 
-Tutorials without a quiz only need the last step reached — opening the final step counts. Tutorials with a quiz require a passing score; you can retake the quiz as many times as you need.
+Tutorials without a quiz only need the last step reached - opening the final step counts. Tutorials with a quiz require a passing score; you can retake the quiz as many times as you need.
+
+Quiz answers are checked on the server, so the correct answers are not included in the page you download. Multiple-choice and exact-match questions are checked by a quick server call when you submit, so expect a brief delay rather than an instant result; free-text questions are graded by the AI grader as before. The pass mark and retake rules are unchanged.
 
 Completions are recorded against your account the moment you pass. There's nothing extra to click. When you complete all required tutorials in a **Group** or **Mission**, the parent Group or Mission completion is automatically rolled up and recorded for you.
 

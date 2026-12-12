@@ -36,6 +36,42 @@ npm run build:all         # Full production build
 
 Tutorials must be fetched before `dev` or `build` — `fetch-tutorials` populates `.tutorial-cache/` (gitignored) and generates pages into `hugo/content/tutorials/` (also gitignored). Delete `.tutorial-cache/` to force a full re-fetch from GitHub.
 
+Branching: start work from fresh `origin/DEV` and open feature PRs against `DEV` (not `main`); promote `DEV` to `main` only after DEV deploy verification. See [Branching Strategy](operations/branching-strategy.md). For noisy commands (`mbt build`, `cf deploy`, `npm run build:all`, tests, `cf logs`) wrap them in `scripts/quiet-run.sh` / `scripts/quiet-run.ps1`, which keep the full log in `.quiet-logs/` and print only the exit code and errors. Run unit tests scoped (`npm test -- <file>`), never the full suite locally.
+
+Other commands used day to day (full list: `jq '.scripts' package.json`):
+
+```bash
+npm run dev:hybrid       # CAP + approuter against real HANA (needs `npm run bind:setup` once, then `cf login`)
+npm run setup-dev-data   # populate mission/group slugs + clean autotest data (needs `cds bind`)
+npm run admin:curate -- --env dev --file changes.json            # preview batch curation (dry run)
+npm run admin:curate -- --env dev --file changes.json --commit   # commit + audit + catalog rebuild
+```
+
+`admin:curate` drives the `curate_homepage_shelves`, `curate_for_you_candidates`, `curate_missions_and_groups`, and `curate_concepts` admin tools (also reachable via `/mcp-admin` and `/mcp-pat/admin`); see [MCP Server Tool Reference](reference/mcp-server.md). Don't edit the homepage seed files for ongoing curation — they are cold-start fixtures only.
+
+### Testing a single-repo topic locally
+
+Topics migrated to single-repo authoring ([#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729); see [Single-Repo Authoring](../authors/single-repo-workflow.md)) keep `rules.vr` next to the tutorial markdown in the public repo, with quiz answers stored in HANA. To exercise that path locally:
+
+```bash
+# Treat a repo as single-repo for rules.vr discovery (`*` = all repos, or a comma list).
+# The built-in default set lives in scripts/parsers/github.ts (SINGLE_REPO_RULES_VR_DEFAULT_REPOS).
+export SINGLE_REPO_RULES_VR_REPOS="developer-advocates"
+export GITHUB_TOKEN=...   # needed to read raw rules.vr; without it only a cached copy is used
+npm run fetch-tutorials
+```
+
+To build a QA-channel preview of one tutorial from a specific branch or SHA (this is what the PR workflow triggers through `rebuild-content-qa.yml`):
+
+```bash
+export TUTORIAL_SLUG=my-tutorial-slug
+export TUTORIAL_SOURCE_REPO=developer-advocates      # bare name or sap-tutorials/<repo>
+export TUTORIAL_SOURCE_REF=my-feature-branch         # branch, tag, or commit SHA
+npm run fetch-tutorials:qa
+```
+
+The override applies only on non-prod channels and only when a slug filter (`TUTORIAL_SLUG` / `TUTORIAL_SLUGS`) is set. To test the quiz-answer endpoints (`/content/validate-rule`, `/content/publish-validation-rules`) run CAP locally (`cds watch`) with `CONTENT_API_KEY` set; see [Testing Endpoints](operations/testing-endpoints.md).
+
 ## Folder map
 
 The full annotated folder map lives in the [project README](https://github.com/sap-tutorials/tutorials-ims/blob/main/README.md#folder-map). The most important entry points for local development:
@@ -67,8 +103,11 @@ Deploy-time variables for the MTA modules (CF env, role collections, secrets) ar
 | `CONTENT_API_KEY` | Yes (publish) | — | Bearer token for `POST /content/publish` and `/content/rollback` |
 | `CONTENT_API_KEY_QA` | Yes (QA publish) | — | Bearer token for QA-channel `/content/publish` |
 | `TUTORIAL_SLUG` | No | — | If set, `fetch-tutorials` busts the cache for that single slug; `rebuild-content.yml` skips the `RepoCatalog` upload |
+| `TUTORIAL_SLUGS` | No | — | Comma-separated multi-slug variant of `TUTORIAL_SLUG` (used by auto-dispatched QA rebuilds; unknown/retired slugs are dropped with a warning) |
+| `TUTORIAL_SOURCE_REPO` / `TUTORIAL_SOURCE_REF` | No | — | Single-repo PR preview override: point the slug(s) in `TUTORIAL_SLUG(S)` at this repo (bare name or `sap-tutorials/<repo>`) and branch/ref/SHA. Ignored on `--channel prod` and when no slug filter is set. Set by `rebuild-content-qa.yml` from the `tutorial-qa-updated` dispatch (`source_repo` / `source_ref`) |
+| `SINGLE_REPO_RULES_VR_REPOS` | No | — | Treat these repos as single-repo for `rules.vr` discovery: `*` or a comma-separated list of repo names. Added to the built-in default set (`SINGLE_REPO_RULES_VR_DEFAULT_REPOS` in `scripts/parsers/github.ts`). For an enabled repo `fetchRulesVr()` tries the public repo first and falls back to `<repo>-Contribution` |
 | `INCLUDE_CONTRIBUTION_REPOS` | No | `false` | Include `*-Contribution` repos in fetch (prod channel only allows on opt-in) |
-| `ONLY_CONTRIBUTION_REPOS` | No | `false` | QA channel: fetch from `*-Contribution` repos exclusively |
+| `ONLY_CONTRIBUTION_REPOS` | No | `false` | QA channel: fetch from `*-Contribution` repos exclusively (set automatically by `--channel qa`) |
 
 ### CAP runtime (srv/)
 

@@ -30,7 +30,7 @@ Search the platform's own repository documentation to answer "how does X work" q
 
 > *"How does the content rebuild pipeline work?"*
 >
-> *"What role do I need to preview `*-Contribution` content?"*
+> *"What role do I need to preview content on the QA channel?"*
 >
 > *"Explain how branched tutorials are recommended."*
 
@@ -75,7 +75,7 @@ Search the catalogue by topic, tags, or type (tutorial, mission, or group). Resu
 >
 > *"Show me beginner missions on ABAP."*
 
-Tool: `searchTutorials` (always available).
+Tool: `searchTutorials` (always available). When a query is exactly an SAP term the Naming Center catalog knows under an older or alternate name, Joule searches with the current canonical name (fail-open: if the lookup fails, your original query is used).
 
 ### Search smarter with the knowledge graph
 

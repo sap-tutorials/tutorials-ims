@@ -15,14 +15,14 @@ How tutorial markdown becomes deployed HTML, and how code becomes deployed apps.
 flowchart TB
     subgraph sources[Source repositories]
         ProdRepos["sap-tutorials/*<br/>(public tutorial repos)"]
-        ContribRepos["sap-tutorials/*-Contribution<br/>(in-flight authoring)"]
+        ContribRepos["sap-tutorials/*-Contribution<br/>(legacy dual-repo QA source)<br/>+ PR branches of single-repo topics"]
         ThisRepo["this repo<br/>(db/, srv/, srv-qa/, app/,<br/>hugo/, hugo-apps/, scripts/)"]
     end
 
     subgraph triggers[Build triggers]
         DeployCI["deploy.yml<br/>(push to main / manual)"]
         RebuildCI["rebuild-content.yml<br/>(schedule / manual / TUTORIAL_SLUG)"]
-        QaCI["rebuild-content-qa.yml<br/>(repository_dispatch from<br/>any -Contribution repo)"]
+        QaCI["rebuild-content-qa.yml<br/>(repository_dispatch from a<br/>-Contribution repo or a<br/>single-repo tutorial-pr.yml)"]
         Local["local dev<br/>(npm run dev / cds watch)"]
     end
 
@@ -131,6 +131,7 @@ flowchart TB
 - **`deploy.yml` does NOT publish content** — it deploys the apps and HDI schemas. The post-deploy step triggers `rebuild-content.yml` to populate HANA. This separation lets content rebuilds run independently of code deploys (a single tutorial fix doesn't require redeploying the srv).
 - **`rebuild-content.yml` runs in one of three scopes** — `catalog-only` (~1 min, admin Mission/Group/etc. saves), `slug-targeted` (~2 min, one-tutorial fix), `full` (~10 min, everything). Manual `gh workflow run ... -f slug=<slug>` auto-infers `slug-targeted`. Admin writes auto-classify per entity via [srv/lib/_classify-rebuild-mode.js](../../../srv/lib/_classify-rebuild-mode.js). Full runbook: [rebuild-content-workflow.md](../operations/rebuild-content-workflow.md).
 - **QA channel** is end-to-end isolated: separate fetch cache (`.tutorial-cache-qa/`), separate Hugo config (`hugo.qa.toml`), separate srv (`tutorials-srv-qa`), separate HDI (`tutorials-hana-qa`), separate API key (`CONTENT_API_KEY_QA`). It never touches prod tables.
+- **QA source depends on the repo's authoring model.** Legacy dual-repo topics: QA is built from `<topic>-Contribution` (`notify-qa.yml` dispatches `tutorial-qa-updated`). Single-repo topics (#1729, see [ADR 0007](../../decisions/0007-single-repo-authoring.md)): the PR workflow `tutorial-pr.yml` dispatches the same event with `source_repo` + `source_ref` (the PR head SHA), and `/tutorials-qa/<slug>` is built from the PR branch. See [QA vs prod discovery](#qa-vs-prod-discovery-and-single-repo-source-override).
 - **VSCode extension preview is in-process** — Hugo binary bundled into `tutorials-srv-qa`'s deploy artifact, shells out per request to render markdown into HTML using `preview-site/` layouts. No content is persisted; tmpdir is cleaned per call.
 
 ## Build Pipeline
@@ -144,8 +145,10 @@ sap-tutorials GitHub repos (live discovery via discoverAllTutorials)
   ↓
 scripts/fetch-tutorials.ts --target hugo            (cached in .tutorial-cache/)
   ├─ scripts/parsers/*                              parse frontmatter, steps, images, options
-  ├─ fetchRulesVr() → .tutorial-cache/*.rules.vr    quiz data from *-Contribution repos
-  └─ writes hugo/content/tutorials/*.md             (gitignored)
+  ├─ fetchRulesVr() → .tutorial-cache/*.rules.vr    quiz data (public repo first for single-repo topics, else *-Contribution)
+  ├─ sidecars (*.validation-rules.json, *.validate-answer.json, *.contributors.json, ...)
+  │                                                 reference answers go to HANA, never into public HTML
+  └─ writes hugo/content/tutorials/*.md             (gitignored; correctAnswer(s) stripped on channel=prod)
 
 CAP_BASE_URL/build/catalog (unauth)
   ↓
@@ -174,10 +177,11 @@ GET /tutorials/{slug}  →  approuter rewrites → /content/tutorials/{slug}
 
 ### QA channel pipeline → `tutorials-hana-qa`
 
-Parallel author-preview track. Sources only `*-Contribution` repos, gated by XSUAA scope `Tutorial.Author`, never touches prod tables.
+Parallel author-preview track. Discovery enumerates only `*-Contribution` repos (legacy dual-repo model); single-repo topics are built from the PR branch via the source override (see below). Gated by XSUAA scope `Tutorial.Author`, never touches prod tables.
 
 ```
 *-Contribution GitHub repos (ONLY_CONTRIBUTION_REPOS=true)
+  + for single-repo PRs: TUTORIAL_SOURCE_REPO / TUTORIAL_SOURCE_REF override (slug-targeted)
   ↓
 fetch-tutorials:qa  → .tutorial-cache-qa/  (.channel marker prevents cross-contamination)
   ↓
@@ -195,6 +199,25 @@ GET /tutorials-qa/{slug}  (XSUAA + Tutorial.Author at approuter)
 ```
 
 QA srv re-renders tutorials at runtime using `srv-qa/lib/parsers.bundle.mjs`, produced by `prebuild:parsers-bundle` (esbuild ESM bundle of `scripts/parsers/`). This lets the QA srv accept author-pushed markdown without rebuilding Hugo per author.
+
+#### QA vs prod discovery and single-repo source override
+
+Discovery (`discoverFromGitHub()` / `discoverFromRest()` in `scripts/parsers/github.ts`) is driven by two env flags: `ONLY_CONTRIBUTION_REPOS=true` (QA channel) keeps **only** `*-Contribution` repos; the prod default excludes them (unless `INCLUDE_CONTRIBUTION_REPOS=true`). Archived repos are always skipped, so an archived `-Contribution` repo of a migrated topic drops out of QA discovery automatically.
+
+That means QA discovery alone can never see a single-repo topic's pull request. `applySourceOverride()` in `scripts/fetch-tutorials.ts` closes the gap: when `TUTORIAL_SOURCE_REPO` and/or `TUTORIAL_SOURCE_REF` are set, the channel is **not** `prod`, and the run has a slug filter (`TUTORIAL_SLUG`/`TUTORIAL_SLUGS`), each filtered slug is re-pointed at that repo and ref (existing discovery entry is overwritten; unknown slugs are appended with branch `main` if no ref is given). Inputs are validated (`[A-Za-z0-9._-]` repo, `[A-Za-z0-9._/-]` ref); invalid values or an empty slug filter are a no-op. `rebuild-content-qa.yml` sets these from the dispatch payload (`client_payload.source_repo`/`source_ref`, falling back to `repo`/`sha`), which `tutorial-pr.yml` fills with the repo and the PR head SHA. Full-QA rebuilds without a slug filter ignore the override.
+
+#### Single-repo `rules.vr` handling (#1729)
+
+A repo is "single-repo" when `isSingleRepoRulesVrEnabled(repo)` is true: it is in `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` (`scripts/parsers/github.ts`, currently `developer-advocates`) or named in env `SINGLE_REPO_RULES_VR_REPOS` (comma-separated, or `*` for all). The `-Contribution` suffix is ignored when matching. The same set is mirrored in `SINGLE_REPO_DEFAULTS` in `srv/lib/tutorial-links.js` (so the Admin Tutorials Lifecycle tab omits the `-Contribution` link); **both lists must be updated together**. `rebuild-content.yml` reads `scripts/parsers/github.ts` from `main` at run time.
+
+- **`fetchRulesVr(slug, repo, branch)`** tries candidates in order: for an enabled repo, the public `<repo>` first, then `<repo>-Contribution` (on 404); for any other repo, `-Contribution` only. The ETag sidecar is stored as `<sourceRepo>|<etag>` for the public repo (bare `<etag>` for `-Contribution`) so switching source never sends a mismatched `If-None-Match`. No token means cached copy or `null`; a 404 at every candidate returns `null` (stale validation is dropped).
+- **Sentinel parsing.** `rules.ts` exports `STORED_IN_IMS_SENTINEL` (`@stored-in-ims`). A question with no `[x]` and the sentinel is recorded as "answer stored server-side".
+- **Sidecars to HANA.** For each tutorial the fetch step writes, next to the cached markdown, `<slug>.validation-rules.json` (all rules incl. answers, from `collectAllRules`), `<slug>.validate-answer.json` (AI-judged specs), `<slug>.challenge-answers.json` and `<slug>.contributors.json`. `publish-content.ts` posts them (hash-diffed against `/content/validation-rule-hashes` and `/content/contributor-hashes`) to `/content/publish-validation-rules-bulk`, `/content/validate-answer-specs`, `/content/challenge-answers`, and `/content/publish-contributors-bulk` (prod channel only; skipped on `--channel qa`). Publish handlers preserve the stored `correctAnswer` when the incoming rule/spec carries `@stored-in-ims` (keyed by `stepNumber:questionId`).
+- **`stripPublicValidationAnswers()`** (`scripts/parsers/rules.ts`, called after the sidecars are snapshotted) deletes `correctAnswer`/`correctAnswers` from every question before frontmatter emission. It runs on `channel=prod` for **every** repo, migrated or not. On the QA channel client answers are kept (author preview grades locally) unless the source already carries the sentinel; AI-authored text questions never keep `correctAnswer`.
+- **`POST /content/validate-rule`** (`srv/lib/check-validation-rule-handler.js`, mounted in `srv/server.js`) is the anonymous grader for stripped deterministic types (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`). Body `{ tutorialSlug, stepNumber, answers }`, response `{ correct, perQuestion: [{ id, correct }] }`; max 25 questions per call, 5000 chars per answer, 64 KB body; per-IP limit 60 requests/minute (429). No LLM calls. It reads `TutorialValidationRules` and is deliberately **not** on `srv-qa` (see `scripts/check-srv-qa-route-drift.ts`). Details: [validation-widget.md](validation-widget.md).
+- **Contributor preservation.** `buildContributorsSidecar(..., { preserveExisting: isSingleRepoRulesVrEnabled(repo) })` makes the contributors publish a union with existing `TutorialContributors` rows, so contributors pinned in HANA survive the post-migration git history compaction (`TutorialMeta` likewise keeps historic `createdAt`).
+
+Operator runbook: [single-repo-migration-runbook.md](../operations/single-repo-migration-runbook.md). Decision record: [ADR 0007](../../decisions/0007-single-repo-authoring.md).
 
 ### Standalone app builds
 
@@ -261,7 +284,7 @@ Both produce the same in-memory `Tutorial` shape (`types.ts`) so downstream cons
 | `image-dimensions.ts` | Extracts width/height (cached on disk) so Hugo can emit `<img>` size attrs and avoid layout shift |
 | `options.ts` | Converts `[OPTION BEGIN]` / `[OPTION END]` blocks into Vue/Hugo shortcodes |
 | `sanitize-html.ts` | Strips unsafe HTML embedded in tutorial source |
-| `rules.ts` | Parses `rules.vr` quiz files (fetched from `*-Contribution` repos) into `ValidationQuestion` objects |
+| `rules.ts` | Parses `rules.vr` quiz files (fetched from the public repo for single-repo topics, else `*-Contribution`; answers may be the `@stored-in-ims` sentinel) into `ValidationQuestion` objects |
 | `cap.ts` | Fetches mission/group catalog from `CAP_BASE_URL/build/catalog` for mission/group page generation |
 | `github.ts` | `discoverAllTutorials()` + commit metadata; honors `EXCLUDED_REPOS` and `TUTORIAL_SLUG` for single-slug rebuilds |
 | `recommendations.ts` | Computes related-tutorial suggestions from the catalog graph |
@@ -316,7 +339,7 @@ Two parallel cache directories — one per channel — back the fetch step. Both
 | Path | Channel | Source repos |
 | --- | --- | --- |
 | `.tutorial-cache/` | prod | All `sap-tutorials` repos minus `EXCLUDED_REPOS` |
-| `.tutorial-cache-qa/` | QA | `*-Contribution` repos only (`ONLY_CONTRIBUTION_REPOS=true`) |
+| `.tutorial-cache-qa/` | QA | `*-Contribution` repos only (`ONLY_CONTRIBUTION_REPOS=true`); single-repo PRs via `TUTORIAL_SOURCE_REPO`/`REF` override |
 
 `.tutorial-cache-qa/` carries a `.channel` marker file. `npm run dev` warns if the cache content channel doesn't match the build target — switching channels without clearing the cache silently mixes prod and draft content.
 
@@ -326,7 +349,7 @@ Two parallel cache directories — one per channel — back the fetch step. Both
 | --- | --- | --- |
 | `<slug>.md` | Raw tutorial markdown from GitHub | SHA mismatch via `<slug>.sha` |
 | `<slug>.sha` | SHA-256 of the upstream `.md` for change detection | Replaced on each fetch |
-| `<slug>.rules.vr` | Quiz validation rules (from `*-Contribution` repos via `fetchRulesVr()`) | SHA mismatch |
+| `<slug>.rules.vr` | Quiz validation rules (from the public repo for single-repo topics, else `*-Contribution`, via `fetchRulesVr()`; ETag-revalidated, see #1940) | SHA mismatch |
 | `_discovery.json` | Output of `discoverAllTutorials()` — slug → repo + path map | Per-fetch refresh; falls back to `scripts/parsers/discovery-baseline.json` if GitHub unreachable |
 | `cap-catalog.json` | `CAP_BASE_URL/build/catalog` snapshot (missions, completion paths) | 24h TTL (`CACHE_TTL_MS` in `parsers/cap.ts`) |
 | `github-meta.json` / `github-meta.v2.json` | Commit author + timestamp metadata per slug | Per-fetch (rate-limited; honor `GITHUB_TOKEN`) |
@@ -411,7 +434,7 @@ Cache stored in `.tutorial-cache/` (gitignored). Delete directory to force full 
 | Markdown 404 | Single tutorial | Error thrown, caught | Logged to `errors.json`; pipeline continues |
 | GitHub rate limit | Batch | Batch metadata fails | Fallback metadata applied (`{lastCommitSha: '', ...}`) |
 | GraphQL errors | Discovery | Warnings logged | Continues with discovered repos |
-| rules.vr fetch fail | Single tutorial | Returns null silently | Tutorial proceeds without quiz data |
+| rules.vr fetch fail | Single tutorial | Returns cached copy on transient error, else null | Tutorial proceeds without quiz data (a 404 at every candidate repo drops stale validation) |
 | CAP catalog fail | All missions | Warning logged | Proceeds without mission/group assignments |
 | Network timeout | Per request | Standard fetch rejection | Caught per-tutorial; logged |
 

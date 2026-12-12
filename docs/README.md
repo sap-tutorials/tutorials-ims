@@ -19,7 +19,7 @@ features:
     link: /end-users/
     linkText: Read the user guide
   - title: For Authors
-    details: Writing tutorials, validating with the QA preview channel, and getting them into developers.sap.com.
+    details: Writing tutorials, previewing them in the QA channel (a pull request builds the preview), and getting them into developers.sap.com.
     link: /authors/
     linkText: Author a tutorial
   - title: For Platform Engineers

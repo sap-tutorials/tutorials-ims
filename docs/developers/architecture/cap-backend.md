@@ -17,7 +17,8 @@ CDS `@requires` is the in-process gate; the AppRouter ([approuter/xs-app.json](.
 |---------|------|-------------|---------|
 | DeveloperService | `/api` | `any` (actions require `authenticated-user`) | Tutorial progress, step completion, event/App Space progress, `ChatConfig` public projection, `getRelevantSteps` for non-RAG fallback |
 | AdminService | `/admin` | `Admin` | Full CRUD over admin entities, GDPR anonymization, Joule/KG/homepage settings, job controls, audit-log + change-tracking surface |
-| AuthorService | `/author` | `Tutorial.Author` | Author-scoped operations (`MyOwnedTutorials`, `generateOsVariants`, `rebuildContent`, metadata updates) — see [author-service.md](./author-service.md) |
+| AuthorService | `/author` | `Tutorial.Author` | Author-scoped operations (`MyOwnedTutorials`, `generateOsVariants`, `rebuildContent`, metadata updates, Naming Center `getNamingBundle`/`lookupNaming`/`auditMarkdownNaming`, `hydrateRulesVr`/`saveRulesVrAnswers` for single-repo quiz answers) - see [author-service.md](./author-service.md) |
+| AuthorSageService | `/author` (on `tutorials-srv-sage`, separate MTA) | `authenticated-user` | Isolated SAGE VS Code surface (`MyOwnedTutorials`, `Tags`, `isSlugAvailable`, `reviewTutorial`, `snoozeTutorial`, Naming Center ops, `hydrateRulesVr`, `saveRulesVrAnswers`); defined in `srv-sage/author-sage-service.cds`. Not part of the main `tutorials-srv` |
 | AnalyticsService | `/admin/analytics` | `Admin` | Ad-hoc analytics — entity browser over `@analytics.exposed` views + `runSelectQuery` action (SELECT-only, allowlisted, `LIMIT 5001`) |
 | ExportsService | `/admin/exports` | `Admin` | Long-running export jobs (CSV / Excel) for missions, accounts, completions |
 | DataPrivacyService | `/admin/data-privacy` | `Admin` | Data-subject personal-data export (`exportDataSubject`) and GDPR compliance reporting |
@@ -42,7 +43,9 @@ CDS `@requires` is the in-process gate; the AppRouter ([approuter/xs-app.json](.
 
 > **HCQL protocol adapter (#2247):** `AdminService`, `AuthorService`, `AnalyticsService`, `ExportsService`, and `ConsolidationService` are also exposed over CAP 10.1's HCQL protocol at `POST /hcql/<svc>` (`srv/hcql-enablement.cds`). See [hcql-support.md](../reference/hcql-support.md).
 
-The QA channel runs a parallel `tutorials-srv-qa` app (separate HDI container, separate slug-bytes URL) with its own service set focused on author-preview workflows: `ContentService` (preview, publish-to-QA), `SearchService` (QA-scoped), and the `POST /preview/render` endpoint consumed by the VSCode extension. All QA services require XSUAA scope `Tutorial.Author`. See [docs/developers/operations/qa-channel-bootstrap.md](../operations/qa-channel-bootstrap.md).
+The QA channel runs a parallel `tutorials-srv-qa` app (separate HDI container, separate slug-bytes URL) with its own service set focused on author-preview workflows: `ContentService` (preview, publish-to-QA), `SearchService` (QA-scoped), and the `POST /preview/render` endpoint consumed by the VSCode extension. All QA services require XSUAA scope `Tutorial.Author`. See [docs/developers/operations/qa-channel-bootstrap.md](../operations/qa-channel-bootstrap.md). QA content comes from `-Contribution` repos (legacy dual-repo topics) or from a pull-request branch (single-repo topics, #1729) - see [build.md](./build.md#qa-vs-prod-discovery-and-single-repo-source-override).
+
+**Author-scoped MCP tools (#3373):** `DeveloperService` also exposes `get_my_owned_tutorials`, `get_my_tutorial_feedback`, `check_slug_available` and `search_taxonomy_tags` (all `@requires: 'authenticated-user'`; ownership is enforced per tutorial) on the authenticated MCP surfaces (`/mcp-auth/api`, `/mcp-pat/api`). Source: `srv/developer-service-mcp.cds`.
 
 ## Built-in CAP Endpoints
 
@@ -90,6 +93,8 @@ A few are registered in `bootstrap` *specifically* to reserve the path before CA
 | `/content/tutorials/*slug` | GET | None (via approuter `/tutorials/*`) | Decompresses + serves tutorial HTML from HANA BLOBs with ETag + bounded LRU cache (50 MB) |
 | `/content/publish` | POST | Bearer `CONTENT_API_KEY` | Accepts `{ trigger, hugoVersion, files: { slug: base64gzip } }` — creates a new manifest version and triggers async embedding pipeline via `setImmediate` |
 | `/content/rollback` | POST | Bearer `CONTENT_API_KEY` | Reverts the active manifest to the previous version |
+| `/content/publish-validation-rules` / `-bulk`, `/content/validate-answer-specs`, `/content/challenge-answers`, `/content/publish-contributors` / `-bulk` | POST | Bearer `CONTENT_API_KEY` | Sidecar publishes (REPLACE-per-slug) written by `publish-content.ts`. Validation-rule and answer-spec handlers preserve the stored `correctAnswer` when the incoming value is the `@stored-in-ims` sentinel; contributors support `preserveExisting` (union). Prod `srv` only (#1729) |
+| `/content/validate-rule` | POST | None (anonymous via approuter `/content/*`; per-IP limit 60/min, 64 KB body) | Deterministic quiz validator (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`) against `TutorialValidationRules`; body `{ tutorialSlug, stepNumber, answers }`, returns `{ correct, perQuestion }`. Keeps reference answers out of public HTML (#1729). Not served by `srv-qa`. See [validation-widget.md](./validation-widget.md) |
 | `/feedback/submit` | POST | None (rate-limited, via approuter) | Bridge to `DeveloperService.submitTutorialFeedback` action — derives client IP from leftmost `X-Forwarded-For` and injects via `AsyncLocalStorage`. Requires `SUBMISSION_SALT_SECRET` or returns 503 |
 | `/chat/stream` | POST | XSUAA + `authenticated-user` | Joule SSE streaming — reserved in `bootstrap` (before `ChatService` mounts at `/chat`); the late-bound dispatcher is replaced in `served` once `cds.middlewares` exists |
 | `/admin/embeddings/stats` | GET | XSUAA + `Admin` | RAG embedding coverage stats for the Joule admin tile — reserved before `AdminService` OData router mounts at `/admin` |
@@ -235,7 +240,8 @@ Namespace: `com.sap.developers.ims`. Files split by purpose:
 #### Tutorial sourcing & freshness
 
 - **TutorialContributors / TutorialRepositories** — GitHub authors and source repos
-- **TutorialMeta** — Notification tracking (reviewed date, escalation level)
+- **TutorialMeta** - Notification tracking (reviewed date, escalation level); also pins historic `createdAt` for single-repo migrated tutorials
+- **TutorialValidationRules / ValidateAnswerSpecs** - Quiz reference answers (deterministic and AI-judged) held server-side; publish handlers preserve the stored answer when the source carries `@stored-in-ims` (#1729)
 - **RepoCatalog** — Discovered-tutorial baseline (third-tier discovery fallback, written by CI)
 
 #### Content persistence
@@ -275,13 +281,13 @@ The QA model is intentionally narrow — it persists **content + pipeline observ
 | `ContentManifest` | QA publish manifest (`PUBLISHING / ACTIVE / SUPERSEDED / ROLLED_BACK`) |
 | `TutorialBodyText` | Plain-text projection for QA full-text search |
 | `Tutorials` | Minimal tutorial metadata for the QA navigator (slug, title, level, time) |
-| `RepoCatalog` | Author-preview discovery baseline (sourced only from `*-Contribution` repos) |
+| `RepoCatalog` | Author-preview discovery baseline (sourced only from `*-Contribution` repos; single-repo PR previews are built via the source override and do not appear here) |
 | `JobLocks` | Per-container distributed locks for QA pipeline jobs |
 | `PipelineLog / PipelineLogItems / JobLogItems` | QA pipeline execution log |
 
 QA-channel guardrails:
 
-- Fetch is gated by `ONLY_CONTRIBUTION_REPOS=true` so author drafts in `*-Contribution` repos never bleed into prod
+- Fetch is gated by `ONLY_CONTRIBUTION_REPOS=true` so author drafts in `*-Contribution` repos never bleed into prod. For single-repo topics the QA build is slug-targeted and sourced from the PR branch via `TUTORIAL_SOURCE_REPO`/`TUTORIAL_SOURCE_REF` (honoured only on non-prod channels)
 - Publish requires `CONTENT_API_KEY_QA` (separate from prod `CONTENT_API_KEY`)
 - Prod and QA schemas are kept aligned by the `.github/workflows/schema-drift-check.yml` workflow — any divergence in shared entity shapes fails CI
 

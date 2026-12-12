@@ -2,6 +2,8 @@
 
 **Status as of 2026-05-24:** Pilot complete. Scope locked for production deployment.
 
+> **Note (2026-12-12):** This page is a historical snapshot from May 2026; the platform has since gone to production and the QA channel is live. The QA channel now also builds previews directly from pull-request branches on single-repo topics ([#1729](https://github.com/sap-tutorials/tutorials-ims/issues/1729), see [Single-repo authoring](authors/single-repo-workflow.md)); the `*-Contribution`-sourced behaviour described below applies to topics not yet migrated.
+
 **Target go-live:** end of June 2026 (clean test pass) or end of July 2026 (if testing surfaces a second pass).
 
 The original pilot — UI5 Web Components evaluation on `ui-pilot/u0-u3-u5` (see [Appendix A](#appendix-a--original-ui-pilot-u0--u3--u5)) — succeeded and was extended into a full UI redesign (U0–U18, all merged), an IMS rewrite on CAP Node.js, AEM decommissioning, and a QA author-preview channel. What started as "swap the shellbar for `ui5-shellbar`" became a complete replacement platform for developers.sap.com tutorial hosting and progress tracking.

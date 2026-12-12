@@ -1,6 +1,6 @@
 # Authoring branched tutorials
 
-> **Audience:** Tutorial authors editing markdown in `sap-tutorials/<repo>` or its `*-Contribution` sibling.
+> **Audience:** Tutorial authors editing markdown in `sap-tutorials/<repo>` (or, for repos not yet migrated to [single-repo authoring](./single-repo-workflow.md), its `*-Contribution` sibling).
 > **Status:** v1 (issue #172, PR 3). Mission-level alt-groups are covered separately in [Authoring branched missions](./branched-missions.md).
 
 A tutorial is a sequence of steps. Most are **linear** — the learner does each in order. **Branch groups** let you offer alternative step-runs *within one tutorial*: a contiguous run of H3 sub-steps marked as alternatives, with the learner picking one. **Skip-runs** let you mark a step as auto-skippable when the learner has already completed prerequisite content.

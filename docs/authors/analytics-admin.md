@@ -37,7 +37,7 @@ Operational run-book for the analytics administrator — the role responsible fo
    | `ActiveLearnersDaily` | Active learners (daily) | Daily counts of users who completed at least one task — use for trend charts and event-day dashboards. |
    | `TaskRecords` | Task records | Raw completion log — one row per user per task with `status`, `completionDate`, and `event_ID`. Use for participant-level queries; treat as PII-bearing. |
 
-   Other exposed entities: `Tasks`, `NavigatorCatalog`, `SearchableItems`, `Users`, `Missions`, `Groups`, `Tutorials`, `Events`, `PrizeRecords`, `AccomplishmentRecords`.
+   Other exposed entities: `Tasks`, `NavigatorCatalog`, `SearchableItems`, `Users`, `Missions`, `Groups`, `Tutorials`, `Events`, `PrizeRecords`, `AccomplishmentRecords`, `CodeCheckSubmissions`, `UIEvent` (A/B telemetry), `ValidateAnswerSubmissions`, `AuthorAiRequests`, and `BranchDecisions`. The authoritative list is every entity annotated `@analytics.exposed` in `db/schema-ext.cds` and `db/schema.cds`. Columns annotated `@analytics.pii` (for example `Users.email`) are personal data; treat query results that include them as confidential.
 
 4. Select an entity. The column list appears on the left. Drag a column to **Dimensions** or **Measures** to build a chart; the grid below updates automatically.
 5. To inspect raw rows without aggregation, open the **SQL** tab and run `SELECT * FROM <EntityName> LIMIT 50` (see next task).
@@ -131,7 +131,7 @@ Operational run-book for the analytics administrator — the role responsible fo
      "https://<approuter-url>/admin/exports/exportLegacyData?format=xlsx"
    ```
 
-4. **GDPR / data-handling notice:** The `IMS_TASK_RECORD.csv` and `IMS_STEP_FAILURE.csv` files contain user identifiers linked to tutorial completion history. Treat the downloaded archive as confidential personal data. Do not store it outside an approved secure channel and delete it once the purpose is served. If a data-subject erasure request arrives, see [center-admin.md](center-admin.md) § Anonymize a user before re-exporting.
+4. **GDPR / data-handling notice:** The `IMS_TASK_RECORD.csv` and `IMS_STEP_FAILURE.csv` files contain user identifiers linked to tutorial completion history. Treat the downloaded archive as confidential personal data. Do not store it outside an approved secure channel and delete it once the purpose is served. If a data-subject erasure request arrives, see [center-admin.md](center-admin.md) § Anonymize a user before re-exporting. For one person's data (a data-subject access request), use the per-user **Download Full GDPR Export (JSON)** on `/admin-ui/#privacy` instead of this bulk export.
 
 5. The `ExportsService.exportLegacyData` OData action is deliberately disabled (returns HTTP 501). Use the GET bridge shown above — it is the sole supported download path.
 
@@ -180,6 +180,27 @@ Operational run-book for the analytics administrator — the role responsible fo
 7. If the display app shows stale data or the WebSocket disconnects, check `cf logs tutorials-srv --recent` for Socket.IO errors. A rolling restart (`cf restart tutorials-srv`) re-establishes the WebSocket bridge without requiring a redeploy.
 
 **Related:** [center-admin.md](center-admin.md) § Create and activate an Event — for pre-event setup and post-event deactivation.
+
+---
+
+### Task: Produce a post-event completion report
+
+**Interval:** After an event (TechEd, ASUG Tech Connect, DSAG, and similar)
+
+**Status:** Active
+
+**Purpose and Objective:** Get the standard four-section statistics for one App Space event: tutorial completions by track, abandonment and step-drop histogram, completer email-domain breakdown, and SAP versus external split.
+
+**Prerequisites:**
+- `cds bind` access to the target environment (operator workstation)
+- The event's UUID from `/admin-ui/` Events
+
+**Steps:**
+
+1. From the repository root run `cds bind --exec -- node scripts/event-report.mjs <eventId>` (add `--json` for machine-readable output).
+2. Treat the output as confidential: it aggregates by email domain. Do not share row-level data.
+
+**Related:** the `event-app-space-report` skill wraps the same script.
 
 ---
 

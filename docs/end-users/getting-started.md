@@ -32,17 +32,26 @@ You can read every tutorial without an account. Signing in is what unlocks the r
 
 Use the **Sign In** button in the top-right of any page. You can sign in with your **SAP ID** (SAP Universal ID) or with **GitHub**, **Google**, **Hugging Face**, or **LinkedIn**.
 
+Each sign-in provider is treated as its own account: signing in with a different provider that happens to use the same email address does **not** automatically link to your earlier history. If you've learned under more than one account, you can move the history across with [Merge account history](me-page.md#merging-history-from-another-account).
+
 ## The tutorial UI tour
 
 When you open a tutorial, expect:
 
 - A step list (left/right navigation on desktop, bottom sheet on mobile, plus a wizard bar on 3+ step tutorials) with the steps in order
 - The current step's content in the middle, with diagrams and code samples inline
-- A validation quiz at the end of steps that have one — required to mark the tutorial complete
-- A rating and feedback widget so you can tell us what worked
+- A validation quiz at the end of steps that have one - required to mark the tutorial complete
+- A rating and feedback widget so you can tell us what worked (see [Giving feedback](#giving-feedback))
 - A floating Joule chat button — your in-page learning assistant
 
 Diagrams render directly in the page, screenshots open in a zoomable lightbox, and code samples are styled and copyable.
+
+## Giving feedback
+
+The feedback widget on every tutorial page takes a 0-10 rating (or N/A) plus an optional comment. Your comment goes to the tutorial's authors **without your name or email**.
+
+- **Want an answer by email?** Sign in first, then tick *Allow the tutorial author to send me a blind reply via email*. The author can reply through the platform without ever seeing your identity. This is off unless you tick it.
+- **Reporting a bug or asking a troubleshooting question?** The widget offers a pre-filled **GitHub issue** link and an **SAP Community** search/ask link. Use these for public, two-way conversation - feedback comments are private and one-way unless you opt in to a blind reply.
 
 ## Next steps
 

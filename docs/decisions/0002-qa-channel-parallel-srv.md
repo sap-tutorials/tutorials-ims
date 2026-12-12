@@ -12,6 +12,8 @@ related:
 
 > **Status:** Accepted &nbsp;·&nbsp; **Date:** 2026-05-23 &nbsp;·&nbsp; **Deciders:** (project team)
 
+> **Amended by [ADR 0007](0007-single-repo-authoring.md) (2026-12-12):** the parallel srv + HDI decision stands unchanged. What changed is the QA *source*: for topic repos migrated to single-repo authoring there is no `-Contribution` repo, and `/tutorials-qa/<slug>` is built straight from the author's pull-request branch (`TUTORIAL_SOURCE_REPO` / `TUTORIAL_SOURCE_REF`). The text below describes the legacy dual-repo model, which still applies to repos not yet migrated.
+
 ## Context
 
 Tutorial authors write content in `*-Contribution` GitHub repositories before it lands in the public-facing main repos. They need a production-shaped preview surface — same Hugo layouts, same search behaviour, same auth boundary — sourced from the unmerged `-Contribution` content. The existing true-Dev environment doesn't help: it also serves prod content from the main repos.

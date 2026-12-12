@@ -289,7 +289,7 @@ After any deploy that touches `hugo/static/js/` or `hugo/static/css/`:
    ```bash
    gh workflow run rebuild-content-qa.yml --repo sap-tutorials/tutorials-ims --ref main
    ```
-   > **QA does NOT self-heal.** It only refreshes on its own `tutorial-qa-updated` dispatch or a manual `rebuild-content-qa.yml` run. The post-deploy QA publish is the step most often skipped — do not skip it.
+   > **QA does NOT self-heal.** It only refreshes on its own `tutorial-qa-updated` dispatch or a manual `rebuild-content-qa.yml` run. The post-deploy QA publish is the step most often skipped - do not skip it. A manual full QA run rebuilds only the legacy `*-Contribution` content; PR-sourced previews of migrated single-repo topics are refreshed by pushing to (or re-opening) the PR, see [qa-channel-bootstrap.md](qa-channel-bootstrap.md#what-qa-discovery-enumerates).
 
 The `check-approuter-assets.cjs` gate (now on all three publish paths: `rebuild-content.yml`, `rebuild-content-qa.yml`, and the `publish-content.ts` CLI) will hard-fail any publish that references an unshipped hash, so a skipped post-deploy publish surfaces as a gate failure on the *next* publish rather than silently stranding content. If the gate fires, redeploy to ship the correct hashes, then re-publish.
 

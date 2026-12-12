@@ -32,7 +32,7 @@ npm run fetch-tutorials          # populate .tutorial-cache/
 npm run lint:tutorial-markdown
 ```
 
-Against the QA cache:
+Against the QA cache (`npm run fetch-tutorials:qa` fetches only non-archived `*-Contribution` repos, i.e. topics not yet migrated to single-repo; migrated repos' PR branches are fetched by slug-targeted CI QA builds via `TUTORIAL_SOURCE_REPO` / `TUTORIAL_SOURCE_REF`):
 
 ```bash
 npm run fetch-tutorials:qa
@@ -75,7 +75,7 @@ npm run lint:tutorial-markdown -- --strict
 The lint runs in two workflows:
 
 - **`rebuild-content.yml`** — between `Fetch tutorials` and `Validate tutorials`. `continue-on-error: true` keeps the build going; the JSON report is uploaded as artifact `tutorial-markdown-lint-<env>-<run>` (30-day retention).
-- **`rebuild-content-qa.yml`** — same pattern against the QA `-Contribution` cache, where author-side smells originate before they're merged to public sources.
+- **`rebuild-content-qa.yml`** - same pattern against the QA cache. A QA run lints what that run fetched: for legacy dual-repo topics the `-Contribution` source (where author-side smells originate before they're merged to public sources), for migrated single-repo topics the PR branch of a slug-targeted PR build.
 
 The lint is **non-blocking by default**. Author-side smells should not break a content rebuild — we have CSS-side hardening (PR #190) that makes the catalogue resilient to malformed nesting. The lint surfaces the smell so we can chase the source repo for a fix.
 

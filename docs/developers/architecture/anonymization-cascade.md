@@ -52,6 +52,18 @@ Same applies if `cascade:` has an unrecognised value. The cascade does NOT
 fail fast — it logs and continues, so a partial misconfiguration cannot
 block GDPR compliance.
 
+## Related export and DPI surfaces (#977)
+
+The cascade is the destruction path for both the admin anonymization actions and
+the BTP Data Privacy Integration (DPI) retention callbacks
+(`/dpp/retention`, `executeAnonymizationCascade`). The read side lives in:
+
+- `DataPrivacyService.exportDataSubject(userId)` (`/admin/data-privacy`, `Admin` only): builds the JSON envelope `{ exportedAt, exportedBy, subject, sections }` over an explicit allowlist of user-owned entities, and records a `DOWNLOAD` row in `PrivacyProtectionActions`. Admin UI: `/admin-ui/#privacy` -> **Download Full GDPR Export (JSON)**.
+- `/dpp/information` (`sap.dpp.InformationService`): read-only data-subject projections for the BTP Personal Data Manager.
+- `DataPrivacyService.getDpiConfig()` / `setDpiLaunchpadUrl()`: the Privacy page's DPI panel (launchpad link + endpoint verification buttons).
+
+Details of the DPI services and role wiring: [Authentication - Data Privacy Integration](./authentication.md). Service provisioning: [NextGen retention provisioning](../operations/data-privacy-retention-provisioning.md).
+
 ## Reference
 
 - Module: [`srv/lib/anonymization-cascade.js`](../../../srv/lib/anonymization-cascade.js)

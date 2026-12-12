@@ -8,9 +8,13 @@ even a one-line typo fix — goes through a **pull request** that must be **revi
 before it can be merged.
 
 > [!IMPORTANT]
-> **The private `*-Contribution` (QA) repos are exempt from this ruleset** (since 2026-12-07), so
-> authors can merge their own PRs there with no second reviewer. The review rules below apply to
-> the **public** repos only. See §9 for details.
+> **Which model is your repo on?** Topic repos are migrating from the legacy dual-repo model to the
+> [single-repo model](single-repo-workflow.md) (#1729). The review rules in §1–§8 apply to the default
+> branch of every **public** repo in both models. What differs is the QA side. On **migrated
+> (single-repo) repos** there is no `-Contribution` repo: your PR *is* the QA preview and squash-merging
+> it publishes to production (§10). On **repos not yet migrated (legacy dual-repo)**, the private
+> `*-Contribution` (QA) repos are exempt from this ruleset (since 2026-12-07), so you can merge your own
+> PRs there with no second reviewer (§9).
 
 If you used to `git push` straight to `main`, this page is the new workflow you must follow. It
 explains the concepts (branches, forks, pull requests), the exact rules OSPO enforces, and gives
@@ -28,7 +32,8 @@ you step-by-step instructions for both the web UI and the command line.
 These are the actual rules enforced by the org ruleset **"Protect default branch (org-wide)"**
 (id `23601554`), applied to the **default branch** of the **public** repos in `sap-tutorials` (plus a
 few private non-Contribution repos such as `sandbox` and the templates). The `*-Contribution` repos
-are **not** in its target list. Verified live via the GitHub API / org audit log on 2026-12-07.
+are **not** in its target list (legacy dual-repo model only; migrated topics have their `-Contribution`
+repo archived). Verified live via the GitHub API / org audit log on 2026-12-07.
 
 | Rule | What it means for you |
 |------|-----------------------|
@@ -44,7 +49,9 @@ are **not** in its target list. Verified live via the GitHub API / org audit log
 | **Bypass** | The only bypass is **organization admins** (mode: always). Repo admins and everyone else have none — nobody else can push directly. |
 
 **What is NOT required** (so you don't over-think it): code-owner review is *not* mandated.
-All three merge methods (**merge**, **squash**, **rebase**) are allowed.
+All three merge methods (**merge**, **squash**, **rebase**) are allowed by the **org ruleset**. On
+**migrated single-repo topics** the repo setting additionally restricts merging to **squash only**
+(see §10).
 
 > [!NOTE]
 > The rule targets `~DEFAULT_BRANCH`, so it protects whatever the repo's default branch is named.
@@ -217,11 +224,14 @@ git push origin main         # update your fork's main to match
    - ⚠️ **Pushing after an approval clears that approval** (the "dismiss stale reviews" rule). You'll
      need the reviewer to approve again. Batch your fixes to minimize round-trips.
 3. **Merge.** Once you have ≥ 1 approval (and any checks are green), click **Merge pull request**
-   (or `gh pr merge --squash`). Squash keeps the history tidy; any of the three methods is allowed.
+   (or `gh pr merge --squash`). Squash keeps the history tidy; on legacy repos any of the three methods
+   is allowed, on migrated single-repo topics only squash is enabled.
 4. **Delete the branch.** GitHub offers a **Delete branch** button after merge — safe to click; it
-   only removes your feature branch, never `main`.
+   only removes your feature branch, never `main`. (Migrated single-repo topics delete merged branches
+   automatically.)
 5. **Publish is automatic.** Merging to `main` fires the repo-dispatch pipeline. Your tutorial is
    live in a minute or two — see [writing-tutorials.md](writing-tutorials.md) §7.
+6. **Migrated repos only:** a PR *is* the QA preview — see §10 for what the PR workflow does on every push.
 
 ---
 
@@ -254,20 +264,25 @@ identity and re-pushing clears it; otherwise you'll simply need a second approve
 | `git push --force` rejected | Force-push to a protected branch is blocked. | Don't force-push shared branches; if you must rewrite, do it on your **feature** branch before others pull it. |
 | I'm a repo admin — can't I just bypass? | Only **org admins** can bypass the ruleset. | No. Repo admins use PRs like everyone else. |
 | PR in a `*-Contribution` repo demands a review | The repo should be exempt — it was likely re-added to the ruleset's target list. | Tell the platform team; an org owner fixes it (§9, "How is the exemption maintained?"). |
+| My fork PR has no QA preview comment (migrated repos) | The PR workflow only runs for same-repo branches. | Ask a maintainer to push your change to a branch in the repo (§10). |
+| `git push` rejected after the bot added a commit (migrated repos) | `sap-tutorials-bot` pushed a quiz-answer sync commit to your PR branch. | `git pull --rebase`, then push again (§10). |
 
 ---
 
 ## 9. FAQ
 
 **Do I need this for the `-Contribution` (QA) repos too?**
-**No review is required there.** The private `*-Contribution` repos are not covered by the org
+*Legacy dual-repo model only (repos not yet migrated).* **No review is required there.** The private
+`*-Contribution` repos are not covered by the org
 ruleset (since 2026-12-07), so you can open a PR and merge it yourself without a second approver.
 Branches and PRs are still the recommended workflow — QA preview works as described in
 [writing-tutorials.md](writing-tutorials.md) §5.1. The review requirement applies only when you
-promote the tutorial to the **public** repo (see the `tutorial-qa-to-prod` flow).
+promote the tutorial to the **public** repo (see the `tutorial-qa-to-prod` flow). Once a topic is
+migrated its `-Contribution` repo is **archived (read-only)**: do not open PRs there, use the public
+repo as described in §10.
 
 **How is the exemption maintained?**
-The org ruleset targets an **explicit list of repository IDs**, not a name pattern. A repo is
+*Legacy dual-repo model only.* The org ruleset targets an **explicit list of repository IDs**, not a name pattern. A repo is
 exempt simply because its ID is not in the list. When a new `*-Contribution` repo is created, do
 **not** add it to the ruleset. Only an org owner can view or edit the ruleset
 (**Org settings → Rules → Rulesets**, or `gh api orgs/sap-tutorials/rulesets/23601554`). History:
@@ -285,8 +300,8 @@ Your [repo group owner](repo-group-owners.md) is the default reviewer. For cross
 changes, ask in the platform team channel.
 
 **Does the merge method matter?**
-Not for the rules — merge, squash, and rebase are all allowed. **Squash** is recommended to keep one
-clean commit per change.
+Not for the org rules — merge, squash, and rebase are all allowed. **Squash** is recommended to keep one
+clean commit per change, and is the **only** method enabled on migrated single-repo topics (§10).
 
 **Where do I see the rule itself?**
 [github.com/sap-tutorials/&lt;repo&gt;/rules](https://github.com/sap-tutorials) → the repo's
@@ -295,8 +310,40 @@ push.
 
 ---
 
+## 10. Single-repo (migrated) topic repos
+
+Applies to topic repos that have been migrated to the [single-repo model](single-repo-workflow.md)
+(#1729). To tell whether yours is one: it contains `.github/workflows/tutorial-pr.yml`, and its
+`<repo>-Contribution` companion is archived. Current rollout status is tracked in #1729.
+
+**A PR is the QA preview; squash-and-merge is production.**
+
+| Topic | Behaviour on a migrated repo |
+|-------|------------------------------|
+| QA preview | The **Tutorial PR (QA Preview & Quiz Answer Sync)** workflow runs when a PR that touches `tutorials/**` is opened, updated, or reopened. It builds `/tutorials-qa/<slug>` straight from the PR branch and posts or updates one sticky PR comment with the preview link(s) (about 90 seconds). Viewing `/tutorials-qa/*` still needs the `Tutorial.Author` scope. |
+| Slug limits | A PR touching 1 to 20 tutorials gets a QA build; a PR touching more than 20, or a slug with characters other than lowercase letters, digits, and `-`, gets no QA dispatch. |
+| Merge method | **Squash and merge only.** Merge commits and rebase merges are disabled in the repo settings. |
+| Branch cleanup | Head branches are **deleted automatically** after merge. |
+| Review | The same org ruleset rules as the public repos in §1 (≥ 1 approval, last-push approval, no direct pushes). |
+| Bot sync commit | If your PR adds a new quiz question or changes an answer, the workflow stores the answer in the platform and pushes a commit `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` to **your PR branch** as `sap-tutorials-bot`. Run `git pull` before your next push. The commit is a new push to the PR, so — as with any push — it may dismiss an existing approval; ask the reviewer to re-approve if that happens. |
+| Fork PRs | **No QA preview and no answer sync.** The workflow does not run for PRs from forks (forks have no access to the repo secrets). Fork contributors can still edit Markdown; a maintainer must push the change to a branch in the repo to get a preview. |
+| Clones | After a repo's history is compacted during migration, do a **one-time fresh clone** (`rm -rf <repo>`, then clone again); old clones have unrelated history. Contributor credits are preserved by the platform. |
+
+> [!NOTE]
+> Cleartext quiz answers you type on a PR branch can remain in that branch's history. Squash-merging
+> removes them from the default branch.
+
+**Operator note (migration only).** Compacting a repo's history rewrites the default branch, which the
+org ruleset blocks for everyone except organization admins. The migration therefore needs a temporary
+Org Admin bypass for that one step. See the playbook in #1729 and
+[Notify workflow installer](../developers/operations/notify-workflow-install.md) for the workflow and
+repo-settings tooling (`--only pr`, `--enforce-squash`).
+
+---
+
 ## Reference: related docs
 
+- [single-repo-workflow.md](single-repo-workflow.md) — the canonical guide to authoring in a migrated single-repo topic
 - [writing-tutorials.md](writing-tutorials.md) — authoring workflow, local preview, what happens after merge (§4 there now points here)
 - [repo-group-owners.md](repo-group-owners.md) — for the people who review and approve your PRs
 - [tutorial-repo-dispatch.yml](tutorial-repo-dispatch.yml) — the Action that triggers a rebuild once your PR is merged

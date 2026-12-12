@@ -28,6 +28,16 @@ The service is consumed by:
 | `snoozeTutorial` | `tutorialId, days` | `{ notificationDate, notificationNumber }` | Owner-only. Pushes the next nag out. |
 | `generateOsVariants` | `sourceMarkdown, sourceOS, targetOSes, context` | `{ variants, model, tokensUsed, requestId }` | Per-user rate-limited (60/hr). |
 | `isSlugAvailable` | `slug : String` | `Boolean` | Server-side case-insensitive uniqueness check. UX hint, not a lock. |
+| `getNamingBundle` (function) / `lookupNaming` / `auditMarkdownNaming` | `etag` / `query, limit` / `markdown` | Naming bundle (rules + entries, ETag-conditional) / lookup items / diagnostics | SAP Naming Center operations for the SAGE extension (#3384). |
+| `generateChallengePreview` | `stepBody, stepNumber, slug, mode` | `{ nodes, referenceAnswers, modelName, ... , errorReason }` | On-demand AI challenge-widget preview for authors (#2441). Challenge widgets are opt-in via `[CHALLENGE_*]` in `rules.vr`. |
+| `hydrateRulesVr` | `slug, rulesVrContent` | `{ hydratedContent, foundRules }` | Single-repo (#1729). Fills the sanitized `rules.vr` (`[ ]` + `@stored-in-ims`) back with the real answers from HANA so the author can edit them. 404 if the tutorial slug is unknown. |
+| `saveRulesVrAnswers` | `slug, rulesVrContent` | `{ sanitizedContent, savedValidationRules, savedAiSpecs, hadCleartextAnswers }` | Single-repo (#1729). Pushes cleartext answers to `TutorialValidationRules` / `ValidateAnswerSpecs` (preserving existing answers for sentinel entries) and returns the sanitized content to write to disk. |
+
+## SAGE surface: `AuthorSageService`
+
+The SAGE VS Code extension is served by a separate, isolated service `AuthorSageService` (`srv-sage/author-sage-service.cds`, also mounted at `/author`) on the `tutorials-srv-sage` app of the `tutorials-sage` MTA. It is `@requires: 'authenticated-user'` (the SAGE tokens are IAS/SAP-default OAuth tokens that carry no XSUAA scopes) and exposes only what SAGE uses: `MyOwnedTutorials`, `Tags`, `isSlugAvailable`, `reviewTutorial`, `snoozeTutorial`, the Naming Center operations, and `hydrateRulesVr` / `saveRulesVrAnswers`. Same request/response shapes as `AuthorService` for the shared operations. When `PROVIDER_PRINCIPAL_MODE` is `capture` or `strict`, `saveRulesVrAnswers` additionally asserts that the caller owns the tutorial (403 otherwise); `hydrateRulesVr` has no such check in the handler (tracked in [#3423](https://github.com/sap-tutorials/tutorials-ims/issues/3423)). Neither exposes `rebuildContent` or other AI features by design.
+
+The same `hydrateRulesVr` / `saveRulesVrAnswers` logic lives in `packages/core/rules-vr-ops.js` (surfaced via `srv/lib/rules-vr-serializer.js`) and is shared by both services.
 
 ## #385 PR-3 field renames (2026-06-21)
 
@@ -53,4 +63,4 @@ The check is intentionally a UX hint, not a lock. A benign TOCTOU window exists 
 
 Service-level `@requires: 'Tutorial.Author'` is the only gate. All entities, actions, and read paths require the caller's `req.user.roles['Tutorial.Author']` to be true.
 
-The `MyTutorials` projection additionally filters by `ownerUserId == req.user.id` via a `this.before('READ', ...)` handler. The ownership assertion for `reviewTutorial` and `snoozeTutorial` is enforced in handlers (`srv/author-service.js`).
+The `MyTutorials` projection additionally filters by `ownerUserId == req.user.id` via a `this.before('READ', ...)` handler. The ownership assertion for `reviewTutorial` and `snoozeTutorial` is enforced in handlers (`srv/author-service.js`). `hydrateRulesVr` and `saveRulesVrAnswers` currently have **no** ownership check (any `Tutorial.Author` can read or overwrite the stored answers of any slug); tracked in [#3423](https://github.com/sap-tutorials/tutorials-ims/issues/3423).
