@@ -399,6 +399,14 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
+  it('enables the meta-tutorials pilot by default without enabling other topics', () => {
+    delete process.env.SINGLE_REPO_RULES_VR_REPOS;
+    expect(isSingleRepoRulesVrEnabled('meta-tutorials')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('meta-tutorials-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('developer-advocates')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
+  });
+
   it('applySourceOverride points target QA slug at public repo + PR commit SHA', () => {
     const initial = [
       { slug: 'tut-1', repo: 'developer-advocates-Contribution', branch: 'main' },

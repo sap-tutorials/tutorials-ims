@@ -965,6 +965,7 @@ function fallback(): GitHubMeta {
 // `SINGLE_REPO_RULES_VR_DEFAULT_REPOS` as each topic repo completes migration.
 export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'developer-advocates',
+  'meta-tutorials',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
