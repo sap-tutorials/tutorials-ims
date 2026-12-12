@@ -67,6 +67,8 @@ const probe = String.raw`
         ["/author/getNamingBundle(etag='')"],
         ['/author/lookupNaming', { query: 'CAP', limit: 5 }],
         ['/author/auditMarkdownNaming', { markdown: 'Use SAP CAP here.' }],
+        ['/author/hydrateRulesVr', { slug: 'sage-owned', rulesVrContent: '' }],
+        ['/author/saveRulesVrAnswers', { slug: 'sage-owned', rulesVrContent: '[VALIDATE_1]\n###Rule\nsingle-choice\n###Question\nQ?\n###Match\n[x] A\n[ ] B\n[VALIDATE_1]\n' }],
       ];
       const denied = [];
       for (const [endpoint,data] of operations) denied.push((await request(endpoint, 'viewer', data)).status);
@@ -75,12 +77,22 @@ const probe = String.raw`
       const reviewOther = await request('/author/reviewTutorial', 'author', { tutorialId: other });
       const slug = await request('/author/isSlugAvailable', 'author', { slug: 'sage-owned' });
       const namingBundle = await request("/author/getNamingBundle(etag='')", 'author');
+      const saveVr = await request('/author/saveRulesVrAnswers', 'author', {
+        slug: 'sage-owned',
+        rulesVrContent: '[VALIDATE_1]\n###Rule\nsingle-choice\n###Question\nPick A?\n###Match\n[x] A\n[ ] B\n[VALIDATE_1]\n',
+      });
+      const hydrateVr = await request('/author/hydrateRulesVr', 'author', {
+        slug: 'sage-owned',
+        rulesVrContent: saveVr.body?.sanitizedContent || '',
+      });
       const anonymous = await request('/author/Tags?$select=ID');
       const unrelated = await request('/admin/Users', 'author');
       process.stdout.write('SAGE_BOOT_RESULT=' + JSON.stringify({ denied,
         tagsStatus: tags.status, ownedStatus: owned.status, ownedIds: (owned.body?.value || []).map(row => row.ID), own,
         reviewOtherStatus: reviewOther.status, slugStatus: slug.status, slugAvailable: slug.body?.value,
         namingBundleStatus: namingBundle.status, namingBundleEtag: namingBundle.body?.etag,
+        saveVrStatus: saveVr.status, saveVrSanitized: saveVr.body?.sanitizedContent,
+        hydrateVrStatus: hydrateVr.status, hydrateVrContent: hydrateVr.body?.hydratedContent,
         anonymousStatus: anonymous.status, unrelatedStatus: unrelated.status
       }) + '\n');
     } finally {
@@ -104,7 +116,7 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
   }, 60_000);
 
   it('denies non-author access on both reads and all actions/functions', () => {
-    expect(result.denied).toEqual([403, 403, 403, 403, 403, 403, 403, 403]);
+    expect(result.denied).toEqual([403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
     expect(result.anonymousStatus).toBe(401);
   });
 
@@ -120,6 +132,10 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
     expect(result.slugAvailable).toBe(false);
     expect(result.namingBundleStatus).toBe(200);
     expect(result.namingBundleEtag).toMatch(/^W\/"naming-/);
+    expect(result.saveVrStatus).toBe(200);
+    expect(result.saveVrSanitized).toContain('@stored-in-ims');
+    expect(result.hydrateVrStatus).toBe(200);
+    expect(result.hydrateVrContent).toContain('[x] A');
     expect(result.unrelatedStatus).toBe(404);
   });
 });

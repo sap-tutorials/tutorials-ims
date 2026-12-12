@@ -122,3 +122,12 @@ export {
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } from './naming-queries.js';
+// rules-vr-ops.js (#1729 single-repo rules.vr hydration & save for srv + srv-sage)
+export {
+  STORED_IN_IMS_SENTINEL,
+  sanitizeRulesVr,
+  hydrateRulesVr,
+  synthesizeRulesVrFromStored,
+  executeHydrateRulesVr,
+  executeSaveRulesVrAnswers,
+} from './rules-vr-ops.js';

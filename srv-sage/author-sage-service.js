@@ -52,6 +52,15 @@ try {
     = await import('./lib/_shared/core.bundle.mjs'));
 }
 
+let executeHydrateRulesVr, executeSaveRulesVrAnswers;
+try {
+  ({ executeHydrateRulesVr, executeSaveRulesVrAnswers }
+    = await import('@tutorials/core/rules-vr-ops.js'));
+} catch {
+  ({ executeHydrateRulesVr, executeSaveRulesVrAnswers }
+    = await import('./lib/_shared/core.bundle.mjs'));
+}
+
 const LOG = cds.log('author-sage-service');
 
 // #1027 — silence is indistinguishable from "owns zero tutorials." Log at WARN
@@ -199,5 +208,49 @@ export default cds.service.impl(async function () {
       return req.reject(400, 'markdown must be a string');
     }
     return auditMarkdownNaming(markdown);
+  });
+
+  // ── 7. Single-repo rules.vr hydration & answer ingestion (#1729) ─────────
+  this.on('hydrateRulesVr', async (req) => {
+    const { slug, rulesVrContent } = req.data || {};
+    if (!slug || typeof slug !== 'string' || !slug.trim()) {
+      return req.reject(400, 'slug must be a non-empty string');
+    }
+    if (rulesVrContent != null && typeof rulesVrContent !== 'string') {
+      return req.reject(400, 'rulesVrContent must be a string when provided');
+    }
+    try {
+      return await executeHydrateRulesVr({ slug, rulesVrContent });
+    } catch (err) {
+      if (err.code === 404) return req.reject(404, err.message);
+      throw err;
+    }
+  });
+
+  this.on('saveRulesVrAnswers', async (req) => {
+    const { slug, rulesVrContent } = req.data || {};
+    if (!slug || typeof slug !== 'string' || !slug.trim()) {
+      return req.reject(400, 'slug must be a non-empty string');
+    }
+    if (typeof rulesVrContent !== 'string') {
+      return req.reject(400, 'rulesVrContent must be a string');
+    }
+    const lcSlug = slug.trim().toLowerCase();
+    const { Tutorials } = cds.entities('com.sap.developers.ims');
+    const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
+    if (!tut) {
+      return req.reject(404, `Tutorial '${lcSlug}' not found`);
+    }
+    if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+      if (!(await assertOwnership(tut.ID, req.user))) {
+        return req.reject(403, 'Not the owner of this tutorial');
+      }
+    }
+    try {
+      return await executeSaveRulesVrAnswers({ slug: lcSlug, rulesVrContent });
+    } catch (err) {
+      if (err.code === 404) return req.reject(404, err.message);
+      throw err;
+    }
   });
 });
