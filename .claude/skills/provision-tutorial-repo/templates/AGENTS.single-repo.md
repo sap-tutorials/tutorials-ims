@@ -1,0 +1,52 @@
+# AGENTS.md — SAP Tutorials Repository (Single-Repo Workflow)
+
+This repository holds official SAP developer tutorial source Markdown and quiz/validation
+files (`rules.vr`) published to [developers.sap.com](https://developers.sap.com) by the
+`sap-tutorials/tutorials-ims` platform.
+
+This repository uses the **Single-Repo Authoring Workflow** (`#1729`) — there is no
+companion `-Contribution` repository. Both QA previews (`/tutorials-qa/<slug>`) and
+Production (`/tutorials/<slug>`) run from this single repository.
+
+AI coding agents (Claude Code, OpenCode, Cursor, GitHub Copilot, Codex) working in this
+repository should follow the rules below and load the specialized skills in `.claude/skills/`.
+
+## Installed Authoring Skills (`.claude/skills/`)
+
+| Skill | When to use |
+|---|---|
+| [`sap-tutorial-author`](.claude/skills/sap-tutorial-author/SKILL.md) | Writing a new tutorial, converting plain Markdown to platform directives (`:ui`, `:menu`, `:kbd`, `:icon`, `:ask`, callouts, `console`/`tree`/diff fences, `:::walkthrough`, `:::figure`, `::compare`, smart links, variables/placeholders), validating frontmatter tags, or running pre-PR lint checks. |
+| [`sap-tutorial-quiz-and-grading`](.claude/skills/sap-tutorial-quiz-and-grading/SKILL.md) | Authoring or updating `tutorials/<slug>/rules.vr` — single/multiple-choice quizzes (`[VALIDATE_N]`), AI-judged free-text (`###Grading: ai-judged`), build-time AI quizzes (`[AUTOAUTHOR_*]`, `[AUTOAUTHOR_VIDEO_*]`), domain `[GRADING_CONTEXT]`, `[CODECHECK_N]`, and `[ASSERT_N]` verification specs. |
+| [`sap-tutorial-branching`](.claude/skills/sap-tutorial-branching/SKILL.md) | Adding OS-conditional blocks (`Windows`/`macOS`/`Linux`/`BAS`), synced option tabs (`sync=runtime\|account\|ide`), in-tutorial branch groups (`[BRANCH_BEGIN ...]`), or step skip-runs (`skipIf`). |
+| [`sap-tutorial-freshness-upgrade`](.claude/skills/sap-tutorial-freshness-upgrade/SKILL.md) | Auditing or updating tutorials for deprecated CLI flags (`cf` v8, `@sap/cds` 7–10, `npm`), CAP 10 breaking changes, `testedWith` frontmatter, and the 27 approved Tranche 1 & 2 SAP product/service name changes. |
+
+## Repository Conventions & Guardrails
+
+1. **File layout:**
+   - Each tutorial lives at `tutorials/<slug>/<slug>.md` with its images and optional `rules.vr` in `tutorials/<slug>/`.
+   - The directory and filename basename is the canonical **slug** (`/tutorials/<slug>`). Slugs MUST be lowercase (`[a-z0-9-]`) and unique across the `sap-tutorials` org.
+   - Reference images using **relative paths** (`![alt](001-step.png)`), never raw `https://github.com/...` URLs.
+2. **Quizzes & `rules.vr` (`@stored-in-ims`):**
+   - `tutorials/<slug>/rules.vr` lives **in this repository** right next to `<slug>.md` (set `auto_validation: true` in `<slug>.md` frontmatter whenever `rules.vr` is present).
+   - All quiz validation runs server-side against HANA (`POST /content/validate-rule` and `POST /api/validate-answer`). On `main`, multiple-choice options appear unchecked (`[ ]`) and reference answers carry `@stored-in-ims` because secret answers live in HANA.
+   - **Editing question/option wording only:** Leave `[ ]` and `@stored-in-ims` untouched — HANA automatically preserves the stored answer on publish.
+   - **Adding or changing a quiz answer:** On your PR branch, mark `[x]` on the correct option(s) or write `###Match` normally. On PR push, `.github/workflows/tutorial-pr.yml` (or SAGE's `saveRulesVrAnswers` action) automatically syncs the secret answer to HANA and strips `[x]` → `[ ]` + `@stored-in-ims` before merge so cleartext answers never land on `main`.
+3. **PR = QA Preview, Squash & Merge = Production:**
+   - Direct pushes to `main` are blocked by org rulesets, and **Squash and Merge** is enforced.
+   - Opening or updating a Pull Request automatically builds `/tutorials-qa/<slug>` from the PR branch and posts a preview comment on the PR.
+   - Squash-merging the PR into `main` publishes `/tutorials/<slug>` to Production.
+4. **Frontmatter & tag validation (`parser: v2`):**
+   - Required frontmatter keys: `parser: v2`, `primary_tag`, `tags` (first element must be `tutorial>beginner`, `tutorial>intermediate`, or `tutorial>advanced`), `time` (integer minutes), `author_name`, `author_profile`.
+   - Validate `primary_tag` and all `tags` against the live taxonomy:
+     ```bash
+     curl -fsSL https://developers.sap.com/build/tags | jq '.tags'
+     ```
+5. **Structure:**
+   - Single `# H1` title, immediately followed by `<!-- description -->One-sentence summary.`
+   - `## You will learn` and `## Prerequisites` (contiguous bullet list only), followed by `---`.
+   - Every step is an `### H3` heading (optionally with `{time=5m}` or `{time=2m optional}`).
+   - Keep numbered list items (`2.`, `3.`) flush with their originating `1.` (do not indent `2.` by 2+ spaces under `1.`).
+6. **Canonical documentation:**
+   - Single-repo authoring guide: <https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/authors/single-repo-workflow.md>
+   - Authoring guide & directive references: <https://github.com/sap-tutorials/tutorials-ims/tree/main/docs/authors>
+   - Canonical skills source: <https://github.com/sap-tutorials/tutorials-ims/tree/main/skills>

@@ -126,7 +126,7 @@ if [ "${#TARGET_REPOS[@]}" -eq 0 ]; then
 fi
 
 # Verify local template and skill files exist before touching GitHub
-for f in "${TPL_DIR}/AGENTS.source.md" "${TPL_DIR}/AGENTS.contribution.md" "${TPL_DIR}/CLAUDE.md"; do
+for f in "${TPL_DIR}/AGENTS.source.md" "${TPL_DIR}/AGENTS.single-repo.md" "${TPL_DIR}/AGENTS.contribution.md" "${TPL_DIR}/CLAUDE.md"; do
   [ -f "$f" ] || { echo "ERROR: Missing template file: $f" >&2; exit 1; }
 done
 for s in "${SOURCE_SKILLS[@]}" "${CONTRIB_EXTRA_SKILLS[@]}"; do
@@ -139,6 +139,14 @@ is_contrib_repo() {
     *-Contribution|tutorial-repo-Contribution-template) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+is_single_repo() {
+  local repo="$1" def_branch="$2"
+  if gh api "repos/${ORG}/${repo}/contents/.github/workflows/tutorial-pr.yml?ref=${def_branch}" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
 }
 
 # Compute the git blob SHA-1 of a local file normalized to LF line endings
@@ -218,6 +226,10 @@ sync_one_repo() {
     kind="contribution"
     agents_tpl="${TPL_DIR}/AGENTS.contribution.md"
     skills+=("${CONTRIB_EXTRA_SKILLS[@]}")
+  elif is_single_repo "$repo" "$def_branch"; then
+    kind="single-repo"
+    agents_tpl="${TPL_DIR}/AGENTS.single-repo.md"
+    skills+=("sap-tutorial-quiz-and-grading")
   fi
 
   local target_branch="$def_branch"

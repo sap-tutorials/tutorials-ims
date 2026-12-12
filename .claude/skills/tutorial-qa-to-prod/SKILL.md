@@ -3,20 +3,30 @@ name: tutorial-qa-to-prod
 description: Use when a tutorial author has previewed a tutorial in the QA channel (/tutorials-qa/) and wants to promote it to PROD — copies the tutorial markdown from the private sap-tutorials/<product>-Contribution repo (QA source) to the canonical public sap-tutorials/Tutorials repo (PROD source) and opens a PR in each, cross-linked. Triggers on "promote this tutorial to prod", "copy from QA to PROD", "publish my QA tutorial", "move <slug> from Contribution to Tutorials".
 ---
 
-# Promote a tutorial from QA (Contribution) to PROD (canonical Tutorials)
+# Promote a tutorial from QA to PROD
+
+## Single-Repo Fast Path (#1729 — Migrated Topic Repos, starting with `developer-advocates`)
+
+For repositories migrated to the Single-Repo workflow (where `sap-tutorials/<product>-Contribution` is archived or `.github/workflows/tutorial-pr.yml` is installed on `sap-tutorials/<product>`):
+1. **No cross-repo copy or dual PR is needed.**
+2. The author's open Pull Request on `sap-tutorials/<product>` already drives `/tutorials-qa/<slug>`.
+3. To promote to Production, simply **Squash and Merge** the open PR into `main` (`gh pr merge <PR_NUMBER> --repo sap-tutorials/<product> --squash --delete-branch`).
+
+---
+
+## Legacy Dual-Repo Workflow (Unmigrated `-Contribution` Repos)
 
 An author edits and previews a tutorial in its product-specific
 **`sap-tutorials/<product>-Contribution`** repo, served on the platform's QA
 channel at `/tutorials-qa/<slug>`. Promoting it to PROD means landing the same
-markdown in the **canonical public repo `sap-tutorials/Tutorials`** at the same
-`tutorials/<slug>/<slug>.md` path. Merging the `Tutorials` PR is what the PROD
-content rebuild consumes — the platform auto-discovers `Tutorials` content and
-republishes to the PROD HANA BLOBs.
+markdown in the **canonical public repo `sap-tutorials/<product>` (or `sap-tutorials/Tutorials`)** at the same
+`tutorials/<slug>/<slug>.md` path. Merging the public repo PR is what the PROD
+content rebuild consumes.
 
 The two repos share **no git fork network**, so one cross-repo PR is impossible.
 This skill copies the file once and opens **one PR in each repo**, cross-linked.
 
-## Non-negotiable facts (verified 2026-09-15)
+## Non-negotiable facts
 
 - **Host is `github.com`, NOT `github.tools.sap`.** Always `export GH_HOST=github.com`.
 - **Default branches DIFFER per repo — never hardcode.**
@@ -28,14 +38,16 @@ This skill copies the file once and opens **one PR in each repo**, cross-linked.
 - **Path parity.** Both repos use `tutorials/<slug>/<slug>.md`. Same slug → same path.
 - **First promotion is a CREATE, not an update.** A QA-only tutorial does NOT
   exist in `Tutorials` yet (contents API returns 404). Handle create vs update.
+- **`rules.vr` stays in `-Contribution`.** Never copy `rules.vr` into the public
+  `sap-tutorials/Tutorials` repo — the PROD build fetches `rules.vr` from the
+  private `-Contribution` repo automatically.
 - **No `tutorials-ims` code change is needed.** The platform auto-discovers any
   org repo with a `tutorials/` folder; merging the `Tutorials` PR triggers PROD.
 
 ## Workflow
 
 Work through the GitHub contents API (`gh api`) — do NOT clone `Tutorials`; it is
-huge. Use `$CLAUDE_JOB_DIR/tmp` or a scratch dir for the file. Set
-`export GH_HOST=github.com` first.
+huge. Use a scratch temp dir for the file. Set `export GH_HOST=github.com` first.
 
 ### Step 0 — Resolve inputs and per-repo default branches
 
@@ -171,16 +183,7 @@ PR is what publishes to PROD** — the QA-side PR is an audit record.
 - **Never `git push`/force-push; never target a non-default base branch.**
 - **QA is the source of truth for the copy** — the author previewed it there.
   Do not hand-edit content during promotion; if the content is wrong, fix it in
-  the Contribution repo first (see `sap-tutorial-dual-pr` for editing flows),
-  then promote.
+  the Contribution repo first, then promote.
 - This skill promotes ONE tutorial (one slug) per run. For a batch, loop the
   slug and open one PR pair per slug, or ask the author to confirm a multi-slug
   scope explicitly.
-
-## Relationship to `sap-tutorial-dual-pr`
-
-`sap-tutorial-dual-pr` **edits** a tutorial and mirrors the edit to both repos in
-lockstep (keeping QA and PROD identical after an edit). This skill **promotes** a
-QA-previewed tutorial to PROD (the QA→PROD direction, create-or-update, with a
-drift guard for the first-promotion 404 case). Use dual-pr to change content;
-use this to ship a QA-approved tutorial to PROD.
