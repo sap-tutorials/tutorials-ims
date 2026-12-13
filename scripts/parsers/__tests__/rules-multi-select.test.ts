@@ -94,4 +94,32 @@ No correct answer here.
     const map = parseRulesVr(rules)
     expect(map.get(3)).toBeUndefined()
   })
+
+  it('does not truncate ###Question or ###Match options containing inline ### tokens', async () => {
+    const { sanitizeRulesVr } = await import('../../../packages/core/rules-vr-ops.js')
+    const rules = `[VALIDATE_4]
+###Rule
+single-choice
+###Question
+Where do you write \`###Match\` and \`### steps\` in \`rules.vr\`?
+###Match
+[ ] Inside \`###Domain\` at the top
+[x] Under \`###Match\` inside \`[VALIDATE_N]\`
+[ ] After \`###Goal\`
+[VALIDATE_4]
+`
+    const map = parseRulesVr(rules)
+    const q = map.get(4)![0]
+    expect(q.question).toBe('Where do you write `###Match` and `### steps` in `rules.vr`?')
+    expect(q.options).toEqual([
+      'Inside `###Domain` at the top',
+      'Under `###Match` inside `[VALIDATE_N]`',
+      'After `###Goal`',
+    ])
+    expect(q.correctAnswer).toBe('Under `###Match` inside `[VALIDATE_N]`')
+
+    const sanitized = sanitizeRulesVr(rules)
+    expect(sanitized.sanitizedContent).toContain('[ ] Under `###Match` inside `[VALIDATE_N]`')
+    expect(sanitized.sanitizedContent).toContain('[ ] After `###Goal`')
+  })
 })

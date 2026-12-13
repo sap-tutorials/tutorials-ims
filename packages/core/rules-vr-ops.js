@@ -305,10 +305,10 @@ function processCodeCheckBlock(lines, stepNumber, mode, storedAnswerMap, storedC
 
 function processValidateBlock(lines, stepNumber, ordinal, mode, storedAnswerMap) {
   const raw = lines.join('\n');
-  const ruleMatch = raw.match(/###Rule\s*\n([\s\S]*?)(?=###|$)/);
-  const questionMatch = raw.match(/###Question\s*\n([\s\S]*?)(?=###|$)/);
-  const matchSection = raw.match(/###Match\s*\n([\s\S]*?)(?=###|$)/);
-  const gradingMatch = raw.match(/###Grading\s*\n([\s\S]*?)(?=###|$)/);
+  const ruleMatch = raw.match(/###Rule\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+  const questionMatch = raw.match(/###Question\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+  const matchSection = raw.match(/###Match\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+  const gradingMatch = raw.match(/###Grading\s*\n([\s\S]*?)(?=\n\s*###|$)/);
 
   if (!questionMatch || !matchSection) {
     return { lines, extractedRule: null, extractedAiSpec: null };

@@ -14,7 +14,7 @@
 {{ if .Get "open" }}{{ $sign = "+" }}{{ end }}
 {{ partial "tut-alert.html" (dict
   "type"  (.Get "type")
-  "title" (default "" (.Get "title"))
+  "title" ((default "" (.Get "title")) | htmlUnescape)
   "sign"  $sign
   "text"  (.Inner | markdownify)
 ) }}

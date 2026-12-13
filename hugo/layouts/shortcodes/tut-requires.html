@@ -1,5 +1,5 @@
 {{- $slug := .Get "slug" -}}
-{{- $title := .Get "title" -}}
+{{- $title := .Get "title" | htmlUnescape -}}
 {{- $time := .Get "time" -}}
 <div class="tut-prereq-card" data-slug="{{ $slug }}">
   <a href="/tutorials/{{ $slug }}">

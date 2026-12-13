@@ -22,7 +22,7 @@ ignoreFiles = ["^(missions|groups|me|search)/.*$"]
 
 [params]
   qa = true
-  qaBannerText = "QA preview — content from -Contribution branches. Not user-visible."
+  qaBannerText = "QA preview — draft pull request build. Not user-visible."
 
 [build]
   writeStats = true
@@ -32,6 +32,7 @@ ignoreFiles = ["^(missions|groups|me|search)/.*$"]
     [markup.goldmark.renderer]
       unsafe = true
     [markup.goldmark.parser]
+      wrapStandAloneImageWithinParagraph = false
       [markup.goldmark.parser.attribute]
         block = true
         title = true
