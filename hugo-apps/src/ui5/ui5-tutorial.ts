@@ -32,3 +32,19 @@ import "../../../hugo/assets/js/reading-progress";
 import "../../../hugo/assets/js/lightbox";
 import "../../../hugo/assets/js/mission-side-nav";
 import "../../../hugo/assets/css/mission-side-nav.css";
+
+// Lazily load the full UI5 icon set only when a tutorial page renders inline
+// `:icon[...]` directives (`<ui5-icon class="tut-icon">`), so every allowlisted
+// icon renders without bloating non-directive pages.
+if (typeof document !== "undefined") {
+  const loadDirectiveIconsIfNeeded = () => {
+    if (document.querySelector("ui5-icon.tut-icon")) {
+      void import("@ui5/webcomponents-icons/dist/AllIcons.js");
+    }
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", loadDirectiveIconsIfNeeded, { once: true });
+  } else {
+    loadDirectiveIconsIfNeeded();
+  }
+}

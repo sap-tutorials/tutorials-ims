@@ -30,13 +30,14 @@ describe('hotspots', () => {
     expect(popover.hidden).toBe(true);
 
     marker.dispatchEvent(new Event('focus'));
-    expect(li.classList.contains('tut-hotspot--active')).toBe(true);
+    expect(li.classList.contains('tut-hotspot-item--active')).toBe(true);
+    expect(li.classList.contains('tut-hotspot--active')).toBe(false);
     expect(marker.classList.contains('tut-hotspot--active')).toBe(true);
     expect(popover.hidden).toBe(false);
     expect(popover.textContent).toContain('Step one');
 
     marker.dispatchEvent(new Event('blur'));
-    expect(li.classList.contains('tut-hotspot--active')).toBe(false);
+    expect(li.classList.contains('tut-hotspot-item--active')).toBe(false);
     expect(popover.hidden).toBe(true);
   });
 
@@ -68,14 +69,15 @@ describe('hotspots', () => {
     // Hovering marker 2 highlights marker 2 + item 2 and flips popover above & end-aligned
     markers[1].dispatchEvent(new MouseEvent('mouseenter'));
     expect(markers[1].classList.contains('tut-hotspot--active')).toBe(true);
-    expect(items[1].classList.contains('tut-hotspot--active')).toBe(true);
+    expect(items[1].classList.contains('tut-hotspot-item--active')).toBe(true);
+    expect(items[1].classList.contains('tut-hotspot--active')).toBe(false);
     expect(popover.hidden).toBe(false);
     expect(popover.textContent).toContain('Bottom-right status indicator');
     expect(popover.classList.contains('tut-hotspot-popover--above')).toBe(true);
     expect(popover.classList.contains('tut-hotspot-popover--end')).toBe(true);
 
     markers[1].dispatchEvent(new MouseEvent('mouseleave'));
-    expect(items[1].classList.contains('tut-hotspot--active')).toBe(false);
+    expect(items[1].classList.contains('tut-hotspot-item--active')).toBe(false);
     expect(popover.hidden).toBe(true);
   });
 
@@ -109,18 +111,19 @@ describe('hotspots', () => {
     expect(clickEv.defaultPrevented).toBe(true);
     expect(docClickSpy).not.toHaveBeenCalled();
     expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'nearest' });
-    expect(li.classList.contains('tut-hotspot--active')).toBe(true);
+    expect(li.classList.contains('tut-hotspot-item--active')).toBe(true);
+    expect(li.classList.contains('tut-hotspot--active')).toBe(false);
     expect(popover.hidden).toBe(false);
     expect(popover.textContent).toContain('Open the action menu');
 
     // Mouseleave keeps pinned state active
     marker.dispatchEvent(new MouseEvent('mouseleave'));
-    expect(li.classList.contains('tut-hotspot--active')).toBe(true);
+    expect(li.classList.contains('tut-hotspot-item--active')).toBe(true);
     expect(popover.hidden).toBe(false);
 
     // Escape clears pinned state
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(li.classList.contains('tut-hotspot--active')).toBe(false);
+    expect(li.classList.contains('tut-hotspot-item--active')).toBe(false);
     expect(marker.classList.contains('tut-hotspot--active')).toBe(false);
     expect(popover.hidden).toBe(true);
 
@@ -172,5 +175,37 @@ describe('hotspots', () => {
     expect(markers[0].classList.contains('tut-hotspot--active')).toBe(true);
     expect(popovers[0].hidden).toBe(false);
     expect(popovers[0].textContent).toContain('First image callout');
+  });
+
+  it('clamps popover pixel coordinates inside .tut-hotspot-wrap bounds when layout dimensions exist', async () => {
+    document.body.innerHTML = `
+      <figure class="tutorial-figure">
+        <div class="tut-hotspot-wrap">
+          <img src="screen.png" alt="Screenshot">
+          <a class="tut-hotspot" href="#hs-1" data-hotspot-n="1" style="left:96%;top:94%">1</a>
+        </div>
+        <figcaption>Screenshot</figcaption>
+      </figure>
+      <ol><li>Joule assistant trigger button at bottom right</li></ol>`;
+    const { initHotspots } = await import('../hotspots.js');
+    initHotspots();
+
+    const wrap = document.querySelector('.tut-hotspot-wrap') as HTMLElement;
+    const marker = document.querySelector('.tut-hotspot') as HTMLElement;
+    const popover = document.querySelector('.tut-hotspot-popover') as HTMLElement;
+
+    Object.defineProperty(wrap, 'clientWidth', { value: 700, configurable: true });
+    Object.defineProperty(wrap, 'clientHeight', { value: 440, configurable: true });
+    Object.defineProperty(popover, 'offsetWidth', { value: 260, configurable: true });
+    Object.defineProperty(popover, 'offsetHeight', { value: 72, configurable: true });
+
+    marker.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(popover.classList.contains('tut-hotspot-popover--px')).toBe(true);
+    const leftPx = parseFloat(popover.style.left);
+    const topPx = parseFloat(popover.style.top);
+    expect(leftPx).toBeGreaterThanOrEqual(8);
+    expect(leftPx + 260).toBeLessThanOrEqual(700 - 8);
+    expect(topPx).toBeGreaterThanOrEqual(8);
+    expect(topPx + 72).toBeLessThanOrEqual(440 - 8);
   });
 });

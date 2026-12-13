@@ -37,7 +37,7 @@ body { counter-reset: tut-figure; }
 }
 .tut-hotspot:hover,
 .tut-hotspot:focus,
-.tut-hotspot--active {
+.tut-hotspot.tut-hotspot--active {
   z-index: 3;
   transform: translate(-50%, -50%) scale(1.15);
   outline: 2px solid var(--sapBrandColor, #0070f2);
@@ -45,6 +45,8 @@ body { counter-reset: tut-figure; }
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
 }
 .tut-hotspot-list > li {
+  padding: 0.2rem 0.45rem;
+  border-radius: 4px;
   transition: background-color 140ms ease, box-shadow 140ms ease;
   cursor: pointer;
 }
@@ -53,13 +55,14 @@ body { counter-reset: tut-figure; }
   outline-offset: 2px;
   border-radius: 4px;
 }
+li.tut-hotspot-item--active,
 li.tut-hotspot--active {
+  transform: none;
+  outline: none;
   background: var(--sapList_SelectionBackgroundColor, #ebf8ff);
   color: var(--sapTextColor, #1d2d3e);
   box-shadow: inset 3px 0 0 var(--sapBrandColor, #0070f2);
   border-radius: 4px;
-  padding-left: 0.4rem;
-  padding-right: 0.4rem;
 }
 .tut-hotspot-popover {
   position: absolute;
@@ -84,6 +87,7 @@ li.tut-hotspot--active {
   transform: translate(-50%, 0.9rem);
 }
 .tut-hotspot-popover[hidden] { display: none; }
+.tut-hotspot-popover--px { transform: none; }
 .tut-hotspot-popover--start { transform: translate(0, 0.9rem); }
 .tut-hotspot-popover--end { transform: translate(0, 0.9rem); }
 .tut-hotspot-popover--above { transform: translate(-50%, -0.9rem); }
@@ -119,13 +123,15 @@ html.dark .tut-hotspot,
 }
 html.dark .tut-hotspot:hover,
 html.dark .tut-hotspot:focus,
-html.dark .tut-hotspot--active,
+html.dark .tut-hotspot.tut-hotspot--active,
 [data-theme="dark"] .tut-hotspot:hover,
 [data-theme="dark"] .tut-hotspot:focus,
-[data-theme="dark"] .tut-hotspot--active {
+[data-theme="dark"] .tut-hotspot.tut-hotspot--active {
   outline-color: #4db1ff;
 }
+html.dark li.tut-hotspot-item--active,
 html.dark li.tut-hotspot--active,
+[data-theme="dark"] li.tut-hotspot-item--active,
 [data-theme="dark"] li.tut-hotspot--active {
   background: rgba(77, 177, 255, 0.16);
   color: var(--sapTextColor, #eaecee);
@@ -142,6 +148,7 @@ html.dark .tut-hotspot-popover,
   html:not([data-theme="light"]) .tut-hotspot {
     border-color: #1c2228;
   }
+  html:not([data-theme="light"]) li.tut-hotspot-item--active,
   html:not([data-theme="light"]) li.tut-hotspot--active {
     background: rgba(77, 177, 255, 0.16);
     color: var(--sapTextColor, #eaecee);
