@@ -28,11 +28,12 @@
 {{- $codeLines := split $codeTrimmed "\n" -}}
 {{- $lang := "" -}}
 {{- $body := $codeTrimmed -}}
-{{- if and (gt (len $codeLines) 0) (hasPrefix (index $codeLines 0) "```") -}}
-  {{- $lang = trim (strings.TrimPrefix "```" (index $codeLines 0)) " \t" -}}
-  {{/* Drop the opening fence line and any trailing closing fence line. */}}
+{{- if and (gt (len $codeLines) 0) (gt (len (findRE "^[ \t]*(?:`{3,}|~{3,})" (index $codeLines 0))) 0) -}}
+  {{- $rawInfo := replaceRE "^[ \t]*(?:`{3,}|~{3,})[ \t]*" "" (index $codeLines 0) -}}
+  {{- $lang = index (split (trim $rawInfo " \t") " ") 0 | replaceRE "[^a-zA-Z0-9_+-]" "" -}}
+  {{/* Drop the opening fence line and any trailing closing fence line (3+ backticks or tildes). */}}
   {{- $inner := after 1 $codeLines -}}
-  {{- if and (gt (len $inner) 0) (eq (trim (index $inner (sub (len $inner) 1)) " \t") "```") -}}
+  {{- if and (gt (len $inner) 0) (gt (len (findRE "^[ \t]*(?:`{3,}|~{3,})[ \t]*$" (index $inner (sub (len $inner) 1)))) 0) -}}
     {{- $inner = first (sub (len $inner) 1) $inner -}}
   {{- end -}}
   {{- $body = delimit $inner "\n" -}}
