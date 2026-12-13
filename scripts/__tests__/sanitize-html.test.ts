@@ -502,4 +502,27 @@ describe('video + vimeo support', () => {
       expect(out).toContain('click')
     })
   })
+
+  describe('Hugo shortcode preservation alongside tags and code spans', () => {
+    it('preserves {{< ... >}} shortcodes when an inline code span has <repo>', () => {
+      const input =
+        '> Simply click {{< tut-ui label="Fork" type="button" >}} on any public `sap-tutorials/<repo>` repository.'
+      expect(stripDangerousHtml(input)).toBe(input)
+    })
+
+    it('preserves {{< ... >}} and {{% ... %}} shortcodes when HTML tags are on the same line, while still stripping dangerous tags', () => {
+      const input =
+        'Click {{< tut-ui label="Fork" type="button" >}} and <b>confirm</b><script>alert(1)</script>.'
+      expect(stripDangerousHtml(input)).toBe(
+        'Click {{< tut-ui label="Fork" type="button" >}} and <b>confirm</b>.'
+      )
+    })
+
+    it('does not allow HTML tags to hide inside {{< ... >}} delimiters', () => {
+      const input = '{{< <script>alert(1)</script> >}}'
+      const out = stripDangerousHtml(input)
+      expect(out).not.toContain('<script>')
+      expect(out).not.toContain('alert(1)')
+    })
+  })
 })

@@ -10,8 +10,8 @@
 // Side-effect: call registerUiDirectives() once at startup.
 // In tests: resetRegistry(); registerUiDirectives()
 
-import { registerDirective, getRegistry } from '../directive-registry.js';
-import { DirectiveParseError } from '../directives.js';
+import { registerDirective, getRegistry, type DirectiveRenderOutput } from '../directive-registry.js';
+import { DirectiveParseError, escapeHtml } from '../directives.js';
 import type { DirectiveNode } from '../directives.js';
 import iconAllowlistJson from './icon-allowlist.json';
 
@@ -181,6 +181,23 @@ export function registerUiDirectives(): void {
       const n = node as DirectiveNode;
       return { params: { label: n.label! } };
     },
+    toHtml(node: unknown) {
+      const n = node as DirectiveNode;
+      const raw = n.label ?? '';
+      const segments: string[] = [];
+      for (const part of raw.split(' > ')) {
+        if (part.includes('→')) {
+          for (const sub of part.split('→')) segments.push(sub.trim());
+        } else {
+          segments.push(part);
+        }
+      }
+      const ariaLabel = segments.join(', then ');
+      const items = segments
+        .map((seg, i) => `${i > 0 ? '<span class="tut-menu__sep" aria-hidden="true">›</span>' : ''}<span class="tut-menu__item">${escapeHtml(seg)}</span>`)
+        .join('');
+      return `<span class="tut-menu" aria-label="${escapeHtml(ariaLabel)}">${items}</span>`;
+    },
     toText(node: unknown) {
       const n = node as DirectiveNode;
       const label = n.label ?? '';
@@ -225,6 +242,12 @@ export function registerUiDirectives(): void {
           linux: linuxVal,
         },
       };
+    },
+    toHtml(_node: unknown, _ctx: unknown, output?: DirectiveRenderOutput) {
+      const win = String(output?.params?.win ?? '');
+      const mac = String(output?.params?.mac ?? '');
+      const linux = String(output?.params?.linux ?? '');
+      return `<kbd class="tut-kbd" data-kbd data-win="${escapeHtml(win)}" data-mac="${escapeHtml(mac)}" data-linux="${escapeHtml(linux)}" aria-label="${escapeHtml(win)}">${escapeHtml(win)}</kbd>`;
     },
     toText(node: unknown) {
       const n = node as DirectiveNode;
@@ -299,6 +322,14 @@ export function registerUiDirectives(): void {
           type:  typeVal,
         },
       };
+    },
+    toHtml(node: unknown, _ctx: unknown, output?: DirectiveRenderOutput) {
+      const n = node as DirectiveNode;
+      const type = String(output?.params?.type ?? '');
+      const label = String(output?.params?.label ?? n.label ?? '');
+      const cls = type ? `tut-ui tut-ui--${escapeHtml(type)}` : 'tut-ui';
+      const typeAttr = type ? ` data-ui-type="${escapeHtml(type)}"` : '';
+      return `<span class="${cls}"${typeAttr}>${escapeHtml(label)}</span>`;
     },
     toText(node: unknown) {
       const n = node as DirectiveNode;

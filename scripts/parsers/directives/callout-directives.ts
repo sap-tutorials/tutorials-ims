@@ -10,7 +10,7 @@
 // without relying on module re-import (ES modules are cached after first load).
 import { registerDirective } from '../directive-registry.js'
 import { getRegistry } from '../directive-registry.js'
-import type { DirectiveNode } from '../directives.js'
+import { escapeHtml, type DirectiveNode } from '../directives.js'
 
 const COLLAPSIBLE = new Set(['details', 'troubleshoot', 'hint', 'solution'])
 
@@ -54,6 +54,9 @@ export function registerCalloutDirectives(): void {
     classes: [],
     render(node: DirectiveNode) {
       return { params: { text: node.label ?? '' } }
+    },
+    toHtml(node: DirectiveNode) {
+      return `<span class="tut-spoiler">${escapeHtml(node.label ?? '')}</span>`
     },
     toText(node: DirectiveNode) {
       return `||${node.label ?? ''}||`
