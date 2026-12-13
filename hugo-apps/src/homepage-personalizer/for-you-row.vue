@@ -61,7 +61,7 @@ function linkFor(it: ForYouItem): string | null {
     case 'tutorial':
       return slug && !looksSchemey ? `/tutorials/${encodeURIComponent(slug)}/` : null;
     case 'mission':
-      return slug && !looksSchemey ? `/missions/${encodeURIComponent(slug)}/` : null;
+      return slug && !looksSchemey ? `/tutorials/mission-${encodeURIComponent(slug)}` : null;
     case 'blog':
       if (slug.startsWith('https://') || slug.startsWith('http://')) {
         return isHttpUrl(slug) ? slug : null;

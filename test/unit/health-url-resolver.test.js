@@ -23,9 +23,9 @@ describe('resolveEntityUrl', () => {
     expect(resolveEntityUrl({ kind: 'TUTORIAL', slug: 'Hello-World' }, BASE))
       .toBe('https://developers.sap.com/tutorials/hello-world/');
   });
-  it('builds mission URL', () => {
+  it('builds mission URL with mission- prefix', () => {
     expect(resolveEntityUrl({ kind: 'MISSION', slug: 'getting-started' }, BASE))
-      .toBe('https://developers.sap.com/missions/getting-started/');
+      .toBe('https://developers.sap.com/tutorials/mission-getting-started');
   });
   it('builds group URL with group- prefix', () => {
     expect(resolveEntityUrl({ kind: 'GROUP', slug: 'cap-basics' }, BASE))
