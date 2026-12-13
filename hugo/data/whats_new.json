@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T18:14:02.471Z",
+  "generatedAt": "2026-12-13T23:16:40.193Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,58 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3443",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3443,
+      "title": "Code walkthrough layout and multi-backtick fence support",
+      "summary": "Interactive code walkthroughs now stack cleanly without side-column overflow gaps and render fenced snippets written with four or more backticks.",
+      "category": "Fix",
+      "mergedAt": "2026-12-13T21:23:50Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3443"
+    },
+    {
+      "id": "tutorials-ims#3442",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3442,
+      "title": "Hotspot list alignment, clamped popovers, and inline tutorial icons",
+      "summary": "Image hotspot explanations stay aligned inside the step column when highlighted, popovers stay clamped within screenshot edges, and inline UI5 icons load automatically on tutorial pages.",
+      "category": "Fix",
+      "mergedAt": "2026-12-13T20:29:16Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3442"
+    },
+    {
+      "id": "tutorials-ims#3440",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3440,
+      "title": "Release 1.53.0 promotion",
+      "summary": "Promotes the 1.53.0 release with interactive screenshot hotspots, public tag taxonomy access, legacy catalog URL redirects, and tutorial formatting improvements.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-13T18:17:38Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3440"
+    },
+    {
+      "id": "tutorials-ims#3441",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3441,
+      "title": "Release 1.53.0 preparation and What's New digest refresh",
+      "summary": "Updates the release version metadata and refreshes the weekly What's New digest for version 1.53.0.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-13T18:17:02Z",
+      "week": "2026-W50",
+      "weekStart": "2026-12-07",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3441"
+    },
     {
       "id": "tutorials-ims#3439",
       "repo": "tutorials-ims",
