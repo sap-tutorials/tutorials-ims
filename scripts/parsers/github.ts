@@ -497,12 +497,78 @@ export type DiscoverySource = 'github' | 'rest' | 'disk' | 'hana'
 export interface DiscoveryResult {
   tutorials: DiscoveredTutorial[]
   source: DiscoverySource
+  /**
+   * [#3429] Active tutorial slugs seen in non-`-Contribution` public/allowlisted
+   * repos during GraphQL discovery when `ONLY_CONTRIBUTION_REPOS=true` (QA channel).
+   * Kept separate from `tutorials` so QA still builds only `-Contribution` + PR
+   * override slugs while `:tutorial` / `::requires` cross-ref validation knows
+   * about published tutorials in migrated single-repo topics.
+   */
+  xrefSlugs?: string[]
+}
+
+export interface GraphqlRepoNode {
+  name: string
+  isArchived?: boolean
+  isDisabled?: boolean
+  isFork?: boolean
+  isPrivate?: boolean
+  defaultBranchRef?: { name?: string | null } | null
+  tutorials?: { entries?: Array<{ name: string; type: string }> | null } | null
+}
+
+export function collectGraphqlRepoPageTutorials(
+  nodes: GraphqlRepoNode[],
+  opts: { includeContribution: boolean; onlyContribution: boolean },
+): { tutorials: DiscoveredTutorial[]; xrefSlugs: string[]; loggedRepos: Array<{ name: string; branch: string; count: number }> } {
+  const tutorials: DiscoveredTutorial[] = []
+  const xrefSlugs: string[] = []
+  const loggedRepos: Array<{ name: string; branch: string; count: number }> = []
+
+  for (const repo of nodes) {
+    if (repo.isArchived || repo.isDisabled || repo.isFork) continue
+    if (EXCLUDED_REPOS.has(repo.name)) continue
+    // Private repos: include only if explicitly allowlisted OR if they're
+    // a -Contribution repo (handled by the next filter). This keeps
+    // organization-private repos out of the build by default while still
+    // letting us surface targeted ones like meta-tutorials.
+    if (repo.isPrivate && !INCLUDED_PRIVATE_REPOS.has(repo.name) && !repo.name.endsWith('-Contribution')) continue
+    const branch = repo.defaultBranchRef?.name
+    if (!branch) continue
+
+    const tree = repo.tutorials
+    if (!tree?.entries) continue
+
+    const dirs = tree.entries.filter((e) => e.type === 'tree')
+    if (opts.onlyContribution) {
+      // QA channel: build only -Contribution repos, but retain active public
+      // repo slugs (including migrated single-repo topics whose -Contribution
+      // companion is archived) for `:tutorial` / `::requires` validation (#3429).
+      if (!repo.name.endsWith('-Contribution')) {
+        for (const dir of dirs) xrefSlugs.push(dir.name)
+        continue
+      }
+    } else if (!opts.includeContribution && repo.name.endsWith('-Contribution')) {
+      continue
+    }
+
+    if (dirs.length > 0) {
+      loggedRepos.push({ name: repo.name, branch, count: dirs.length })
+      for (const dir of dirs) {
+        tutorials.push({ slug: dir.name, repo: repo.name, branch })
+      }
+    }
+  }
+
+  return { tutorials, xrefSlugs, loggedRepos }
 }
 
 export async function discoverAllTutorials(): Promise<DiscoveryResult> {
   try {
-    const tutorials = await discoverFromGitHub()
-    return { tutorials, source: 'github' }
+    const { tutorials, xrefSlugs } = await discoverFromGitHub()
+    return xrefSlugs.length > 0
+      ? { tutorials, source: 'github', xrefSlugs }
+      : { tutorials, source: 'github' }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     // Loud, not silent: a permission/scope GraphQL failure means discovery is
@@ -545,10 +611,11 @@ export async function discoverAllTutorials(): Promise<DiscoveryResult> {
   }
 }
 
-async function discoverFromGitHub(): Promise<DiscoveredTutorial[]> {
+async function discoverFromGitHub(): Promise<{ tutorials: DiscoveredTutorial[]; xrefSlugs: string[] }> {
   const includeContribution = process.env.INCLUDE_CONTRIBUTION_REPOS === 'true'
   const onlyContribution = process.env.ONLY_CONTRIBUTION_REPOS === 'true'
   const tutorials: DiscoveredTutorial[] = []
+  const xrefSlugs: string[] = []
   let cursor: string | null = null
   let page = 0
 
@@ -606,40 +673,21 @@ async function discoverFromGitHub(): Promise<DiscoveredTutorial[]> {
       console.log(`  [graphql] page ${page} cost=${cost} remaining=${remaining}/${limit} resetAt=${resetAt}`)
     }
 
-    for (const repo of repos.nodes) {
-      if (repo.isArchived || repo.isDisabled || repo.isFork) continue
-      if (EXCLUDED_REPOS.has(repo.name)) continue
-      // Private repos: include only if explicitly allowlisted OR if they're
-      // a -Contribution repo (handled by the next filter). This keeps
-      // organization-private repos out of the build by default while still
-      // letting us surface targeted ones like meta-tutorials.
-      if (repo.isPrivate && !INCLUDED_PRIVATE_REPOS.has(repo.name) && !repo.name.endsWith('-Contribution')) continue
-      if (onlyContribution) {
-        // QA channel: only -Contribution repos (inverse of prod filter).
-        if (!repo.name.endsWith('-Contribution')) continue
-      } else if (!includeContribution && repo.name.endsWith('-Contribution')) {
-        continue
-      }
-      const branch = repo.defaultBranchRef?.name
-      if (!branch) continue
-
-      const tree = repo.tutorials
-      if (!tree?.entries) continue
-
-      const dirs = tree.entries.filter((e: any) => e.type === 'tree')
-      if (dirs.length > 0) {
-        console.log(`  ${repo.name} (${branch}): ${dirs.length} tutorials`)
-        for (const dir of dirs) {
-          tutorials.push({ slug: dir.name, repo: repo.name, branch })
-        }
-      }
+    const pageCollected = collectGraphqlRepoPageTutorials(repos.nodes, {
+      includeContribution,
+      onlyContribution,
+    })
+    for (const r of pageCollected.loggedRepos) {
+      console.log(`  ${r.name} (${r.branch}): ${r.count} tutorials`)
     }
+    tutorials.push(...pageCollected.tutorials)
+    xrefSlugs.push(...pageCollected.xrefSlugs)
 
     if (!repos.pageInfo.hasNextPage) break
     cursor = repos.pageInfo.endCursor
   }
 
-  return tutorials
+  return { tutorials, xrefSlugs }
 }
 
 interface RestRepoMeta {
