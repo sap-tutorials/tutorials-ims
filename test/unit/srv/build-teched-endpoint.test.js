@@ -2,7 +2,7 @@
 // Public /build/teched feed (issue #2312). Verifies the bounded, LOB-safe
 // rewrite: same {sessions,speakers,tracks,buildAt} shape, LOBs present, public
 // projection (no source/audit fields), and optional venue/upcoming scoping.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,8 +95,26 @@ describe('GET /build/teched', () => {
     expect(data.sessions.some((s) => s.sessionCode === 'KEY100')).toBe(false);
   });
 
-  it('?upcoming=true keeps not-yet-ended sessions (fixture is in 2026-12)', async () => {
-    const { data } = await project.get('/build/teched?upcoming=true');
-    expect(data.sessions.length).toBe(6);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('?upcoming=true keeps not-yet-ended sessions and drops ended ones (fixture is 2026-12-15)', async () => {
+    // Freeze Date so wall-clock progression after 2026-12-15 does not rot this test.
+    vi.useFakeTimers({ toFake: ['Date'] });
+
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+    const beforeAll = await project.get('/build/teched?upcoming=true');
+    expect(beforeAll.data.sessions.length).toBe(6);
+
+    // KEY100 & KEY100V end at 2026-12-15T09:30:00Z; the remaining 4 end >= 10:25Z.
+    vi.setSystemTime(new Date('2026-12-15T10:00:00Z'));
+    const midEvent = await project.get('/build/teched?upcoming=true');
+    expect(midEvent.data.sessions.length).toBe(4);
+    expect(midEvent.data.sessions.some((s) => s.sessionCode === 'KEY100')).toBe(false);
+
+    vi.setSystemTime(new Date('2026-12-16T00:00:00Z'));
+    const afterAll = await project.get('/build/teched?upcoming=true');
+    expect(afterAll.data.sessions.length).toBe(0);
   });
 });
