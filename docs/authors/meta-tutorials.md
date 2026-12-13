@@ -1,132 +1,93 @@
 # Meta Tutorials — the tutorials that teach you to write tutorials
 
-Start with the [Tutorial Authoring mission](https://developers.sap.com/tutorials/mission-tutorial-authoring).
-The published tutorials live in [sap-tutorials/meta-tutorials](https://github.com/sap-tutorials/meta-tutorials/tree/main/tutorials)
-and are available at `https://developers.sap.com/tutorials/<slug>`.
+Start with the [Tutorial Authoring mission](https://developers.sap.com/missions/tutorial-authoring).
+The published source Markdown and `rules.vr` files live in [sap-tutorials/meta-tutorials](https://github.com/sap-tutorials/meta-tutorials/tree/main/tutorials)
+and are served at `https://developers.sap.com/tutorials/<slug>`.
 
-Where drafts live depends on whether the repo has migrated to the
-[single-repo model](single-repo-workflow.md) (see [Which authoring model is my repo on?](README.md#which-authoring-model-is-my-repo-on)).
-In a **migrated** repo, draft changes are a pull request against `sap-tutorials/meta-tutorials`; the PR
-branch is previewed at `/tutorials-qa/<slug>`. While `meta-tutorials` is **not yet migrated**, draft
-changes live in the matching [meta-tutorials-Contribution repository](https://github.com/sap-tutorials/meta-tutorials-Contribution/tree/main/tutorials).
-The QA author-preview channel at `/tutorials-qa/<slug>` uses the same rendering
-pipeline before a change is promoted to production. QA access requires the
-`Tutorial.Author` scope; see [Requesting QA channel access](README.md#requesting-qa-channel-access)
-and [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md).
-Public tutorial pages can be read without QA access.
+`sap-tutorials/meta-tutorials` uses the [Single-Repo Authoring Workflow](single-repo-workflow.md) (`#1729`):
+opening or updating a pull request against `sap-tutorials/meta-tutorials` automatically syncs any new quiz or CodeCheck answers (`@stored-in-ims`) and builds a QA preview at `https://developers.sap.com/tutorials-qa/<slug>`; squash-merging to `main` publishes to production. For topic repositories that have not yet migrated, the workflow steps inside the tutorials include synchronized **Legacy Dual-Repo (Unmigrated)** option tabs alongside **Single-Repo (2027 Standard)** (see [Which authoring model is my repo on?](README.md#which-authoring-model-is-my-repo-on)).
 
-## Recommended path
+Opening `/tutorials-qa/<slug>` requires the `Tutorial.Author` scope (`Tutorials Author` role collection); see [Requesting QA channel access](README.md#requesting-qa-channel-access) and [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md). Public tutorial pages can be read without QA access.
 
-Use VS Code with Sage for new authoring work. Follow the main path below from
-orientation through maintenance. The supporting and legacy references at the
-end are for specific needs and sit outside the mission's completion path.
+## Recommended path (2027 curriculum)
 
-The modern feature tutorials use BTP and CAP scenarios to demonstrate syntax.
-You can inspect the rendered examples and adapt their Markdown without setting
-up those products. Product accounts and tools are needed only when you choose
-to execute an example scenario.
+Use Visual Studio Code with the [SAGE Tutorial Authoring Extension](https://developers.sap.com/api-docs/sage/) for authoring work. Follow the six groups below in order from orientation through ongoing lifecycle maintenance.
+
+The feature tutorials use SAP Business Technology Platform and SAP Cloud Application Programming Model (CAP) scenarios to demonstrate syntax in realistic context. You can inspect the rendered examples and adapt their Markdown without provisioning product accounts unless you choose to execute an example scenario.
 
 ### 1. Orientation
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [The Big Picture on Tutorials](https://developers.sap.com/tutorials/docs-tutorial-0-big-picture-2022) | 30 min | The purpose of tutorials, author responsibilities, and the authoring process. |
+| [Understand the SAP Developers Tutorial Platform](https://developers.sap.com/tutorials/authoring-big-picture) | 20 min | Platform architecture, Tutorials vs. Groups vs. Missions, Single-Repo authoring, human + AI/MCP consumption surfaces, taxonomy, and author commitments. |
 
 ### 2. Set up your machine
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [Configure your machine for Tutorial Authoring](https://developers.sap.com/tutorials/docs-tutorial-1-getting-started-newv2) | 30 min | Plan your work and prepare the local authoring environment. |
-| [Install and Set Up the Sage Tutorial Authoring Extension](https://developers.sap.com/tutorials/sage-getting-started) | 30 min | Install Sage, run its setup wizard, and use authoring, preview, and publishing features. |
+| [Set Up Access, Git, and Your Tutorial Authoring Workspace](https://developers.sap.com/tutorials/authoring-workspace-setup) | 20 min | Register with OSPO, request `Tutorials Author` QA access, identify Single-Repo vs. Legacy Dual-Repo topics, and configure Git and VS Code. |
+| [Install and Set Up the Sage Tutorial Authoring Extension](https://developers.sap.com/tutorials/sage-getting-started) | 25 min | Install SAGE from `/api-docs/sage/`, run workspace setup, sign in, and use live preview, Front Matter Studio, and Graphical `rules.vr` Studio. |
+| [Author, Record, and Validate Tutorials with Sage's AI & Visual Studios](https://developers.sap.com/tutorials/sage-agentic-authoring-and-studios) | 30 min | Use AI authoring skills, MCP servers, `#sage_*` LM tools, Live Step Recorder, Visual Hotspot Studio, Learner Friction Heatmap, and KG Radar. |
 
 ### 3. Write and update a tutorial
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [Create a Tutorial](https://developers.sap.com/tutorials/docs-tutorial-2-writing-tutorial-newv2) | 15 min | Create a tutorial from scratch. |
-| [Tutorial Platform Feature Cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook) | 20 min | Explore OS variants, option blocks, branches, skippable steps, diagrams, code tabs, glossary tooltips, and image viewing after learning the basic structure. |
-| [Update an Existing Tutorial (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-2a-updating-tutorialv2) | 5 min | Update a published tutorial. |
-| [Use Variables to Personalize Your Tutorials](https://developers.sap.com/tutorials/use-variables-in-tutorials) | 15 min | Substitute each reader's values throughout prose and code. |
-| [Examples of Markdown Syntax for v2 Parser](https://developers.sap.com/tutorials/v2-example-tutorial) | 10 min | Consult examples of the basic tutorial Markdown structure and validation syntax. |
+| [Create and Structure a New Tutorial](https://developers.sap.com/tutorials/authoring-create-tutorial) | 20 min | Design a unique lowercase slug, author v2 frontmatter, introduction, timed steps, checklists, and single-PR `rules.vr` quizzes. |
+| [Copy-Paste Starter Template and v2 Syntax Cheat Sheet](https://developers.sap.com/tutorials/authoring-starter-template) | 15 min | Copy-pasteable `parser: v2` and `rules.vr` templates with an interactive frontmatter walkthrough and directive reference table. |
+| [Tutorial Platform Feature Cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook) | 20 min | Explore OS-conditional blocks, generic tabs, `[BRANCH_BEGIN]` forks, `skipIf` skip-runs, Mermaid diagrams, codetabs, glossary tooltips, and image lightbox. |
+| [Use Variables to Personalize Your Tutorials](https://developers.sap.com/tutorials/use-variables-in-tutorials) | 15 min | Substitute per-reader values (`{{var:name}}`), identity regex defaults, mission carry-over, and author-fixed hidden variables (`value:`, `display: false`). |
+| [Update, Modernize, and Rename Existing Tutorials](https://developers.sap.com/tutorials/authoring-update-tutorial) | 20 min | Apply post-compaction fresh-clone rules, `#3422` `rules.vr` fingerprint safety, `testedWith` + CLI freshness checks, and Tranche 1 & 2 SAP product naming (`#3384`). |
 
 ### 4. Modern authoring features
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [UI Instruction Directives](https://developers.sap.com/tutorials/directive-ui-instructions) | 15 min | Style menu paths, controls, icons, keyboard shortcuts, and follow-up questions consistently. |
-| [Code Block Enhancements](https://developers.sap.com/tutorials/directive-code-blocks) | 10 min | Use console blocks, diff markers, placeholders, file trees, and code walkthroughs. |
-| [Tutorial Callout Enhancements](https://developers.sap.com/tutorials/directive-callouts) | 10 min | Add collapsible troubleshooting, hints, solutions, results, and inline spoilers. Keep the [Alert Callout Reference](https://developers.sap.com/tutorials/tutorial-callout-reference) open as a visual reference. |
-| [Synced Option Tabs](https://developers.sap.com/tutorials/directive-synced-option-tabs) | 10 min | Remember the reader's choice across option groups and steps. |
-| [Rich Media and Tables](https://developers.sap.com/tutorials/directive-rich-media) | 30 min | Use figures, comparisons, diagrams, hotspots, screencasts, and interactive tables. |
-| [Content Reuse and References](https://developers.sap.com/tutorials/directive-content-reuse) | 20 min | Reuse snippets and add smart links, tested versions, and prerequisite cards. |
+| [UI Instruction Directives](https://developers.sap.com/tutorials/directive-ui-instructions) | 15 min | Style menu paths (`:menu`), controls (`:ui`), icons (`:icon`), OS-adaptive shortcuts (`:kbd`), and Joule prompts (`:ask`). |
+| [Code Block Enhancements](https://developers.sap.com/tutorials/directive-code-blocks) | 10 min | Use `console` / `{prompt=true}` fences, diff and focus markers, `placeholders: auto`, `tree` fences, and `:::walkthrough`. |
+| [Tutorial Callout Enhancements](https://developers.sap.com/tutorials/directive-callouts) | 10 min | Use semantic alerts, Horizon color/icon conventions, collapsible `DETAILS` / `TROUBLESHOOT` / `HINT` / `SOLUTION` / `RESULT`, and inline `:spoiler`. |
+| [Synced Option Tabs](https://developers.sap.com/tutorials/directive-synced-option-tabs) | 10 min | Synchronize `runtime`, `account`, `ide`, and custom `syncGroups` choices across steps with URL deep-linking. |
+| [Rich Media and Tables](https://developers.sap.com/tutorials/directive-rich-media) | 30 min | Group figures (`:::figure`), compare screenshots (`::compare`), embed dark-aware SVG diagrams (`::diagram`), hotspots, `.cast` recordings, and `{.sortable .filterable .sticky}` tables. |
+| [Content Reuse and References](https://developers.sap.com/tutorials/directive-content-reuse) | 20 min | Reuse `_snippets/` via `::include`, link with `:tutorial` / `:mission` / `:note` / `:help` / `:api` / `:since`, declare `testedWith`, and render `::requires` cards. |
 
 ### 5. Add validation and AI features
 
-The AI tutorials are published publicly. Their authoring and grading features
-require the relevant platform settings to be enabled; each tutorial describes
-its prerequisites. Begin with the rules-file fundamentals.
-
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [Add Validation to a Tutorial (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-3-adding-validationv2) | 10 min | Write rules and add validation to tutorial steps. |
-| [Use AI-graded VALIDATE for free-text answers](https://developers.sap.com/tutorials/use-validate-to-ai-grade-free-text-answers) | 10 min | Judge open-ended answers against a reference answer. |
-| [Use CODECHECK to AI-grade reader code](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code) | 15 min | Grade code against a stated goal and reference solution. |
-| [Use AUTOAUTHOR to generate quiz questions](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions) | 15 min | Generate questions at build time from step content or video transcripts. |
+| [Add Quizzes and Server-Side Validation (rules.vr)](https://developers.sap.com/tutorials/authoring-validation-rules) | 15 min | Author `single-choice`, `multiple-choice`, `exact-match`, and `alpha-only` checks, multiple questions per step, and `@stored-in-ims` single-repo answer sync. |
+| [Use AI-graded [VALIDATE_N] for free-text answers](https://developers.sap.com/tutorials/use-validate-to-ai-grade-free-text-answers) | 10 min | Grade open-ended conceptual explanations with `###Grading: ai-judged` and `[GRADING_CONTEXT]`. |
+| [Use [CODECHECK_N] to AI-grade your reader's code](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code) | 15 min | Grade pasted or malware-scanned uploaded code against `###Goal` and HANA-stored `###ReferenceSolution` (`@stored-in-ims`). |
+| [Use [AUTOAUTHOR_*] to generate quiz questions at build time](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions) | 15 min | Synthesize cached quizzes at build time from step prose or YouTube video captions. |
+| [Add Executable Step Assertions ([ASSERT_N]) and Interactive Challenges ([CHALLENGE_*])](https://developers.sap.com/tutorials/use-assertions-and-challenges) | 15 min | Compile `file` / `cmd` / `http` assertions into downloadable `/tutorials/<slug>/skill` `verify.sh` bundles, add `[GRADING_CONTEXT]`, and opt in to `json-render` Challenge Widgets. |
 
 ### 6. Publish, organize, and maintain
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [Use Authoring Aids to Annotate and Review Tutorials](https://developers.sap.com/tutorials/directive-authoring-aids) | 10 min | Prepare a review with author notes, QA-only blocks, and CLI freshness checks before publishing. |
-| [Publish a Tutorial to Production (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-4-publishing-production-newv2) | 5 min | Promote reviewed source through the contribution and production repositories (legacy dual-repo). In a migrated single-repo topic, publishing is a squash-merge of your PR; see [Single-repo authoring](single-repo-workflow.md). |
-| [Groups and Missions](https://developers.sap.com/tutorials/docs-tutorial-5-create-groupv2) | 10 min | Compose and request a mission or group. |
-| [Delete a Tutorial from QA (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-6-delete-tutorialv2) | 5 min | Remove an unpublished tutorial from QA (legacy dual-repo: deletes from the `-Contribution` repo). |
-| [Introduction to the Tutorial Dashboard](https://developers.sap.com/tutorials/tutorial-dashboard-intro) | 10 min | Monitor tutorial ownership and lifecycle. |
+| [Use Authoring Aids to Annotate and Review Tutorials](https://developers.sap.com/tutorials/directive-authoring-aids) | 10 min | Annotate drafts with `%%` author notes, `:::qa-only` blocks, and CLI freshness lint rules before publishing. |
+| [Preview on QA, Review, and Publish to Production](https://developers.sap.com/tutorials/authoring-publish-tutorial) | 15 min | Navigate Single-Repo PR QA previews, `sap-tutorials-bot` answer sync (`git pull --rebase`), OSPO review rules, and Squash & Merge publishing. |
+| [Organize Tutorials into Groups, Missions, and Visibility Tiers](https://developers.sap.com/tutorials/authoring-groups-and-missions) | 15 min | Design Groups, Missions, Branched Missions, rollup completions, and `LISTED` / `UNLISTED` / `ROLE_GATED` (`/tutorials-prerelease/*`) visibility. |
+| [Manage Tutorial Reviews, Freshness, and Learner Feedback](https://developers.sap.com/tutorials/authoring-lifecycle-and-feedback) | 15 min | Manage 120/180-day reviews in SAGE, inspect Learner Friction Heatmaps & Signed Provenance, and send `#3149` blind email replies to opted-in feedback. |
+| [Abandon a Draft, Move, or Retire a Tutorial Safely](https://developers.sap.com/tutorials/authoring-retire-tutorial) | 10 min | Close draft PRs, soft-deprecate vs. hard-retire published slugs with `301` redirects, and move slugs across repos with zero downtime. |
 
 ## Supporting references
 
-These references are available when relevant to your work and do not add
-requirements to the main authoring path.
-
 | Reference | Time | When to use it |
 | --- | --- | --- |
-| [Alert Callout Reference](https://developers.sap.com/tutorials/tutorial-callout-reference) | 10 min | Compare alert appearances alongside Tutorial Callout Enhancements. |
-| [Create a new tutorial using the DITA CMS (v2 parser)](https://developers.sap.com/tutorials/docs-tutorial-6-dita-markdownv2) | 30 min | For UA information developers authoring from the DITA CMS. |
-| [Upload Files to FCMS for Developer Downloads](https://developers.sap.com/tutorials/fcms-upload-file) | 10 min | For authors supplying downloadable files through FCMS. |
-
-## Legacy references
-
-The older VS Code tutorial is explicitly deprecated in its source. Both Atom
-helper tutorials document older editor workflows. Use Sage for current work;
-retain these links for maintaining or understanding older workflows.
-
-| Reference | Time |
-| --- | --- |
-| [Use Visual Studio Code to Author Tutorials](https://developers.sap.com/tutorials/vscode-getting-started) | 10 min |
-| [Prepare Atom Editor for Individual Repos (v2 parser)](https://developers.sap.com/tutorials/update-tutorial-helperv2) | 10 min |
-| [Prepare Atom Editor for Individual Repos (original parser)](https://developers.sap.com/tutorials/update-tutorial-helper) | 10 min |
+| [Upload Files to FCMS for Developer Downloads](https://developers.sap.com/tutorials/fcms-upload-file) | 10 min | For product teams supplying downloadable packages via SAP FCMS and DSRT. |
 
 ## Publication and maintenance
 
-The public source inventory contained 29 tutorials when audited on 2026-12-03:
-23 in the main path above and six supporting or legacy references. The seven
-directive tutorials were published in [meta-tutorials#15](https://github.com/sap-tutorials/meta-tutorials/pull/15).
-The former QA-only availability and AI-restoration notices are obsolete.
+The `sap-tutorials/meta-tutorials` inventory contains **26** active tutorials: **25** in the six groups of the `tutorial-authoring` mission above plus **1** supporting reference (`fcms-upload-file`). Legacy pre-migration slugs (`docs-tutorial-*`, `v2-example-tutorial`, `tutorial-dashboard-intro`, `tutorial-callout-reference`, `vscode-getting-started`, and `update-tutorial-helper*`) have been retired with `301` redirects to their modern replacements.
 
-> **Note on the publishing tutorials.** The tutorials in section 6 that describe promoting content between a
-> `-Contribution` repo and the public repo describe the legacy dual-repo workflow. They still apply to topic
-> repos that have not migrated; for migrated repos use [Single-repo authoring](single-repo-workflow.md).
-> Updating those tutorials for the single-repo model is tracked in #1729.
-
-Tutorial source and the mission catalog have separate owners. Change Markdown
-in the upstream repository. Edit the mission's groups, ordering, and completion
-items through the admin catalog, then let the catalog rebuild publish the pages.
-See [Rebuild Content Workflow](../developers/operations/rebuild-content-workflow.md).
+Tutorial source and the mission catalog have separate owners:
+- Change tutorial Markdown, images, and `rules.vr` via a pull request in [`sap-tutorials/meta-tutorials`](https://github.com/sap-tutorials/meta-tutorials).
+- Edit the mission's groups, ordering, and metadata through batch curation (`npm run admin:curate` `curate_missions_and_groups`) or `/admin-ui/`, which triggers a catalog rebuild automatically. See [Rebuild Content Workflow](../developers/operations/rebuild-content-workflow.md).
 
 ## Related
 
-- [Writing tutorials](./writing-tutorials.md) — the current source, preview, and publishing workflow.
-- [Single-repo authoring](./single-repo-workflow.md) — PR-as-QA-preview workflow and quiz answer handling for migrated repos.
+- [Writing tutorials](./writing-tutorials.md) — full Markdown, frontmatter, directive, and `rules.vr` reference.
+- [Single-repo authoring](./single-repo-workflow.md) — PR-as-QA-preview workflow and `@stored-in-ims` answer handling.
+- [Product and service name changes](./product-and-service-name-changes.md) — approved Tranche 1 and Tranche 2 SAP names and Naming Center lookup tools.
 - [Repo / group owners](./repo-group-owners.md) — reviewing PRs and managing tutorial repositories.
-- [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md) — the draft preview channel.
-- [Sage VS Code extension](../developers/reference/sage-extension-migration.md) — author-time linting and preview.
+- [Center Admin](./center-admin.md) — catalog curation, visibility tiers, redirects, and platform operations.
