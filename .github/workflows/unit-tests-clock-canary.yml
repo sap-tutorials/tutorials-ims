@@ -1,0 +1,68 @@
+name: unit tests (future-clock canary)
+
+on:
+  schedule:
+    - cron: '30 7 * * 1'   # Monday 07:30 UTC
+  workflow_dispatch:
+    inputs:
+      offset:
+        description: 'Relative faketime offset (e.g. +365d, +30d, +2y)'
+        required: false
+        default: '+365d'
+        type: string
+
+# Weekly future-clock canary: runs the full Vitest `unit` suite with the OS
+# wall-clock shifted forward (+365d by default via libfaketime) while leaving
+# monotonic timers real. Catches time-bomb tests that compare live `Date.now()`
+# / `new Date()` / SQLite `$now` against hardcoded fixture dates months before
+# they can break unrelated PRs.
+
+jobs:
+  unit-clock-canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Hugo & faketime
+        run: |
+          curl -fsSL https://github.com/gohugoio/hugo/releases/download/v0.147.7/hugo_extended_0.147.7_linux-amd64.tar.gz \
+            | tar -xz -C /tmp hugo
+          sudo mv /tmp/hugo /usr/local/bin/hugo
+          hugo version
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends faketime
+          faketime '+365d' node -e "console.log('faketime node Date:', new Date().toISOString())"
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Setup nested workspaces + rebuild native bindings
+        run: npm run setup
+      - name: Install AppRouter dependencies for routing schema validation
+        run: npm --prefix approuter ci --no-audit --no-fund
+      - name: Generate workspace bundles
+        run: node scripts/bundle-shared.cjs
+      - name: Generate fingerprinted CSS
+        run: |
+          npm run build:icon-subset
+          npm run build:css
+      - name: Run pretest bundle build
+        run: npm run pretest
+      - name: Run unit tests under shifted wall-clock
+        env:
+          CLOCK_OFFSET: ${{ inputs.offset || '+365d' }}
+          FAKETIME_DONT_FAKE_MONOTONIC: '1'
+        run: |
+          if ! [[ "$CLOCK_OFFSET" =~ ^\+[0-9]+[dwmy]$ ]]; then
+            echo "::error::Invalid offset '$CLOCK_OFFSET' (expected e.g. +365d, +30d, +2y)"
+            exit 1
+          fi
+          echo "Running unit suite with wall-clock offset: $CLOCK_OFFSET"
+          faketime "$CLOCK_OFFSET" npx vitest run --project unit
