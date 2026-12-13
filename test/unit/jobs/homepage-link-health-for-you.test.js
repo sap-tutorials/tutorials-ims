@@ -11,7 +11,7 @@ describe('resolveForYouUrl', () => {
   });
 
   it('resolves mission kind', () => {
-    expect(resolveForYouUrl({ kind: 'mission', targetSlug: 'bar' })).toBe('/missions/bar/');
+    expect(resolveForYouUrl({ kind: 'mission', targetSlug: 'bar' })).toBe('/tutorials/mission-bar');
   });
 
   it('passes full URL through for blog', () => {

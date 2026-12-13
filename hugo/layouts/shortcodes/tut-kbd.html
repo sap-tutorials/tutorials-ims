@@ -1,4 +1,4 @@
-{{/*
+{{- /*
   tut-kbd — renders a keyboard shortcut with OS-specific variants.
 
   Consumes:
@@ -7,13 +7,7 @@
     mac    — pre-formatted Mac form, e.g. "⌘S"
     linux  — pre-formatted Linux form, e.g. "Ctrl+S"
 
-  Produces: <kbd> element with data-kbd hook for kbd-os.ts (Task 3).
-  The Windows form is the no-JS default; kbd-os.ts swaps content at runtime
-  based on the detected OS using data-win/data-mac/data-linux attributes.
-
-  Usage (inline/leaf):
-    {{< tut-kbd label="Mod+S" win="Ctrl+S" mac="⌘S" linux="Ctrl+S" >}}
-
-  Security note: .Get uses Hugo's default HTML auto-escaping.
-*/}}
-<kbd class="tut-kbd" data-kbd data-win="{{ .Get "win" }}" data-mac="{{ .Get "mac" }}" data-linux="{{ .Get "linux" }}" aria-label="{{ .Get "win" }}">{{ .Get "win" }}</kbd>
+  Produces: <kbd> element with data-kbd hook for kbd-os.ts.
+  Security note: decode escapeShortcodeParam entities once via htmlUnescape;
+  Go html/template auto-escapes on output.
+*/ -}}{{- $win := .Get "win" | htmlUnescape -}}{{- $mac := .Get "mac" | htmlUnescape -}}{{- $linux := .Get "linux" | htmlUnescape -}}<kbd class="tut-kbd" data-kbd data-win="{{ $win }}" data-mac="{{ $mac }}" data-linux="{{ $linux }}" aria-label="{{ $win }}">{{ $win }}</kbd>

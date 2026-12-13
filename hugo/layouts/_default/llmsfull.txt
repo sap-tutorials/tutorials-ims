@@ -7,7 +7,7 @@ Content policy: see https://developers.sap.com/AGENTS.md
 # Missions
 
 Missions are multi-tutorial learning paths served dynamically from the catalog.
-Browse the full, up-to-date list at the mission index: https://developers.sap.com/missions/
+Browse the full, up-to-date list at the mission index: https://developers.sap.com/tutorial-navigator/?type=mission
 
 # Tutorials
 

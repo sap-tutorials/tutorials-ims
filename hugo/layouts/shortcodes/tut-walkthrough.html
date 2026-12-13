@@ -1,12 +1,12 @@
-{{/*
+{{- /*
   tut-walkthrough — renders a paired code+notes walkthrough.
   Receives: code (fenced code block markdown), notes (numbered list markdown).
   Emitted by expandDirectives when a :::walkthrough container directive is expanded.
-  Security note: .Get values are HTML-escaped by escapeShortcodeParam before arriving here.
-  Newlines are encoded as &#10;/&#13; by escapeShortcodeParam (Hugo's shortcode arg
-  lexer rejects raw newlines inside a quoted param); decode them back here before
-  markdownify so fenced code blocks and numbered lists render correctly.
-  The | markdownify call is safe — Hugo's Goldmark renders markdown to HTML.
+  Security note: .Get values are HTML-escaped by escapeShortcodeParam (including
+  &#10;/&#13; for newlines and &amp;/&lt;/&gt;/&quot;/&#92;). htmlUnescape
+  decodes those entities once: $body goes to Chroma's `highlight` (which
+  HTML-escapes source code), and $notes was pre-sanitized via stripDangerousHtml
+  in tut-walkthrough.ts before markdownify.
 
   walkthrough is a CONTAINER directive, so buildShortcode always emits a closing
   {{% /tut-walkthrough %}} tag. Hugo rejects a closing tag on a shortcode whose
@@ -14,9 +14,9 @@
   yet a closing tag was provided"). The directive routes all content into the
   code/notes params and has no meaningful inner body, so we reference .Inner
   defensively — this both satisfies Hugo and renders any stray inner content.
-*/}}
-{{- $code := .Get "code" | replaceRE "&#13;" "" | replaceRE "&#10;" "\n" -}}
-{{- $notes := .Get "notes" | replaceRE "&#13;" "" | replaceRE "&#10;" "\n" -}}
+*/ -}}
+{{- $code := .Get "code" | htmlUnescape | replaceRE "\r" "" -}}
+{{- $notes := .Get "notes" | htmlUnescape | replaceRE "\r" "" -}}
 {{/* Render the fenced code through Hugo's `highlight` function rather than
      markdownify. code-walkthrough.ts highlights per-line by selecting
      `.tut-walkthrough-code .line`, and Chroma's `highlight` output wraps every

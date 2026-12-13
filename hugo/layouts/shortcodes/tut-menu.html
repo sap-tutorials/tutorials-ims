@@ -1,26 +1,13 @@
-{{/*
+{{- /*
   tut-menu — renders a UI menu navigation path.
 
   Consumes: label (string, segments separated by " > " or "→")
   Produces: inline <span> with breadcrumb-style menu path and aria-label.
 
-  Usage (inline/leaf):
-    {{< tut-menu label="File > Save" >}}
-    {{< tut-menu label="Connectivity → Destinations → New Destination" >}}
-
-  Two-pass split: first on " > ", then on "→" for any remaining unsplit segments.
-  aria-label joins segments with ", then " for screen reader readability.
-
-  escapeShortcodeParam HTML-encodes the param at publish time, so a `>`
-  separator arrives here as `&gt;` (and `&`→`&amp;`). Decode those back BEFORE
-  splitting, else the split on " > " never matches and the whole path renders as
-  one segment showing the literal `&gt;`. Segment text is auto-escaped by Hugo
-  on output below, so decoding the input is safe (no raw-HTML injection).
-
-  Security note: .Get "label" uses Hugo's default HTML auto-escaping on output.
-  Never mark directive-supplied values as raw HTML.
-*/}}
-{{- $raw := .Get "label" | replaceRE "&gt;" ">" | replaceRE "&lt;" "<" | replaceRE "&amp;" "&" -}}
+  escapeShortcodeParam HTML-encodes the param at publish time, so decode once
+  via htmlUnescape before splitting; Go html/template auto-escapes on output.
+*/ -}}
+{{- $raw := .Get "label" | htmlUnescape -}}
 {{- $firstPass := split $raw " > " -}}
 {{- $segments := slice -}}
 {{- range $firstPass -}}
@@ -33,9 +20,4 @@
   {{- end -}}
 {{- end -}}
 {{- $ariaLabel := delimit $segments ", then " -}}
-<span class="tut-menu" role="text" aria-label="{{ $ariaLabel }}">
-{{- range $i, $seg := $segments -}}
-  {{- if gt $i 0 -}}<span class="tut-menu__sep" aria-hidden="true">›</span>{{- end -}}
-  <span class="tut-menu__item">{{ $seg }}</span>
-{{- end -}}
-</span>
+<span class="tut-menu" role="text" aria-label="{{ $ariaLabel }}">{{- range $i, $seg := $segments -}}{{- if gt $i 0 -}}<span class="tut-menu__sep" aria-hidden="true">›</span>{{- end -}}<span class="tut-menu__item">{{ $seg }}</span>{{- end -}}</span>

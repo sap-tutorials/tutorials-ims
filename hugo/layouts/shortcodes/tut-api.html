@@ -1,4 +1,4 @@
-{{/*
+{{- /*
   tut-api — link to an API symbol in a curated library.
 
   Params:
@@ -6,7 +6,6 @@
     lib    — library key (e.g. "cap-node", "ui5")
     href   — resolved URL with symbol substituted
 
-  Security note: .Get uses Hugo's default HTML auto-escaping.
-  Never mark directive-supplied values as raw HTML.
-*/}}
-<a href="{{ .Get "href" }}" rel="noopener noreferrer" target="_blank"><code>{{ .Get "symbol" }}</code></a>
+  Security note: decode escapeShortcodeParam entities once via htmlUnescape;
+  Go html/template auto-escapes on output.
+*/ -}}<a href="{{ .Get "href" }}" rel="noopener noreferrer" target="_blank"><code>{{ .Get "symbol" | htmlUnescape }}</code></a>

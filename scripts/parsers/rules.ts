@@ -384,11 +384,11 @@ function parseBlock(
 ): ValidationQuestion[] {
   const raw = lines.join('\n')
 
-  const ruleMatch = raw.match(/###Rule\s*\n([\s\S]*?)(?=###|$)/)
-  const questionMatch = raw.match(/###Question\s*\n([\s\S]*?)(?=###|$)/)
-  const matchSection = raw.match(/###Match\s*\n([\s\S]*?)(?=###|$)/)
+  const ruleMatch = raw.match(/###Rule\s*\n([\s\S]*?)(?=\n\s*###|$)/)
+  const questionMatch = raw.match(/###Question\s*\n([\s\S]*?)(?=\n\s*###|$)/)
+  const matchSection = raw.match(/###Match\s*\n([\s\S]*?)(?=\n\s*###|$)/)
   // NEW: parse ###Grading directive (case-insensitive value).
-  const gradingMatch = raw.match(/###Grading\s*\n([\s\S]*?)(?=###|$)/)
+  const gradingMatch = raw.match(/###Grading\s*\n([\s\S]*?)(?=\n\s*###|$)/)
 
   if (!questionMatch) return []
 

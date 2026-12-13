@@ -1,4 +1,4 @@
-{{/*
+{{- /*
   tut-tutorial — cross-reference link to another tutorial.
 
   Params:
@@ -6,8 +6,6 @@
     label — display text
     href  — resolved href (e.g. /tutorials/<slug>)
 
-  Security note: .Get uses Hugo's default HTML auto-escaping. Directive-supplied
-  values are never marked as raw HTML here — escapeShortcodeParam in the framework
-  already HTML-escapes the value before it arrives.
-*/}}
-<a class="tut-xref" href="{{ .Get "href" }}" data-slug="{{ .Get "slug" }}">{{ .Get "label" }}</a>
+  Security note: decode escapeShortcodeParam entities once via htmlUnescape;
+  Go html/template still auto-escapes the plain string on output.
+*/ -}}<a class="tut-xref" href="{{ .Get "href" }}" data-slug="{{ .Get "slug" }}">{{ .Get "label" | htmlUnescape }}</a>

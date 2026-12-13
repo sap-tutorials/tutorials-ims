@@ -6,9 +6,9 @@
 {{- if eq .Type "tutorials" -}}
   {{- $crumbs = $crumbs | append (dict "name" "Tutorials" "item" (printf "%s/tutorials/" $base)) -}}
 {{- else if eq .Type "missions" -}}
-  {{- $crumbs = $crumbs | append (dict "name" "Missions" "item" (printf "%s/missions/" $base)) -}}
+  {{- $crumbs = $crumbs | append (dict "name" "Missions" "item" (printf "%s/tutorial-navigator/?type=mission" $base)) -}}
 {{- else if eq .Type "groups" -}}
-  {{- $crumbs = $crumbs | append (dict "name" "Groups" "item" (printf "%s/groups/" $base)) -}}
+  {{- $crumbs = $crumbs | append (dict "name" "Groups" "item" (printf "%s/tutorial-navigator/?type=group" $base)) -}}
 {{- end -}}
 {{- $crumbs = $crumbs | append (dict "name" .Title "item" .Permalink) -}}
 <script type="application/ld+json">

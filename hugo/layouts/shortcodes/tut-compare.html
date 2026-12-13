@@ -1,12 +1,12 @@
-{{/*
+{{- /*
   tut-compare — before/after image comparison slider.
   Params: before (resolved URL), after (resolved URL), labels (optional, pipe-separated: "Old|New").
-  Security: .Get values are auto-escaped by Hugo. Use safeURL only for image src values.
+  Security: .Get values are decoded once via htmlUnescape and auto-escaped by Hugo. Use safeURL only for image src values.
   Never mark as raw HTML.
-*/}}
+*/ -}}
 {{- $before := .Get "before" -}}
 {{- $after := .Get "after" -}}
-{{- $labels := .Get "labels" | default "" -}}
+{{- $labels := (.Get "labels" | default "") | htmlUnescape -}}
 {{- $labelParts := split $labels "|" -}}
 {{- $labelBefore := "Before" -}}{{- $labelAfter := "After" -}}
 {{- if and $labels (ge (len $labelParts) 1) -}}{{- $labelBefore = index $labelParts 0 -}}{{- end -}}

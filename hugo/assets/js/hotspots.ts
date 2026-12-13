@@ -1,21 +1,276 @@
-export function initHotspots(): void {
-  document.querySelectorAll<HTMLElement>('.tut-hotspot-wrap').forEach(wrap => {
-    const markers = Array.from(wrap.querySelectorAll<HTMLElement>('[data-hotspot-n]'));
-    // Find the next sibling <ol> element
-    let sibling: Element | null = wrap.nextElementSibling;
-    while (sibling && sibling.tagName !== 'OL') sibling = sibling.nextElementSibling;
-    const list = sibling as HTMLOListElement | null;
-    if (!list) return;
-    const items = Array.from(list.querySelectorAll<HTMLElement>('li'));
+interface HotspotGroupHandle {
+  wrap: HTMLElement;
+  list: HTMLOListElement;
+  clearAll: () => void;
+  hasActive: () => boolean;
+}
 
-    markers.forEach(marker => {
-      const n = parseInt(marker.dataset.hotspotN ?? '1', 10) - 1;
-      const li = items[n];
+const activeGroups = new Map<HTMLElement, HotspotGroupHandle>();
+let docListenersBound = false;
+let nextGroupId = 0;
+
+function pruneDisconnectedGroups(): void {
+  for (const [wrap] of activeGroups) {
+    if (!wrap.isConnected) {
+      activeGroups.delete(wrap);
+    }
+  }
+}
+
+function ensureDocListeners(): void {
+  if (docListenersBound || typeof document === 'undefined') return;
+  docListenersBound = true;
+
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    pruneDisconnectedGroups();
+    activeGroups.forEach((g) => g.clearAll());
+  });
+
+  document.addEventListener('click', (e: MouseEvent) => {
+    pruneDisconnectedGroups();
+    const target = e.target as Node | null;
+    activeGroups.forEach((g) => {
+      if (!g.hasActive()) return;
+      if (target && (g.wrap.contains(target) || g.list.contains(target))) return;
+      g.clearAll();
+    });
+  });
+}
+
+function findHotspotList(wrap: HTMLElement): HTMLOListElement | null {
+  let container: Element | null = wrap;
+  while (container) {
+    let sibling: Element | null = container.nextElementSibling;
+    while (
+      sibling &&
+      (sibling.tagName === 'FIGCAPTION' ||
+        (sibling.tagName === 'P' && !(sibling.textContent ?? '').trim()))
+    ) {
+      sibling = sibling.nextElementSibling;
+    }
+    if (sibling && sibling.tagName === 'OL') {
+      return sibling as HTMLOListElement;
+    }
+    const parent = container.parentElement;
+    if (parent && (parent.tagName === 'FIGURE' || parent.tagName === 'P')) {
+      container = parent;
+    } else {
+      break;
+    }
+  }
+  return null;
+}
+
+function positionPopover(popover: HTMLElement, marker: HTMLElement): void {
+  const rawLeft = parseFloat(marker.style.left);
+  const rawTop = parseFloat(marker.style.top);
+  const leftPct = Number.isFinite(rawLeft) ? rawLeft : 50;
+  const topPct = Number.isFinite(rawTop) ? rawTop : 50;
+
+  if (topPct > 70) {
+    popover.classList.add('tut-hotspot-popover--above');
+    popover.style.top = 'auto';
+    popover.style.bottom = `${Math.max(0, 100 - topPct)}%`;
+  } else {
+    popover.classList.remove('tut-hotspot-popover--above');
+    popover.style.bottom = 'auto';
+    popover.style.top = `${topPct}%`;
+  }
+
+  popover.classList.remove('tut-hotspot-popover--start', 'tut-hotspot-popover--end');
+  if (leftPct < 35) {
+    popover.classList.add('tut-hotspot-popover--start');
+    popover.style.left = `${Math.max(2, leftPct)}%`;
+    popover.style.right = 'auto';
+  } else if (leftPct > 65) {
+    popover.classList.add('tut-hotspot-popover--end');
+    popover.style.right = `${Math.max(2, 100 - leftPct)}%`;
+    popover.style.left = 'auto';
+  } else {
+    popover.style.left = `${leftPct}%`;
+    popover.style.right = 'auto';
+  }
+}
+
+export function initHotspots(): void {
+  pruneDisconnectedGroups();
+  ensureDocListeners();
+
+  document.querySelectorAll<HTMLElement>('.tut-hotspot-wrap').forEach((wrap) => {
+    if (wrap.dataset.hotspotsReady === 'true') return;
+    const markers = Array.from(wrap.querySelectorAll<HTMLElement>('[data-hotspot-n]'));
+    if (markers.length === 0) return;
+
+    const list = findHotspotList(wrap);
+    if (!list) return;
+
+    nextGroupId += 1;
+    const groupId = nextGroupId;
+
+    wrap.dataset.hotspotsReady = 'true';
+    list.classList.add('tut-hotspot-list');
+    const items = Array.from(list.children).filter(
+      (el): el is HTMLLIElement => el.tagName === 'LI',
+    );
+
+    const popover = document.createElement('div');
+    popover.className = 'tut-hotspot-popover';
+    popover.id = `tut-hotspot-popover-${groupId}`;
+    popover.setAttribute('role', 'tooltip');
+    popover.hidden = true;
+
+    const popoverNum = document.createElement('span');
+    popoverNum.className = 'tut-hotspot-popover__num';
+    popoverNum.setAttribute('aria-hidden', 'true');
+
+    const popoverText = document.createElement('span');
+    popoverText.className = 'tut-hotspot-popover__text';
+
+    popover.append(popoverNum, popoverText);
+    wrap.appendChild(popover);
+
+    interface Pair {
+      numLabel: string;
+      marker: HTMLElement;
+      li: HTMLLIElement;
+    }
+
+    const pairs: Pair[] = [];
+    markers.forEach((marker) => {
+      const rawNum = marker.dataset.hotspotN ?? '1';
+      const idx = parseInt(rawNum, 10) - 1;
+      const li = items[idx];
       if (!li) return;
-      marker.addEventListener('focus', () => li.classList.add('tut-hotspot--active'));
-      marker.addEventListener('blur', () => li.classList.remove('tut-hotspot--active'));
-      li.addEventListener('focus', () => marker.classList.add('tut-hotspot--active'));
-      li.addEventListener('blur', () => marker.classList.remove('tut-hotspot--active'));
+
+      const targetId = li.id || `hs-${groupId}-${rawNum}`;
+      li.id = targetId;
+      marker.setAttribute('href', `#${targetId}`);
+      if (!li.hasAttribute('tabindex')) {
+        li.setAttribute('tabindex', '0');
+      }
+
+      pairs.push({ numLabel: rawNum, marker, li });
+    });
+
+    if (pairs.length === 0) return;
+
+    let pinnedIdx: number | null = null;
+    let transientIdx: number | null = null;
+
+    const render = (): void => {
+      const activeIdx = transientIdx ?? pinnedIdx;
+      pairs.forEach((p, i) => {
+        const isActive = i === activeIdx;
+        p.marker.classList.toggle('tut-hotspot--active', isActive);
+        p.li.classList.toggle('tut-hotspot--active', isActive);
+        if (isActive) {
+          p.marker.setAttribute('aria-describedby', popover.id);
+        } else {
+          p.marker.removeAttribute('aria-describedby');
+        }
+      });
+
+      if (activeIdx === null) {
+        popover.hidden = true;
+        return;
+      }
+
+      const active = pairs[activeIdx];
+      popoverNum.textContent = active.numLabel;
+      popoverText.textContent = (active.li.textContent ?? '').trim().replace(/\s+/g, ' ');
+      positionPopover(popover, active.marker);
+      popover.hidden = false;
+    };
+
+    const clearOthers = (): void => {
+      activeGroups.forEach((g) => {
+        if (g.wrap !== wrap) g.clearAll();
+      });
+    };
+
+    pairs.forEach(({ marker, li }, idx) => {
+      marker.addEventListener('mouseenter', () => {
+        transientIdx = idx;
+        render();
+      });
+      marker.addEventListener('mouseleave', () => {
+        if (transientIdx === idx) {
+          transientIdx = null;
+          render();
+        }
+      });
+      marker.addEventListener('focus', () => {
+        transientIdx = idx;
+        render();
+      });
+      marker.addEventListener('blur', () => {
+        if (transientIdx === idx) {
+          transientIdx = null;
+          render();
+        }
+      });
+      marker.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearOthers();
+        if (pinnedIdx === idx) {
+          pinnedIdx = null;
+          transientIdx = null;
+          render();
+        } else {
+          pinnedIdx = idx;
+          transientIdx = idx;
+          render();
+          li.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+
+      li.addEventListener('mouseenter', () => {
+        transientIdx = idx;
+        render();
+      });
+      li.addEventListener('mouseleave', () => {
+        if (transientIdx === idx) {
+          transientIdx = null;
+          render();
+        }
+      });
+      li.addEventListener('focus', () => {
+        transientIdx = idx;
+        render();
+      });
+      li.addEventListener('blur', () => {
+        if (transientIdx === idx) {
+          transientIdx = null;
+          render();
+        }
+      });
+      li.addEventListener('click', (e) => {
+        if (e.target instanceof Element && e.target.closest('a')) return;
+        clearOthers();
+        if (pinnedIdx === idx) {
+          pinnedIdx = null;
+          transientIdx = null;
+        } else {
+          pinnedIdx = idx;
+          transientIdx = idx;
+        }
+        render();
+      });
+    });
+
+    activeGroups.set(wrap, {
+      wrap,
+      list,
+      clearAll: () => {
+        if (pinnedIdx !== null || transientIdx !== null) {
+          pinnedIdx = null;
+          transientIdx = null;
+          render();
+        }
+      },
+      hasActive: () => pinnedIdx !== null || transientIdx !== null,
     });
   });
 }

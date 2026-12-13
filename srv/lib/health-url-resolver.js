@@ -8,7 +8,7 @@ const NS = 'com.sap.developers.ims';
  *
  * - Lowercases the slug (slugs are lowercase-canonical per project convention).
  * - TUTORIAL → <base>/tutorials/<slug>/
- * - MISSION  → <base>/missions/<slug>/
+ * - MISSION  → <base>/tutorials/mission-<slug>
  * - GROUP    → <base>/tutorials/group-<slug>
  * - Returns null for a falsy slug or an unknown kind.
  *
@@ -21,7 +21,7 @@ export function resolveEntityUrl({ kind, slug }, baseUrl) {
   if (!s) return null;
   let path;
   if (kind === 'TUTORIAL') path = `/tutorials/${s}/`;
-  else if (kind === 'MISSION') path = `/missions/${s}/`;
+  else if (kind === 'MISSION') path = `/tutorials/mission-${s}`;
   else if (kind === 'GROUP') path = `/tutorials/group-${s}`;
   else return null;
   return toAbsoluteUrl(path, baseUrl);

@@ -67,4 +67,38 @@ describe('normalizeLegacyCatalogUrl', () => {
     expect(normalizeLegacyCatalogUrl(undefined)).toBeNull()
     expect(normalizeLegacyCatalogUrl(null)).toBeNull()
   })
+
+  it('normalizes legacy /missions/ and /groups/ index URLs to tutorial-navigator', () => {
+    expect(normalizeLegacyCatalogUrl('/missions')).toBe('/tutorial-navigator/?type=mission')
+    expect(normalizeLegacyCatalogUrl('/missions/')).toBe('/tutorial-navigator/?type=mission')
+    expect(normalizeLegacyCatalogUrl('/MISSIONS/')).toBe('/tutorial-navigator/?type=mission')
+    expect(normalizeLegacyCatalogUrl('/groups')).toBe('/tutorial-navigator/?type=group')
+    expect(normalizeLegacyCatalogUrl('/groups/')).toBe('/tutorial-navigator/?type=group')
+    expect(normalizeLegacyCatalogUrl('/missions/?utm_source=blog'))
+      .toBe('/tutorial-navigator/?type=mission&utm_source=blog')
+  })
+
+  it('normalizes legacy /missions/<slug> and /groups/<slug> detail URLs', () => {
+    expect(normalizeLegacyCatalogUrl('/missions/tutorial-authoring'))
+      .toBe('/tutorials/mission-tutorial-authoring')
+    expect(normalizeLegacyCatalogUrl('/missions/tutorial-authoring/'))
+      .toBe('/tutorials/mission-tutorial-authoring')
+    expect(normalizeLegacyCatalogUrl('/missions/Tutorial-Authoring.html'))
+      .toBe('/tutorials/mission-tutorial-authoring')
+    expect(normalizeLegacyCatalogUrl('/missions/mission-tutorial-authoring'))
+      .toBe('/tutorials/mission-tutorial-authoring')
+    expect(normalizeLegacyCatalogUrl('/missions/tutorial-authoring?utm_source=x'))
+      .toBe('/tutorials/mission-tutorial-authoring?utm_source=x')
+    expect(normalizeLegacyCatalogUrl('/groups/tutorial-authoring-orientation'))
+      .toBe('/tutorials/group-tutorial-authoring-orientation')
+    expect(normalizeLegacyCatalogUrl('/groups/group-tutorial-authoring-orientation/'))
+      .toBe('/tutorials/group-tutorial-authoring-orientation')
+  })
+
+  it('rejects invalid or nested /missions/* and /groups/* paths', () => {
+    expect(normalizeLegacyCatalogUrl('/missions/foo/bar')).toBeNull()
+    expect(normalizeLegacyCatalogUrl('/missions/-bad-slug')).toBeNull()
+    expect(normalizeLegacyCatalogUrl('/missions/foo.bar')).toBeNull()
+    expect(normalizeLegacyCatalogUrl('/groups/foo/bar')).toBeNull()
+  })
 })
