@@ -37,14 +37,14 @@ See {{ "AGENTS.md" | absURL }}.
 {{- with .Site.Data.sitemap_catalog }}{{ $missions = .missions }}{{ end }}
 {{- if $missions }}
 {{- range $missions }}
-- [{{ .title }}]({{ (printf "missions/%s/" .slug) | absURL }}){{ with .description }}: {{ . | plainify | chomp }}{{ end }}
+- [{{ .title }}]({{ (printf "tutorials/mission-%s" .slug) | absURL }}){{ with .description }}: {{ . | plainify | chomp }}{{ end }}
 {{- range .tutorials }}
   - [{{ .title }}]({{ (printf "tutorials/%s/" .slug) | absURL }})
 {{- end }}
 {{- end }}
 {{ else }}
 Missions are multi-tutorial learning paths served dynamically from the catalog.
-Browse the full, up-to-date list at the mission index: {{ "missions/" | absURL }}
+Browse the full, up-to-date list at the mission index: {{ "tutorial-navigator/?type=mission" | absURL }}
 {{- end }}
 
 ## Topics
@@ -56,7 +56,7 @@ Browse the full, up-to-date list at the mission index: {{ "missions/" | absURL }
 ## Reference
 
 - Tutorial index: {{ "tutorials/" | absURL }}
-- Mission index: {{ "missions/" | absURL }}
+- Mission index: {{ "tutorial-navigator/?type=mission" | absURL }}
 - Curated AI index: {{ "llms.txt" | absURL }}
 - Full machine-readable catalog: {{ "llms-full.txt" | absURL }}
 - XML sitemap: {{ "sitemap.xml" | absURL }}

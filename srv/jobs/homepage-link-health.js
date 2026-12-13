@@ -19,7 +19,7 @@ export function resolveForYouUrl({ kind, targetSlug }) {
   if (!targetSlug) return null;
   switch (kind) {
     case 'tutorial': return `/tutorials/${targetSlug}/`;
-    case 'mission':  return `/missions/${targetSlug}/`;
+    case 'mission':  return `/tutorials/mission-${targetSlug}`;
     case 'blog':
       // blog slugs are expected to be full URLs
       if (/^https?:\/\//i.test(targetSlug)) return targetSlug;

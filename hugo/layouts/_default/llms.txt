@@ -10,7 +10,7 @@ See https://developers.sap.com/AGENTS.md.
 Missions are multi-tutorial learning paths served dynamically from the catalog.
 Browse the full, up-to-date list at the mission index below.
 
-- Mission index: https://developers.sap.com/missions/
+- Mission index: https://developers.sap.com/tutorial-navigator/?type=mission
 
 ## Tutorial Categories
 
@@ -21,7 +21,7 @@ Browse the full, up-to-date list at the mission index below.
 ## Reference
 
 - Tutorial index: https://developers.sap.com/tutorials/
-- Mission index: https://developers.sap.com/missions/
+- Mission index: https://developers.sap.com/tutorial-navigator/?type=mission
 - Full machine-readable catalog: https://developers.sap.com/llms-full.txt
 - Navigable site map: https://developers.sap.com/sitemap.md
 - Sitemap: https://developers.sap.com/sitemap.xml

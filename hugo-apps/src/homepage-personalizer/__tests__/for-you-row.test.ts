@@ -27,6 +27,17 @@ describe('mountForYou', () => {
     expect(root().querySelectorAll('a').length).toBe(3);
   });
 
+  it('links mission items to canonical /tutorials/mission-<slug>', async () => {
+    mountForYou(root(), [
+      { ID: '1', kind: 'mission',  slug: 'tutorial-authoring', title: 'M', description: '', imageUrl: '' },
+      { ID: '2', kind: 'tutorial', slug: 'a', title: 'A', description: '', imageUrl: '' },
+      { ID: '3', kind: 'tutorial', slug: 'b', title: 'B', description: '', imageUrl: '' },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    const hrefs = Array.from(root().querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs[0]).toBe('/tutorials/mission-tutorial-authoring');
+  });
+
   // Regression: XSS via javascript:/data:/vbscript: URLs in admin-authored
   // For-you candidates. linkFor() must drop unsafe kinds/schemes entirely
   // (the <li v-if=linkFor> gate removes the whole item from the DOM).

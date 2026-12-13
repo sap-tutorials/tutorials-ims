@@ -31,7 +31,7 @@
   <ul class="verb-shelf__list">
     {{ range $picked }}
     <li>
-      <a href="{{ .href | default (printf "/missions/%s/" .id) }}">
+      <a href="{{ .href | default (printf "/tutorials/mission-%s" (strings.TrimPrefix "mission-" .id)) }}">
         <strong>{{ .title }}</strong>
         {{- if .description }}<p>{{ .description | truncate 160 }}</p>{{ end -}}
       </a>
