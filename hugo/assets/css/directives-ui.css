@@ -70,6 +70,10 @@
  * Sized to match surrounding text; color follows content icon token.
  * ------------------------------------------------------------------------- */
 
+.tut-icon-wrap {
+  display: inline;
+}
+
 .tut-icon {
   width: 1em;
   height: 1em;
@@ -261,7 +265,8 @@
 
 @media print {
   .tut-ask,
-  .tut-icon {
+  .tut-icon,
+  .tut-icon-wrap {
     display: none;
   }
 }

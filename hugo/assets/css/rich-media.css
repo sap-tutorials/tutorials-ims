@@ -18,21 +18,142 @@ body { counter-reset: tut-figure; }
 @media print { .tut-compare__slider { display: none; } }
 
 /* Hotspots */
-.tut-hotspot-wrap { position: relative; display: inline-block; }
+.tut-hotspot-wrap { position: relative; display: inline-block; max-width: 100%; }
 .tut-hotspot {
   position: absolute;
+  z-index: 2;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 1.5rem; height: 1.5rem;
+  width: 1.625rem; height: 1.625rem;
   border-radius: 50%;
+  border: 2px solid #ffffff;
   background: var(--sapBrandColor, #0070f2);
-  color: #fff;
-  font-size: 0.75rem; font-weight: bold;
+  color: #ffffff;
+  font-size: 0.75rem; font-weight: 700; line-height: 1;
   text-decoration: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   transform: translate(-50%, -50%);
+  transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
   cursor: pointer;
 }
-.tut-hotspot--active, .tut-hotspot:focus { outline: 2px solid var(--sapBrandColor, #0070f2); outline-offset: 2px; }
-li.tut-hotspot--active { background: var(--sapHighlightColor, #e8f4fd); border-radius: 4px; }
+.tut-hotspot:hover,
+.tut-hotspot:focus,
+.tut-hotspot--active {
+  z-index: 3;
+  transform: translate(-50%, -50%) scale(1.15);
+  outline: 2px solid var(--sapBrandColor, #0070f2);
+  outline-offset: 2px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.tut-hotspot-list > li {
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+  cursor: pointer;
+}
+.tut-hotspot-list > li:focus-visible {
+  outline: 2px solid var(--sapContent_FocusColor, #0070f2);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+li.tut-hotspot--active {
+  background: var(--sapList_SelectionBackgroundColor, #ebf8ff);
+  color: var(--sapTextColor, #1d2d3e);
+  box-shadow: inset 3px 0 0 var(--sapBrandColor, #0070f2);
+  border-radius: 4px;
+  padding-left: 0.4rem;
+  padding-right: 0.4rem;
+}
+.tut-hotspot-popover {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  width: max-content;
+  max-width: min(18rem, 86%);
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.5rem;
+  background: var(--sapGroup_ContentBackground, #ffffff);
+  color: var(--sapTextColor, #1d2d3e);
+  border: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  box-shadow: var(--sapContent_Shadow2, 0 6px 20px rgba(0, 0, 0, 0.22));
+  font-size: 0.8125rem;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  pointer-events: none;
+  transform: translate(-50%, 0.9rem);
+}
+.tut-hotspot-popover[hidden] { display: none; }
+.tut-hotspot-popover--start { transform: translate(0, 0.9rem); }
+.tut-hotspot-popover--end { transform: translate(0, 0.9rem); }
+.tut-hotspot-popover--above { transform: translate(-50%, -0.9rem); }
+.tut-hotspot-popover--above.tut-hotspot-popover--start,
+.tut-hotspot-popover--above.tut-hotspot-popover--end { transform: translate(0, -0.9rem); }
+.tut-hotspot-popover__num {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--sapBrandColor, #0070f2);
+  color: #ffffff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  margin-top: 0.05rem;
+}
+.tut-hotspot-popover__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Horizon Dark overrides for hotspots (never render white text on #e8f4fd) */
+html.dark .tut-hotspot,
+[data-theme="dark"] .tut-hotspot {
+  border-color: #1c2228;
+  background: var(--sapBrandColor, #0070f2);
+  color: #ffffff;
+}
+html.dark .tut-hotspot:hover,
+html.dark .tut-hotspot:focus,
+html.dark .tut-hotspot--active,
+[data-theme="dark"] .tut-hotspot:hover,
+[data-theme="dark"] .tut-hotspot:focus,
+[data-theme="dark"] .tut-hotspot--active {
+  outline-color: #4db1ff;
+}
+html.dark li.tut-hotspot--active,
+[data-theme="dark"] li.tut-hotspot--active {
+  background: rgba(77, 177, 255, 0.16);
+  color: var(--sapTextColor, #eaecee);
+  box-shadow: inset 3px 0 0 #4db1ff;
+}
+html.dark .tut-hotspot-popover,
+[data-theme="dark"] .tut-hotspot-popover {
+  background: var(--sapGroup_ContentBackground, #1d232a);
+  color: var(--sapTextColor, #eaecee);
+  border-color: var(--sapGroup_ContentBorderColor, #3a4552);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .tut-hotspot {
+    border-color: #1c2228;
+  }
+  html:not([data-theme="light"]) li.tut-hotspot--active {
+    background: rgba(77, 177, 255, 0.16);
+    color: var(--sapTextColor, #eaecee);
+    box-shadow: inset 3px 0 0 #4db1ff;
+  }
+  html:not([data-theme="light"]) .tut-hotspot-popover {
+    background: var(--sapGroup_ContentBackground, #1d232a);
+    color: var(--sapTextColor, #eaecee);
+    border-color: var(--sapGroup_ContentBorderColor, #3a4552);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  }
+}
 
 /* Cast (terminal recording) */
 .tut-cast { background: #1e1e1e; border-radius: 4px; overflow: hidden; min-height: 6rem; }

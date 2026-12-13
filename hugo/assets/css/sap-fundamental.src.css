@@ -1612,16 +1612,30 @@ ui5-li .step-badge-row {
   margin: 0.5rem 0 0.25rem;
 }
 
+.step-content > .task-list-counter {
+  margin-left: 1.5rem;
+}
+
+.step-content li > .task-list-counter {
+  margin-left: 1.25rem;
+}
+
 .step-content li.task-list-item {
   list-style: none;
-  margin-left: -1.5rem;
+  margin-left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
 }
 
 .step-content li.task-list-item .task-list-checkbox {
-  margin-right: 0.5rem;
+  flex-shrink: 0;
+  margin: 0.25em 0 0;
 }
 
 .step-content li.task-list-item .task-list-item-label {
+  flex: 1;
+  min-width: 0;
   cursor: pointer;
 }
 

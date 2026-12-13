@@ -1,11 +1,11 @@
 # Meta Tutorials — the tutorials that teach you to write tutorials
 
-Start with the [Tutorial Authoring mission](https://developers.sap.com/missions/tutorial-authoring).
+Start with the [Tutorial Authoring mission](https://developers.sap.com/tutorials/mission-tutorial-authoring).
 The published source Markdown and `rules.vr` files live in [sap-tutorials/meta-tutorials](https://github.com/sap-tutorials/meta-tutorials/tree/main/tutorials)
 and are served at `https://developers.sap.com/tutorials/<slug>`.
 
-`sap-tutorials/meta-tutorials` uses the [Single-Repo Authoring Workflow](single-repo-workflow.md) (`#1729`):
-opening or updating a pull request against `sap-tutorials/meta-tutorials` automatically syncs any new quiz or CodeCheck answers (`@stored-in-ims`) and builds a QA preview at `https://developers.sap.com/tutorials-qa/<slug>`; squash-merging to `main` publishes to production. For topic repositories that have not yet migrated, the workflow steps inside the tutorials include synchronized **Legacy Dual-Repo (Unmigrated)** option tabs alongside **Single-Repo (2027 Standard)** (see [Which authoring model is my repo on?](README.md#which-authoring-model-is-my-repo-on)).
+`sap-tutorials/meta-tutorials` uses the [Single-Repo Authoring Workflow](single-repo-workflow.md):
+opening or updating a pull request against `sap-tutorials/meta-tutorials` automatically syncs any new quiz or CodeCheck answers (`@stored-in-ims`) and builds a QA preview at `https://developers.sap.com/tutorials-qa/<slug>`; squash-merging to `main` publishes to production.
 
 Opening `/tutorials-qa/<slug>` requires the `Tutorial.Author` scope (`Tutorials Author` role collection); see [Requesting QA channel access](README.md#requesting-qa-channel-access) and [QA Channel Bootstrap](../developers/operations/qa-channel-bootstrap.md). Public tutorial pages can be read without QA access.
 
@@ -25,7 +25,7 @@ The feature tutorials use SAP Business Technology Platform and SAP Cloud Applica
 
 | Tutorial | Time | What you'll learn |
 | --- | --- | --- |
-| [Set Up Access, Git, and Your Tutorial Authoring Workspace](https://developers.sap.com/tutorials/authoring-workspace-setup) | 20 min | Register with OSPO, request `Tutorials Author` QA access, identify Single-Repo vs. Legacy Dual-Repo topics, and configure Git and VS Code. |
+| [Set Up Access, Git, and Your Tutorial Authoring Workspace](https://developers.sap.com/tutorials/authoring-workspace-setup) | 20 min | Register with OSPO, request `Tutorials Author` QA access, navigate Single-Repo topic layouts, and configure Git and VS Code. |
 | [Install and Set Up the Sage Tutorial Authoring Extension](https://developers.sap.com/tutorials/sage-getting-started) | 25 min | Install SAGE from `/api-docs/sage/`, run workspace setup, sign in, and use live preview, Front Matter Studio, and Graphical `rules.vr` Studio. |
 | [Author, Record, and Validate Tutorials with Sage's AI & Visual Studios](https://developers.sap.com/tutorials/sage-agentic-authoring-and-studios) | 30 min | Use AI authoring skills, MCP servers, `#sage_*` LM tools, Live Step Recorder, Visual Hotspot Studio, Learner Friction Heatmap, and KG Radar. |
 
@@ -37,7 +37,7 @@ The feature tutorials use SAP Business Technology Platform and SAP Cloud Applica
 | [Copy-Paste Starter Template and v2 Syntax Cheat Sheet](https://developers.sap.com/tutorials/authoring-starter-template) | 15 min | Copy-pasteable `parser: v2` and `rules.vr` templates with an interactive frontmatter walkthrough and directive reference table. |
 | [Tutorial Platform Feature Cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook) | 20 min | Explore OS-conditional blocks, generic tabs, `[BRANCH_BEGIN]` forks, `skipIf` skip-runs, Mermaid diagrams, codetabs, glossary tooltips, and image lightbox. |
 | [Use Variables to Personalize Your Tutorials](https://developers.sap.com/tutorials/use-variables-in-tutorials) | 15 min | Substitute per-reader values (`{{var:name}}`), identity regex defaults, mission carry-over, and author-fixed hidden variables (`value:`, `display: false`). |
-| [Update, Modernize, and Rename Existing Tutorials](https://developers.sap.com/tutorials/authoring-update-tutorial) | 20 min | Apply post-compaction fresh-clone rules, `#3422` `rules.vr` fingerprint safety, `testedWith` + CLI freshness checks, and Tranche 1 & 2 SAP product naming (`#3384`). |
+| [Update, Modernize, and Rename Existing Tutorials](https://developers.sap.com/tutorials/authoring-update-tutorial) | 20 min | Apply fresh-clone hygiene, `rules.vr` fingerprint safety, `testedWith` + CLI freshness checks, and approved SAP product and service naming. |
 
 ### 4. Modern authoring features
 
@@ -67,7 +67,7 @@ The feature tutorials use SAP Business Technology Platform and SAP Cloud Applica
 | [Use Authoring Aids to Annotate and Review Tutorials](https://developers.sap.com/tutorials/directive-authoring-aids) | 10 min | Annotate drafts with `%%` author notes, `:::qa-only` blocks, and CLI freshness lint rules before publishing. |
 | [Preview on QA, Review, and Publish to Production](https://developers.sap.com/tutorials/authoring-publish-tutorial) | 15 min | Navigate Single-Repo PR QA previews, `sap-tutorials-bot` answer sync (`git pull --rebase`), OSPO review rules, and Squash & Merge publishing. |
 | [Organize Tutorials into Groups, Missions, and Visibility Tiers](https://developers.sap.com/tutorials/authoring-groups-and-missions) | 15 min | Design Groups, Missions, Branched Missions, rollup completions, and `LISTED` / `UNLISTED` / `ROLE_GATED` (`/tutorials-prerelease/*`) visibility. |
-| [Manage Tutorial Reviews, Freshness, and Learner Feedback](https://developers.sap.com/tutorials/authoring-lifecycle-and-feedback) | 15 min | Manage 120/180-day reviews in SAGE, inspect Learner Friction Heatmaps & Signed Provenance, and send `#3149` blind email replies to opted-in feedback. |
+| [Manage Tutorial Reviews, Freshness, and Learner Feedback](https://developers.sap.com/tutorials/authoring-lifecycle-and-feedback) | 15 min | Manage 120/180-day reviews in SAGE, inspect Learner Friction Heatmaps & Signed Provenance, and send blind email replies to opted-in feedback. |
 | [Abandon a Draft, Move, or Retire a Tutorial Safely](https://developers.sap.com/tutorials/authoring-retire-tutorial) | 10 min | Close draft PRs, soft-deprecate vs. hard-retire published slugs with `301` redirects, and move slugs across repos with zero downtime. |
 
 ## Supporting references
@@ -88,6 +88,6 @@ Tutorial source and the mission catalog have separate owners:
 
 - [Writing tutorials](./writing-tutorials.md) — full Markdown, frontmatter, directive, and `rules.vr` reference.
 - [Single-repo authoring](./single-repo-workflow.md) — PR-as-QA-preview workflow and `@stored-in-ims` answer handling.
-- [Product and service name changes](./product-and-service-name-changes.md) — approved Tranche 1 and Tranche 2 SAP names and Naming Center lookup tools.
+- [Product and service name changes](./product-and-service-name-changes.md) — approved SAP product and service names and Naming Center lookup tools.
 - [Repo / group owners](./repo-group-owners.md) — reviewing PRs and managing tutorial repositories.
 - [Center Admin](./center-admin.md) — catalog curation, visibility tiers, redirects, and platform operations.

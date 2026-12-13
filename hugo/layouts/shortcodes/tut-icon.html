@@ -1,20 +1,16 @@
-{{/*
+{{- /*
   tut-icon — renders a UI5 icon with accessible name.
 
   Consumes:
     name  — UI5 icon name (e.g. "settings", "add", "search")
     label — accessible name for screen readers
 
-  Produces: <ui5-icon> web component styled as inline icon.
-
-  Usage (inline/leaf):
-    {{< tut-icon name="settings" label="Settings" >}}
-
-  Note: ui5-icon requires the @ui5/webcomponents-icons package, which is
-  already loaded in this project's UI5 bundle.
+  Produces: inline <span class="tut-icon-wrap"> wrapping <ui5-icon> so Hugo's
+  HTML minifier (tdewolff/minify) treats the wrapper as phrasing content and
+  preserves spaces around the icon.
 
   Print media: hidden via @media print in directives-ui.css.
 
-  Security note: .Get uses Hugo's default HTML auto-escaping.
-*/}}
-<ui5-icon name="{{ .Get "name" }}" accessible-name="{{ .Get "label" }}" class="tut-icon"></ui5-icon>
+  Security note: decode escapeShortcodeParam entities once via htmlUnescape;
+  Go html/template auto-escapes attribute values.
+*/ -}}<span class="tut-icon-wrap"><ui5-icon name="{{ .Get "name" }}" accessible-name="{{ .Get "label" | htmlUnescape }}" class="tut-icon"></ui5-icon></span>

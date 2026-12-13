@@ -159,10 +159,10 @@ jobs:
                 const ord = ordByStep.get(curStep) || 0;
                 ordByStep.set(curStep, ord + 1);
                 const bRaw = block.join('\n');
-                const ruleM = bRaw.match(/###Rule\s*\n([\s\S]*?)(?=###|$)/);
-                const qM = bRaw.match(/###Question\s*\n([\s\S]*?)(?=###|$)/);
-                const mM = bRaw.match(/###Match\s*\n([\s\S]*?)(?=###|$)/);
-                const gM = bRaw.match(/###Grading\s*\n([\s\S]*?)(?=###|$)/);
+                const ruleM = bRaw.match(/###Rule\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+                const qM = bRaw.match(/###Question\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+                const mM = bRaw.match(/###Match\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+                const gM = bRaw.match(/###Grading\s*\n([\s\S]*?)(?=\n\s*###|$)/);
                 if (!qM || !mM) {
                   outLines.push(...block);
                   curStep = null; block = [];

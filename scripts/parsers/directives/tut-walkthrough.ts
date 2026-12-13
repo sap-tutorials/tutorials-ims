@@ -17,6 +17,7 @@
 
 import type { DirectiveDef, DirectiveRenderOutput } from '../directive-registry.js';
 import { DirectiveParseError } from '../directives.js';
+import { stripDangerousHtml } from '../sanitize-html.js';
 
 /**
  * Extract the code fence from the body.
@@ -112,8 +113,8 @@ export const walkthroughDef: DirectiveDef = {
     const extracted = extractFenceAndNotes(body);
 
     if (!extracted) {
-      // No code fence found — emit body as-is in params
-      return { params: { code: '', notes: body } };
+      // No code fence found — emit sanitized body as-is in params
+      return { params: { code: '', notes: stripDangerousHtml(body) } };
     }
 
     const { codePart, notesPart, lineCount } = extracted;
@@ -133,7 +134,10 @@ export const walkthroughDef: DirectiveDef = {
       }
     }
 
-    return { params: { code: codePart, notes: notesPart } };
+    // Sanitize notesPart before shortcode param serialization because
+    // stripDangerousHtml in render-frontmatter.ts stashes {{% ... %}} shortcodes
+    // and tut-walkthrough.html calls htmlUnescape before markdownify.
+    return { params: { code: codePart, notes: stripDangerousHtml(notesPart) } };
   },
 
   toText(node: any, _ctx: any): string {
