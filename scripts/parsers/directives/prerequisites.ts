@@ -12,7 +12,7 @@
 // Export: REQUIRES_DEF (imported by Task 6's register-all.ts)
 
 import type { DirectiveDef, DirectiveRenderOutput } from '../directive-registry.js';
-import { DirectiveParseError } from '../directives.js';
+import { DirectiveParseError, escapeHtml } from '../directives.js';
 import type { DirectiveNode, ExpandDirectivesContext } from '../directives.js';
 
 export const REQUIRES_DEF: DirectiveDef = {
@@ -78,6 +78,14 @@ export const REQUIRES_DEF: DirectiveDef = {
         optional: optional ? 'true' : 'false',
       },
     };
+  },
+
+  toHtml(nodeUnknown: unknown, _ctxUnknown: unknown, output?: DirectiveRenderOutput): string {
+    const node = nodeUnknown as DirectiveNode;
+    const slug = String(output?.params?.['slug'] ?? node.attrs['_slug'] ?? (node.label ?? '').toLowerCase());
+    const title = String(output?.params?.['title'] ?? node.attrs['_title'] ?? slug);
+    const time = String(output?.params?.['time'] ?? node.attrs['_time'] ?? 0);
+    return `<div class="tut-prereq-card" data-slug="${escapeHtml(slug)}"><a href="/tutorials/${escapeHtml(slug)}"><span class="prereq-title">${escapeHtml(title)}</span><span class="prereq-meta">${escapeHtml(time)} min</span></a><span class="prereq-status" aria-live="polite"></span></div>`;
   },
 
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {

@@ -685,6 +685,15 @@ export function parseDirectives(
  *   escapeShortcodeParam('foo\\')     → 'foo&#92;'
  *   escapeShortcodeParam('foo\\"')    → 'foo&#92;&quot;'
  */
+export function escapeHtml(v: string): string {
+  return v
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function escapeShortcodeParam(v: string): string {
   return v
     .replace(/&/g, '&amp;')
@@ -740,6 +749,14 @@ export interface ExpandDirectivesContext {
    * When absent, repo/branch are parsed from the snippetKey itself.
    */
   snippetRepoMap?: Map<string, { repo: string; branch: string }>;
+  /**
+   * Output format for rendered directives:
+   * - `'shortcode'` (default): emit Hugo `{{< tut-* >}}` / `{{% tut-* %}}` shortcodes.
+   * - `'html'`: emit sanitizer-safe inline HTML (or `toText` fallback) for frontmatter
+   *   sections like `prerequisites` and `youWillLearn` that Hugo renders via `markdownify`
+   *   (where shortcodes are not evaluated).
+   */
+  outputFormat?: 'shortcode' | 'html';
 }
 
 /**
@@ -931,7 +948,20 @@ export function expandDirectives(body: string, ctx: ExpandDirectivesContext): st
     const expandedContent = expandResults.get(node);
 
     const output = def.render(node, { slug: ctx.slug, variables: ctx.variables, channel: ctx.channel, repo: ctx.repo, branch: ctx.branch });
-    const rendered = expandedContent !== undefined ? expandedContent : buildShortcode(node, output);
+    let rendered: string;
+    if (expandedContent !== undefined) {
+      rendered = expandedContent;
+    } else if (ctx.outputFormat === 'html') {
+      if (output.markdown !== undefined) {
+        rendered = output.markdown;
+      } else if (def.toHtml) {
+        rendered = def.toHtml(node, ctx, output);
+      } else {
+        rendered = def.toText(node, ctx);
+      }
+    } else {
+      rendered = buildShortcode(node, output);
+    }
     const lineIdx = node.line - 1; // 0-based
 
     if (lineIdx < 0 || lineIdx >= lines.length) continue;

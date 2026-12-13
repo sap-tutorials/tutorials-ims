@@ -18,7 +18,7 @@
 // node.label in their expand hook; render() then omits `label` from output.params.
 
 import type { DirectiveDef, DirectiveRenderOutput } from '../directive-registry.js';
-import { DirectiveParseError } from '../directives.js';
+import { DirectiveParseError, escapeHtml } from '../directives.js';
 import type { DirectiveNode, ExpandDirectivesContext } from '../directives.js';
 import apiLibsJson from './api-libs.json';
 
@@ -58,6 +58,13 @@ function collectionReference(name: 'mission' | 'group'): DirectiveDef {
       const node = nodeUnknown as DirectiveNode;
       const slug = String(node.attrs['_slug'] ?? (node.label ?? '').toLowerCase());
       return { params: { slug, href: `/tutorials/${name}-${slug}` } };
+    },
+    toHtml(nodeUnknown, _ctxUnknown, output) {
+      const node = nodeUnknown as DirectiveNode;
+      const slug = String(output?.params?.['slug'] ?? node.attrs['_slug'] ?? (node.label ?? '').toLowerCase());
+      const href = String(output?.params?.['href'] ?? `/tutorials/${name}-${slug}`);
+      const label = node.label ?? slug;
+      return `<a class="tut-xref" href="${escapeHtml(href)}" data-${name}-slug="${escapeHtml(slug)}">${escapeHtml(label)}</a>`;
     },
     toText(nodeUnknown) {
       const node = nodeUnknown as DirectiveNode;
@@ -140,6 +147,14 @@ export const TUTORIAL_REF_DEF: DirectiveDef = {
     };
   },
 
+  toHtml(nodeUnknown: unknown, _ctxUnknown: unknown, output?: DirectiveRenderOutput): string {
+    const node = nodeUnknown as DirectiveNode;
+    const slug = String(output?.params?.['slug'] ?? node.attrs['_slug'] ?? (node.label ?? '').toLowerCase());
+    const href = String(output?.params?.['href'] ?? `/tutorials/${slug}`);
+    const label = node.label ?? slug;
+    return `<a class="tut-xref" href="${escapeHtml(href)}" data-slug="${escapeHtml(slug)}">${escapeHtml(label)}</a>`;
+  },
+
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {
     const node = nodeUnknown as DirectiveNode;
     // node.label was mutated to the display label by expand()
@@ -197,6 +212,14 @@ export const NOTE_REF_DEF: DirectiveDef = {
     };
   },
 
+  toHtml(nodeUnknown: unknown, _ctxUnknown: unknown, output?: DirectiveRenderOutput): string {
+    const node = nodeUnknown as DirectiveNode;
+    const n = String(node.attrs['_n'] ?? node.label ?? '');
+    const href = String(output?.params?.['href'] ?? `https://me.sap.com/notes/${n}`);
+    const label = node.label ?? `SAP Note ${n}`;
+    return `<a href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${escapeHtml(label)}</a>`;
+  },
+
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {
     const node = nodeUnknown as DirectiveNode;
     // node.label is the raw digit string when expand has NOT run (renderDirectivesAsText).
@@ -244,6 +267,14 @@ export const HELP_REF_DEF: DirectiveDef = {
         // No `label` key — buildShortcode adds it from node.label (title or path)
       },
     };
+  },
+
+  toHtml(nodeUnknown: unknown, _ctxUnknown: unknown, output?: DirectiveRenderOutput): string {
+    const node = nodeUnknown as DirectiveNode;
+    const path = String(node.attrs['_path'] ?? node.label ?? '');
+    const href = String(output?.params?.['href'] ?? `https://help.sap.com/docs/${path}`);
+    const label = node.label ?? path;
+    return `<a href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${escapeHtml(label)}</a>`;
   },
 
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {
@@ -308,6 +339,13 @@ export const API_REF_DEF: DirectiveDef = {
     };
   },
 
+  toHtml(nodeUnknown: unknown, _ctxUnknown: unknown, output?: DirectiveRenderOutput): string {
+    const node = nodeUnknown as DirectiveNode;
+    const symbol = String(output?.params?.['symbol'] ?? node.attrs['_symbol'] ?? node.label ?? '');
+    const href = String(output?.params?.['href'] ?? '');
+    return `<a href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank"><code>${escapeHtml(symbol)}</code></a>`;
+  },
+
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {
     const node = nodeUnknown as DirectiveNode;
     // _symbol is set by expand(); fall back to node.label for renderDirectivesAsText
@@ -333,6 +371,11 @@ export const SINCE_DEF: DirectiveDef = {
   render(nodeUnknown: unknown, _ctxUnknown: unknown): DirectiveRenderOutput {
     // node.label auto-becomes `label` param via buildShortcode
     return { params: {} };
+  },
+
+  toHtml(nodeUnknown: unknown): string {
+    const node = nodeUnknown as DirectiveNode;
+    return `<span class="tut-since-tag">${escapeHtml(node.label ?? '')}</span>`;
   },
 
   toText(nodeUnknown: unknown, _ctxUnknown: unknown): string {

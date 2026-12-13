@@ -62,6 +62,8 @@ export interface DirectiveDef {
   expand?(node: unknown, ctx: unknown): string;
   /** Render the node. Returns structured output; framework builds shortcodes with safe escaping. */
   render(node: unknown, ctx: unknown): DirectiveRenderOutput;
+  /** Render the node to sanitizer-safe inline HTML (used in frontmatter sections like Prerequisites where Hugo shortcodes are not evaluated). */
+  toHtml?(node: unknown, ctx: unknown, output?: DirectiveRenderOutput): string;
   /** Render the node to plain text. */
   toText(node: unknown, ctx: unknown): string;
   /** Semver of the platform version that introduced this directive. */

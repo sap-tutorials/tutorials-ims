@@ -267,7 +267,7 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
   // been wrapped into tut-var spans/sentinels, and BEFORE convertOptionBlocks
   // so directives inside [OPTION BEGIN …] panels are expanded before content
   // is relocated into tab shortcodes. Empty registry → identity transform.
-  processedBody = expandDirectives(processedBody, {
+  const directiveCtx = {
     slug: opts.slug,
     variables: tutorialVariables,
     channel,
@@ -278,7 +278,8 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
     missionsBySlug: opts.missionsBySlug,
     groupsBySlug: opts.groupsBySlug,
     helpTitleCache: opts.helpTitleCache,
-  })
+  }
+  processedBody = expandDirectives(processedBody, directiveCtx)
 
   const hasCompare = processedBody.includes('{{< tut-compare')
   const hasCast = processedBody.includes('{{< tut-cast')
@@ -292,11 +293,17 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
   // Bare-slug tutorial links (`[x](some-slug)`, #2752) are rewritten for the body
   // above; prerequisites and youWillLearn are separate sections that bypassed
   // that pass, leaving their tutorial links dead (collapsed to `#`).
+  // Prerequisites and youWillLearn live in frontmatter and are rendered via
+  // Hugo's `markdownify` (which does NOT evaluate shortcodes), so directives
+  // in those sections expand to sanitizer-safe HTML rather than {{< tut-* >}}.
   const resolvedPrerequisites = resolveTutorialSlugLinks(
-    prepPrerequisitesMarkup(prerequisites, {
-      repo: opts.repo, branch: opts.branch, slug: opts.slug,
-      rewriteImages: opts.rewriteImages,
-    })
+    prepPrerequisitesMarkup(
+      expandDirectives(prerequisites, { ...directiveCtx, outputFormat: 'html' }),
+      {
+        repo: opts.repo, branch: opts.branch, slug: opts.slug,
+        rewriteImages: opts.rewriteImages,
+      }
+    )
   )
 
   // [#1637-followup] youWillLearn had the SAME defect prerequisites did: its
@@ -308,10 +315,15 @@ export function composeTutorial(rawMd: string, opts: ComposeOpts): ComposeResult
   // /img-cdn/). Resolve each bullet's image URLs so those images serve, exactly
   // as the body and prerequisites do.
   const resolvedYouWillLearn = youWillLearn.map(item =>
-    resolveTutorialSlugLinks(resolveImageURLs(item, {
-      repo: opts.repo, branch: opts.branch, slug: opts.slug,
-      rewriteImages: opts.rewriteImages,
-    }))
+    resolveTutorialSlugLinks(
+      resolveImageURLs(
+        expandDirectives(item, { ...directiveCtx, outputFormat: 'html' }),
+        {
+          repo: opts.repo, branch: opts.branch, slug: opts.slug,
+          rewriteImages: opts.rewriteImages,
+        }
+      )
+    )
   )
 
   const hasOsOptionsFlag = { value: false }

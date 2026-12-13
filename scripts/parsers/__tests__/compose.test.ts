@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { composeTutorial } from '../compose.js'
+import { renderHugoFrontmatter } from '../render-frontmatter.js'
 
 describe('composeTutorial branches integration (#172 PR 3)', () => {
   it('attaches branchGroup + branches to the parent step on v2 with [BRANCH_BEGIN]', () => {
@@ -385,5 +386,122 @@ describe('composeTutorial bare-slug tutorial links in Prerequisites / You will l
     expect(r.prerequisites).toContain('[Get an Account](/tutorials/hcp-create-trial-account)')
     expect(r.prerequisites).toContain('(https://example.com/x)')
     expect(r.youWillLearn.join('\n')).toContain('(/tutorials/learn-slug)')
+  })
+})
+
+describe('composeTutorial inline directives in Prerequisites / You will learn', () => {
+  const md = [
+    '---',
+    'parser: v2',
+    'title: Authoring Workspace Setup',
+    'time: 20',
+    'tags: [tutorial>beginner]',
+    'primary_tag: tutorial>beginner',
+    'author_name: Tester',
+    'author_profile: https://example.com',
+    '---',
+    '',
+    '# Authoring Workspace Setup',
+    '',
+    '## You will learn',
+    '  - How to follow :tutorial[authoring-big-picture] and click :ui[Fork]{type=button}',
+    '',
+    '## Prerequisites',
+    '- Completion of :tutorial[authoring-big-picture]',
+    '- Reference :note[2471802] and :mission[tutorial-authoring] and :group[setup-machine]',
+    '- Press :kbd[Mod+S] in :menu[File > Save] :since[CAP 9]',
+    '',
+    '### Step 1',
+    '',
+    '> [!NOTE]',
+    '> Simply click :ui[Fork]{type=button} on any public `sap-tutorials/<repo>` repository.',
+  ].join('\n')
+
+  it('expands directives in prerequisites and youWillLearn to sanitizer-safe HTML (survives renderHugoFrontmatter)', () => {
+    const catalogBySlug = new Map([
+      ['authoring-big-picture', { title: 'Authoring: The Big Picture', time: 10 }],
+    ])
+    const missionsBySlug = new Map([
+      ['tutorial-authoring', { title: 'Tutorial Authoring' }],
+    ])
+    const groupsBySlug = new Map([
+      ['setup-machine', { title: 'Set Up Your Machine' }],
+    ])
+
+    const r = composeTutorial(md, {
+      repo: 'meta-tutorials',
+      branch: 'main',
+      slug: 'authoring-workspace-setup',
+      target: 'hugo',
+      rewriteImages: true,
+      catalogBySlug,
+      missionsBySlug,
+      groupsBySlug,
+    })
+
+    expect(r.prerequisites).not.toContain(':tutorial[')
+    expect(r.prerequisites).not.toContain('{{<')
+    expect(r.prerequisites).toContain(
+      '<a class="tut-xref" href="/tutorials/authoring-big-picture" data-slug="authoring-big-picture">Authoring: The Big Picture</a>'
+    )
+    expect(r.prerequisites).toContain(
+      '<a href="https://me.sap.com/notes/2471802" rel="noopener noreferrer" target="_blank">SAP Note 2471802</a>'
+    )
+    expect(r.prerequisites).toContain(
+      '<a class="tut-xref" href="/tutorials/mission-tutorial-authoring" data-mission-slug="tutorial-authoring">Tutorial Authoring</a>'
+    )
+    expect(r.prerequisites).toContain(
+      '<a class="tut-xref" href="/tutorials/group-setup-machine" data-group-slug="setup-machine">Set Up Your Machine</a>'
+    )
+    expect(r.prerequisites).toContain('<kbd class="tut-kbd" data-kbd')
+    expect(r.prerequisites).toContain('<span class="tut-menu"')
+    expect(r.prerequisites).toContain('<span class="tut-since-tag">CAP 9</span>')
+
+    expect(r.youWillLearn[0]).not.toContain(':tutorial[')
+    expect(r.youWillLearn[0]).toContain(
+      '<a class="tut-xref" href="/tutorials/authoring-big-picture" data-slug="authoring-big-picture">Authoring: The Big Picture</a>'
+    )
+    expect(r.youWillLearn[0]).toContain(
+      '<span class="tut-ui tut-ui--button" data-ui-type="button">Fork</span>'
+    )
+
+    // Round-trip through renderHugoFrontmatter (which calls stripDangerousHtml on prerequisites and steps)
+    const rendered = renderHugoFrontmatter({
+      slug: 'authoring-workspace-setup',
+      title: r.title,
+      description: r.description,
+      time: 20,
+      level: r.level,
+      tags: ['tutorial>beginner'],
+      primaryTag: 'tutorial>beginner',
+      author: 'Tester',
+      authorProfile: 'https://example.com',
+      youWillLearn: r.youWillLearn,
+      prerequisites: r.prerequisites,
+      steps: r.steps,
+      nav: {
+        slug: 'authoring-workspace-setup',
+        title: r.title,
+        description: r.description,
+        time: 20,
+        level: r.level,
+        stepCount: r.steps.length,
+        primaryTag: 'tutorial>beginner',
+        displayTags: ['Beginner'],
+        prev: null,
+        next: null,
+      },
+      lastUpdated: '',
+      createdAt: '',
+      contributors: [],
+    })
+
+    // Prerequisites HTML link survives stripDangerousHtml intact
+    expect(rendered).toContain('href="/tutorials/authoring-big-picture"')
+    expect(rendered).toContain('data-slug="authoring-big-picture"')
+    // Step shortcode alongside `sap-tutorials/<repo>` backtick span survives stripDangerousHtml intact
+    expect(rendered).toContain('{{< tut-ui label="Fork" type="button" >}}')
+    expect(rendered).toContain('`sap-tutorials/<repo>`')
+    expect(rendered).not.toContain('{{&lt;')
   })
 })
