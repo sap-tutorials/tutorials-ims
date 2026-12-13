@@ -1,5 +1,5 @@
 // test/unit/semaphore-rotation.test.js
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { daysUntil, checkAndRotateApiKey } from '../../srv/lib/semaphore-sync/rotation.js';
 
 describe('daysUntil', () => {
@@ -15,6 +15,16 @@ describe('daysUntil', () => {
 
 describe('checkAndRotateApiKey', () => {
   const base = { tokenBaseUrl: 'https://sap.data.progress.cloud', token: 'BEARER' };
+
+  // Freeze Date so hardcoded fixture expiryDates stay deterministic regardless of wall-clock date.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-22T00:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('does NOT rotate when the key is comfortably in date', async () => {
     const fetch = vi.fn().mockResolvedValue({

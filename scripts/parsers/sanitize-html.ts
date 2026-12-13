@@ -102,6 +102,17 @@ const AUTOLINK_TOKEN = 'AUTOLINK'
 const CODE_SPAN_RE = /(`+)(.+?)\1(?!`)/g
 const CODE_SPAN_TOKEN = 'CODESPAN'
 
+// Hugo shortcodes (`{{< ... >}}` and `{{% ... %}}`) contain `<` and `>`
+// delimiters (`{{< tut-ui ... >}}` has a space after `<`, so htmlparser2 treats
+// it as literal text and sanitize-html entity-escapes `{{<` to `{{&lt;` whenever
+// any other tag-like token on the same line triggers sanitizeLine). Stashing
+// shortcodes before sanitize-html runs preserves them intact for Hugo.
+// Requiring `[^<>]*` guarantees no HTML tag (`<script>`, etc.) can hide inside
+// a stashed shortcode token; directive param values already escape `<`/`>` via
+// escapeShortcodeParam.
+const SHORTCODE_RE = /\{\{<[^<>]*>\}\}|\{\{%[^<>]*%\}\}/g
+const SHORTCODE_TOKEN = 'HUGOSHORTCODE'
+
 
 // Pre-escape any tag-like token whose name is unknown (= author placeholder).
 // `<your_id>`, `<your_id attr="x">`, `</your_id>`, `<saml:NameID>` all get
@@ -353,12 +364,20 @@ export function stripDangerousHtml(content: string, options: StripDangerousHtmlO
 function sanitizeLine(line: string, opts: sanitizeHtml.IOptions): string {
   if (!TAG_LIKE_RE.test(line)) return line
   // Stash inline code spans FIRST — their content is literal and must not be
-  // pseudo-tag-escaped (#2362). Must precede autolink extraction so a `<url>`
-  // inside a span isn't mistaken for a markdown autolink.
+  // pseudo-tag-escaped (#2362). Must precede shortcode/autolink extraction so
+  // a `<url>` or `{{< ... >}}` inside a span isn't touched.
   const codeSpans: string[] = []
   let working = line.replace(CODE_SPAN_RE, (match) => {
     codeSpans.push(match)
     return ` ${CODE_SPAN_TOKEN}${codeSpans.length - 1} `
+  })
+  // Stash Hugo shortcodes (`{{< ... >}}` / `{{% ... %}}`) so sanitize-html
+  // never entity-escapes `{{<` to `{{&lt;` when another tag or `<repo>` on
+  // the same line triggers sanitization.
+  const shortcodes: string[] = []
+  working = working.replace(SHORTCODE_RE, (match) => {
+    shortcodes.push(match)
+    return ` ${SHORTCODE_TOKEN}${shortcodes.length - 1} `
   })
   // Pull markdown autolinks aside before sanitize-html sees them.
   const autolinks: string[] = []
@@ -366,6 +385,7 @@ function sanitizeLine(line: string, opts: sanitizeHtml.IOptions): string {
     autolinks.push(url)
     return ` ${AUTOLINK_TOKEN}${autolinks.length - 1} `
   })
+  if (!TAG_LIKE_RE.test(stashed)) return line
   let sanitized = sanitizeHtml(escapePseudoTags(stashed), opts)
   // Restore autolinks. Goldmark will render `<https://...>` as a link.
   sanitized = sanitized.replace(new RegExp(` ${AUTOLINK_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {
@@ -381,6 +401,10 @@ function sanitizeLine(line: string, opts: sanitizeHtml.IOptions): string {
   sanitized = sanitized.replace(/&gt;/g, '>')
   // Convert pseudo-tag sentinels to their entity form for final output.
   sanitized = sanitized.split(PSEUDO_LT).join('&lt;').split(PSEUDO_GT).join('&gt;')
+  // Restore Hugo shortcodes verbatim.
+  sanitized = sanitized.replace(new RegExp(` ${SHORTCODE_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {
+    return shortcodes[Number(idx)]
+  })
   // Restore code spans verbatim — their raw backtick source reaches Goldmark,
   // which renders the `<code>` and does its own (single) HTML-escape (#2362).
   sanitized = sanitized.replace(new RegExp(` ${CODE_SPAN_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {

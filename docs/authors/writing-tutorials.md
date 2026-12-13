@@ -111,7 +111,7 @@ true
 - `###AllowFileUpload` (`true`) enables upload of UTF-8 text files with no fixed file list. `###Files` lists up to 5 expected relative paths, each marked `(required)` or `(optional)`, and turns upload on automatically; the reader sees a checklist of expected files.
 - The total size of the submission is limited to 20 KB. Uploaded files are scanned with SAP BTP Malware Scanning before grading, and a submission is rejected if the scan cannot be completed.
 - Without `###AllowFileUpload` or `###Files` a code check is paste-only, and the server refuses file uploads for it.
-- In a single-repo topic, `[CODECHECK_N]` blocks are **not** stripped by the answer sync, so a `###ReferenceSolution` stays in the file and is readable in the public repo. Do not put anything there you would not publish.
+- In a single-repo topic, `[CODECHECK_N]` `###ReferenceSolution` bodies are synced to `CodeCheckSpecs` in HANA and rewritten to `@stored-in-ims` on your PR branch (`#3421`), matching `[VALIDATE_N]`. Editing only `###Goal` or `###Hints` later preserves the stored reference solution.
 
 #### Automated step assertions (`[ASSERT_N]`)
 
@@ -141,7 +141,7 @@ All three sub-sections are optional. The text is **guidance for the grader**, no
 
 ## 3. Anatomy of a tutorial
 
-> **Live examples** — follow the [Tutorial Authoring mission](https://developers.sap.com/tutorials/mission-tutorial-authoring) for setup, writing, modern authoring features, validation, and publishing. The [meta tutorial guide](./meta-tutorials.md) lists the main path and supporting references. Published examples include [CODECHECK](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code), [free-text grading](https://developers.sap.com/tutorials/use-validate-to-ai-grade-free-text-answers), [AUTOAUTHOR](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions), and the [feature cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook).
+> **Live examples** — follow the [Tutorial Authoring mission](https://developers.sap.com/missions/tutorial-authoring) for setup, writing, modern authoring features, validation, and publishing. The [meta tutorial guide](./meta-tutorials.md) lists the main path and supporting references. Published examples include [CODECHECK](https://developers.sap.com/tutorials/use-codecheck-to-ai-grade-reader-code), [free-text grading](https://developers.sap.com/tutorials/use-validate-to-ai-grade-free-text-answers), [AUTOAUTHOR](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions), [ASSERT & CHALLENGE](https://developers.sap.com/tutorials/use-assertions-and-challenges), and the [feature cookbook](https://developers.sap.com/tutorials/tutorial-platform-feature-cookbook).
 
 A tutorial Markdown file has three required parts: **frontmatter**, an **introduction**, and **steps**.
 
@@ -623,7 +623,7 @@ The platform extends standard fenced code blocks with five additional features d
 
 #### 3.6.1 Console blocks
 
-Tag a fence `console`, `shell-session`, or `terminal-session` — or add `{prompt}` to any language fence — to enable **prompt/output separation**. Lines starting with a recognised prompt (`$`, `>`, `PS>`, `#`) are commands; all other lines are visually dimmed output. The copy button copies **only the command lines**, with prompts stripped.
+Tag a fence `console`, `shell-session`, or `terminal-session` — or add `{prompt=true}` to any language fence (for example, ```` ```bash {prompt=true} ````) — to enable **prompt/output separation**. Lines starting with a recognised prompt (`$`, `>`, `PS>`, `#`) are commands; all other lines are visually dimmed output. The copy button copies **only the command lines**, with prompts stripped.
 
 Continuation: a command line ending with `\` folds with the next continuation line into one copyable command.
 
@@ -638,7 +638,7 @@ org: myorg  space: dev
 
 Copied text: `cf login -a https://api.cf.eu10.hana.ondemand.com\ncf target -s dev`
 
-Existing `bash` fences **without** `{prompt}` are unchanged.
+Existing `bash` fences **without** `{prompt=true}` are unchanged.
 
 #### 3.6.2 Diff and focus markers
 

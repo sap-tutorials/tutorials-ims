@@ -1670,8 +1670,13 @@ async function main() {
       const { title, description, youWillLearn, prerequisites, level, frontmatter } = composed
 
       // Safety net: flag any registered directive left UNEXPANDED in the
-      // composed body (raw :name[…] in live prose, code spans/fences excluded).
-      const rawTokens = findUnexpandedDirectives(composed.body)
+      // composed body, prerequisites, or youWillLearn (raw :name[…] in live
+      // prose, code spans/fences excluded).
+      const rawTokens = [
+        ...findUnexpandedDirectives(composed.body),
+        ...findUnexpandedDirectives(composed.prerequisites),
+        ...composed.youWillLearn.flatMap(item => findUnexpandedDirectives(item)),
+      ]
       if (rawTokens.length > 0) {
         unexpandedDirectiveHits.push({ slug: t.slug, tokens: [...new Set(rawTokens)] })
       }
