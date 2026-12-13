@@ -420,6 +420,31 @@ export function resolveSlugFilter(
 }
 
 /**
+ * [#3429] Seed additional active public/single-repo slugs into `catalogBySlug`
+ * on the QA channel without overwriting entries already populated from
+ * `allTutorials` (which carry on-disk frontmatter `title` + `time`).
+ */
+export function seedXrefSlugsIntoCatalog(
+  catalogBySlug: Map<string, { title: string; time: number }>,
+  xrefSlugs: Iterable<string>,
+  catalogTitleBySlug: ReadonlyMap<string, string>,
+  excludedSlugs?: ReadonlySet<string>,
+): number {
+  let added = 0
+  for (const rawSlug of xrefSlugs) {
+    const slugLc = rawSlug.toLowerCase()
+    if (!slugLc || catalogBySlug.has(slugLc)) continue
+    if (excludedSlugs?.has(slugLc)) continue
+    catalogBySlug.set(slugLc, {
+      title: catalogTitleBySlug.get(slugLc) ?? rawSlug,
+      time: 0,
+    })
+    added++
+  }
+  return added
+}
+
+/**
  * Decide how an all-unknown (fatal) slug-targeted filter should be handled,
  * based on who triggered the run.
  *
@@ -1020,6 +1045,7 @@ async function main() {
   // the fail-loud slug-existence catalog below — a disk/hana/rest fallback may be
   // a stale or partial slug set, so we fail-open (undefined catalog) on those.
   let discoverySource: DiscoverySource | undefined
+  let extraXrefSlugs: string[] = []
   let discoveryMs = 0
   let metaMs = 0
 
@@ -1083,6 +1109,7 @@ async function main() {
     const discovery = await discoverAllTutorials()
     allTutorials = discovery.tutorials
     discoverySource = discovery.source
+    extraXrefSlugs = discovery.xrefSlugs ?? []
 
     // #2974 — Fail LOUD on a degraded QA fetch. QA discovery that fell back to
     // the disk/HANA cache means the github.com token couldn't reach the private
@@ -1112,6 +1139,7 @@ async function main() {
       if (excluded.size) {
         const before = allTutorials.length
         allTutorials = applyExclusion(allTutorials, excluded)
+        extraXrefSlugs = extraXrefSlugs.filter((s) => !excluded.has(s.toLowerCase()))
         console.log(`[fetch] excluded ${before - allTutorials.length} DELETED/INACTIVE tutorial(s) from discovery`)
       }
     }
@@ -1496,7 +1524,8 @@ async function main() {
       }
       catalogBySlug.set(slugLc, { title, time })
     }
-    console.log(`[xref] slug catalog enabled (${catalogBySlug.size} slugs; ${catalogTitleBySlug.size} titles from CAP catalog, frontmatter overrides where cached; dead :tutorial/::requires refs now fail the build)`)
+    const extraAdded = seedXrefSlugsIntoCatalog(catalogBySlug, extraXrefSlugs, catalogTitleBySlug)
+    console.log(`[xref] slug catalog enabled (${catalogBySlug.size} slugs${extraAdded ? ` incl. ${extraAdded} public xref slugs` : ''}; ${catalogTitleBySlug.size} titles from CAP catalog, frontmatter overrides where cached; dead :tutorial/::requires refs now fail the build)`)
   } else {
     console.log(`[xref] slug catalog DISABLED — discovery source '${discoverySource ?? 'cache'}' is not authoritative (fail-open on cross-ref validation)`)
   }
