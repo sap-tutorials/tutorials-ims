@@ -189,14 +189,17 @@ function applyWordBoundarySearch(query, term, variants = null) {
 
   // Multi-variant bidirectional naming OR clause: (v1_tok1 AND v1_tok2 ...) OR (v2_tok1 AND ...)
   const variantClauses = [];
+  const primaryTokens = [];
   const unionTokens = [];
   const seenTok = new Set();
-  for (const toks of variantTokenSets) {
+  for (let vi = 0; vi < variantTokenSets.length; vi++) {
+    const toks = variantTokenSets[vi];
     const tokenClauses = [];
     for (const tok of toks) {
       const safe = tok.replace(/[%_'\\]/g, '');
       if (!safe) continue;
       tokenClauses.push(_tokenAnyColumnSQL(safe));
+      if (vi === 0) primaryTokens.push(safe);
       if (!seenTok.has(safe)) {
         seenTok.add(safe);
         unionTokens.push(safe);
@@ -210,7 +213,30 @@ function applyWordBoundarySearch(query, term, variants = null) {
     const orExpr = cds.parse.expr(`(${variantClauses.join(' or ')})`);
     query.where(orExpr);
   }
-  return unionTokens;
+  // Rank with the original phrase tokens (falling back to unionTokens if empty)
+  // so generic words introduced by a variant name don't skew relevance ordering.
+  return primaryTokens.length ? primaryTokens : unionTokens;
+}
+
+// #3446: Shared bidirectional SAP Naming Center expansion + word-boundary filter.
+// Used identically by OData SearchableItems ($search), MCP search_tutorials,
+// and getFacets so result rows and facet chip counts always stay in lock-step.
+async function applyNamingAwareSearch(query, phrase) {
+  let queryVariants = [phrase];
+  let effectiveKgPhrase = phrase;
+  try {
+    const expanded = await expandQueryWithNaming(phrase);
+    if (Array.isArray(expanded?.queryVariants) && expanded.queryVariants.length > 1) {
+      queryVariants = expanded.queryVariants;
+    }
+    if (expanded?.expandedQuery) {
+      effectiveKgPhrase = expanded.expandedQuery;
+    }
+  } catch {
+    // fail-open to raw phrase
+  }
+  const tokens = applyWordBoundarySearch(query, phrase, queryVariants);
+  return { tokens, effectiveKgPhrase };
 }
 
 // Build the per-column "any token matches" OR fragment using the same
@@ -350,21 +376,7 @@ export default class SearchService extends cds.ApplicationService {
       delete sel.search;
       // #3446: Bidirectionally expand old ↔ new SAP product names so searching
       // an old name returns tutorials using the new name and vice versa.
-      // Fail-open to the original phrase if the Naming Center tables are absent.
-      let queryVariants = [phrase];
-      let effectiveKgPhrase = phrase;
-      try {
-        const expanded = await expandQueryWithNaming(phrase);
-        if (Array.isArray(expanded?.queryVariants) && expanded.queryVariants.length > 1) {
-          queryVariants = expanded.queryVariants;
-        }
-        if (expanded?.expandedQuery) {
-          effectiveKgPhrase = expanded.expandedQuery;
-        }
-      } catch {
-        // fail-open
-      }
-      const tokens = applyWordBoundarySearch(req.query, phrase, queryVariants);
+      const { tokens, effectiveKgPhrase } = await applyNamingAwareSearch(req.query, phrase);
 
       // Fetch flag once per request. Failure to read ChatSettings → skip KG
       // silently and use fuzzy-only rank (same behaviour as flag=false).
@@ -426,7 +438,7 @@ export default class SearchService extends cds.ApplicationService {
       // _searchRank DESC to ORDER BY so results are ranked by relevance before
       // the DB applies the LIMIT — consistent with the OData $search path.
       if (query) {
-        const tokens = applyWordBoundarySearch(q, query);
+        const { tokens } = await applyNamingAwareSearch(q, query);
         attachSearchRank(q, tokens);
       }
 
@@ -639,7 +651,7 @@ export default class SearchService extends cds.ApplicationService {
       // already capped by the search predicate and we only need three small
       // dimensions, so this is cheap and avoids the broken composition.
       let q = SELECT.from(SearchableItems).columns('taskType', 'experienceTag', 'primaryTag');
-      const tokens = search ? applyWordBoundarySearch(q, search) : [];
+      if (search) await applyNamingAwareSearch(q, search);
       if (taskTypes?.length) q.where({ taskType: { in: taskTypes } });
       if (experience?.length) q.where({ experienceTag: { in: experience } });
       if (products?.length) q.where({ primaryTag: { in: products } });
@@ -726,16 +738,44 @@ export default class SearchService extends cds.ApplicationService {
       }
     });
 
-    // #3384 Phase 4 — public anonymous SAP terminology lookup. Strictly uses
-    // `audience: 'public'` so internal author-only brand guidance is never exposed.
+    // #3384 Phase 4 / #3446 — public anonymous SAP terminology lookup.
+    // Strictly uses `audience: 'public'` so internal author-only brand guidance is
+    // never exposed. Runs fast lexical lookup first (zero AI Core cost); only falls
+    // back to vector similarity when lexical returns 0 matches AND
+    // ChatSettings.semanticSearchEnabled is ON AND the caller is within the per-IP
+    // semantic rate limit (fail-open to [] when off or rate-limited).
     this.on('lookup_sap_term', async (req) => {
       const { query, limit = 10 } = req.data || {};
       if (!query || typeof query !== 'string' || !query.trim()) return [];
+      const clampedLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
       try {
+        const lexicalHits = await lookupNamingTerms({
+          query,
+          limit: clampedLimit,
+          audience: 'public',
+          includeVectorFallback: false,
+        });
+        if (lexicalHits.length > 0) return lexicalHits;
+
+        const settings = await readChatSettings();
+        if (!settings.semanticSearchEnabled) return [];
+
+        const ip = clientIpOf(req);
+        try {
+          const limiter = await getSemanticLimiter();
+          limiter.check(ip);
+        } catch (err) {
+          if (err instanceof IpRateLimitError) {
+            return [];
+          }
+          throw err;
+        }
+
         return await lookupNamingTerms({
           query,
-          limit: Math.min(Math.max(Number(limit) || 10, 1), 50),
+          limit: clampedLimit,
           audience: 'public',
+          includeVectorFallback: true,
         });
       } catch (err) {
         LOG.warn('lookup_sap_term failed, returning []:', err.message);

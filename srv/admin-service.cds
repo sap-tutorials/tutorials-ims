@@ -1272,13 +1272,14 @@ service AdminService {
   };
 
   @requires: 'Admin'
-  action seedNamingEmbeddings(batchLimit : Integer, force : Boolean) returns {
-    processed : Integer;
-    embedded  : Integer;
-    skipped   : Integer;
-    failed    : Integer;
-    remaining : Integer;
-    mode      : String;
+  action seedNamingEmbeddings(batchLimit : Integer, force : Boolean, afterId : String) returns {
+    processed   : Integer;
+    embedded    : Integer;
+    skipped     : Integer;
+    failed      : Integer;
+    remaining   : Integer;
+    nextAfterId : String;
+    mode        : String;
   };
 
   // Phase 2-B (#464): Secrets-visibility metadata-only.

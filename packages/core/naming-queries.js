@@ -29,7 +29,9 @@ const { SELECT } = cds.ql;
 const HANA_NAMING_TABLE = 'COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES';
 const SQLITE_NAMING_TABLE = 'com_sap_developers_ims_NamingEntries';
 const EXPANSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const EXPANSION_EMPTY_TTL_MS = 5 * 1000;
 const VECTOR_FALLBACK_MIN_SCORE = 0.35;
+const HANA_NCLOB_COLS = new Set(['formerlyKnownAs', 'relationships']);
 
 // Shared state on globalThis so Windows Vitest module-instance splits between
 // cds.serve() and direct test imports see the same caches and test seams.
@@ -37,6 +39,7 @@ const _namingState = (globalThis[Symbol.for('ims.namingQueries.state')] ??= {
   bundleCache: null,
   expansionCache: null,
   expansionCacheExpiresAt: 0,
+  expansionPromise: null,
   embedFn: null,
 });
 
@@ -144,9 +147,15 @@ const ALL_AUTHOR_ENTRY_COLUMNS = [
 
 function parseArrayField(val) {
   if (Array.isArray(val)) return val;
-  if (typeof val === 'string' && val.startsWith('[')) {
+  let str = val;
+  if (Buffer.isBuffer(val)) {
+    str = val.toString('utf8');
+  } else if (val instanceof Uint8Array) {
+    str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  }
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
     try {
-      const parsed = JSON.parse(val);
+      const parsed = JSON.parse(str);
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
@@ -212,6 +221,7 @@ export function invalidateNamingBundleCache() {
   _namingState.bundleCache = null;
   _namingState.expansionCache = null;
   _namingState.expansionCacheExpiresAt = 0;
+  _namingState.expansionPromise = null;
 }
 
 /**
@@ -371,13 +381,13 @@ export async function buildNamingBundle({ clientEtag = null } = {}) {
  * @param {string} opts.query
  * @param {number} [opts.limit=15]
  * @param {'author'|'public'} [opts.audience='public']
- * @param {boolean} [opts.includeVectorFallback=true]
+ * @param {boolean} [opts.includeVectorFallback=false] Opt-in semantic fallback when lexical finds 0 matches.
  */
 export async function lookupNamingTerms({
   query,
   limit = 15,
   audience = 'public',
-  includeVectorFallback = true,
+  includeVectorFallback = false,
 } = {}) {
   const q = String(query || '').trim();
   if (!q) return [];
@@ -463,10 +473,11 @@ export async function lookupNamingTerms({
     }
   }
 
-  // 4) Semantic vector fallback (#3446): fill remaining slots via cosine similarity
-  //    over public-safe NamingEntries embeddings. Strictly fail-open so lexical
-  //    lookup never errors when embeddings are unpopulated or AI Core is absent.
-  if (includeVectorFallback && matchedById.size < clampedLimit && q.length >= 3) {
+  // 4) Semantic vector fallback (#3446): opt-in and runs ONLY when lexical lookup
+  //    found zero matches, so exact/mapped/substring queries never burn an AI Core
+  //    embed call. Callers on anonymous surfaces MUST gate this behind
+  //    ChatSettings.semanticSearchEnabled + per-IP rate limiting. Strictly fail-open.
+  if (includeVectorFallback && matchedById.size === 0 && q.length >= 3) {
     try {
       const db = cds.db;
       const { model } = await resolveEmbeddingSettings();
@@ -474,7 +485,16 @@ export async function lookupNamingTerms({
       if (qVec && qVec.length > 0 && db) {
         const fetchLimit = Math.min(clampedLimit * 2, 50);
         if (isHanaDb(db)) {
-          const selectCols = cols.map((c) => `"${c.toUpperCase()}"`).join(', ');
+          // Materialize NCLOB array columns as inline NVARCHAR(4000) so raw HANA
+          // reads never hand back an expired LOB locator or unreadable stream.
+          const selectCols = cols
+            .map((c) => {
+              const upper = c.toUpperCase();
+              return HANA_NCLOB_COLS.has(c)
+                ? `TO_NVARCHAR(SUBSTRING("${upper}", 1, 4000)) AS "${upper}"`
+                : `"${upper}"`;
+            })
+            .join(', ');
           const sql = `
             SELECT TOP ${fetchLimit}
               ${selectCols},
@@ -554,12 +574,7 @@ export async function lookupNamingTerms({
   });
 }
 
-async function getExpansionIndex() {
-  const now = Date.now();
-  if (_namingState.expansionCache && now < _namingState.expansionCacheExpiresAt) {
-    return _namingState.expansionCache;
-  }
-
+async function loadExpansionIndex() {
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
   if (!NamingTermMappings || !NamingEntries) {
     return { forwardRules: [], reverseRules: [] };
@@ -571,7 +586,7 @@ async function getExpansionIndex() {
       .where({ confidence: 'HIGH', kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } }),
     SELECT.from(NamingEntries)
       .columns('ID', 'canonicalName', 'formerlyKnownAs')
-      .where`status is null or status = 'Approved'`,
+      .where`formerlyKnownAs is not null and (status is null or status = 'Approved')`,
   ]);
 
   // 1) Forward rules (old / unapproved name → canonicalName), longest term first
@@ -620,13 +635,35 @@ async function getExpansionIndex() {
     }))
     .sort((a, b) => b.canonicalName.length - a.canonicalName.length);
 
-  const index = { forwardRules, reverseRules };
-  // Avoid caching an empty table across unit tests that seed rows mid-suite.
-  if (forwardRules.length > 0 || reverseRules.length > 0) {
-    _namingState.expansionCache = index;
-    _namingState.expansionCacheExpiresAt = now + EXPANSION_CACHE_TTL_MS;
+  return { forwardRules, reverseRules };
+}
+
+async function getExpansionIndex() {
+  const now = Date.now();
+  if (_namingState.expansionCache && now < _namingState.expansionCacheExpiresAt) {
+    return _namingState.expansionCache;
   }
-  return index;
+  if (_namingState.expansionPromise) {
+    return _namingState.expansionPromise;
+  }
+
+  const promise = loadExpansionIndex()
+    .then((index) => {
+      const hasRules = index.forwardRules.length > 0 || index.reverseRules.length > 0;
+      _namingState.expansionCache = index;
+      // Cache populated indexes for 5 min; cache empty indexes briefly (5s) to avoid
+      // per-request DB scans on an unseeded environment while staying responsive after seed.
+      _namingState.expansionCacheExpiresAt = Date.now() + (hasRules ? EXPANSION_CACHE_TTL_MS : EXPANSION_EMPTY_TTL_MS);
+      return index;
+    })
+    .finally(() => {
+      if (_namingState.expansionPromise === promise) {
+        _namingState.expansionPromise = null;
+      }
+    });
+
+  _namingState.expansionPromise = promise;
+  return promise;
 }
 
 /**

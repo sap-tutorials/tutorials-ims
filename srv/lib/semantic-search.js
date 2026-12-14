@@ -342,9 +342,15 @@ async function searchTechEd({ db, qVec, topK }) {
 
 function parseJsonStringArray(val) {
   if (Array.isArray(val)) return val.filter(Boolean).map(String);
-  if (typeof val === 'string' && val.trim().startsWith('[')) {
+  let str = val;
+  if (Buffer.isBuffer(val)) {
+    str = val.toString('utf8');
+  } else if (val instanceof Uint8Array) {
+    str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  }
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
     try {
-      const parsed = JSON.parse(val);
+      const parsed = JSON.parse(str);
       return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
     } catch {
       return [];
@@ -386,7 +392,7 @@ async function searchNaming({ db, qVec, topK }) {
           "SLUG" AS "slug",
           "CANONICALNAME" AS "title",
           "APPROVEDABBREVIATION" AS "abbr",
-          "FORMERLYKNOWNAS" AS "former",
+          TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000)) AS "former",
           "DEFINITION" AS "definition",
           "PUBLICDOCSURL" AS "url",
           COSINE_SIMILARITY("EMBEDDINGVEC", TO_REAL_VECTOR(?)) AS "score"

@@ -405,8 +405,8 @@ export function buildToolRegistry({ settings, pageContext, isAdmin = false } = {
  */
 export function buildSystemPromptLines({ settings, pageContext, isAdmin = false } = {}) {
   const lines = [];
-  // Devtoberfest / advocates use minimal tool sets with none of these — skip.
-  if (pageContext?.kind === 'devtoberfest' || pageContext?.kind === 'advocates') return lines;
+  // Devtoberfest / advocates / puzzle use minimal tool sets with none of these — skip.
+  if (pageContext?.kind === 'devtoberfest' || pageContext?.kind === 'advocates' || pageContext?.kind === 'puzzle') return lines;
   // Same guard as buildToolRegistry: the tool is only registered on the
   // standard learner/admin path.
   lines.push(
@@ -817,10 +817,19 @@ export async function dispatchTool(name, args, user) {
       }
       const { lookupNamingTerms } = await import('./naming/naming-queries.js');
       const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 10);
+      let allowVectorFallback = false;
+      try {
+        const { ChatSettings } = cds.entities('com.sap.developers.ims');
+        const settings = ChatSettings ? await SELECT.one.from(ChatSettings) : null;
+        allowVectorFallback = Boolean(settings?.ragEnabled || settings?.semanticSearchEnabled);
+      } catch {
+        // fail-open: lexical-only
+      }
       const terms = await lookupNamingTerms({
         query: args.query.trim(),
         limit,
         audience: 'public',
+        includeVectorFallback: allowVectorFallback,
       });
       return { terms: terms || [] };
     } catch (err) {

@@ -195,10 +195,15 @@ export async function syncNamingCatalog({
     const isHanaDb = db?.kind === 'hana' || db?.options?.kind === 'hana' || db?.constructor?.name === 'HANAService';
     for (const { ID, patch } of entriesToUpdate) {
       await db.run(UPDATE(NamingEntries).set(patch).where({ ID }));
-      if (isHanaDb) {
+    }
+    if (isHanaDb && entriesToUpdate.length > 0) {
+      const updatedIds = entriesToUpdate.map((u) => u.ID);
+      for (let i = 0; i < updatedIds.length; i += CHUNK_SIZE) {
+        const chunk = updatedIds.slice(i, i + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
         await db.run(
-          `UPDATE "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES" SET "EMBEDDINGVEC" = NULL WHERE "ID" = ?`,
-          [ID],
+          `UPDATE "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES" SET "EMBEDDINGVEC" = NULL WHERE "ID" IN (${placeholders})`,
+          chunk,
         );
       }
     }

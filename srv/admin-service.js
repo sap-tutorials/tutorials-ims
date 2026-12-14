@@ -3618,10 +3618,28 @@ export default class AdminService extends cds.ApplicationService {
     });
 
     this.on('seedNamingEmbeddings', async (req) => {
-      const { batchLimit, force = false } = req.data || {};
-      const { runNamingEmbeddingBackfill } = await import('./jobs/naming-embedding-job.js');
-      const db = await cds.connect.to('db');
-      return runNamingEmbeddingBackfill(null, { db, batchLimit, force: force === true });
+      const { batchLimit, force = false, afterId = null } = req.data || {};
+      // Keep synchronous admin invocations safely below router request timeouts
+      // (default 250, hard cap 2000; callers paginate with `afterId` when `force: true`).
+      const safeLimit = Math.min(Math.max(Number(batchLimit) || 250, 1), 2000);
+      const { acquireLock, releaseLock } = await import('./jobs/job-lock.js');
+      const lockHolder = `admin:${req.user?.id || 'unknown'}:${Date.now()}`;
+      const locked = await acquireLock('naming-embedding-backfill', lockHolder, 30 * 60 * 1000);
+      if (!locked) {
+        return req.reject(409, 'Naming embedding backfill is already running.');
+      }
+      try {
+        const { runNamingEmbeddingBackfill } = await import('./jobs/naming-embedding-job.js');
+        const db = await cds.connect.to('db');
+        return await runNamingEmbeddingBackfill(null, {
+          db,
+          batchLimit: safeLimit,
+          force: force === true,
+          afterId,
+        });
+      } finally {
+        try { await releaseLock('naming-embedding-backfill', lockHolder); } catch { /* best-effort */ }
+      }
     });
 
     // Task 17 (#600) — audit listener for the TutorialProgressReset event

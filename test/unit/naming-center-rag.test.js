@@ -35,6 +35,9 @@ import {
   _setTestEmbedClient as setSemanticEmbed,
   _resetForTest as resetSemantic,
 } from '../../srv/lib/semantic-search.js';
+import { _resetForTest as resetSearchService } from '../../srv/search-service.js';
+import { _resetCacheForTests as resetSearchSettings } from '../../srv/lib/runtime-config/search-settings.js';
+import { acquireLock, releaseLock } from '../../srv/jobs/job-lock.js';
 import {
   buildToolRegistry,
   buildSystemPromptLines,
@@ -113,14 +116,21 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       NamingTermMappings,
       NamingImportRuns,
       Tutorials,
+      ContentCurrent,
+      ChatSettings,
+      JobLocks,
     } = cds.entities('com.sap.developers.ims');
 
     await DELETE.from(NamingTermMappings);
     await DELETE.from(NamingEntries);
     await DELETE.from(NamingImportRuns);
     await DELETE.from(Tutorials).where({ ID: { in: ['tid-3446-old', 'tid-3446-new'] } });
+    await DELETE.from(ContentCurrent).where({ slug: { in: ['legacy-cpi-tutorial', 'modern-is-tutorial'] } });
+    await DELETE.from(ChatSettings);
+    await DELETE.from(JobLocks).where({ jobName: 'naming-embedding-backfill' });
     invalidateNamingBundleCache();
     resetNamingJob();
+    resetSearchService();
     _setTestNamingEmbedClient(null);
     await resetSemantic();
 
@@ -134,6 +144,7 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
 
   afterEach(async () => {
     resetNamingJob();
+    resetSearchService();
     _setTestNamingEmbedClient(null);
     await resetSemantic();
     invalidateNamingBundleCache();
@@ -167,6 +178,15 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       expect(text).not.toContain('brand.sap.com');
       expect(text).not.toContain('73554900100800003241');
       expect(text).not.toContain('INTERNAL_TRANSLATION_NOTE');
+    });
+
+    it('decodes Buffer-shaped formerlyKnownAs (HANA LOB resilience)', () => {
+      const text = buildNamingEmbeddingText({
+        canonicalName: 'SAP Integration Suite',
+        formerlyKnownAs: Buffer.from(JSON.stringify(['SAP Cloud Platform Integration Suite']), 'utf8'),
+        definition: 'Connects systems.',
+      });
+      expect(text).toContain('Formerly known as: SAP Cloud Platform Integration Suite');
     });
 
     it('version-qualifies HANA AI Core embedding model names safely', () => {
@@ -235,10 +255,48 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       const updateCall = calls.find((c) => c.sql.includes('UPDATE "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES"'));
       expect(updateCall).toBeDefined();
       expect(updateCall.sql).toContain('VECTOR_EMBEDDING(');
+      expect(updateCall.sql).toContain('CAST(? AS NVARCHAR(5000))');
       expect(updateCall.sql).toContain("'DOCUMENT'");
       expect(updateCall.sql).toContain("'text-embedding-3-small.1'");
       expect(updateCall.sql).toContain('TUTORIALS_AICORE');
       expect(updateCall.params.some((p) => String(p).includes('Formerly known as: SAP Cloud Platform Integration Suite'))).toBe(true);
+
+      const selectCall = calls.find((c) => c.sql.includes('SELECT TOP'));
+      expect(selectCall.sql).toContain('TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000))');
+    });
+
+    it('paginates force:true runs cleanly using afterId keyset cursor and accurate remaining count', async () => {
+      setNamingJobEmbed(async (inputs) => inputs.map(() => unitVec(0)));
+      // Initial non-forced seed embeds both rows
+      const initial = await runNamingEmbeddingBackfill('init-seed');
+      expect(initial).toMatchObject({ embedded: 2, remaining: 0, nextAfterId: null });
+
+      // Forced page 1 (batchLimit=1 across 2 rows) -> remaining: 1, nextAfterId set
+      const page1 = await runNamingEmbeddingBackfill('force-p1', { force: true, batchLimit: 1 });
+      expect(page1.embedded).toBe(1);
+      expect(page1.remaining).toBe(1);
+      expect(typeof page1.nextAfterId).toBe('string');
+
+      // Forced page 2 via AdminService with afterId -> embeds second row, remaining: 0, nextAfterId: null
+      const { status, data: page2 } = await POST(
+        '/admin/seedNamingEmbeddings',
+        { batchLimit: 1, force: true, afterId: page1.nextAfterId },
+        ADMIN_AUTH,
+      );
+      expect(status).toBe(200);
+      expect(page2).toMatchObject({ processed: 1, embedded: 1, remaining: 0, nextAfterId: null });
+    });
+
+    it('rejects AdminService.seedNamingEmbeddings with 409 when backfill lock is already held', async () => {
+      const held = await acquireLock('naming-embedding-backfill', 'other-worker', 60_000);
+      expect(held).toBe(true);
+      try {
+        await expect(
+          POST('/admin/seedNamingEmbeddings', { batchLimit: 10 }, ADMIN_AUTH),
+        ).rejects.toMatchObject({ response: { status: 409 } });
+      } finally {
+        await releaseLock('naming-embedding-backfill', 'other-worker');
+      }
     });
 
     it('falls back cleanly to Node embed() + TO_REAL_VECTOR when TUTORIALS_AICORE fails on HANA', async () => {
@@ -314,8 +372,8 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       expect(newToOld.queryVariants).toContain('How to configure SAP Cloud Platform Integration Suite');
     });
 
-    it('SearchService.SearchableItems finds BOTH old-name and new-name tutorials regardless of which name is searched', async () => {
-      const { Tutorials } = cds.entities('com.sap.developers.ims');
+    it('SearchService.SearchableItems, getFacets, MCP search_tutorials & Joule searchTutorials all find BOTH old-name and new-name tutorials', async () => {
+      const { Tutorials, ContentCurrent } = cds.entities('com.sap.developers.ims');
       await INSERT.into(Tutorials).entries([
         {
           ID: 'tid-3446-old',
@@ -332,20 +390,49 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
           status: 'ACTIVE',
         },
       ]);
+      await INSERT.into(ContentCurrent).entries([
+        { slug: 'legacy-cpi-tutorial' },
+        { slug: 'modern-is-tutorial' },
+      ]);
 
-      // Search with OLD name -> finds BOTH legacy AND modern tutorials!
+      // 1) OData SearchableItems — OLD name -> finds BOTH
       const oldRes = await GET(`/search/SearchableItems?$search=${encodeURIComponent('SAP Cloud Platform Integration Suite')}`);
       expect(oldRes.status).toBe(200);
       const oldSlugs = (oldRes.data?.value || []).map((r) => r.slug);
       expect(oldSlugs).toContain('legacy-cpi-tutorial');
       expect(oldSlugs).toContain('modern-is-tutorial');
 
-      // Search with NEW name -> finds BOTH modern AND legacy tutorials!
+      // 2) OData SearchableItems — NEW name -> finds BOTH
       const newRes = await GET(`/search/SearchableItems?$search=${encodeURIComponent('SAP Integration Suite')}`);
       expect(newRes.status).toBe(200);
       const newSlugs = (newRes.data?.value || []).map((r) => r.slug);
       expect(newSlugs).toContain('modern-is-tutorial');
       expect(newSlugs).toContain('legacy-cpi-tutorial');
+
+      // 3) getFacets — counts stay in lock-step with SearchableItems in both directions
+      const oldFacets = await GET(`/search/getFacets(search='${encodeURIComponent('SAP Cloud Platform Integration Suite')}')`);
+      expect(oldFacets.status).toBe(200);
+      expect(oldFacets.data.totalCount).toBe(2);
+
+      const newFacets = await GET(`/search/getFacets(search='${encodeURIComponent('SAP Integration Suite')}')`);
+      expect(newFacets.status).toBe(200);
+      expect(newFacets.data.totalCount).toBe(2);
+
+      // 4) MCP search_tutorials — finds BOTH in both directions
+      const mcpOld = await GET(`/search/search_tutorials(query='${encodeURIComponent('SAP Cloud Platform Integration Suite')}')`);
+      expect(mcpOld.status).toBe(200);
+      expect((mcpOld.data?.value || []).map((r) => r.slug).sort()).toEqual(['legacy-cpi-tutorial', 'modern-is-tutorial']);
+
+      const mcpNew = await GET(`/search/search_tutorials(query='${encodeURIComponent('SAP Integration Suite')}')`);
+      expect(mcpNew.status).toBe(200);
+      expect((mcpNew.data?.value || []).map((r) => r.slug).sort()).toEqual(['legacy-cpi-tutorial', 'modern-is-tutorial']);
+
+      // 5) Joule dispatchTool('searchTutorials', ...) — finds BOTH in both directions
+      const jouleOld = await dispatchTool('searchTutorials', { query: 'SAP Cloud Platform Integration Suite' }, null);
+      expect(jouleOld.map((h) => h.slug).sort()).toEqual(['legacy-cpi-tutorial', 'modern-is-tutorial']);
+
+      const jouleNew = await dispatchTool('searchTutorials', { query: 'SAP Integration Suite' }, null);
+      expect(jouleNew.map((h) => h.slug).sort()).toEqual(['legacy-cpi-tutorial', 'modern-is-tutorial']);
     });
 
     it('semanticSearch expands old<->new names before embedding', async () => {
@@ -383,6 +470,7 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
         query: 'push operational pager warnings',
         limit: 5,
         audience: 'public',
+        includeVectorFallback: true,
       });
       expect(publicHits.length).toBeGreaterThanOrEqual(1);
       expect(publicHits[0].canonicalName).toBe('SAP alert notification service on SAP platform');
@@ -396,6 +484,7 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
         query: 'push operational pager warnings',
         limit: 5,
         audience: 'author',
+        includeVectorFallback: true,
       });
       expect(authorHits[0].canonicalName).toBe('SAP alert notification service on SAP platform');
       expect(authorHits[0].matchReason).toBe('SEMANTIC_MATCH');
@@ -403,11 +492,136 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       expect(authorHits[0].brandUrl).toContain('brand.sap.com');
     });
 
+    it('never calls embed() on anonymous lookup_sap_term when semanticSearchEnabled is off or when lexical already matches', async () => {
+      setNamingJobEmbed(async (inputs) => inputs.map(() => unitVec(1)));
+      await runNamingEmbeddingBackfill('gate-seed');
+
+      let embedCalls = 0;
+      _setTestNamingEmbedClient(async () => {
+        embedCalls++;
+        return [unitVec(1)];
+      });
+
+      // 1) Flag OFF: conceptual miss must NOT call embed()
+      const offRes = await GET(`/search/lookup_sap_term(query='${encodeURIComponent('push operational pager warnings')}')`);
+      expect(offRes.status).toBe(200);
+      expect(offRes.data?.value || []).toEqual([]);
+      expect(embedCalls).toBe(0);
+
+      // 2) Turn semanticSearchEnabled ON
+      const { ChatSettings } = cds.entities('com.sap.developers.ims');
+      await INSERT.into(ChatSettings).entries({
+        ID: '00000000-0000-0000-0000-00000000c8a7',
+        semanticSearchEnabled: true,
+      });
+      resetSearchService();
+
+      // 3) Lexical hit must STILL NOT call embed() (zero wasted AI Core calls)
+      const lexRes = await GET(`/search/lookup_sap_term(query='${encodeURIComponent('SAP Integration Suite')}')`);
+      expect(lexRes.status).toBe(200);
+      expect(lexRes.data?.value?.[0]?.canonicalName).toBe('SAP Integration Suite');
+      expect(embedCalls).toBe(0);
+
+      // 4) Lexical miss with flag ON calls embed() and returns semantic hit (public-safe)
+      const semRes = await GET(`/search/lookup_sap_term(query='${encodeURIComponent('push operational pager warnings')}')`);
+      expect(semRes.status).toBe(200);
+      expect(semRes.data?.value?.length).toBeGreaterThanOrEqual(1);
+      expect(semRes.data.value[0].matchReason).toBe('SEMANTIC_MATCH');
+      expect(semRes.data.value[0]).not.toHaveProperty('usageGuidance');
+      expect(embedCalls).toBe(1);
+
+      // 5) Exhaust per-IP semantic budget (rateLimitMax=1): second conceptual miss
+      //    skips vector fallback without calling embed()
+      const { SearchSettings } = cds.entities('com.sap.developers.ims');
+      await DELETE.from(SearchSettings);
+      await INSERT.into(SearchSettings).entries({
+        ID: cds.utils.uuid(),
+        rateLimitMax: 1,
+        rateLimitWindowMs: 60000,
+      });
+      resetSearchSettings();
+      resetSearchService();
+
+      const firstBudgeted = await GET(`/search/lookup_sap_term(query='${encodeURIComponent('push operational pager warnings')}')`);
+      expect(firstBudgeted.data?.value?.length).toBeGreaterThanOrEqual(1);
+      expect(embedCalls).toBe(2);
+
+      const secondRateLimited = await GET(`/search/lookup_sap_term(query='${encodeURIComponent('push operational pager warnings')}')`);
+      expect(secondRateLimited.status).toBe(200);
+      expect(secondRateLimited.data?.value || []).toEqual([]);
+      expect(embedCalls).toBe(2); // did NOT burn another AI Core embed call
+      await DELETE.from(SearchSettings);
+      resetSearchSettings();
+    });
+
+    it('enforces public-only SQL projection and NCLOB TO_NVARCHAR cast on the HANA raw vector fallback path', async () => {
+      _setTestNamingEmbedClient(async () => [unitVec(0)]);
+      const origDb = cds.db;
+      const seenSql = [];
+      const fakeHanaDb = {
+        kind: 'hana',
+        run: vi.fn(async (arg, params) => {
+          if (typeof arg === 'string') {
+            seenSql.push({ sql: arg, params });
+            return [
+              {
+                ID: 'hana-id-1',
+                REQUESTID: '19758',
+                SLUG: 'sap-integration-suite',
+                CANONICALNAME: 'SAP Integration Suite',
+                STATUS: 'Approved',
+                NAMETYPE: 'Service',
+                PRODUCTCATEGORY: 'Technology Platform',
+                INDUSTRYLOB: 'Integration',
+                RELATIONSHIPS: '["SAP BTP"]',
+                DESCRIPTORS: 'suite',
+                APPROVEDABBREVIATION: '',
+                TRADEMARK: '',
+                DEFINITION: 'Cloud integration suite.',
+                FORMERLYKNOWNAS: '["SAP Cloud Platform Integration Suite"]',
+                SHORTTOOLTIP: 'Integration suite',
+                PUBLICDOCSURL: 'https://help.sap.com/is',
+                SEM_SCORE: 0.91,
+              },
+            ];
+          }
+          // Lexical CDS QL queries return empty so step 4 (HANA vector fallback) fires
+          return [];
+        }),
+      };
+      cds.db = fakeHanaDb;
+      try {
+        const hits = await lookupNamingTerms({
+          query: 'enterprise messaging middleware',
+          audience: 'public',
+          includeVectorFallback: true,
+        });
+        expect(hits).toHaveLength(1);
+        expect(hits[0].canonicalName).toBe('SAP Integration Suite');
+        expect(hits[0].formerlyKnownAs).toEqual(['SAP Cloud Platform Integration Suite']);
+        expect(hits[0].matchReason).toBe('SEMANTIC_MATCH');
+        expect(hits[0]).not.toHaveProperty('usageGuidance');
+        expect(hits[0]).not.toHaveProperty('brandUrl');
+
+        expect(seenSql).toHaveLength(1);
+        expect(seenSql[0].sql).toContain('TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000))');
+        expect(seenSql[0].sql).not.toContain('USAGEGUIDANCE');
+        expect(seenSql[0].sql).not.toContain('BRANDURL');
+        expect(seenSql[0].sql).not.toContain('INCORRECTTERMSRAW');
+      } finally {
+        cds.db = origDb;
+      }
+    });
+
     it('fails open when embedding client throws', async () => {
       _setTestNamingEmbedClient(async () => {
         throw new Error('AI Core unavailable');
       });
-      const hits = await lookupNamingTerms({ query: 'completely unknown xyzzy', audience: 'public' });
+      const hits = await lookupNamingTerms({
+        query: 'completely unknown xyzzy',
+        audience: 'public',
+        includeVectorFallback: true,
+      });
       expect(hits).toEqual([]);
     });
   });
@@ -427,14 +641,20 @@ describe('SAP Naming Center Embeddings, RAG & Bidirectional Search (#3446)', () 
       }
     });
 
-    it('wires lookupSapTerm guidance into buildSystemPromptLines and live buildSystemPrompt', async () => {
+    it('wires lookupSapTerm guidance into buildSystemPromptLines and live buildSystemPrompt (excluding devtoberfest/advocates/puzzle)', async () => {
       expect(buildSystemPromptLines({ settings: {} }).join('\n')).toContain('lookupSapTerm');
+
+      for (const kind of ['devtoberfest', 'advocates', 'puzzle']) {
+        expect(buildSystemPromptLines({ settings: {}, pageContext: { kind } }).join('\n')).not.toContain('lookupSapTerm');
+      }
 
       const learnerPrompt = await buildSystemPrompt({ kind: 'generic' }, null, {});
       expect(learnerPrompt).toContain('lookupSapTerm');
 
-      const dtfPrompt = await buildSystemPrompt({ kind: 'devtoberfest' }, null, {});
-      expect(dtfPrompt).not.toContain('lookupSapTerm');
+      for (const kind of ['devtoberfest', 'advocates', 'puzzle']) {
+        const prompt = await buildSystemPrompt({ kind }, null, {});
+        expect(prompt).not.toContain('lookupSapTerm');
+      }
     });
 
     it('dispatches lookupSapTerm with public-safe projection in both old->new and new->old directions', async () => {

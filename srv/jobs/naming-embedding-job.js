@@ -67,9 +67,15 @@ function hanaVecStr(vec) {
 
 function parseArrayField(val) {
   if (Array.isArray(val)) return val.filter(Boolean).map(String);
-  if (typeof val === 'string' && val.trim().startsWith('[')) {
+  let str = val;
+  if (Buffer.isBuffer(val)) {
+    str = val.toString('utf8');
+  } else if (val instanceof Uint8Array) {
+    str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  }
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
     try {
-      const parsed = JSON.parse(val);
+      const parsed = JSON.parse(str);
       return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
     } catch {
       return [];
@@ -168,7 +174,9 @@ async function embedChunkDbNativeHana(db, items, hanaModel, remoteSource) {
   const idParams = [];
 
   for (const item of items) {
-    caseClauses.push('WHEN ? THEN ?');
+    // Explicit CAST(? AS NVARCHAR(5000)) so HANA can always infer the parameter
+    // data type inside VECTOR_EMBEDDING(CASE ... END, ...).
+    caseClauses.push('WHEN ? THEN CAST(? AS NVARCHAR(5000))');
     caseParams.push(item.ID, item.text);
     idPlaceholders.push('?');
     idParams.push(item.ID);
@@ -220,26 +228,28 @@ async function embedChunkViaNode(db, entity, items, model, hana) {
 }
 
 /**
- * Backfill embeddings for `NamingEntries` rows missing a vector (or all rows
- * when `force: true`).
+ * Backfill embeddings for `NamingEntries` rows missing a vector (or paginated
+ * across all Approved rows when `force: true` using the `afterId` keyset cursor).
  *
  * @param {string} [_logId]
  * @param {object} [opts]
  * @param {number} [opts.batchLimit=2000]  Max entries to process in this run (clamped [1, 20000]).
- * @param {boolean} [opts.force=false]     Re-embed all Approved entries even if already populated.
+ * @param {boolean} [opts.force=false]     Re-embed Approved entries even if already populated (keyset-paginated via `afterId`).
+ * @param {string} [opts.afterId]          Optional keyset cursor (`ID > afterId`) for multi-page `force: true` runs.
  * @param {boolean} [opts.useDbNative=true] Prefer HANA DB-native `VECTOR_EMBEDDING` on HANA.
  * @param {object} [opts.db]               Optional connected CDS db service.
- * @returns {Promise<{processed:number, embedded:number, skipped:number, failed:number, remaining:number, mode:string}>}
+ * @returns {Promise<{processed:number, embedded:number, skipped:number, failed:number, remaining:number, nextAfterId:string|null, mode:string}>}
  */
 export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
   const db = opts.db || (await cds.connect.to('db'));
   const { NamingEntries } = cds.entities('com.sap.developers.ims');
   if (!NamingEntries) {
-    return { processed: 0, embedded: 0, skipped: 0, failed: 0, remaining: 0, mode: 'noop' };
+    return { processed: 0, embedded: 0, skipped: 0, failed: 0, remaining: 0, nextAfterId: null, mode: 'noop' };
   }
 
   const batchLimit = Math.min(Math.max(Number(opts.batchLimit) || DEFAULT_BATCH_LIMIT, 1), 20000);
   const force = opts.force === true;
+  const afterId = typeof opts.afterId === 'string' && opts.afterId.trim() ? opts.afterId.trim() : null;
   const hana = isHana(db);
   const { model } = await resolveEmbeddingSettings();
   const hanaModel = resolveHanaEmbeddingModel(model);
@@ -247,17 +257,25 @@ export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
 
   let rawRows;
   if (hana) {
-    const whereClause = force
-      ? `WHERE ("STATUS" IS NULL OR "STATUS" = 'Approved')`
-      : `WHERE "EMBEDDINGVEC" IS NULL AND ("STATUS" IS NULL OR "STATUS" = 'Approved')`;
+    const conditions = [`("STATUS" IS NULL OR "STATUS" = 'Approved')`];
+    const params = [];
+    if (!force) {
+      conditions.push(`"EMBEDDINGVEC" IS NULL`);
+    }
+    if (afterId) {
+      conditions.push(`"ID" > ?`);
+      params.push(afterId);
+    }
     const sql = `
       SELECT TOP ${batchLimit}
         "ID", "CANONICALNAME", "APPROVEDABBREVIATION", "NAMETYPE",
-        "PRODUCTCATEGORY", "DESCRIPTORS", "FORMERLYKNOWNAS", "DEFINITION"
+        "PRODUCTCATEGORY", "DESCRIPTORS",
+        TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000)) AS "FORMERLYKNOWNAS",
+        "DEFINITION"
       FROM "${HANA_TABLE}"
-      ${whereClause}
+      WHERE ${conditions.join(' AND ')}
       ORDER BY "ID" ASC`;
-    rawRows = (await db.run(sql)) || [];
+    rawRows = (await db.run(sql, params)) || [];
   } else {
     let q = SELECT.from(NamingEntries)
       .columns(
@@ -276,13 +294,18 @@ export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
     if (!force) {
       q = q.where('embedding is null');
     }
+    if (afterId) {
+      q = q.where({ ID: { '>': afterId } });
+    }
     rawRows = (await db.run(q)) || [];
   }
 
   const items = [];
   let skipped = 0;
+  let lastProcessedId = null;
   for (const r of rawRows) {
     const norm = normalizeRow(r);
+    if (norm.ID) lastProcessedId = norm.ID;
     const text = buildNamingEmbeddingText(norm);
     if (!norm.ID || !text) {
       skipped++;
@@ -328,10 +351,29 @@ export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
   }
 
   // Count remaining rows still needing embeddings so callers/admins know whether
-  // another pass is needed.
+  // another pass is needed. In `force` mode, count rows past the keyset cursor
+  // (`ID > lastProcessedId`) so multi-page forced re-embeds paginate cleanly.
   let remaining = 0;
   try {
-    if (hana) {
+    if (force) {
+      if (lastProcessedId) {
+        if (hana) {
+          const cntRows = await db.run(
+            `SELECT COUNT(*) AS "CNT" FROM "${HANA_TABLE}" WHERE "ID" > ? AND ("STATUS" IS NULL OR "STATUS" = 'Approved')`,
+            [lastProcessedId],
+          );
+          remaining = Number(cntRows?.[0]?.CNT ?? cntRows?.[0]?.cnt ?? 0);
+        } else {
+          const cntRow = await db.run(
+            SELECT.one.from(NamingEntries)
+              .columns('count(ID) as cnt')
+              .where({ ID: { '>': lastProcessedId } })
+              .where`status is null or status = 'Approved'`,
+          );
+          remaining = Number(cntRow?.cnt ?? cntRow?.CNT ?? 0);
+        }
+      }
+    } else if (hana) {
       const cntRows = await db.run(
         `SELECT COUNT(*) AS "CNT" FROM "${HANA_TABLE}" WHERE "EMBEDDINGVEC" IS NULL AND ("STATUS" IS NULL OR "STATUS" = 'Approved')`,
       );
@@ -349,8 +391,10 @@ export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
     LOG.warn('[naming-embedding] remaining count check failed:', err.message);
   }
 
+  const nextAfterId = force && remaining > 0 ? lastProcessedId : null;
+
   LOG.info(
-    `[naming-embedding] mode=${mode} processed=${rawRows.length} embedded=${embedded} skipped=${skipped} failed=${failed} remaining=${remaining}`,
+    `[naming-embedding] mode=${mode} processed=${rawRows.length} embedded=${embedded} skipped=${skipped} failed=${failed} remaining=${remaining} nextAfterId=${nextAfterId ?? 'null'}`,
   );
   return {
     processed: rawRows.length,
@@ -358,6 +402,7 @@ export async function runNamingEmbeddingBackfill(_logId, opts = {}) {
     skipped,
     failed,
     remaining,
+    nextAfterId,
     mode,
   };
 }
