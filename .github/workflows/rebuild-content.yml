@@ -482,6 +482,47 @@ jobs:
       # Safe to skip install on hit: neither package.json has install/prepare/
       # postinstall lifecycle scripts, so nothing outside node_modules is
       # produced at install time.
+      - name: Publish Monitor — init & setup
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          RAW_CHANNEL: ${{ steps.env.outputs.target }}
+          RAW_MODE: ${{ steps.mode-override.outputs.effective_mode || steps.mode.outputs.effective_mode }}
+          RAW_SLUG: ${{ inputs.slug || steps.mode.outputs.dispatch_slug }}
+          RAW_SLUGS: ${{ steps.snippet-deps.outputs.slugs || inputs.slugs || steps.mode.outputs.dispatch_slugs }}
+          RAW_REPO: ${{ github.event.client_payload.repository || github.event.client_payload.repo }}
+          RAW_REF: ${{ github.event.client_payload.sha || github.event.client_payload.ref }}
+          RAW_PR_NUMBER: ${{ github.event.client_payload.pr_number }}
+          RAW_PR_URL: ${{ github.event.client_payload.pr_url }}
+          RAW_ACTOR: ${{ github.event.client_payload.actor || github.actor }}
+          RAW_TRIGGER_SOURCE: ${{ inputs.trigger-source || (github.event_name == 'repository_dispatch' && 'repo-push' || 'manual') }}
+          RAW_EVENT: ${{ github.event_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const clean = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
+            const combinedSlugs = [clean(process.env.RAW_SLUG), clean(process.env.RAW_SLUGS)].filter(Boolean).join(",");
+            const lines = [
+              `PM_CHANNEL=${clean(process.env.RAW_CHANNEL) || "prod"}`,
+              "PM_WORKFLOW=rebuild-content.yml",
+              `PM_MODE=${clean(process.env.RAW_MODE) || "full"}`,
+              `PM_TRIGGER_EVENT=${clean(process.env.RAW_EVENT)}`,
+              `PM_TRIGGER_SOURCE=${clean(process.env.RAW_TRIGGER_SOURCE)}`,
+              `PM_SLUGS=${combinedSlugs}`,
+              `PM_SOURCE_REPO=${clean(process.env.RAW_REPO)}`,
+              `PM_SOURCE_REF=${clean(process.env.RAW_REF)}`,
+              `PM_PR_NUMBER=${clean(process.env.RAW_PR_NUMBER)}`,
+              `PM_PR_URL=${clean(process.env.RAW_PR_URL)}`,
+              `PM_ACTOR=${clean(process.env.RAW_ACTOR)}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_ENV, lines.join("\n") + "\n");
+          '
+          node scripts/report-publish-monitor.cjs \
+            --phase setup --status RUNNING --progress 10 \
+            --label "Setting up build environment" \
+            --log "Content rebuild started"
+
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -579,6 +620,14 @@ jobs:
           key: content-tree-v1-${{ hashFiles('scripts/parsers/**', 'scripts/fetch-tutorials.ts', 'scripts/lib/content-cache.ts', 'scripts/lib/expand-ai-authored.ts') }}-${{ github.run_id }}
           restore-keys: |
             content-tree-v1-${{ hashFiles('scripts/parsers/**', 'scripts/fetch-tutorials.ts', 'scripts/lib/content-cache.ts', 'scripts/lib/expand-ai-authored.ts') }}-
+
+      - name: Publish Monitor — fetch phase
+        if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase fetch --status RUNNING --progress 25 --label "Fetching tutorial sources"
 
       - name: Fetch tutorials
         if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
@@ -812,6 +861,14 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+      - name: Publish Monitor — validate phase
+        if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase validate --status RUNNING --progress 40 --label "Validating & linting tutorials"
+
       - name: Validate tutorials
         if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
         env:
@@ -931,6 +988,13 @@ jobs:
           node scripts/sync-approuter-css.cjs --approuter-url "$APPROUTER_URL"
         env:
           APPROUTER_URL: ${{ steps.url.outputs.approuter_url }}
+
+      - name: Publish Monitor — Hugo build phase
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase hugo_build --status RUNNING --progress 60 --label "Building Hugo pages"
 
       - name: Build Hugo site
         run: /tmp/hugo --source hugo --minify
@@ -1078,6 +1142,13 @@ jobs:
           fi
           echo "Contribution-in-prod guard passed (target=$TARGET)."
 
+      - name: Publish Monitor — publish phase
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase publish --status RUNNING --progress 75 --label "Publishing tutorial content to HANA"
+
       - name: Publish tutorial content to HANA
         id: publish
         # Concurrency / batch-size are tunable via workflow_dispatch inputs
@@ -1109,6 +1180,8 @@ jobs:
           PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
           PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          PUBLISH_MONITOR_KEY: ${{ secrets.CONTENT_API_KEY }}
           # #1278 — single-tutorial fast path. In slug-targeted mode, scope the
           # publish to just the changed slug (publish-content.ts reads
           # PUBLISH_SLUG as the --slug fallback) so it hashes+publishes 1 file
@@ -1304,6 +1377,23 @@ jobs:
           fi
           if [ "$S_EFFECTIVE_MODE" != "catalog-only" ]; then
             echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish Monitor — finalize run
+        if: ${{ always() && steps.env.outputs.target != '' }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          JOB_STATUS: ${{ job.status }}
+          TARGET_CHANNEL: ${{ steps.env.outputs.target }}
+        run: |
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase cancelled --status CANCELLED --label "Cancelled" --summary "Content rebuild was cancelled."
+          elif [ "$JOB_STATUS" != "success" ]; then
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase failed --status FAILED --label "Content rebuild failed" --error "Content rebuild failed — inspect the GitHub Actions run for full logs."
+          else
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase complete --status SUCCESS --progress 100 --label "Published & verified" --summary "Content rebuild completed and verified." --log "Content rebuild completed successfully."
           fi
 
       # Observability (#observability): if any step above failed, record a FAILED

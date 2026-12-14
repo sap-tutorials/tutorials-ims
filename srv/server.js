@@ -36,6 +36,7 @@ import { getTagLabelMap } from './lib/tag-label-map.js';
 import { myProgressHandler } from './lib/my-progress-handler.js';
 import { basicAuthMiddleware } from './lib/tech-user-auth.js';
 import { contentAuthMiddleware, publishHandler, serveHandler, markdownServeHandler, pageServeHandler, authorServeHandler, advocateServeHandler, hashesHandler, sourceHashesHandler, excludedSlugsHandler, navHandler, preReleaseNavHandler, rollbackHandler, orphanPurgeHandler, invalidateRenderCache, beginHandler, appendHandler, commitHandler, abortHandler, pipelineLogFailureHandler, quarantineIngestHandler, snippetDepsHandler } from './lib/content-store.js';
+import { recordPublishMonitorEvent } from './lib/publish-monitor.js';
 import { imageSourceHandler } from './lib/image-source-handler.js';
 import { imageIngestHandler } from './lib/image-ingest-handler.js';
 import { attachmentSourceHandler } from './lib/attachment-source-handler.js';
@@ -114,6 +115,7 @@ import {
   getSageReleaseStream,
   normalizeSageVersion,
 } from './lib/sage-release-store.js';
+import { createCachedSageVersionEvaluator } from './lib/sage-version.js';
 import { uploadPetSubmission, decodePhotoUpload } from './lib/petoberfest-upload.js';
 import { fetchPetPhoto } from './lib/petoberfest-photo-store.js';
 import { installDbWrap } from './lib/metrics-db-wrap.js';
@@ -1097,6 +1099,24 @@ cds.on('bootstrap', (app) => {
   // going red in an unwatched CI tab. Same auth as /content/publish.
   app.post('/content/pipeline-log', express.json({ limit: '256kb' }), contentAuthMiddleware, pipelineLogFailureHandler);
 
+  // Real-time Content Publishing Monitor event ingestion (#3447).
+  // Both rebuild-content.yml (DEV/PROD) and rebuild-content-qa.yml (QA) POST
+  // phase checkpoints, publish batch progress, and structured error logs here
+  // so Admin-UI (AuthorService/AdminService) and SAGE (AuthorSageService) share
+  // one live monitor backed by tutorials-hana.
+  app.post('/content/publish-monitor/event', express.json({ limit: '1mb' }), contentAuthMiddleware, async (req, res) => {
+    try {
+      const result = await recordPublishMonitorEvent(req.body);
+      res.status(200).json({ ok: true, ...result });
+    } catch (err) {
+      const code = Number.isInteger(err?.status) ? err.status : 500;
+      if (code >= 500) {
+        cds.log('publish-monitor').error('Failed to record publish monitor event:', err?.message ?? err);
+      }
+      res.status(code).json({ ok: false, error: err?.message ?? 'Failed to record publish monitor event' });
+    }
+  });
+
   // #2585 — CI full-rebuild quarantine snapshot. Same auth as /content/publish.
   app.post('/content/quarantine-events', express.json({ limit: '2mb' }), contentAuthMiddleware, quarantineIngestHandler);
 
@@ -1654,6 +1674,34 @@ cds.on('bootstrap', (app) => {
     return user;
   };
 
+  // Issue #3448: Anonymous SAGE version-check metadata endpoint (version,
+  // required/recommended policy, release notes, SHA-256 hash). Cached in-memory
+  // for 30s (and busted on AdminService writes/uploads) to avoid repeated DB/MD work.
+  const evaluateCachedSageVersion = createCachedSageVersionEvaluator({
+    loadRows: async () => {
+      const db = await cds.connect.to('db');
+      const { SageReleases } = cds.entities('com.sap.developers.ims');
+      return db.run(
+        SELECT.from(SageReleases)
+          .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+          .where({ hasAsset: true }),
+      );
+    },
+    renderMarkdownFn: renderMarkdown,
+    ttlMs: 30_000,
+  });
+
+  app.get('/api/sage/version', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const currentRaw = typeof req.query?.current === 'string' ? req.query.current : null;
+      const payload = await evaluateCachedSageVersion(currentRaw);
+      return res.json(payload);
+    } catch (err) {
+      return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+    }
+  });
+
   app.get('/api/sage/releases',
     _photoContextMw, _photoAuthMw,
     captureUserMiddleware(cds),
@@ -1665,7 +1713,7 @@ cds.on('bootstrap', (app) => {
         const { SageReleases } = cds.entities('com.sap.developers.ims');
         const rows = await db.run(
           SELECT.from(SageReleases)
-            .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+            .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
             .where({ hasAsset: true })
             .orderBy({ isLatest: 'desc', publishedAt: 'desc', version: 'desc' }),
         );
@@ -1677,6 +1725,7 @@ cds.on('bootstrap', (app) => {
             releaseNotes: r.releaseNotes || '',
             releaseNotesHtml: renderMarkdown(r.releaseNotes),
             isLatest: Boolean(r.isLatest),
+            isRequired: Boolean(r.isRequired),
             publishedAt: r.publishedAt,
             filename: r.filename || `sage-tutorial-extension-${r.version}.vsix`,
             byteSize: r.byteSize ?? null,
@@ -1725,11 +1774,18 @@ cds.on('bootstrap', (app) => {
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (row.contentHash) {
+          res.setHeader('X-Sage-Content-Hash', String(row.contentHash));
+        }
         if (row.byteSize) {
           res.setHeader('Content-Length', String(row.byteSize));
         }
         got.stream.on('error', (err) => {
-          if (!res.headersSent) res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          } else {
+            res.destroy(err);
+          }
         });
         got.stream.pipe(res);
       } catch (err) {

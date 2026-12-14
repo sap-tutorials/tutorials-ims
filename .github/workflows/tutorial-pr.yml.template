@@ -390,6 +390,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SLUG: ${{ steps.detect.outputs.slug }}
           SLUGS: ${{ steps.detect.outputs.slugs }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_ACTOR: ${{ github.actor }}
         run: |
           HEAD_CURRENT=$(git rev-parse HEAD)
           jq -n \
@@ -397,6 +400,9 @@ jobs:
             --arg sha "$HEAD_CURRENT" \
             --arg slug "$SLUG" \
             --arg slugs "$SLUGS" \
+            --arg pr_number "$PR_NUMBER" \
+            --arg pr_url "$PR_URL" \
+            --arg actor "$PR_ACTOR" \
             '{
               event_type: "tutorial-qa-updated",
               client_payload: {
@@ -405,7 +411,10 @@ jobs:
                 sha: $sha,
                 source_ref: $sha,
                 slug: $slug,
-                slugs: $slugs
+                slugs: $slugs,
+                pr_number: $pr_number,
+                pr_url: $pr_url,
+                actor: $actor
               }
             }' > payload.json
           curl -fsSL -X POST \
@@ -427,7 +436,7 @@ jobs:
             [ -z "$s" ] && continue
             links="${links}- **${s}**: https://developers.sap.com/tutorials-qa/${s}\n"
           done
-          body=$(printf "<!-- tutorial-qa-preview -->\n### 🔍 QA Preview Triggered\nYour tutorial changes are building for QA preview (~90 seconds):\n%b\n\nOnce verified on QA, click **Squash and Merge** to publish to Production." "$links")
+          body=$(printf "<!-- tutorial-qa-preview -->\n### 🔍 QA Preview Triggered\nYour tutorial changes are building for QA preview (~90 seconds):\n%b\nTrack live build progress in the [Content Publish Monitor](https://developers.sap.com/admin-ui/#publishMonitor) (or inside SAGE).\n\nOnce verified on QA, click **Squash and Merge** to publish to Production." "$links")
           existing=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --jq '.[] | select(.body | contains("<!-- tutorial-qa-preview -->")) | .id' | head -n1)
           if [ -n "$existing" ]; then
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -f body="$body" >/dev/null

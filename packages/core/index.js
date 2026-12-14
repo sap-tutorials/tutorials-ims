@@ -111,11 +111,12 @@ export { HELP_DOC_SOURCE_LABEL, anchorToLabel, buildConceptsPayload } from './pu
 export { slugifyTopic, flattenTopicSlug, parseTitlePath, buildTopicSlugMap, normalizeLegacyTopicSlug } from './topic-slug.js';
 // topics-query.js (moved T9)
 export { loadLiveTags, buildTopicsTreePayload, resolveTopicBySlug, loadTopicCorpus, buildTopicDetailPayload } from './topics-query.js';
-// naming-queries.js (#3384 Phase 2 & 4)
+// naming-queries.js (#3384 Phase 2 & 4, #3446)
 export {
   projectPublicNamingEntry,
   projectAuthorNamingEntry,
   invalidateNamingBundleCache,
+  _setTestNamingEmbedClient,
   buildNamingBundle,
   lookupNamingTerms,
   expandQueryWithNaming,
@@ -133,3 +134,45 @@ export {
   executeHydrateRulesVr,
   executeSaveRulesVrAnswers,
 } from './rules-vr-ops.js';
+// sage-version.js (#3448 SAGE version check, semver comparison & HTTP 426 gate)
+export {
+  SAGE_VERSION_RE,
+  DEFAULT_SAGE_WEB_DOWNLOAD_URL,
+  DEFAULT_MAX_CHANGES_SINCE,
+  bustSageVersionCache,
+  normalizeSageVersion,
+  tryNormalizeSageVersion,
+  compareSemver,
+  evaluateSageVersion,
+  createCachedSageVersionEvaluator,
+  isClientBelowMinRequired,
+  createSageVersionGateMiddleware,
+} from './sage-version.js';
+// publish-monitor.js (#3447 real-time content publishing monitor & log)
+export {
+  VALID_CHANNELS,
+  VALID_STATUSES,
+  TERMINAL_STATUSES,
+  ACTIVE_STATUSES,
+  VALID_LOG_LEVELS,
+  ACTIVE_POLL_INTERVAL_MS,
+  IDLE_POLL_INTERVAL_MS,
+  STALE_HEARTBEAT_MS,
+  PHASE_DEFINITIONS,
+  normalizeChannel,
+  normalizeMode,
+  normalizeStatus,
+  normalizePhase,
+  defaultPhaseLabel,
+  computePublishBatchPct,
+  normalizeSlugs,
+  parseJsonArray,
+  buildPreviewUrls,
+  isRunStale,
+  computeReadinessMessage,
+  parseIsoTimestamp,
+  sanitizeHttpsUrl,
+  recordPublishMonitorEvent,
+  listPublishRunsForCaller,
+  getPublishRunDetail,
+} from './publish-monitor.js';

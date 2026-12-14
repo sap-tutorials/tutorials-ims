@@ -8,27 +8,15 @@
 import cds from '@sap/cds';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
+import { normalizeSageVersion, bustSageVersionCache } from './sage-version.js';
 
 const require = createRequire(import.meta.url);
 const attachmentStore = require('./attachment-store.cjs');
 
 export const MAX_SAGE_VSIX_BYTES = 35 * 1024 * 1024; // 35 MB decoded cap
 const SAGE_TUTORIAL_SLUG = 'sage-getting-started';
-const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 
-/**
- * Normalize a version string (e.g. "v2.0.8" -> "2.0.8").
- * Throws with code='BAD_VERSION' if invalid.
- */
-export function normalizeSageVersion(raw) {
-  const cleaned = String(raw || '').trim().replace(/^[vV]/, '');
-  if (!cleaned || !VERSION_RE.test(cleaned)) {
-    const err = new Error('Version must be a valid semantic version (e.g. 2.0.8)');
-    err.code = 'BAD_VERSION';
-    throw err;
-  }
-  return cleaned;
-}
+export { normalizeSageVersion };
 
 /**
  * Sanitize and validate a .vsix filename.
@@ -144,6 +132,7 @@ export async function uploadSageReleaseAsset({ releaseId, buffer, filename }) {
   };
 
   await db.run(UPDATE(SageReleases).set(updates).where({ ID: releaseId }));
+  bustSageVersionCache();
 
   return {
     ID: releaseId,
@@ -166,4 +155,5 @@ export async function getSageReleaseStream(row) {
 export async function removeSageReleaseAsset(sourceUrl) {
   if (!sourceUrl) return;
   await attachmentStore.remove(sourceUrl);
+  bustSageVersionCache();
 }

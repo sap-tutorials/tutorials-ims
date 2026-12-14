@@ -28,6 +28,8 @@
       <TextArea value="{dialog>/releaseNotes}" rows="6" placeholder="Release notes / changelog highlights..." />
       <Label text="{i18n>fieldIsLatest}" />
       <CheckBox selected="{dialog>/isLatest}" />
+      <Label text="{i18n>fieldIsRequired}" />
+      <CheckBox selected="{dialog>/isRequired}" />
     </f:SimpleForm>
     <buttons>
       <Button text="{i18n>buttonSave}" type="Emphasized" press=".onDialogSave" enabled="{= !${dialog>/busy}}" />

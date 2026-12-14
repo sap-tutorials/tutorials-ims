@@ -15,6 +15,7 @@ entity SageReleases : cuid, managed {
   title        : String(255);
   releaseNotes : LargeString;
   isLatest     : Boolean default false;
+  isRequired   : Boolean default false;
   publishedAt  : Timestamp;
   filename     : String(255);
   mimeType     : String(128) default 'application/octet-stream';

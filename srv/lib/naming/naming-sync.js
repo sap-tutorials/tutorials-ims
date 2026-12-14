@@ -9,7 +9,9 @@
 //   - Skips unchanged rows when `contentHash` matches (unless `force: true`).
 //   - On UPDATE, patches ONLY source-owned columns — curated overlay columns
 //     (`isInLocalBundle`, `isGlossaryTerm`, `shortTooltip`, `publicDocsUrl`,
-//     `concept_ID`, `embedding`, `embeddingVec`) are preserved if already set.
+//     `concept_ID`) are preserved if already set. When `contentHash` changes,
+//     stale `embedding`/`embeddingVec` values are cleared so the embedding job
+//     re-embeds the updated text (unchanged rows keep their existing vectors).
 //   - Rebuilds child `NamingTermMappings` for inserted and updated entries in
 //     chunked batch inserts for fast SQLite and HANA execution.
 
@@ -135,6 +137,9 @@ export async function syncNamingCatalog({
       const patch = {
         ...pick(entry, SOURCE_OWNED_COLS),
         slug: entry.slug,
+        // #3446: Content changed — invalidate cached vector so the embedding
+        // backfill job re-embeds the updated canonicalName/definition/formerlyKnownAs.
+        embedding: null,
       };
       // Populate shortTooltip only if admin hasn't set one yet
       if (!prior.shortTooltip && entry.shortTooltip) {
@@ -185,9 +190,22 @@ export async function syncNamingCatalog({
       await db.run(INSERT.into(NamingEntries).entries(chunk));
     }
 
-    // 2) Update modified NamingEntries (preserving curated overlay columns)
+    // 2) Update modified NamingEntries (preserving curated overlay columns,
+    //    clearing stale embeddings so changed entries re-embed on next backfill)
+    const isHanaDb = db?.kind === 'hana' || db?.options?.kind === 'hana' || db?.constructor?.name === 'HANAService';
     for (const { ID, patch } of entriesToUpdate) {
       await db.run(UPDATE(NamingEntries).set(patch).where({ ID }));
+    }
+    if (isHanaDb && entriesToUpdate.length > 0) {
+      const updatedIds = entriesToUpdate.map((u) => u.ID);
+      for (let i = 0; i < updatedIds.length; i += CHUNK_SIZE) {
+        const chunk = updatedIds.slice(i, i + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        await db.run(
+          `UPDATE "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES" SET "EMBEDDINGVEC" = NULL WHERE "ID" IN (${placeholders})`,
+          chunk,
+        );
+      }
     }
 
     // 3) Replace child NamingTermMappings for updated entries

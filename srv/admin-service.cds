@@ -866,6 +866,89 @@ service AdminService {
   @readonly entity PipelineLogItems as projection on ims.PipelineLogItems;
   @readonly entity JobLogItems      as projection on ims.JobLogItems;
 
+  // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+  @readonly entity ContentPublishRuns    as projection on ims.ContentPublishRuns;
+  @readonly entity ContentPublishRunLogs as projection on ims.ContentPublishRunLogs;
+
+  type PublishMonitorPreviewUrl : {
+    slug    : String;
+    url     : String;
+    channel : String;
+  };
+
+  type PublishMonitorLogItem : {
+    ID        : String;
+    seq       : Integer;
+    timestamp : Timestamp;
+    phase     : String;
+    level     : String;
+    slug      : String;
+    message   : String;
+    details   : LargeString;
+  };
+
+  type PublishMonitorRunItem : {
+    ID               : String;
+    githubRunId      : String;
+    githubRunNumber  : Integer;
+    githubRunUrl     : String;
+    workflowName     : String;
+    channel          : String;
+    mode             : String;
+    triggerEvent     : String;
+    triggerSource    : String;
+    status           : String;
+    progressPct      : Integer;
+    currentPhase     : String;
+    phaseLabel       : String;
+    slugs            : array of String;
+    slugCount        : Integer;
+    publishedCount   : Integer;
+    errorCount       : Integer;
+    sourceRepo       : String;
+    sourceRef        : String;
+    prNumber         : Integer;
+    prUrl            : String;
+    actor            : String;
+    initiator        : String;
+    manifestVersion  : Integer;
+    previewUrls      : array of PublishMonitorPreviewUrl;
+    summary          : String;
+    errorSummary     : String;
+    startedAt        : Timestamp;
+    finishedAt       : Timestamp;
+    durationMs       : Integer;
+    lastHeartbeatAt  : Timestamp;
+    isMine           : Boolean;
+    isStale          : Boolean;
+    readyToPreview   : Boolean;
+    readinessMessage : String;
+  };
+
+  type PublishMonitorRunDetail : PublishMonitorRunItem {
+    logs : array of PublishMonitorLogItem;
+  };
+
+  function getPublishMonitorRuns(
+    scope   : String,
+    channel : String,
+    status  : String,
+    search  : String,
+    slug    : String,
+    limit   : Integer
+  ) returns {
+    runs           : array of PublishMonitorRunItem;
+    totalMatched   : Integer;
+    activeCount    : Integer;
+    myActiveCount  : Integer;
+    succeeded24h   : Integer;
+    failed24h      : Integer;
+    pollIntervalMs : Integer;
+    serverTime     : String;
+  };
+
+  function getPublishMonitorRunDetail(runId : String) returns PublishMonitorRunDetail;
+
   @readonly entity TutorialFeedback as projection on ims.TutorialFeedback {
     *,
     relay.replyEligible as replyEligible : Boolean,
@@ -1269,6 +1352,17 @@ service AdminService {
     descriptionsSeeded : Integer;
     aliasesInserted    : Integer;
     dryRun             : Boolean;
+  };
+
+  @requires: 'Admin'
+  action seedNamingEmbeddings(batchLimit : Integer, force : Boolean, afterId : String) returns {
+    processed   : Integer;
+    embedded    : Integer;
+    skipped     : Integer;
+    failed      : Integer;
+    remaining   : Integer;
+    nextAfterId : String;
+    mode        : String;
   };
 
   // Phase 2-B (#464): Secrets-visibility metadata-only.

@@ -771,6 +771,57 @@ entity JobLogItems : cuid {
   statusCriticality : Integer @Core.Computed;
 }
 
+// Real-time content publishing monitor (#3447).
+// Unified across QA (rebuild-content-qa.yml) and DEV/PROD (rebuild-content.yml)
+// in tutorials-hana so Admin-UI (AuthorService / AdminService) and SAGE
+// (AuthorSageService) share one live view of content rebuild jobs, percentage
+// progress, QA/PROD readiness URLs, and per-phase/per-slug errors.
+@assert.unique.githubRunId : [githubRunId]
+entity ContentPublishRuns : cuid, managed {
+  githubRunId     : String(64);
+  githubRunNumber : Integer;
+  githubRunUrl    : String(500);
+  workflowName    : String(120);
+  channel         : String(10) enum { qa; dev; prod; };
+  mode            : String(25);
+  triggerEvent    : String(40);
+  triggerSource   : String(255);
+  status          : String(15) enum { QUEUED; RUNNING; SUCCESS; PARTIAL; FAILED; CANCELLED; };
+  progressPct     : Integer default 0;
+  currentPhase    : String(60);
+  phaseLabel      : String(200);
+  slugs           : LargeString;
+  slugCount       : Integer default 0;
+  publishedCount  : Integer default 0;
+  errorCount      : Integer default 0;
+  sourceRepo      : String(200);
+  sourceRef       : String(120);
+  prNumber        : Integer;
+  prUrl           : String(500);
+  actor           : String(120);
+  initiator       : String(255);
+  manifestVersion : Integer;
+  previewUrls     : LargeString;
+  summary         : String(2000);
+  errorSummary    : String(2000);
+  startedAt       : Timestamp;
+  finishedAt      : Timestamp;
+  durationMs      : Integer;
+  lastHeartbeatAt : Timestamp;
+  logs            : Composition of many ContentPublishRunLogs on logs.run = $self;
+}
+
+entity ContentPublishRunLogs : cuid {
+  run       : Association to ContentPublishRuns;
+  seq       : Integer;
+  timestamp : Timestamp;
+  phase     : String(60);
+  level     : String(10) enum { INFO; WARN; ERROR; };
+  slug      : String(255);
+  message   : String(2000);
+  details   : LargeString;
+}
+
 entity ChatSettings : cuid, managed {
   enabled              : Boolean default false;
   deploymentId         : String(100);

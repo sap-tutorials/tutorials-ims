@@ -47,7 +47,7 @@ function installFakeEmbed() {
 }
 
 async function seedCorpora() {
-  const { Tutorials, TutorialEmbedding, Concepts, ContentCurrent } = cds.entities(NS);
+  const { Tutorials, TutorialEmbedding, Concepts, ContentCurrent, NamingEntries } = cds.entities(NS);
   const { ApiDocs, Samples, DevtoberfestSessions, TechEdSessions } = cds.entities(`${NS}.external`);
 
   // Tutorials: alpha scores 1.0 (dim 0), beta scores 0 (dim 1 → below floor).
@@ -108,6 +108,31 @@ async function seedCorpora() {
     url: 'https://www.sap.com/teched/w', abstract: 'TechEd session about CAP and BTP',
     embedding: f32buf(unitVec(0)),
   });
+  // #3446: SAP Naming Center entry scoring 1.0 (dim 0) + sub-floor row (dim 1).
+  await INSERT.into(NamingEntries).entries([
+    {
+      ID: cds.utils.uuid(),
+      requestId: '19758',
+      slug: 'sap-integration-suite',
+      canonicalName: 'SAP Integration Suite',
+      status: 'Approved',
+      approvedAbbreviation: 'IS',
+      definition: 'A suite of integration services for connecting SAP and third-party landscapes.',
+      formerlyKnownAs: ['SAP Cloud Platform Integration Suite'],
+      usageGuidance: 'INTERNAL AUTHOR-ONLY RULE — MUST NEVER LEAK',
+      publicDocsUrl: 'https://help.sap.com/integration-suite',
+      embedding: f32buf(unitVec(0)),
+    },
+    {
+      ID: cds.utils.uuid(),
+      requestId: '99999',
+      slug: 'sap-unrelated-service',
+      canonicalName: 'SAP Unrelated Service',
+      status: 'Approved',
+      definition: 'Unrelated service below cosine floor.',
+      embedding: f32buf(unitVec(1)),
+    },
+  ]);
 }
 
 const WIRE_KEYS = ['slug', 'title', 'stepNumber', 'snippet', 'score', 'url', 'contentType'];
@@ -127,7 +152,7 @@ describe('clampTopK', () => {
     expect(clampTopK('nope')).toBe(5);
   });
   it('exposes the corpus contract', () => {
-    expect(VALID_CORPORA).toEqual(['tutorials', 'concepts', 'external', 'teched', 'all']);
+    expect(VALID_CORPORA).toEqual(['tutorials', 'concepts', 'external', 'teched', 'naming', 'all']);
     expect(DEFAULT_CORPUS).toBe('tutorials');
   });
 });
@@ -218,6 +243,21 @@ describe('semanticSearch (core module)', () => {
     });
     expect(rows[0].score).toBeCloseTo(1, 5);
     expect(rows[0].snippet).toContain('TechEd session about CAP');
+  });
+
+  it('naming corpus: returns public-safe SAP Naming Center refs with former names, never leaks author guidance', async () => {
+    const rows = await semanticSearch({ query: 'q-naming', corpus: 'naming', settings });
+    expect(rows.map((r) => r.slug)).toEqual(['sap-integration-suite']);
+    expect(rows[0]).toMatchObject({
+      slug: 'sap-integration-suite',
+      title: 'SAP Integration Suite',
+      stepNumber: null,
+      url: 'https://help.sap.com/integration-suite',
+      contentType: 'naming',
+    });
+    expect(rows[0].score).toBeCloseTo(1, 5);
+    expect(rows[0].snippet).toContain('Formerly: SAP Cloud Platform Integration Suite');
+    expect(rows[0].snippet).not.toContain('INTERNAL AUTHOR-ONLY RULE');
   });
 
   it('all corpus: merges + ranks + slices to topK', async () => {

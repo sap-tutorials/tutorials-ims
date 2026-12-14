@@ -61,6 +61,15 @@ try {
     = await import('./lib/_shared/core.bundle.mjs'));
 }
 
+let listPublishRunsForCaller, getPublishRunDetail;
+try {
+  ({ listPublishRunsForCaller, getPublishRunDetail }
+    = await import('@tutorials/core/publish-monitor.js'));
+} catch {
+  ({ listPublishRunsForCaller, getPublishRunDetail }
+    = await import('./lib/_shared/core.bundle.mjs'));
+}
+
 const LOG = cds.log('author-sage-service');
 
 // #1027 — silence is indistinguishable from "owns zero tutorials." Log at WARN
@@ -199,7 +208,7 @@ export default cds.service.impl(async function () {
     if (!query || typeof query !== 'string' || !query.trim()) {
       return req.reject(400, 'query must be a non-empty string');
     }
-    return lookupNamingTerms({ query, limit, audience: 'author' });
+    return lookupNamingTerms({ query, limit, audience: 'author', includeVectorFallback: true });
   });
 
   this.on('auditMarkdownNaming', async (req) => {
@@ -262,5 +271,37 @@ export default cds.service.impl(async function () {
       if (err.code === 409) return req.reject(409, err.message);
       throw err;
     }
+  });
+
+  // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+  this.on('getPublishMonitorRuns', async (req) => {
+    if (!req.user?.id || req.user.id === 'anonymous') {
+      return req.reject(401, 'Authentication required');
+    }
+    const { scope, channel, status, search, slug, limit } = req.data || {};
+    return listPublishRunsForCaller({
+      user: req.user,
+      scope,
+      channel,
+      status,
+      search,
+      slug,
+      limit,
+    });
+  });
+
+  this.on('getPublishMonitorRunDetail', async (req) => {
+    if (!req.user?.id || req.user.id === 'anonymous') {
+      return req.reject(401, 'Authentication required');
+    }
+    const { runId } = req.data || {};
+    if (!runId || typeof runId !== 'string' || !runId.trim()) {
+      return req.reject(400, 'runId is required');
+    }
+    const detail = await getPublishRunDetail({ runId, user: req.user });
+    if (!detail) {
+      return req.reject(404, `Publish run '${runId}' not found`);
+    }
+    return detail;
   });
 });

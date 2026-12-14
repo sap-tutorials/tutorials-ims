@@ -380,6 +380,11 @@
   color: #ffffff;
 }
 
+.sage-badge--required {
+  background: var(--sapNegativeElementColor, #bb0000);
+  color: #ffffff;
+}
+
 .sage-badge--version {
   background: var(--sapInformationBackground, #e8f3ff);
   color: var(--sapBrandColor, #0064d9);

@@ -99,12 +99,13 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIALS_POC_DISPATCH_TOKEN }}
           SOURCE_REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
+          SOURCE_ACTOR: ${{ github.actor }}
           TUTORIAL_SLUG: ${{ steps.slug.outputs.slug }}
           TUTORIAL_SLUGS: ${{ steps.slug.outputs.slugs }}
           DELETED_SLUGS: ${{ steps.slug.outputs.deleted_slugs }}
         run: |
           node --input-type=module <<'NODE'
-          const { GH_TOKEN: token, SOURCE_REPOSITORY: repo, SOURCE_SHA: sha } = process.env;
+          const { GH_TOKEN: token, SOURCE_REPOSITORY: repo, SOURCE_SHA: sha, SOURCE_ACTOR: actor } = process.env;
           const slug = process.env.TUTORIAL_SLUG || '';
           const slugs = process.env.TUTORIAL_SLUGS || '';
           const deleted_slugs = process.env.DELETED_SLUGS || '';
@@ -121,7 +122,7 @@ jobs:
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
               'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
-            body: JSON.stringify({ event_type: 'tutorial-qa-updated', client_payload: { repo, slug, slugs, sha, ...(deleted_slugs ? { deleted_slugs } : {}) } }),
+            body: JSON.stringify({ event_type: 'tutorial-qa-updated', client_payload: { repo, slug, slugs, sha, ...(actor ? { actor } : {}), ...(deleted_slugs ? { deleted_slugs } : {}) } }),
             redirect: 'error',
             signal: AbortSignal.timeout(20000),
           });

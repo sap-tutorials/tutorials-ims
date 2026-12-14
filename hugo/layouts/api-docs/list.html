@@ -207,7 +207,9 @@
     }
     var latest = releases[0];
     if (versionPill) {
-      versionPill.textContent = 'v' + latest.version + (latest.isLatest ? ' · Latest' : '');
+      versionPill.textContent = 'v' + latest.version
+        + (latest.isLatest ? ' · Latest' : '')
+        + (latest.isRequired ? ' · Required Update' : '');
       versionPill.hidden = false;
     }
 
@@ -294,6 +296,13 @@
           badge.style.marginLeft = '0.4rem';
           badge.textContent = 'Latest';
           tdVer.appendChild(badge);
+        }
+        if (rel.isRequired) {
+          var reqBadge = document.createElement('span');
+          reqBadge.className = 'sage-badge sage-badge--required';
+          reqBadge.style.marginLeft = '0.4rem';
+          reqBadge.textContent = 'Required';
+          tdVer.appendChild(reqBadge);
         }
         tr.appendChild(tdVer);
 

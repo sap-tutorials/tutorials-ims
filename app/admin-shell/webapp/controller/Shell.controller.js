@@ -9,6 +9,7 @@ sap.ui.define([
 
   var NAV_KEY_TO_ROUTE = {
     dashboard: "dashboard",
+    publishMonitor: "publishMonitor",
     events: "events",
     missions: "missions",
     groups: "groups",
@@ -76,6 +77,7 @@ sap.ui.define([
 
   var NAV_KEY_TO_TITLE = {
     dashboard: "Tutorial Health",
+    publishMonitor: "Content Publish Monitor",
     events: "Events",
     missions: "Missions",
     groups: "Groups",

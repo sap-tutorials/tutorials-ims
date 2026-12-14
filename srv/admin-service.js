@@ -20,6 +20,7 @@ import { invalidateSecret } from './lib/secret-resolver.js';
 import { checkSecretPresence, invalidatePresence } from './lib/secret-presence.js';
 import { invalidateInstallationToken } from './lib/github-app-token.js';
 import { scheduleRebuild } from './lib/rebuild-trigger.js';
+import { listPublishRunsForCaller, getPublishRunDetail } from './lib/publish-monitor.js'; // #3447
 import { createAuditEmitter } from './lib/audit-event.js';
 import { handleRebuildAction } from './lib/rebuild-action-handler.js';
 import { attachTagsMdFormatHandlers } from './lib/tag-md-format-handlers.js';
@@ -60,6 +61,7 @@ import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) a
 import * as adminCuration from './lib/admin-curation-tools.js'; // #3393 batch curation tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
+import { bustSageVersionCache } from './lib/sage-version.js'; // #3448
 import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
 import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
 import { invalidateNamingBundleCache } from './lib/naming/naming-queries.js'; // #3384
@@ -3529,6 +3531,7 @@ export default class AdminService extends cds.ApplicationService {
         const { SageReleases } = cds.entities('com.sap.developers.ims');
         await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
       }
+      bustSageVersionCache();
     });
 
     this.before('DELETE', 'SageReleases', async (req) => {
@@ -3545,6 +3548,10 @@ export default class AdminService extends cds.ApplicationService {
       }
     });
 
+    this.after('DELETE', 'SageReleases', () => {
+      bustSageVersionCache();
+    });
+
     this.on('setAsLatest', 'SageReleases', async (req) => {
       const param = req.params?.[0];
       const id = typeof param === 'object' ? param?.ID : param;
@@ -3554,6 +3561,7 @@ export default class AdminService extends cds.ApplicationService {
       if (!row) return req.reject(404, 'SAGE release not found');
       await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
       await UPDATE(SageReleases).set({ isLatest: true }).where({ ID: id });
+      bustSageVersionCache();
       return SELECT.one.from(SageReleases).where({ ID: id });
     });
 
@@ -3615,6 +3623,31 @@ export default class AdminService extends cds.ApplicationService {
       const { dryRun = false } = req.data || {};
       const db = await cds.connect.to('db');
       return linkConceptsToNaming({ db, commit: dryRun !== true });
+    });
+
+    this.on('seedNamingEmbeddings', async (req) => {
+      const { batchLimit, force = false, afterId = null } = req.data || {};
+      // Keep synchronous admin invocations safely below router request timeouts
+      // (default 250, hard cap 2000; callers paginate with `afterId` when `force: true`).
+      const safeLimit = Math.min(Math.max(Number(batchLimit) || 250, 1), 2000);
+      const { acquireLock, releaseLock } = await import('./jobs/job-lock.js');
+      const lockHolder = `admin:${req.user?.id || 'unknown'}:${Date.now()}`;
+      const locked = await acquireLock('naming-embedding-backfill', lockHolder, 30 * 60 * 1000);
+      if (!locked) {
+        return req.reject(409, 'Naming embedding backfill is already running.');
+      }
+      try {
+        const { runNamingEmbeddingBackfill } = await import('./jobs/naming-embedding-job.js');
+        const db = await cds.connect.to('db');
+        return await runNamingEmbeddingBackfill(null, {
+          db,
+          batchLimit: safeLimit,
+          force: force === true,
+          afterId,
+        });
+      } finally {
+        try { await releaseLock('naming-embedding-backfill', lockHolder); } catch { /* best-effort */ }
+      }
     });
 
     // Task 17 (#600) — audit listener for the TutorialProgressReset event
@@ -4131,6 +4164,32 @@ export default class AdminService extends cds.ApplicationService {
         audit: auditEvent,
         schedule: scheduleRebuild,
       });
+    });
+
+    // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+    this.on('getPublishMonitorRuns', async (req) => {
+      const { scope, channel, status, search, slug, limit } = req.data || {};
+      return listPublishRunsForCaller({
+        user: req.user,
+        scope,
+        channel,
+        status,
+        search,
+        slug,
+        limit,
+      });
+    });
+
+    this.on('getPublishMonitorRunDetail', async (req) => {
+      const { runId } = req.data || {};
+      if (!runId || typeof runId !== 'string' || !runId.trim()) {
+        return req.reject(400, 'runId is required');
+      }
+      const detail = await getPublishRunDetail({ runId, user: req.user });
+      if (!detail) {
+        return req.reject(404, `Publish run '${runId}' not found`);
+      }
+      return detail;
     });
 
     // ── promoteCommunityToMission — #917 ──

@@ -21,8 +21,88 @@
 
 import crypto from 'node:crypto';
 import cds from '@sap/cds';
+import { embed as defaultEmbed } from './embedding-client.js';
+import { resolveEmbeddingSettings } from './chat-settings-resolver.js';
 
 const { SELECT } = cds.ql;
+
+const HANA_NAMING_TABLE = 'COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES';
+const SQLITE_NAMING_TABLE = 'com_sap_developers_ims_NamingEntries';
+const EXPANSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const EXPANSION_EMPTY_TTL_MS = 5 * 1000;
+const VECTOR_FALLBACK_MIN_SCORE = 0.35;
+const HANA_NCLOB_COLS = new Set(['formerlyKnownAs', 'relationships']);
+
+// Shared state on globalThis so Windows Vitest module-instance splits between
+// cds.serve() and direct test imports see the same caches and test seams.
+const _namingState = (globalThis[Symbol.for('ims.namingQueries.state')] ??= {
+  bundleCache: null,
+  expansionCache: null,
+  expansionCacheExpiresAt: 0,
+  expansionPromise: null,
+  embedFn: null,
+});
+
+/** Test-only seam: inject a fake embed() function returning Float32Array[]. */
+export function _setTestNamingEmbedClient(fn) {
+  _namingState.embedFn = fn;
+}
+
+function getEmbedFn() {
+  return _namingState.embedFn || defaultEmbed;
+}
+
+function isHanaDb(db) {
+  return db?.kind === 'hana' || db?.options?.kind === 'hana' || db?.constructor?.name === 'HANAService';
+}
+
+function hanaVecStr(vec) {
+  return '[' + Array.from(vec, (x) => Number(x).toFixed(6)).join(',') + ']';
+}
+
+function decodeFloat32(buf) {
+  if (!buf) return null;
+  let bytes;
+  if (Buffer.isBuffer(buf)) bytes = buf;
+  else if (buf instanceof Uint8Array) bytes = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
+  else if (typeof buf === 'string') {
+    if (buf.charCodeAt(0) === 0x7b /* '{' */) {
+      try {
+        const parsed = JSON.parse(buf);
+        if (parsed && parsed.type === 'Buffer' && Array.isArray(parsed.data)) bytes = Buffer.from(parsed.data);
+      } catch { /* fall through to base64 */ }
+    }
+    if (!bytes) bytes = Buffer.from(buf, 'base64');
+  } else {
+    return null;
+  }
+  if (bytes.length < 4 || bytes.length % 4 !== 0) return null;
+  const out = new Float32Array(bytes.length / 4);
+  for (let i = 0; i < out.length; i++) out[i] = bytes.readFloatLE(i * 4);
+  return out;
+}
+
+function cosineSim(a, b) {
+  const n = Math.min(a.length, b.length);
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < n; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  return denom === 0 ? 0 : dot / denom;
+}
+
+function normalizeRawNamingRow(raw, cols) {
+  const out = {};
+  for (const col of cols) {
+    out[col] = raw[col] !== undefined ? raw[col] : raw[col.toUpperCase()];
+  }
+  return out;
+}
 
 const PUBLIC_ENTRY_COLUMNS = [
   'ID',
@@ -67,9 +147,15 @@ const ALL_AUTHOR_ENTRY_COLUMNS = [
 
 function parseArrayField(val) {
   if (Array.isArray(val)) return val;
-  if (typeof val === 'string' && val.startsWith('[')) {
+  let str = val;
+  if (Buffer.isBuffer(val)) {
+    str = val.toString('utf8');
+  } else if (val instanceof Uint8Array) {
+    str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  }
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
     try {
-      const parsed = JSON.parse(val);
+      const parsed = JSON.parse(str);
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
@@ -130,11 +216,12 @@ export function projectAuthorNamingEntry(row, mappings = []) {
   };
 }
 
-// In-memory ETag cache for the compact SAGE local bundle.
-let _bundleCache = null;
-
+// In-memory ETag cache for the compact SAGE local bundle & bidirectional expansion index.
 export function invalidateNamingBundleCache() {
-  _bundleCache = null;
+  _namingState.bundleCache = null;
+  _namingState.expansionCache = null;
+  _namingState.expansionCacheExpiresAt = 0;
+  _namingState.expansionPromise = null;
 }
 
 /**
@@ -147,7 +234,7 @@ export function invalidateNamingBundleCache() {
 export async function buildNamingBundle({ clientEtag = null } = {}) {
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
 
-  if (!_bundleCache) {
+  if (!_namingState.bundleCache) {
     const entries = await SELECT.from(NamingEntries)
       .columns(
         'ID',
@@ -247,7 +334,7 @@ export async function buildNamingBundle({ clientEtag = null } = {}) {
     const hashInput = JSON.stringify({ rulesCount: rules.length, entriesCount: bundleEntries.length, rules, bundleEntries });
     const etag = `W/"naming-${crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16)}"`;
 
-    _bundleCache = {
+    _namingState.bundleCache = {
       etag,
       generatedAt: new Date().toISOString(),
       rulesCount: rules.length,
@@ -257,26 +344,26 @@ export async function buildNamingBundle({ clientEtag = null } = {}) {
     };
   }
 
-  if (clientEtag && clientEtag === _bundleCache.etag) {
+  if (clientEtag && clientEtag === _namingState.bundleCache.etag) {
     return {
-      etag: _bundleCache.etag,
+      etag: _namingState.bundleCache.etag,
       notModified: true,
-      generatedAt: _bundleCache.generatedAt,
-      rulesCount: _bundleCache.rulesCount,
-      entriesCount: _bundleCache.entriesCount,
+      generatedAt: _namingState.bundleCache.generatedAt,
+      rulesCount: _namingState.bundleCache.rulesCount,
+      entriesCount: _namingState.bundleCache.entriesCount,
       rules: [],
       entries: [],
     };
   }
 
   return {
-    etag: _bundleCache.etag,
+    etag: _namingState.bundleCache.etag,
     notModified: false,
-    generatedAt: _bundleCache.generatedAt,
-    rulesCount: _bundleCache.rulesCount,
-    entriesCount: _bundleCache.entriesCount,
-    rules: _bundleCache.rules,
-    entries: _bundleCache.entries,
+    generatedAt: _namingState.bundleCache.generatedAt,
+    rulesCount: _namingState.bundleCache.rulesCount,
+    entriesCount: _namingState.bundleCache.entriesCount,
+    rules: _namingState.bundleCache.rules,
+    entries: _namingState.bundleCache.entries,
   };
 }
 
@@ -284,16 +371,24 @@ export async function buildNamingBundle({ clientEtag = null } = {}) {
  * Search across all 11,407 NamingEntries and 21,000+ NamingTermMappings.
  *
  * Resolution priority:
- *   1. Exact match on canonicalName, approvedAbbreviation, or requestId
- *   2. Exact match on NamingTermMappings.termLower (catches old names & incorrect terms!)
- *   3. Case-insensitive substring match on canonicalName / incorrectTermsRaw / definition
+ *   1. Exact match on canonicalName, approvedAbbreviation, requestId, or slug
+ *   2. Exact or substring match on NamingTermMappings.termLower (catches old names & incorrect terms)
+ *   3. Case-insensitive substring match on canonicalName / definition / formerlyKnownAs
+ *   4. Semantic vector fallback (issue #3446) via HANA COSINE_SIMILARITY / SQLite cosine
+ *      when lexical results < limit (fail-open if vectors or AI Core are unavailable)
  *
  * @param {object} opts
  * @param {string} opts.query
  * @param {number} [opts.limit=15]
  * @param {'author'|'public'} [opts.audience='public']
+ * @param {boolean} [opts.includeVectorFallback=false] Opt-in semantic fallback when lexical finds 0 matches.
  */
-export async function lookupNamingTerms({ query, limit = 15, audience = 'public' } = {}) {
+export async function lookupNamingTerms({
+  query,
+  limit = 15,
+  audience = 'public',
+  includeVectorFallback = false,
+} = {}) {
   const q = String(query || '').trim();
   if (!q) return [];
   const clampedLimit = Math.min(Math.max(Number(limit) || 15, 1), 50);
@@ -349,7 +444,7 @@ export async function lookupNamingTerms({ query, limit = 15, audience = 'public'
     }
   }
 
-  // 3) Substring match on canonicalName / approvedAbbreviation / definition
+  // 3) Substring match on canonicalName / definition / formerlyKnownAs
   if (matchedById.size < clampedLimit) {
     const subRows = await SELECT.from(NamingEntries)
       .columns(...cols)
@@ -359,6 +454,86 @@ export async function lookupNamingTerms({ query, limit = 15, audience = 'public'
       const nameStarts = String(r.canonicalName || '').toLowerCase().startsWith(qLower);
       const nameContains = String(r.canonicalName || '').toLowerCase().includes(qLower);
       recordMatch(r, nameContains ? 'NAME_SUBSTRING' : 'DEFINITION_MATCH', nameStarts ? 85 : nameContains ? 75 : 50);
+    }
+
+    // Also check formerlyKnownAs directly so partial old-name queries match even
+    // if a former name was not materialized as a NamingTermMappings row.
+    if (matchedById.size < clampedLimit && qLower.length >= 3) {
+      try {
+        const formerRows = await SELECT.from(NamingEntries)
+          .columns(...cols)
+          .where`contains(LOWER(formerlyKnownAs), ${qLower})`
+          .limit(clampedLimit * 2);
+        for (const r of formerRows) {
+          recordMatch(r, 'FORMER_NAME_MATCH', 78);
+        }
+      } catch {
+        // fail-open if dialect rejects LIKE/contains on array column
+      }
+    }
+  }
+
+  // 4) Semantic vector fallback (#3446): opt-in and runs ONLY when lexical lookup
+  //    found zero matches, so exact/mapped/substring queries never burn an AI Core
+  //    embed call. Callers on anonymous surfaces MUST gate this behind
+  //    ChatSettings.semanticSearchEnabled + per-IP rate limiting. Strictly fail-open.
+  if (includeVectorFallback && matchedById.size === 0 && q.length >= 3) {
+    try {
+      const db = cds.db;
+      const { model } = await resolveEmbeddingSettings();
+      const [qVec] = (await getEmbedFn()([q], model)) || [];
+      if (qVec && qVec.length > 0 && db) {
+        const fetchLimit = Math.min(clampedLimit * 2, 50);
+        if (isHanaDb(db)) {
+          // Materialize NCLOB array columns as inline NVARCHAR(4000) so raw HANA
+          // reads never hand back an expired LOB locator or unreadable stream.
+          const selectCols = cols
+            .map((c) => {
+              const upper = c.toUpperCase();
+              return HANA_NCLOB_COLS.has(c)
+                ? `TO_NVARCHAR(SUBSTRING("${upper}", 1, 4000)) AS "${upper}"`
+                : `"${upper}"`;
+            })
+            .join(', ');
+          const sql = `
+            SELECT TOP ${fetchLimit}
+              ${selectCols},
+              COSINE_SIMILARITY("EMBEDDINGVEC", TO_REAL_VECTOR(?)) AS "SEM_SCORE"
+            FROM "${HANA_NAMING_TABLE}"
+            WHERE "EMBEDDINGVEC" IS NOT NULL
+              AND ("STATUS" IS NULL OR "STATUS" = 'Approved')
+            ORDER BY "SEM_SCORE" DESC`;
+          const vecRows = (await db.run(sql, [hanaVecStr(qVec)])) || [];
+          for (const raw of vecRows) {
+            const sim = Number(raw.SEM_SCORE ?? raw.sem_score ?? 0);
+            if (sim < VECTOR_FALLBACK_MIN_SCORE) continue;
+            const norm = normalizeRawNamingRow(raw, cols);
+            const scaled = Math.max(10, Math.min(70, Math.round(sim * 70)));
+            recordMatch(norm, 'SEMANTIC_MATCH', scaled);
+          }
+        } else {
+          const selectCols = cols.join(', ');
+          const vecRows =
+            (await db.run(
+              `SELECT ${selectCols}, embedding FROM ${SQLITE_NAMING_TABLE} WHERE embedding IS NOT NULL AND (status IS NULL OR status = 'Approved')`,
+            )) || [];
+          const scored = [];
+          for (const raw of vecRows) {
+            const v = decodeFloat32(raw.embedding);
+            if (!v) continue;
+            const sim = cosineSim(v, qVec);
+            if (sim < VECTOR_FALLBACK_MIN_SCORE) continue;
+            scored.push({ row: normalizeRawNamingRow(raw, cols), sim });
+          }
+          scored.sort((a, b) => b.sim - a.sim);
+          for (const { row, sim } of scored.slice(0, fetchLimit)) {
+            const scaled = Math.max(10, Math.min(70, Math.round(sim * 70)));
+            recordMatch(row, 'SEMANTIC_MATCH', scaled);
+          }
+        }
+      }
+    } catch {
+      // fail-open: return lexical hits as-is
     }
   }
 
@@ -399,46 +574,148 @@ export async function lookupNamingTerms({ query, limit = 15, audience = 'public'
   });
 }
 
+async function loadExpansionIndex() {
+  const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
+  if (!NamingTermMappings || !NamingEntries) {
+    return { forwardRules: [], reverseRules: [] };
+  }
+
+  const [mappingRows, entryRows] = await Promise.all([
+    SELECT.from(NamingTermMappings)
+      .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'caseSensitive')
+      .where({ confidence: 'HIGH', kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } }),
+    SELECT.from(NamingEntries)
+      .columns('ID', 'canonicalName', 'formerlyKnownAs')
+      .where`formerlyKnownAs is not null and (status is null or status = 'Approved')`,
+  ]);
+
+  // 1) Forward rules (old / unapproved name → canonicalName), longest term first
+  const forwardRules = (mappingRows || [])
+    .filter((c) => c.termLower && c.termLower.length >= 4 && c.replacementText)
+    .sort((a, b) => b.term.length - a.term.length);
+
+  // 2) Reverse rules (canonicalName → former/deprecated names), longest canonicalName first
+  const reverseByCanonical = new Map();
+  function addReverse(canonicalName, formerName, kind) {
+    const c = String(canonicalName || '').trim();
+    const f = String(formerName || '').trim();
+    if (!c || c.length < 4 || !f || f.length < 4) return;
+    const cLower = c.toLowerCase();
+    const fLower = f.toLowerCase();
+    if (cLower === fLower) return;
+    let bucket = reverseByCanonical.get(cLower);
+    if (!bucket) {
+      bucket = { canonicalName: c, canonicalLower: cLower, formers: [], seen: new Set() };
+      reverseByCanonical.set(cLower, bucket);
+    }
+    if (bucket.seen.has(fLower)) return;
+    bucket.seen.add(fLower);
+    bucket.formers.push({ formerName: f, formerLower: fLower, kind });
+  }
+
+  // Prefer explicit historical renames (DEPRECATED_NAME / TRANCHE_RENAME) first
+  for (const m of mappingRows || []) {
+    if (m.kind === 'DEPRECATED_NAME' || m.kind === 'TRANCHE_RENAME') {
+      addReverse(m.replacementText, m.term, m.kind);
+    }
+  }
+  // Also index NamingEntries.formerlyKnownAs directly
+  for (const e of entryRows || []) {
+    const formers = parseArrayField(e.formerlyKnownAs);
+    for (const f of formers) {
+      addReverse(e.canonicalName, f, 'DEPRECATED_NAME');
+    }
+  }
+
+  const reverseRules = [...reverseByCanonical.values()]
+    .map(({ canonicalName, canonicalLower, formers }) => ({
+      canonicalName,
+      canonicalLower,
+      formers,
+    }))
+    .sort((a, b) => b.canonicalName.length - a.canonicalName.length);
+
+  return { forwardRules, reverseRules };
+}
+
+async function getExpansionIndex() {
+  const now = Date.now();
+  if (_namingState.expansionCache && now < _namingState.expansionCacheExpiresAt) {
+    return _namingState.expansionCache;
+  }
+  if (_namingState.expansionPromise) {
+    return _namingState.expansionPromise;
+  }
+
+  const promise = loadExpansionIndex()
+    .then((index) => {
+      const hasRules = index.forwardRules.length > 0 || index.reverseRules.length > 0;
+      _namingState.expansionCache = index;
+      // Cache populated indexes for 5 min; cache empty indexes briefly (5s) to avoid
+      // per-request DB scans on an unseeded environment while staying responsive after seed.
+      _namingState.expansionCacheExpiresAt = Date.now() + (hasRules ? EXPANSION_CACHE_TTL_MS : EXPANSION_EMPTY_TTL_MS);
+      return index;
+    })
+    .finally(() => {
+      if (_namingState.expansionPromise === promise) {
+        _namingState.expansionPromise = null;
+      }
+    });
+
+  _namingState.expansionPromise = promise;
+  return promise;
+}
+
 /**
- * Expand a user query or RAG question using SAP Naming Center historical renames
- * and unapproved term mappings (issue #3384 Phase 4).
+ * Bidirectionally expand a user query or RAG question using SAP Naming Center
+ * historical renames and unapproved term mappings (#3384 Phase 4, #3446).
  *
- * When a learner asks Joule about a legacy or unapproved product name (e.g.
- * "SAP Cloud Platform Integration Suite", "SAP CPI", "SAP Alert Notification service for SAP BTP"),
- * returns the expanded query string and a public-safe terminology note so vector
- * retrieval and keyword search find current tutorials.
+ * - **Old / unapproved → New canonical**: searching "SAP CPI" or "SAP Cloud Platform
+ *   Integration Suite" appends "SAP Integration Suite" so current tutorials/docs match.
+ * - **New canonical → Former / legacy names**: searching "SAP Integration Suite"
+ *   appends former names ("SAP Cloud Platform Integration Suite") so older tutorials
+ *   still referencing the legacy name also match.
  *
- * Fail-open: returns `{ expandedQuery: query, replacements: [], namingNote: null }`
- * on any DB error or when no mappings match.
+ * Returns `queryVariants` (swapped-phrase alternatives for keyword/OR search) alongside
+ * `expandedQuery` (for semantic/vector retrieval), `replacements`, `reverseAliases`,
+ * and `namingNote`.
+ *
+ * Fail-open: returns `{ expandedQuery: query, queryVariants: [query], replacements: [],
+ * reverseAliases: [], namingNote: null }` on any DB error or when no mappings match.
  */
 export async function expandQueryWithNaming(query) {
   const raw = String(query || '').trim();
-  if (!raw) return { expandedQuery: '', replacements: [], namingNote: null };
+  if (!raw) {
+    return { expandedQuery: '', queryVariants: [], replacements: [], reverseAliases: [], namingNote: null };
+  }
 
   try {
-    const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
-    if (!NamingTermMappings || !NamingEntries) {
-      return { expandedQuery: raw, replacements: [], namingNote: null };
+    const { forwardRules, reverseRules } = await getExpansionIndex();
+    if (forwardRules.length === 0 && reverseRules.length === 0) {
+      return { expandedQuery: raw, queryVariants: [raw], replacements: [], reverseAliases: [], namingNote: null };
     }
 
     const qLower = raw.toLowerCase();
-    // Match HIGH-confidence DEPRECATED_NAME, TRANCHE_RENAME, or INCORRECT_TERM
-    // whose trigger term is equal to or contained inside the user's query
-    const candidates = await SELECT.from(NamingTermMappings)
-      .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'caseSensitive')
-      .where({ confidence: 'HIGH', kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } });
+    const replacements = [];
+    const reverseAliases = [];
+    const queryVariants = [raw];
+    const seenVariants = new Set([qLower]);
+    const appendedTerms = [];
+    const seenAppended = new Set();
 
-    const matchedRules = candidates
-      .filter((c) => c.termLower && c.termLower.length >= 4 && qLower.includes(c.termLower))
-      .sort((a, b) => b.term.length - a.term.length);
-
-    if (matchedRules.length === 0) {
-      return { expandedQuery: raw, replacements: [], namingNote: null };
+    function addVariant(v) {
+      const trimmed = String(v || '').trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      if (seenVariants.has(lower)) return;
+      seenVariants.add(lower);
+      queryVariants.push(trimmed);
     }
 
-    const replacements = [];
+    // 1) Forward expansion: old / unapproved term → canonical name
+    const matchedForward = forwardRules.filter((c) => qLower.includes(c.termLower));
     const seenCanonical = new Set();
-    for (const rule of matchedRules) {
+    for (const rule of matchedForward) {
       const rx = new RegExp(`(?<![A-Za-z0-9_])(${escapeRegExp(rule.term)})(?![A-Za-z0-9_])`, rule.caseSensitive ? '' : 'i');
       if (!rx.test(raw)) continue;
       const canonical = rule.replacementText;
@@ -451,22 +728,54 @@ export async function expandQueryWithNaming(query) {
         canonicalName: canonical,
         kind: rule.kind,
       });
+      if (!seenAppended.has(canonical.toLowerCase())) {
+        seenAppended.add(canonical.toLowerCase());
+        appendedTerms.push(canonical);
+      }
+      addVariant(raw.replace(rx, canonical));
       if (replacements.length >= 3) break;
     }
 
-    if (replacements.length === 0) {
-      return { expandedQuery: raw, replacements: [], namingNote: null };
+    // 2) Reverse expansion: canonical name → former / legacy names (so searching the
+    //    new name also surfaces tutorials that still mention the old name)
+    const matchedReverse = reverseRules.filter((r) => qLower.includes(r.canonicalLower));
+    const seenFormer = new Set();
+    for (const rule of matchedReverse) {
+      const rx = new RegExp(`(?<![A-Za-z0-9_])(${escapeRegExp(rule.canonicalName)})(?![A-Za-z0-9_])`, 'i');
+      if (!rx.test(raw)) continue;
+      for (const f of rule.formers) {
+        if (qLower.includes(f.formerLower)) continue;
+        if (seenFormer.has(f.formerLower)) continue;
+        seenFormer.add(f.formerLower);
+        reverseAliases.push({
+          canonicalName: rule.canonicalName,
+          formerName: f.formerName,
+          kind: f.kind,
+        });
+        if (!seenAppended.has(f.formerLower)) {
+          seenAppended.add(f.formerLower);
+          appendedTerms.push(f.formerName);
+        }
+        addVariant(raw.replace(rx, f.formerName));
+        if (reverseAliases.length >= 3) break;
+      }
+      if (reverseAliases.length >= 3) break;
     }
 
-    const appendedNames = replacements.map((r) => r.canonicalName).join(' ');
-    const expandedQuery = `${raw} (${appendedNames})`;
-    const namingNote = replacements
-      .map((r) => `"${r.matchedTerm}" is now officially "${r.canonicalName}"`)
-      .join('; ');
+    if (replacements.length === 0 && reverseAliases.length === 0) {
+      return { expandedQuery: raw, queryVariants: [raw], replacements: [], reverseAliases: [], namingNote: null };
+    }
 
-    return { expandedQuery, replacements, namingNote };
+    const expandedQuery = `${raw} (${appendedTerms.join('; ')})`;
+    const noteParts = [
+      ...replacements.map((r) => `"${r.matchedTerm}" is now officially "${r.canonicalName}"`),
+      ...reverseAliases.map((r) => `"${r.canonicalName}" was formerly "${r.formerName}"`),
+    ];
+    const namingNote = noteParts.join('; ');
+
+    return { expandedQuery, queryVariants, replacements, reverseAliases, namingNote };
   } catch {
-    return { expandedQuery: raw, replacements: [], namingNote: null };
+    return { expandedQuery: raw, queryVariants: [raw], replacements: [], reverseAliases: [], namingNote: null };
   }
 }
 

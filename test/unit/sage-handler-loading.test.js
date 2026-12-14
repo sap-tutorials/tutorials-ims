@@ -30,7 +30,7 @@ const probe = String.raw`
     const start = (await import(pathToFileURL(path.join(process.cwd(), 'srv-sage/server.js')))).default;
     const server = await start({ from: modelFile, port: 0, silent: true });
     try {
-      const { Users, Tutorials, TutorialMeta, Tags } = cds.entities('com.sap.developers.ims');
+      const { Users, Tutorials, TutorialMeta, Tags, ContentPublishRuns, ContentPublishRunLogs } = cds.entities('com.sap.developers.ims');
       const alice = '10000000-0000-4000-8000-000000000001';
       const bob = '10000000-0000-4000-8000-000000000002';
       const own = '20000000-0000-4000-8000-000000000001';
@@ -48,6 +48,32 @@ const probe = String.raw`
         { ID: '30000000-0000-4000-8000-000000000002', tutorial_ID: other, monitoredStatus: 'ACTIVE' },
       ]));
       await cds.db.run(cds.ql.INSERT.into(Tags).entries({ ID: '40000000-0000-4000-8000-000000000001', name: 'sage-tag' }));
+      const pmRunId = '50000000-0000-4000-8000-000000000001';
+      await cds.db.run(cds.ql.INSERT.into(ContentPublishRuns).entries({
+        ID: pmRunId,
+        githubRunId: 'sage-pm-run-1',
+        channel: 'qa',
+        mode: 'slug-targeted',
+        status: 'RUNNING',
+        progressPct: 60,
+        currentPhase: 'hugo_build',
+        phaseLabel: 'Building QA Hugo site',
+        slugs: JSON.stringify(['sage-owned']),
+        slugCount: 1,
+        previewUrls: JSON.stringify([{ slug: 'sage-owned', url: 'https://developers.sap.com/tutorials-qa/sage-owned', channel: 'qa' }]),
+        startedAt: new Date().toISOString(),
+        lastHeartbeatAt: new Date().toISOString(),
+      }));
+      await cds.db.run(cds.ql.INSERT.into(ContentPublishRunLogs).entries({
+        ID: '60000000-0000-4000-8000-000000000001',
+        run_ID: pmRunId,
+        seq: 1,
+        timestamp: new Date().toISOString(),
+        phase: 'hugo_build',
+        level: 'INFO',
+        slug: 'sage-owned',
+        message: 'Hugo build running',
+      }));
       const base = 'http://127.0.0.1:' + server.address().port;
       async function request(endpoint, user, data) {
         const response = await fetch(base + endpoint, {
@@ -69,6 +95,8 @@ const probe = String.raw`
         ['/author/auditMarkdownNaming', { markdown: 'Use SAP CAP here.' }],
         ['/author/hydrateRulesVr', { slug: 'sage-owned', rulesVrContent: '' }],
         ['/author/saveRulesVrAnswers', { slug: 'sage-owned', rulesVrContent: '[VALIDATE_1]\n###Rule\nsingle-choice\n###Question\nQ?\n###Match\n[x] A\n[ ] B\n[VALIDATE_1]\n' }],
+        ["/author/getPublishMonitorRuns(scope='all',channel='all',status='all',search='',slug='',limit=10)"],
+        ["/author/getPublishMonitorRunDetail(runId='sage-pm-run-1')"],
       ];
       const denied = [];
       for (const [endpoint,data] of operations) denied.push((await request(endpoint, 'viewer', data)).status);
@@ -102,6 +130,9 @@ const probe = String.raw`
         rulesVrContent: '',
       });
       const anonymous = await request('/author/Tags?$select=ID');
+      const pmRuns = await request("/author/getPublishMonitorRuns(scope='mine',channel='qa',status='ACTIVE',search='',slug='',limit=10)", 'author');
+      const pmDetail = await request("/author/getPublishMonitorRunDetail(runId='sage-pm-run-1')", 'author');
+      const pmMissing = await request("/author/getPublishMonitorRunDetail(runId='does-not-exist')", 'author');
       const unrelated = await request('/admin/Users', 'author');
       process.stdout.write('SAGE_BOOT_RESULT=' + JSON.stringify({ denied,
         tagsStatus: tags.status, ownedStatus: owned.status, ownedIds: (owned.body?.value || []).map(row => row.ID), own,
@@ -111,6 +142,9 @@ const probe = String.raw`
         hydrateVrStatus: hydrateVr.status, hydrateVrContent: hydrateVr.body?.hydratedContent,
         saveVrOtherStatus: saveVrOther.status, hydrateVrOtherStatus: hydrateVrOther.status,
         saveVrUnknownStatus: saveVrUnknown.status, hydrateVrUnknownStatus: hydrateVrUnknown.status,
+        pmRunsStatus: pmRuns.status, pmRunsCount: (pmRuns.body?.runs || []).length, pmRunIsMine: pmRuns.body?.runs?.[0]?.isMine,
+        pmDetailStatus: pmDetail.status, pmDetailLogsCount: (pmDetail.body?.logs || []).length,
+        pmMissingStatus: pmMissing.status,
         anonymousStatus: anonymous.status, unrelatedStatus: unrelated.status
       }) + '\n');
     } finally {
@@ -134,7 +168,7 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
   }, 60_000);
 
   it('denies non-author access on both reads and all actions/functions', () => {
-    expect(result.denied).toEqual([403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
+    expect(result.denied).toEqual([403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
     expect(result.anonymousStatus).toBe(401);
   });
 
@@ -142,6 +176,12 @@ describe.each(['legacy', 'capture', 'strict'])('isolated SAGE explicit handler l
     expect(result.tagsStatus).toBe(200);
     expect(result.ownedStatus).toBe(200);
     expect(result.ownedIds).toEqual([result.own]);
+    expect(result.pmRunsStatus).toBe(200);
+    expect(result.pmRunsCount).toBe(1);
+    expect(result.pmRunIsMine).toBe(true);
+    expect(result.pmDetailStatus).toBe(200);
+    expect(result.pmDetailLogsCount).toBe(1);
+    expect(result.pmMissingStatus).toBe(404);
   });
 
   it('loads actions and rejects changes to another author’s tutorial', () => {

@@ -69,8 +69,10 @@ describe('scheduler — JOB_REGISTRY chassis', () => {
     // #2426 adds generate-concept-definitions      (53 -> 54)
     // #2732 adds reconcile-completions               (54 -> 55)
     // #2787 adds url-health-check                   (55 -> 56)
-    expect(_getJobRegistry().size).toBe(56);
+    // #3446 adds naming-embedding-backfill          (56 -> 57)
+    expect(_getJobRegistry().size).toBe(57);
     const names = [..._getJobRegistry().keys()];
+    expect(names).toContain('naming-embedding-backfill');
     expect(names).toContain('fetch-help-docs');
     expect(names).toContain('fetch-community-events');
     expect(names).toContain('fetch-devtoberfest-sessions');

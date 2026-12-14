@@ -1,5 +1,6 @@
 using { com.sap.developers.ims } from '../db/schema';
 using from '../db/views';
+using from '../db/tutorial-assets';
 
 // AuthorSageService — isolated IAS-authenticated author surface for the SAGE
 // VS Code extension. Exposes ONLY the 5 operations SAGE actually uses; no
@@ -185,4 +186,84 @@ service AuthorSageService {
     savedAiSpecs         : Integer;
     hadCleartextAnswers  : Boolean;
   };
+
+  // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+  type PublishMonitorPreviewUrl : {
+    slug    : String;
+    url     : String;
+    channel : String;
+  };
+
+  type PublishMonitorLogItem : {
+    ID        : String;
+    seq       : Integer;
+    timestamp : Timestamp;
+    phase     : String;
+    level     : String;
+    slug      : String;
+    message   : String;
+    details   : LargeString;
+  };
+
+  type PublishMonitorRunItem : {
+    ID               : String;
+    githubRunId      : String;
+    githubRunNumber  : Integer;
+    githubRunUrl     : String;
+    workflowName     : String;
+    channel          : String;
+    mode             : String;
+    triggerEvent     : String;
+    triggerSource    : String;
+    status           : String;
+    progressPct      : Integer;
+    currentPhase     : String;
+    phaseLabel       : String;
+    slugs            : array of String;
+    slugCount        : Integer;
+    publishedCount   : Integer;
+    errorCount       : Integer;
+    sourceRepo       : String;
+    sourceRef        : String;
+    prNumber         : Integer;
+    prUrl            : String;
+    actor            : String;
+    initiator        : String;
+    manifestVersion  : Integer;
+    previewUrls      : array of PublishMonitorPreviewUrl;
+    summary          : String;
+    errorSummary     : String;
+    startedAt        : Timestamp;
+    finishedAt       : Timestamp;
+    durationMs       : Integer;
+    lastHeartbeatAt  : Timestamp;
+    isMine           : Boolean;
+    isStale          : Boolean;
+    readyToPreview   : Boolean;
+    readinessMessage : String;
+  };
+
+  type PublishMonitorRunDetail : PublishMonitorRunItem {
+    logs : array of PublishMonitorLogItem;
+  };
+
+  function getPublishMonitorRuns(
+    scope   : String,
+    channel : String,
+    status  : String,
+    search  : String,
+    slug    : String,
+    limit   : Integer
+  ) returns {
+    runs           : array of PublishMonitorRunItem;
+    totalMatched   : Integer;
+    activeCount    : Integer;
+    myActiveCount  : Integer;
+    succeeded24h   : Integer;
+    failed24h      : Integer;
+    pollIntervalMs : Integer;
+    serverTime     : String;
+  };
+
+  function getPublishMonitorRunDetail(runId : String) returns PublishMonitorRunDetail;
 }

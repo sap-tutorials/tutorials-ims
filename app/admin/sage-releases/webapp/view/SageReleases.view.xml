@@ -31,7 +31,8 @@
         </headerToolbar>
         <columns>
           <Column width="14rem"><Text text="{i18n>colVersion}" /></Column>
-          <Column width="9rem"><Text text="{i18n>colStatus}" /></Column>
+          <Column width="8rem"><Text text="{i18n>colStatus}" /></Column>
+          <Column width="9rem"><Text text="{i18n>colUpdatePolicy}" /></Column>
           <Column width="20rem"><Text text="{i18n>colPackage}" /></Column>
           <Column><Text text="{i18n>colReleaseNotes}" /></Column>
           <Column width="11rem"><Text text="{i18n>colPublishedAt}" /></Column>
@@ -45,6 +46,10 @@
                 text="{releases>statusText}"
                 state="{releases>statusState}"
                 icon="{releases>statusIcon}" />
+              <ObjectStatus
+                text="{releases>policyText}"
+                state="{releases>policyState}"
+                icon="{releases>policyIcon}" />
               <VBox>
                 <ObjectStatus
                   text="{releases>assetBadgeText}"

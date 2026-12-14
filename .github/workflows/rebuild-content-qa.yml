@@ -70,6 +70,49 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
+      - name: Publish Monitor — init & setup (QA)
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          RAW_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
+          RAW_SLUGS: ${{ github.event.client_payload.slugs }}
+          RAW_REPO: ${{ github.event.client_payload.source_repo || github.event.client_payload.repository || github.event.client_payload.repo }}
+          RAW_REF: ${{ github.event.client_payload.source_ref || github.event.client_payload.sha }}
+          RAW_PR_NUMBER: ${{ github.event.client_payload.pr_number }}
+          RAW_PR_URL: ${{ github.event.client_payload.pr_url }}
+          RAW_ACTOR: ${{ github.event.client_payload.actor || github.actor }}
+          RAW_EVENT: ${{ github.event_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const clean = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
+            const slug = clean(process.env.RAW_SLUG);
+            const slugs = clean(process.env.RAW_SLUGS);
+            const combinedSlugs = [slug, slugs].filter(Boolean).join(",");
+            const mode = combinedSlugs ? "slug-targeted" : "full";
+            const prNum = clean(process.env.RAW_PR_NUMBER);
+            const source = prNum ? `pr-#${prNum}` : (clean(process.env.RAW_EVENT) === "workflow_dispatch" ? "manual" : "repo-push");
+            const lines = [
+              "PM_CHANNEL=qa",
+              "PM_WORKFLOW=rebuild-content-qa.yml",
+              `PM_MODE=${mode}`,
+              `PM_TRIGGER_EVENT=${clean(process.env.RAW_EVENT)}`,
+              `PM_TRIGGER_SOURCE=${source}`,
+              `PM_SLUGS=${combinedSlugs}`,
+              `PM_SOURCE_REPO=${clean(process.env.RAW_REPO)}`,
+              `PM_SOURCE_REF=${clean(process.env.RAW_REF)}`,
+              `PM_PR_NUMBER=${prNum}`,
+              `PM_PR_URL=${clean(process.env.RAW_PR_URL)}`,
+              `PM_ACTOR=${clean(process.env.RAW_ACTOR)}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_ENV, lines.join("\n") + "\n");
+          '
+          node scripts/report-publish-monitor.cjs \
+            --phase setup --status RUNNING --progress 10 \
+            --label "Setting up QA build environment" \
+            --log "QA rebuild started"
+
       - name: Install Hugo
         run: curl -fsSL https://github.com/gohugoio/hugo/releases/download/v0.147.7/hugo_extended_0.147.7_linux-amd64.tar.gz | tar -xz -C /tmp hugo
 
@@ -184,6 +227,16 @@ jobs:
           VCAP=$(jq -nc --argjson creds "${AICORE_CREDENTIALS_JSON}" '{aicore: [{label: "aicore", name: "tutorials-aicore", instance_name: "tutorials-aicore", credentials: $creds, plan: "extended"}]}')
           echo "::add-mask::${VCAP}"
           echo "VCAP_SERVICES=${VCAP}" >> "$GITHUB_ENV"
+
+      - name: Publish Monitor — fetch phase (QA)
+        if: ${{ steps.cc.outputs.delete_only != 'true' }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: |
+          rm -f .tutorial-cache-qa/errors.json
+          node scripts/report-publish-monitor.cjs --phase fetch --status RUNNING --progress 25 --label "Fetching QA tutorial sources"
 
       - name: Fetch QA tutorials (-Contribution repos)
         if: ${{ steps.cc.outputs.delete_only != 'true' }}
@@ -422,6 +475,23 @@ jobs:
             .content-cache
           key: content-tree-qa-v1-${{ hashFiles('scripts/parsers/**', 'scripts/fetch-tutorials.ts', 'scripts/lib/content-cache.ts', 'scripts/lib/expand-ai-authored.ts') }}-${{ github.run_id }}
 
+      - name: Publish Monitor — validate phase & source errors (QA)
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: |
+          if [ -f .tutorial-cache-qa/errors.json ]; then
+            node scripts/report-publish-monitor.cjs \
+              --phase validate --status RUNNING --progress 40 \
+              --label "Validating & linting QA tutorials (source errors detected)" \
+              --errors-file .tutorial-cache-qa/errors.json
+          else
+            node scripts/report-publish-monitor.cjs \
+              --phase validate --status RUNNING --progress 40 \
+              --label "Validating & linting QA tutorials"
+          fi
+
       # Author-side smell detector. See rebuild-content.yml for rationale.
       # Runs against the QA cache (-Contribution repos) where author-side
       # smells originate before they're merged to the public sources.
@@ -491,6 +561,14 @@ jobs:
         env:
           APPROUTER_URL: ${{ secrets.APPROUTER_URL_PROD }}
 
+      - name: Publish Monitor — Hugo build phase (QA)
+        if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase hugo_build --status RUNNING --progress 60 --label "Building QA Hugo site"
+
       - name: Build QA Hugo site
         if: ${{ steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
         # Hugo was downloaded to /tmp/hugo (line 44). The build:qa npm script
@@ -551,6 +629,14 @@ jobs:
             --hugo-dir hugo/public-qa \
             --check-islands $SLUGS_ARG
 
+      - name: Publish Monitor — publish phase (QA)
+        if: ${{ steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' && (steps.source_errors.outputs.good_slugs != '' || github.event.client_payload.slugs == '') }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: node scripts/report-publish-monitor.cjs --phase publish --status RUNNING --progress 75 --label "Publishing QA content to HANA"
+
       - name: Publish QA content to HANA
         # Skip when the ONLY targeted slug failed to fetch (author source error,
         # #2384) or was deleted/retired (#3348): nothing rendered for it, so a
@@ -571,6 +657,8 @@ jobs:
         env:
           CAP_QA_BASE_URL: ${{ secrets.CAP_SRV_URL_QA }}
           CONTENT_API_KEY_QA: ${{ secrets.CONTENT_API_KEY_QA }}
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_KEY: ${{ secrets.CONTENT_API_KEY }}
           # Scope the publish to the changed slug on a commit-triggered (or single-slug
           # workflow_dispatch) rebuild — publish-content.ts reads PUBLISH_SLUG as the
           # --slug fallback. Empty on a full rebuild → whole-catalog delta. Mirrors
@@ -661,6 +749,36 @@ jobs:
           echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
 
       # Observability (#observability): report CI failures (build gate,
+      - name: Publish Monitor — finalize run (QA)
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          JOB_STATUS: ${{ job.status }}
+          BAD_SLUG: ${{ steps.source_errors.outputs.bad_slug }}
+          RETIRED_SLUG: ${{ steps.source_errors.outputs.retired_slug }}
+          DELETE_ONLY: ${{ steps.cc.outputs.delete_only }}
+        run: |
+          SCOPED_ERRS=$(node -e '
+            const { loadStructuredErrors } = require("./scripts/report-publish-monitor.cjs");
+            const errs = loadStructuredErrors(".tutorial-cache-qa/errors.json", "validate", process.env.PM_SLUGS || "");
+            console.log(errs.filter((e) => e.level === "ERROR").length);
+          ' 2>/dev/null || echo 0)
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            node scripts/report-publish-monitor.cjs --phase cancelled --status CANCELLED --label "Cancelled" --summary "QA rebuild was cancelled."
+          elif [ "$JOB_STATUS" != "success" ]; then
+            node scripts/report-publish-monitor.cjs --phase failed --status FAILED --label "QA rebuild failed" --error "QA content rebuild failed — check the GitHub Actions log for full details."
+          elif [ -n "$BAD_SLUG" ]; then
+            node scripts/report-publish-monitor.cjs --phase failed --status FAILED --label "Author source error" --slug "$BAD_SLUG" --error "Tutorial '$BAD_SLUG' failed source fetch/validation and was not published to QA." --errors-file .tutorial-cache-qa/errors.json
+          elif [ "$DELETE_ONLY" = "true" ] || [ -n "$RETIRED_SLUG" ]; then
+            node scripts/report-publish-monitor.cjs --phase complete --status SUCCESS --progress 100 --label "Deleted / retired tutorial" --summary "Tutorial was deleted or retired — QA publish skipped." --log "Deletion/retirement handled; no tutorial pages published."
+          elif [ "$SCOPED_ERRS" -gt 0 ]; then
+            node scripts/report-publish-monitor.cjs --phase partial --status PARTIAL --progress 100 --label "Published with source errors" --summary "Some tutorials published to QA while others had source errors." --errors-file .tutorial-cache-qa/errors.json
+          else
+            node scripts/report-publish-monitor.cjs --phase complete --status SUCCESS --progress 100 --label "QA preview ready" --summary "QA content published and verified." --log "QA rebuild completed successfully."
+          fi
+
       # verify-qa-build, publish 503) to the QA srv's PipelineLog so they surface
       # in the admin dashboard instead of only as a red CI run. Best-effort.
       # NOTE (#1373): PipelineLog alone is an unwatched surface — the

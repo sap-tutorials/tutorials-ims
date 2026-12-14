@@ -175,6 +175,26 @@ const GET_RELEVANT_STEPS_TOOL = {
   }
 };
 
+const LOOKUP_SAP_TERM_TOOL = {
+  type: 'function',
+  function: {
+    name: 'lookupSapTerm',
+    description: [
+      'Look up authoritative SAP product, service, technology, or AI agent terminology from the SAP Naming Center catalog (lexical + semantic RAG).',
+      'Resolves current canonical names, approved abbreviations, public definitions, and historical renames ("formerly known as") in both directions — query by an old/legacy name (e.g. "SAP CPI", "SAP Cloud Platform Integration Suite"), a current canonical name (e.g. "SAP Integration Suite"), or a conceptual description.',
+      'Use when the user asks "what is <SAP product>?", "what replaced <old name>?", "what was <new name> called before?", or asks about official SAP terminology.',
+    ].join('\n'),
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'SAP product name, abbreviation, legacy name, or conceptual description to look up.' },
+        limit: { type: 'integer', minimum: 1, maximum: 10, description: 'Max entries to return (default 5).' },
+      },
+      required: ['query'],
+    },
+  },
+};
+
 const GET_USER_PROGRESS_TOOL = {
   type: 'function',
   function: {
@@ -337,11 +357,11 @@ export function buildToolRegistry({ settings, pageContext, isAdmin = false } = {
   }
 
   if (isAdmin && pageContext?.kind === 'admin') {
-    tools.push(SEARCH_ADMIN_DOCS_TOOL, ANALYTICS_QUERY_TOOL, GENERATE_ANALYTICS_QUERY_TOOL, EXPLAIN_ANALYTICS_RESULT_TOOL);
+    tools.push(SEARCH_ADMIN_DOCS_TOOL, ANALYTICS_QUERY_TOOL, GENERATE_ANALYTICS_QUERY_TOOL, EXPLAIN_ANALYTICS_RESULT_TOOL, LOOKUP_SAP_TERM_TOOL);
   } else {
     // Learner-side only — admins are running the platform, not consuming
     // tutorials, so progress lookup is irrelevant in the admin persona.
-    tools.push(GET_USER_PROGRESS_TOOL);
+    tools.push(GET_USER_PROGRESS_TOOL, LOOKUP_SAP_TERM_TOOL);
     // What's New digest (#1859) — learner-side, so Joule answers "what's new on
     // the platform?" instead of the tutorials-only refusal. Default ON (cheap:
     // reads a baked JSON snapshot, no AI quota, no DB). Paired with the
@@ -385,10 +405,13 @@ export function buildToolRegistry({ settings, pageContext, isAdmin = false } = {
  */
 export function buildSystemPromptLines({ settings, pageContext, isAdmin = false } = {}) {
   const lines = [];
-  // Devtoberfest / advocates use minimal tool sets with none of these — skip.
-  if (pageContext?.kind === 'devtoberfest' || pageContext?.kind === 'advocates') return lines;
+  // Devtoberfest / advocates / puzzle use minimal tool sets with none of these — skip.
+  if (pageContext?.kind === 'devtoberfest' || pageContext?.kind === 'advocates' || pageContext?.kind === 'puzzle') return lines;
   // Same guard as buildToolRegistry: the tool is only registered on the
   // standard learner/admin path.
+  lines.push(
+    "When the user asks what an SAP product/service is, what replaced an old name, or what a current SAP product used to be called, call `lookupSapTerm` to retrieve authoritative public SAP Naming Center definitions and rename history."
+  );
   if (settings?.kgSearchExpansionEnabled) {
     lines.push(
       "When the user asks to find or search for tutorials on a topic, prefer calling `expandSearchConcepts` first, then `searchTutorials` for narrow keyword matches. Combine both signals in your response — mention the top concept relationships when they add clarity."
@@ -449,32 +472,14 @@ export async function dispatchTool(name, args, user) {
         return { error: 'invalid_args', hits: [] };
       }
       const search = await cds.connect.to('SearchService');
-      let effectiveSearchQuery = args.query;
-      try {
-        const { expandQueryWithNaming } = await import('./naming/naming-queries.js');
-        const expanded = await expandQueryWithNaming(args.query);
-        if (expanded?.replacements?.length === 1 && args.query.trim().toLowerCase() === expanded.replacements[0].matchedTerm.toLowerCase()) {
-          effectiveSearchQuery = expanded.replacements[0].canonicalName;
-        }
-      } catch {
-        // fail-open
-      }
-      // Use string entity path instead of search.entities.SearchableItems
-      // — mock-friendly and equivalent at runtime.
-      // Explicit projection lets SearchService.before('READ') attach the
-      // _searchRank column so title hits are ordered above tag-only hits
-      // (issue #154). Without explicit columns the rank fallback early-exits
-      // and Joule sees results in DB-natural order.
-      //
-      // #945: the same before('READ') hook now blends KG concept overlap
-      // into _searchRank when the flag is on. It ALSO populates the shared
-      // search-kg-signal in-process cache. We peek that cache below to
-      // attach per-hit `rationale` strings ("Teaches Async ABAP and RAP")
-      // without a second embed call.
+      // #3446: SearchService.SearchableItems.before('READ') natively performs
+      // bidirectional old ↔ new SAP product name OR-variant expansion, so pass
+      // args.query directly and let the search view match both legacy and
+      // canonical product names without dropping either side.
       const hits = await search.run(
         SELECT.from('SearchService.SearchableItems')
           .columns('slug', 'title', 'description', 'taskType', 'primaryTag')
-          .search(effectiveSearchQuery)
+          .search(args.query)
           .limit(5)
       );
       // Best-effort rationale attach — cache miss (flag off, KG returned
@@ -802,6 +807,34 @@ export async function dispatchTool(name, args, user) {
     } catch (err) {
       LOG.warn('describeCommunity dispatch failed:', err.message);
       return { members: [], reason: 'dispatch_failed' };
+    }
+  }
+
+  if (name === 'lookupSapTerm') {
+    try {
+      if (typeof args?.query !== 'string' || !args.query.trim()) {
+        return { error: 'invalid_args', terms: [] };
+      }
+      const { lookupNamingTerms } = await import('./naming/naming-queries.js');
+      const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 10);
+      let allowVectorFallback = false;
+      try {
+        const { ChatSettings } = cds.entities('com.sap.developers.ims');
+        const settings = ChatSettings ? await SELECT.one.from(ChatSettings) : null;
+        allowVectorFallback = Boolean(settings?.ragEnabled || settings?.semanticSearchEnabled);
+      } catch {
+        // fail-open: lexical-only
+      }
+      const terms = await lookupNamingTerms({
+        query: args.query.trim(),
+        limit,
+        audience: 'public',
+        includeVectorFallback: allowVectorFallback,
+      });
+      return { terms: terms || [] };
+    } catch (err) {
+      LOG.warn('lookupSapTerm dispatch failed:', err.message);
+      return { terms: [], reason: 'dispatch_failed' };
     }
   }
 

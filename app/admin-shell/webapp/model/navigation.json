@@ -8,6 +8,14 @@
       "requiredScope": "Tutorial.Author"
     },
     {
+      "key": "publishMonitor",
+      "title": "Publish Monitor",
+      "icon": "sap-icon://upload-to-cloud",
+      "requiredScope": "Tutorial.Author",
+      "adminPath": "/admin/",
+      "authorPath": "/author/"
+    },
+    {
       "key": "content",
       "title": "Content",
       "icon": "sap-icon://folder-blank",
