@@ -62,23 +62,57 @@ function findHotspotList(wrap: HTMLElement): HTMLOListElement | null {
   return null;
 }
 
-function positionPopover(popover: HTMLElement, marker: HTMLElement): void {
+function positionPopover(popover: HTMLElement, marker: HTMLElement, wrap: HTMLElement): void {
   const rawLeft = parseFloat(marker.style.left);
   const rawTop = parseFloat(marker.style.top);
   const leftPct = Number.isFinite(rawLeft) ? rawLeft : 50;
   const topPct = Number.isFinite(rawTop) ? rawTop : 50;
+
+  popover.classList.remove(
+    'tut-hotspot-popover--above',
+    'tut-hotspot-popover--start',
+    'tut-hotspot-popover--end',
+    'tut-hotspot-popover--px',
+  );
+
+  const wrapW = wrap.clientWidth;
+  const wrapH = wrap.clientHeight;
+  const popW = popover.offsetWidth;
+  const popH = popover.offsetHeight;
+
+  if (wrapW > 0 && wrapH > 0 && popW > 0 && popH > 0) {
+    const pad = 8;
+    const gap = 18;
+    const mx = (leftPct / 100) * wrapW;
+    const my = (topPct / 100) * wrapH;
+
+    const leftPx = Math.round(
+      Math.min(Math.max(pad, mx - popW / 2), Math.max(pad, wrapW - popW - pad)),
+    );
+    const belowTop = my + gap;
+    const aboveTop = my - gap - popH;
+    const rawTopPx = belowTop + popH > wrapH - pad && aboveTop >= pad ? aboveTop : belowTop;
+    const topPx = Math.round(
+      Math.min(Math.max(pad, rawTopPx), Math.max(pad, wrapH - popH - pad)),
+    );
+
+    popover.classList.add('tut-hotspot-popover--px');
+    popover.style.left = `${leftPx}px`;
+    popover.style.top = `${topPx}px`;
+    popover.style.right = 'auto';
+    popover.style.bottom = 'auto';
+    return;
+  }
 
   if (topPct > 70) {
     popover.classList.add('tut-hotspot-popover--above');
     popover.style.top = 'auto';
     popover.style.bottom = `${Math.max(0, 100 - topPct)}%`;
   } else {
-    popover.classList.remove('tut-hotspot-popover--above');
     popover.style.bottom = 'auto';
     popover.style.top = `${topPct}%`;
   }
 
-  popover.classList.remove('tut-hotspot-popover--start', 'tut-hotspot-popover--end');
   if (leftPct < 35) {
     popover.classList.add('tut-hotspot-popover--start');
     popover.style.left = `${Math.max(2, leftPct)}%`;
@@ -163,7 +197,7 @@ export function initHotspots(): void {
       pairs.forEach((p, i) => {
         const isActive = i === activeIdx;
         p.marker.classList.toggle('tut-hotspot--active', isActive);
-        p.li.classList.toggle('tut-hotspot--active', isActive);
+        p.li.classList.toggle('tut-hotspot-item--active', isActive);
         if (isActive) {
           p.marker.setAttribute('aria-describedby', popover.id);
         } else {
@@ -179,8 +213,8 @@ export function initHotspots(): void {
       const active = pairs[activeIdx];
       popoverNum.textContent = active.numLabel;
       popoverText.textContent = (active.li.textContent ?? '').trim().replace(/\s+/g, ' ');
-      positionPopover(popover, active.marker);
       popover.hidden = false;
+      positionPopover(popover, active.marker, wrap);
     };
 
     const clearOthers = (): void => {

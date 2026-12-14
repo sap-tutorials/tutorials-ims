@@ -77,6 +77,7 @@
 .tut-icon {
   width: 1em;
   height: 1em;
+  margin-inline: 0.12em;
   vertical-align: middle;
   color: var(--sapContent_IconColor, #0070f2);
   /* Align baseline with surrounding text */

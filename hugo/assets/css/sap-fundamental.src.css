@@ -3013,15 +3013,59 @@ html.dark .code-block-body .chroma .hl {
 .tree-annotation { opacity: .55; font-size: .85em; margin-left: .75rem; font-style: italic; }
 
 /* Walkthrough directive */
-.tut-walkthrough { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.5rem 0; }
-@media (min-width: 1024px) {
-  .tut-walkthrough { grid-template-columns: 1fr 1fr; align-items: start; }
-  .tut-walkthrough-code { position: sticky; top: 4rem; }
+.tut-walkthrough {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 1.25rem 0;
 }
-.tut-walkthrough-notes ol, .tut-walkthrough-notes ul { padding-left: 1.25rem; }
-.tut-walkthrough-notes li { cursor: pointer; padding: .25rem .5rem; border-radius: .25rem; transition: background .15s; }
+.tut-walkthrough-code,
+.tut-walkthrough-notes {
+  min-width: 0;
+}
+.tut-walkthrough-code pre {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0;
+}
+@media (min-width: 1280px) {
+  html[data-tut-read-width="wide"] .tut-walkthrough,
+  html[data-reader="on"] .tut-walkthrough {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+  html[data-tut-read-width="wide"] .tut-walkthrough-code,
+  html[data-reader="on"] .tut-walkthrough-code {
+    position: sticky;
+    top: 4rem;
+  }
+}
+.tut-walkthrough-notes ol,
+.tut-walkthrough-notes ul {
+  padding-left: 1.5rem;
+  margin: 0;
+}
+.tut-walkthrough-notes li {
+  cursor: pointer;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.35rem;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
 .tut-walkthrough-notes li.wt-active,
-.tut-walkthrough-notes li:hover { background: var(--sapHighlightColor, #0064d9); color: #fff; }
+.tut-walkthrough-notes li:hover {
+  background: var(--sapList_SelectionBackgroundColor, #ebf8ff);
+  color: var(--sapTextColor, #1d2d3e);
+  box-shadow: inset 3px 0 0 var(--sapBrandColor, #0070f2);
+}
+html.dark .tut-walkthrough-notes li.wt-active,
+html.dark .tut-walkthrough-notes li:hover,
+[data-theme="dark"] .tut-walkthrough-notes li.wt-active,
+[data-theme="dark"] .tut-walkthrough-notes li:hover {
+  background: rgba(77, 177, 255, 0.16);
+  color: var(--sapTextColor, #eaecee);
+  box-shadow: inset 3px 0 0 #4db1ff;
+}
 .wt-hl { background: rgba(0,100,220,.15); display: block; }
 html.dark .wt-hl { background: rgba(100,180,255,.2); }
 
