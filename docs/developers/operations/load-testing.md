@@ -60,7 +60,7 @@ Provisional ceilings, roughly 3× measured baseline. If runs consistently sit fa
 
 ## Publish-in-flight guard
 
-The CI workflow hits `GET /content/hashes` twice with 10 s between; if the manifest version changes, it aborts with `SKIP: publish in progress` and does **not** upload an artifact. This prevents a scheduled load run from polluting numbers during a `rebuild-content.yml` publish. Locally, if you know a publish is running, wait.
+The CI workflow hits `GET /content/hashes` twice with 10 s between; if the canonical SHA-256 digest of the hash map changes, it skips the run with a warning and does **not** upload an artifact. This prevents a scheduled load run from polluting numbers during a `rebuild-content.yml` publish. Locally, if you know a publish is running, wait.
 
 ## Pair with #805 observability
 
