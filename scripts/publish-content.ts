@@ -1605,40 +1605,90 @@ async function main() {
   const batches = chunk(allKeys, opts.batchSize);
   log(`${batches.length} batches × up to ${opts.batchSize} slugs, concurrency=${opts.concurrency}`);
 
+  // #3447 — Best-effort real-time publish batch progress reporter (75% → 92%).
+  // Uses PUBLISH_MONITOR_URL/PUBLISH_MONITOR_KEY (falls back to opts.baseUrl/opts.apiKey
+  // for non-QA publishes) when running under GitHub Actions (GITHUB_RUN_ID set).
+  // Strictly fail-open: never throws or delays the content publish pipeline.
+  const monitorRunId = process.env.GITHUB_RUN_ID?.trim() || '';
+  const monitorBaseUrl = (process.env.PUBLISH_MONITOR_URL || (channel === 'qa' ? '' : opts.baseUrl) || '').replace(/\/+$/, '');
+  const monitorApiKey = (process.env.PUBLISH_MONITOR_KEY || (channel === 'qa' ? '' : opts.apiKey) || '').trim();
+  const reportPublishProgress = async (event: Record<string, unknown>) => {
+    if (!monitorRunId || !monitorBaseUrl || !monitorApiKey) return;
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 5000);
+      try {
+        await fetch(`${monitorBaseUrl}/content/publish-monitor/event`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${monitorApiKey}` },
+          body: JSON.stringify({ githubRunId: monitorRunId, channel, ...event }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(t);
+      }
+    } catch {
+      // Fail-open: monitoring must never interfere with content publishing.
+    }
+  };
+
+  let completedBatches = 0;
+  let publishedSlugsSoFar = 0;
+  const totalBatches = Math.max(1, batches.length);
+
   try {
     await runConcurrent(
-      batches.map((batch, idx) => () => withRetry(
-        () => appendBatch({
-          baseUrl: opts.baseUrl, apiKey: opts.apiKey,
-          sessionId: begin.sessionId,
-          files:     pickEntries(payload,        batch),
-          metadata:  pickEntries(metadataAll,    batch),
-          bodyTexts: pickEntries(bodyTextsAll,   batch),
-          branchSpecs: pickEntries(branchSpecsAll, batch),
-          // Sidecar keys (__shell__ etc.) won't appear in sourcesAll —
-          // pickEntries returns {} for them, which the server treats as
-          // "no source for this batch" and skips the source-side INSERT.
-          sources:   pickEntries(sourcesAll,     batch),
-          // #2245: thread per-slug git commit SHA so the server stamps
-          // sourceCommit on each ContentCurrent row. Sidecar keys produce {}
-          // (no .commit-sha sidecar exists for __shell__ etc.) which is fine
-          // — the server stores null for missing entries.
-          sourceCommits: pickEntries(sourceCommitsAll, batch),
-          sourceRepos: pickEntries(sourceReposAll, batch),
-        }),
-        {
-          attempts: 3, backoffMs: [1000, 3000, 9000],
-          onAttemptFail: (attempt, err, willRetry) => {
-            console.error(
-              `[publish-content] append batch ${idx + 1}/${batches.length} failed (attempt ${attempt}/3)\n  ${formatErrorChain(err)}\n  ${willRetry ? 'retrying...' : 'giving up'}`
-            );
-          },
-        }
-      )),
+      batches.map((batch, idx) => async () => {
+        await withRetry(
+          () => appendBatch({
+            baseUrl: opts.baseUrl, apiKey: opts.apiKey,
+            sessionId: begin.sessionId,
+            files:     pickEntries(payload,        batch),
+            metadata:  pickEntries(metadataAll,    batch),
+            bodyTexts: pickEntries(bodyTextsAll,   batch),
+            branchSpecs: pickEntries(branchSpecsAll, batch),
+            // Sidecar keys (__shell__ etc.) won't appear in sourcesAll —
+            // pickEntries returns {} for them, which the server treats as
+            // "no source for this batch" and skips the source-side INSERT.
+            sources:   pickEntries(sourcesAll,     batch),
+            // #2245: thread per-slug git commit SHA so the server stamps
+            // sourceCommit on each ContentCurrent row. Sidecar keys produce {}
+            // (no .commit-sha sidecar exists for __shell__ etc.) which is fine
+            // — the server stores null for missing entries.
+            sourceCommits: pickEntries(sourceCommitsAll, batch),
+            sourceRepos: pickEntries(sourceReposAll, batch),
+          }),
+          {
+            attempts: 3, backoffMs: [1000, 3000, 9000],
+            onAttemptFail: (attempt, err, willRetry) => {
+              console.error(
+                `[publish-content] append batch ${idx + 1}/${batches.length} failed (attempt ${attempt}/3)\n  ${formatErrorChain(err)}\n  ${willRetry ? 'retrying...' : 'giving up'}`
+              );
+            },
+          }
+        );
+        completedBatches++;
+        publishedSlugsSoFar += batch.length;
+        const pct = Math.round(75 + (completedBatches / totalBatches) * 17);
+        void reportPublishProgress({
+          status: 'RUNNING',
+          phase: 'publish',
+          progressPct: pct,
+          publishedCount: publishedSlugsSoFar,
+          phaseLabel: `Publishing content (${completedBatches}/${totalBatches} batches)`,
+        });
+      }),
       opts.concurrency
     );
   } catch (err) {
     console.error(`[publish-content] append failed permanently: ${formatErrorChain(err)}`);
+    await reportPublishProgress({
+      status: 'FAILED',
+      phase: 'publish',
+      errorSummary: `Content append failed: ${formatErrorChain(err).slice(0, 500)}`,
+      logLevel: 'ERROR',
+      logMessage: `Content append batch failed permanently: ${formatErrorChain(err).slice(0, 1000)}`,
+    });
     await abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'append failed' });
     process.exit(1);
   }
@@ -1737,6 +1787,13 @@ async function main() {
     );
   } catch (err) {
     console.error(`[publish-content] commit failed permanently: ${formatErrorChain(err)}`);
+    await reportPublishProgress({
+      status: 'FAILED',
+      phase: 'publish',
+      errorSummary: `Content commit failed: ${formatErrorChain(err).slice(0, 500)}`,
+      logLevel: 'ERROR',
+      logMessage: `Content commit failed permanently: ${formatErrorChain(err).slice(0, 1000)}`,
+    });
     // Release the server-side publish lock + mark the manifest FAILED instead of
     // stranding it for the 30-min TTL (which 409s every QA rebuild in that window).
     // Mirrors the append-failure path; abort gets its own transient retry since the
@@ -1755,6 +1812,16 @@ async function main() {
   }
 
   const totalMs = Date.now() - startTime;
+  await reportPublishProgress({
+    status: 'RUNNING',
+    phase: 'publish',
+    progressPct: 93,
+    manifestVersion: commit.version,
+    publishedCount: commit.fileCount,
+    phaseLabel: `Committed manifest v${commit.version} (${commit.fileCount} files)`,
+    logLevel: 'INFO',
+    logMessage: `Committed manifest v${commit.version} (${commit.fileCount} files, ${(commit.totalSizeBytes / 1024 / 1024).toFixed(1)} MB) in ${totalMs} ms`,
+  });
   console.log(`Published successfully:
   Version:    ${commit.version}
   Files:      ${commit.fileCount}

@@ -19,6 +19,10 @@ import {
   executeHydrateRulesVr,
   executeSaveRulesVrAnswers,
 } from './lib/rules-vr-serializer.js'; // #1729
+import {
+  listPublishRunsForCaller,
+  getPublishRunDetail,
+} from './lib/publish-monitor.js'; // #3447
 
 const OS_VALUES = ['Windows', 'macOS', 'Linux', 'BAS'];
 const OS_VARIANTS_LIMIT = 60;             // calls per hour per author
@@ -484,5 +488,31 @@ export default cds.service.impl(async function () {
       if (err.code === 409) return req.reject(409, err.message);
       throw err;
     }
+  });
+
+  // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+  this.on('getPublishMonitorRuns', async (req) => {
+    const { scope, channel, status, search, slug, limit } = req.data || {};
+    return listPublishRunsForCaller({
+      user: req.user,
+      scope,
+      channel,
+      status,
+      search,
+      slug,
+      limit,
+    });
+  });
+
+  this.on('getPublishMonitorRunDetail', async (req) => {
+    const { runId } = req.data || {};
+    if (!runId || typeof runId !== 'string' || !runId.trim()) {
+      return req.reject(400, 'runId is required');
+    }
+    const detail = await getPublishRunDetail({ runId, user: req.user });
+    if (!detail) {
+      return req.reject(404, `Publish run '${runId}' not found`);
+    }
+    return detail;
   });
 });

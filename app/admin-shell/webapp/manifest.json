@@ -1070,6 +1070,11 @@
           "target": "boardTarget"
         },
         {
+          "name": "publishMonitor",
+          "pattern": "publishMonitor",
+          "target": "publishMonitorTarget"
+        },
+        {
           "name": "dashboard",
           "pattern": "",
           "target": "dashboardTarget"
@@ -1478,6 +1483,10 @@
         },
         "boardTarget": {
           "viewName": "Board",
+          "viewLevel": 1
+        },
+        "publishMonitorTarget": {
+          "viewName": "PublishMonitor",
           "viewLevel": 1
         },
         "dashboardTarget": {
