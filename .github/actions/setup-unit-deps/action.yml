@@ -1,0 +1,51 @@
+name: Setup unit-test dependencies
+description: Install and cache root node_modules (with dependency-security patches) plus an optional nested workspace.
+
+inputs:
+  node-auth-token:
+    description: Token for GitHub Packages (@sap-tutorials scope)
+    required: true
+  nested-prefix:
+    description: Optional nested package directory (e.g. approuter, hugo-apps, app/explore, app/channel-atlas)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '22'
+        cache: npm
+
+    - name: Cache root node_modules
+      id: cache-root
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules
+        key: unit-root-nm-v1-${{ runner.os }}-node22-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/replace-cds-dk-bundles.cjs') }}
+
+    - name: Install root dependencies + apply security patches
+      if: steps.cache-root.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+      run: |
+        npm ci --no-audit --no-fund
+        npm run prepare:dependency-security
+
+    - name: Cache nested workspace node_modules
+      if: inputs.nested-prefix != ''
+      id: cache-nested
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.nested-prefix }}/node_modules
+        key: unit-nested-nm-v1-${{ runner.os }}-node22-${{ inputs.nested-prefix }}-${{ hashFiles(format('{0}/package-lock.json', inputs.nested-prefix)) }}
+
+    - name: Install nested workspace dependencies
+      if: inputs.nested-prefix != '' && steps.cache-nested.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+        NESTED_PREFIX: ${{ inputs.nested-prefix }}
+      run: npm --prefix "$NESTED_PREFIX" ci --no-audit --no-fund

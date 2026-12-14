@@ -5,70 +5,278 @@ on:
   push:
     branches: [main, DEV]
 
-# PR-time gate — `deploy.yml` runs unit tests only after a successful deploy,
-# which is too late for merge protection. This workflow re-runs the same
-# `npm test` suite on every PR and every push to `main`, so a red commit
-# never lands unnoticed. Closes the PR-gate half of #961.
+# PR-time gate with path-based monorepo scoping.
 #
-# The vitest `unit` project uses in-memory SQLite and does not need a HANA
-# binding or CF login. `npm run setup` installs the nested `hugo-apps`,
-# `app/explore`, and `app/channel-atlas` workspaces and rebuilds
-# `better-sqlite3` — all are required by the unit suite and are otherwise
-# silently skipped by the org-wide `npm config ignore-scripts=true` policy.
+# Instead of running all ~1,770 unit tests (including ~400 cds.test CAP boots,
+# Hugo install, CSS compile, and 4 nested workspace installs) on every PR:
+#   1. `changes` classifies the PR diff via `scripts/classify-ci-scopes.cjs`
+#      (~5s, zero npm dependencies).
+#   2. Only the impacted `unit-*` Vitest project jobs run, installing only
+#      their own prerequisites (and sharing cached root node_modules).
+#      `unit-cap` is sharded 3 ways to cut wall-clock time when backend code
+#      changes.
+#   3. `unit` is the always-running aggregator gate preserving the existing
+#      branch-protection status-check name so skipped scopes never hang a PR.
+#
+# Full suite still runs unconditionally on:
+#   - push to `DEV` or `main`
+#   - promotion PRs (`DEV` -> `main`)
+#   - PRs with the `run-full-tests` label
+#   - changes to shared/root files (package.json, db/**, packages/core/**,
+#     vitest.config.ts, etc.) or any unmapped top-level path.
+
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_full: ${{ steps.classify.outputs.run_full }}
+      cap: ${{ steps.classify.outputs.cap }}
+      hugo_apps: ${{ steps.classify.outputs.hugo_apps }}
+      hugo: ${{ steps.classify.outputs.hugo }}
+      scripts: ${{ steps.classify.outputs.scripts }}
+      analytics: ${{ steps.classify.outputs.analytics }}
+      explore: ${{ steps.classify.outputs.explore }}
+      channel_atlas: ${{ steps.classify.outputs.channel_atlas }}
+      skills: ${{ steps.classify.outputs.skills }}
+      summary: ${{ steps.classify.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - name: Classify impacted unit-test scopes
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/classify-ci-scopes.cjs \
+              --base "origin/${BASE_REF}" \
+              --head HEAD \
+              --event pull_request \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            node scripts/classify-ci-scopes.cjs \
+              --event "$EVENT_NAME" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+  unit-cap:
+    needs: changes
+    if: needs.changes.outputs.cap == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          nested-prefix: approuter
+      - name: Generate workspace + parser bundles
+        # bundle-load-guard and cjs-shim-cf-fallback expect srv/lib/_shared/
+        # before parallel vitest workers start; srv-qa/srv-sage tests expect
+        # parsers.bundle.mjs.
+        run: |
+          node scripts/bundle-shared.cjs
+          npm run prebuild:parsers-bundle
+      - name: Run CAP unit tests (shard ${{ matrix.shard }}/3)
+        run: npx vitest run --project unit-cap --shard=${{ matrix.shard }}/3
+
+  unit-hugo-apps:
+    needs: changes
+    if: needs.changes.outputs.hugo_apps == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup-unit-deps
         with:
-          node-version: '22'
-          cache: npm
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          nested-prefix: hugo-apps
+      - name: Run hugo-apps unit tests
+        run: npx vitest run --project unit-hugo-apps
+
+  unit-hugo:
+    needs: changes
+    if: needs.changes.outputs.hugo == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Hugo
-        # test/unit/hugo-homepage-partials.test.ts spawns the real Hugo binary
-        # to build a fixture browse.json. Without Hugo on PATH the spawnSync
-        # returns `status: null` and the test fails with "Hugo build failed
-        # (exit null)". Matches the version used by rebuild-content.yml.
+        # Matches the version used by rebuild-content.yml.
         run: |
           curl -fsSL https://github.com/gohugoio/hugo/releases/download/v0.147.7/hugo_extended_0.147.7_linux-amd64.tar.gz \
             | tar -xz -C /tmp hugo
           sudo mv /tmp/hugo /usr/local/bin/hugo
           hugo version
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
-      - name: Setup nested workspaces (hugo-apps, app/explore, app/channel-atlas) + rebuild native bindings
-        run: npm run setup
-      - name: Install AppRouter dependencies for routing schema validation
-        run: npm --prefix approuter ci --no-audit --no-fund
-      - name: Generate workspace bundles (srv/lib/_shared etc.) required by bundle guards
-        # bundle-load-guard.test.js and cjs-shim-cf-fallback.test.js both need
-        # the _shared/ esbuild bundles + copied .cjs files to exist.
-        # bundle-load-guard's beforeAll calls bundle-shared.cjs itself, but vitest
-        # runs test files in parallel workers — cjs-shim-cf-fallback runs in a
-        # separate worker where _shared/ may not exist yet, causing 10 failures.
-        # Running bundle-shared once here before npm test makes the inputs
-        # available to all workers unconditionally, matching what the MTA
-        # before-all and local dev do.
-        run: node scripts/bundle-shared.cjs
-      - name: Generate fingerprinted CSS (sap-fundamental + icon subset) required by the Hugo build test
-        # test/unit/hugo-homepage-partials.test.ts spawns a real Hugo build, and
-        # hugo/layouts/partials/head.html:27 does
-        #   resources.Get "css/fundamental-styles-icon.css" | minify | fingerprint
-        # Since ac6b7e39f ("stop committing generated CSS so deploy & rebuild
-        # agree on fingerprint") both sap-fundamental.css and
-        # fundamental-styles-icon.css are gitignored build outputs — absent on a
-        # fresh checkout. Without them `resources.Get` misses the asset, `minify`
-        # receives a non-transformable resource.Resource, and the Hugo build exits
-        # 1 → 7 test files fail. rebuild-content.yml already regenerates these
-        # before its Hugo build; mirror that here so the unit suite does too.
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Generate fingerprinted CSS (icon subset + sap-fundamental)
         run: |
           npm run build:icon-subset
           npm run build:css
-      - name: Run unit tests
-        run: npm test
+      - name: Run Hugo unit tests
+        run: npx vitest run --project unit-hugo
+
+  unit-scripts:
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Build parser bundles
+        run: npm run prebuild:parsers-bundle
+      - name: Run scripts & parser unit tests
+        run: npx vitest run --project unit-scripts
+
+  unit-analytics:
+    needs: changes
+    if: needs.changes.outputs.analytics == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Run analytics-explorer unit tests
+        run: npx vitest run --project unit-analytics
+
+  unit-explore:
+    needs: changes
+    if: needs.changes.outputs.explore == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          nested-prefix: app/explore
+      - name: Run explore unit tests
+        run: npx vitest run --project unit-explore
+
+  unit-channel-atlas:
+    needs: changes
+    if: needs.changes.outputs.channel_atlas == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          nested-prefix: app/channel-atlas
+      - name: Run channel-atlas unit tests
+        run: npx vitest run --project unit-channel-atlas
+
+  unit-skills:
+    needs: changes
+    if: needs.changes.outputs.skills == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Run skills unit tests
+        run: npx vitest run --project unit-skills
+
+  # Required-check aggregator gate — keeps the existing `unit` check name
+  # green when non-impacted scopes are skipped, and fails if any executed
+  # scope (or the classifier itself) fails or is cancelled.
+  unit:
+    needs:
+      - changes
+      - unit-cap
+      - unit-hugo-apps
+      - unit-hugo
+      - unit-scripts
+      - unit-analytics
+      - unit-explore
+      - unit-channel-atlas
+      - unit-skills
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify scoped unit-test results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          SCOPE_SUMMARY: ${{ needs.changes.outputs.summary }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const scopeJobs = [
+              "unit-cap",
+              "unit-hugo-apps",
+              "unit-hugo",
+              "unit-scripts",
+              "unit-analytics",
+              "unit-explore",
+              "unit-channel-atlas",
+              "unit-skills",
+            ];
+            const lines = [
+              "### Unit test scope summary",
+              "",
+              `Classifier: ${process.env.SCOPE_SUMMARY || "(unavailable)"}`,
+              "",
+              "| Scope | Result |",
+              "| --- | --- |",
+              `| changes | ${needs.changes?.result ?? "unknown"} |`,
+              ...scopeJobs.map((j) => `| ${j} | ${needs[j]?.result ?? "unknown"} |`),
+            ];
+            const report = lines.join("\n") + "\n";
+            console.log(report);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+            }
+            if (needs.changes?.result !== "success") {
+              console.error("changes classifier job did not succeed");
+              process.exit(1);
+            }
+            const failed = scopeJobs.filter(
+              (j) => !["success", "skipped"].includes(needs[j]?.result),
+            );
+            if (failed.length > 0) {
+              console.error("Failed/cancelled unit scopes: " + failed.join(", "));
+              process.exit(1);
+            }
+          '

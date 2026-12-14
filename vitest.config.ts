@@ -1,6 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
+import {
+  ALL_UNIT_INCLUDE,
+  BASE_UNIT_EXCLUDE,
+  UNIT_SCOPE_DEFINITIONS,
+} from './scripts/unit-test-scopes.mjs';
 
 // Node 24+ (Tom's local runtime is 26.5.0) ships experimental Web Storage
 // globals ON by default. Node's native `localStorage` needs
@@ -25,6 +30,113 @@ if (!(process.env.NODE_OPTIONS ?? '').includes(WEBSTORAGE_FLAG)) {
   process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} ${WEBSTORAGE_FLAG}`.trim();
 }
 
+const useScopedUnitProjects =
+  process.env.VITEST_SCOPED_PROJECTS === '1' ||
+  process.argv.some(
+    (arg, idx) =>
+      /^--project=unit-/.test(arg) ||
+      (arg === '--project' && /^unit-/.test(process.argv[idx + 1] ?? '')),
+  );
+
+function createUnitProject(name: string, include: string[], exclude: string[]) {
+  return {
+    // Vue plugin needed for component tests under app/analytics-explorer/ and
+    // hugo-apps/. Cheap when no .vue file is imported, so safe to apply across
+    // all unit projects.
+    plugins: [vue()],
+    test: {
+      name,
+      globals: true,
+      environment: 'node',
+      include,
+      // test/e2e/** is the Playwright-driven `e2e` project (below). Its
+      // specs launch a real browser against a DEPLOYED approuter and would
+      // hang the unit tier (which has no BASE_URL); the broad
+      // `test/**/*.test.{js,ts}` include above would otherwise swallow them.
+      exclude,
+      // testTimeout raised to 30s because the `test/unit/check-*.test.ts`
+      // cluster spawns `npx tsx <script>` per-`it` — cold TSX + child process
+      // startup on Windows can breach the vitest default (5s). Project
+      // configs don't inherit the outer `test.testTimeout`; the value must
+      // live here.
+      testTimeout: 30_000,
+      hookTimeout: 60000,
+      // Pin the fork pool + a single retry. ~400 unit files each boot a
+      // `cds.test('serve')` CAP server; vitest's default fan-out (one
+      // worker per CPU — 24 locally, up to 4 on a GH runner) occasionally
+      // starves one file's cold boot past the 30s testTimeout. Observed as
+      // intermittent 30s timeouts on `/admin/$metadata` in
+      // admin-schema-ext.test.js — not an assertion bug (the file passes
+      // 3/3 in isolation). Same unbounded-fan-out failure the smoke/e2e/
+      // hybrid-qa tiers already pin against; mirror their fix here.
+      // `maxWorkers` caps CI concurrency so boots don't pile up (left
+      // unbounded locally, where the box has headroom). `retry: 1` on CI
+      // absorbs a lone transient boot-starvation blip — the single lever
+      // that would have turned every recent intermittent red green —
+      // without masking a deterministic failure (which fails both tries).
+      pool: 'forks',
+      maxWorkers: process.env.CI ? 4 : undefined,
+      retry: process.env.CI ? 1 : 0,
+      // Stamp a stable in-memory cds-caching config for every unit worker
+      // via env vars (cds reads `cds_requires_*` natively). This closes
+      // the fork-pool boot race (issue #1179 / #1177): several unit files
+      // dynamically import a SUT that may `cds.connect.to('caching')` at
+      // import time, and the per-file `beforeAll` that set the config
+      // could run *after* that connect — leaving an undefined-config
+      // window that raced two concurrent boots or stalled (~110s once).
+      // Env vars are present before any module loads, so the require entry
+      // always exists. Set via env (NOT a setupFiles that imports @sap/cds)
+      // because eagerly importing cds installs getter-only SELECT/INSERT/…
+      // globals that break tests which assign `globalThis.SELECT = {…}`.
+      // Per-file `beforeAll` namespace overrides still work — they narrow
+      // an already-valid config. Always `memory` here; the `cds` DB store
+      // only activates under [hybrid]/[production], run by the hybrid
+      // project, not this one.
+      env: {
+        NO_TELEMETRY: 'true',
+        CRON_SCHEDULE_DISABLED: 'true',
+        cds_requires_caching_impl: 'cds-caching',
+        cds_requires_caching_namespace: 'unit-default',
+        cds_requires_caching_store: 'memory',
+      },
+    },
+    resolve: {
+      alias: {
+        // Phase 2: same alias as app/analytics-explorer/vite.config.ts so the
+        // analytics-explorer SPA's tests can import the isomorphic Phase 1
+        // modules. The Vitest unit project does NOT import vite.config.ts, so
+        // this alias has to be declared here independently.
+        '@srv-lib': fileURLToPath(new URL('./srv/lib', import.meta.url)),
+        // Mirror of hugo-apps/vite.config.ts and hugo-apps/tsconfig.json
+        // `@shared/*` path. Required by hugo-apps unit tests that mount
+        // .vue components which transitively import @shared/Skeleton.vue,
+        // @shared/ProgressRing.vue, etc. The unit project doesn't load
+        // hugo-apps/vite.config.ts so the alias is redeclared here.
+        '@shared': fileURLToPath(new URL('./hugo-apps/src/shared', import.meta.url)),
+        // Worktree isolation (#2990): force @tutorials/* workspace packages to
+        // resolve from this worktree's packages/* directories rather than the
+        // parent repo's npm-workspace symlinks, which still point to the parent's
+        // unmodified source when running tests from a git worktree.
+        '@tutorials/content': fileURLToPath(new URL('./packages/content', import.meta.url)),
+        '@tutorials/core': fileURLToPath(new URL('./packages/core', import.meta.url)),
+        '@tutorials/mcp': fileURLToPath(new URL('./packages/mcp', import.meta.url)),
+        '@tutorials/kg': fileURLToPath(new URL('./packages/kg', import.meta.url)),
+        '@tutorials/channels': fileURLToPath(new URL('./packages/channels', import.meta.url)),
+      },
+    },
+  };
+}
+
+// Keep `--project unit` (and `npm run test:all`) 100% backwards-compatible by
+// default, and expose the 8 mutually exclusive `unit-*` projects whenever
+// a scoped project is requested (`--project unit-explore`, `--project unit-cap`,
+// etc.) or `VITEST_SCOPED_PROJECTS=1` is set.
+const unitProjects = useScopedUnitProjects
+  ? Object.values(UNIT_SCOPE_DEFINITIONS).map((def) =>
+      createUnitProject(def.project, def.include, def.exclude),
+    )
+  : [createUnitProject('unit', ALL_UNIT_INCLUDE, BASE_UNIT_EXCLUDE)];
+
 export default defineConfig({
   test: {
     globals: true,
@@ -32,92 +144,7 @@ export default defineConfig({
     testTimeout: 30000,
     exclude: ['node_modules', 'gen', 'hugo'],
     projects: [
-      {
-        // Vue plugin needed for component tests under app/analytics-explorer/.
-        // Cheap when no .vue file is imported, so safe to apply to the whole
-        // unit project.
-        plugins: [vue()],
-        test: {
-          name: 'unit',
-          globals: true,
-          environment: 'node',
-          include: ['test/**/*.test.{js,mjs,ts}', 'scripts/__tests__/**/*.test.{js,mjs,ts}', 'scripts/**/__tests__/**/*.test.{js,mjs,ts}', 'srv/**/__tests__/**/*.test.{js,mjs,ts}', 'app/analytics-explorer/src/**/__tests__/**/*.test.ts', 'app/explore/src/**/__tests__/**/*.test.ts', 'app/channel-atlas/src/**/__tests__/**/*.test.ts', 'hugo-apps/src/**/*.{test,spec}.{js,ts}', '.claude/skills/**/__tests__/**/*.test.{js,mjs,ts}', 'hugo/assets/js/__tests__/**/*.test.{js,mjs,ts}'],
-          // test/e2e/** is the Playwright-driven `e2e` project (below). Its
-          // specs launch a real browser against a DEPLOYED approuter and would
-          // hang the unit tier (which has no BASE_URL); the broad
-          // `test/**/*.test.{js,ts}` include above would otherwise swallow them.
-          exclude: ['node_modules', 'gen', 'hugo/content/**', 'hugo/public/**', 'hugo/static/**', 'hugo/layouts/**', 'hugo/data/**', 'hugo/themes/**', 'test/hybrid/**', 'test/hybrid-qa/**', 'test/smoke/**', 'test/e2e/**', 'test/build/**'],
-          // testTimeout raised to 30s because the `test/unit/check-*.test.ts`
-          // cluster spawns `npx tsx <script>` per-`it` — cold TSX + child process
-          // startup on Windows can breach the vitest default (5s). Project
-          // configs don't inherit the outer `test.testTimeout`; the value must
-          // live here.
-          testTimeout: 30_000,
-          hookTimeout: 60000,
-          // Pin the fork pool + a single retry. ~400 unit files each boot a
-          // `cds.test('serve')` CAP server; vitest's default fan-out (one
-          // worker per CPU — 24 locally, up to 4 on a GH runner) occasionally
-          // starves one file's cold boot past the 30s testTimeout. Observed as
-          // intermittent 30s timeouts on `/admin/$metadata` in
-          // admin-schema-ext.test.js — not an assertion bug (the file passes
-          // 3/3 in isolation). Same unbounded-fan-out failure the smoke/e2e/
-          // hybrid-qa tiers already pin against; mirror their fix here.
-          // `maxWorkers` caps CI concurrency so boots don't pile up (left
-          // unbounded locally, where the box has headroom). `retry: 1` on CI
-          // absorbs a lone transient boot-starvation blip — the single lever
-          // that would have turned every recent intermittent red green —
-          // without masking a deterministic failure (which fails both tries).
-          pool: 'forks',
-          maxWorkers: process.env.CI ? 4 : undefined,
-          retry: process.env.CI ? 1 : 0,
-          // Stamp a stable in-memory cds-caching config for every unit worker
-          // via env vars (cds reads `cds_requires_*` natively). This closes
-          // the fork-pool boot race (issue #1179 / #1177): several unit files
-          // dynamically import a SUT that may `cds.connect.to('caching')` at
-          // import time, and the per-file `beforeAll` that set the config
-          // could run *after* that connect — leaving an undefined-config
-          // window that raced two concurrent boots or stalled (~110s once).
-          // Env vars are present before any module loads, so the require entry
-          // always exists. Set via env (NOT a setupFiles that imports @sap/cds)
-          // because eagerly importing cds installs getter-only SELECT/INSERT/…
-          // globals that break tests which assign `globalThis.SELECT = {…}`.
-          // Per-file `beforeAll` namespace overrides still work — they narrow
-          // an already-valid config. Always `memory` here; the `cds` DB store
-          // only activates under [hybrid]/[production], run by the hybrid
-          // project, not this one.
-          env: {
-            NO_TELEMETRY: 'true',
-            CRON_SCHEDULE_DISABLED: 'true',
-            cds_requires_caching_impl: 'cds-caching',
-            cds_requires_caching_namespace: 'unit-default',
-            cds_requires_caching_store: 'memory',
-          },
-        },
-        resolve: {
-          alias: {
-            // Phase 2: same alias as app/analytics-explorer/vite.config.ts so the
-            // analytics-explorer SPA's tests can import the isomorphic Phase 1
-            // modules. The Vitest unit project does NOT import vite.config.ts, so
-            // this alias has to be declared here independently.
-            '@srv-lib': fileURLToPath(new URL('./srv/lib', import.meta.url)),
-            // Mirror of hugo-apps/vite.config.ts and hugo-apps/tsconfig.json
-            // `@shared/*` path. Required by hugo-apps unit tests that mount
-            // .vue components which transitively import @shared/Skeleton.vue,
-            // @shared/ProgressRing.vue, etc. The unit project doesn't load
-            // hugo-apps/vite.config.ts so the alias is redeclared here.
-            '@shared': fileURLToPath(new URL('./hugo-apps/src/shared', import.meta.url)),
-            // Worktree isolation (#2990): force @tutorials/* workspace packages to
-            // resolve from this worktree's packages/* directories rather than the
-            // parent repo's npm-workspace symlinks, which still point to the parent's
-            // unmodified source when running tests from a git worktree.
-            '@tutorials/content': fileURLToPath(new URL('./packages/content', import.meta.url)),
-            '@tutorials/core': fileURLToPath(new URL('./packages/core', import.meta.url)),
-            '@tutorials/mcp': fileURLToPath(new URL('./packages/mcp', import.meta.url)),
-            '@tutorials/kg': fileURLToPath(new URL('./packages/kg', import.meta.url)),
-            '@tutorials/channels': fileURLToPath(new URL('./packages/channels', import.meta.url)),
-          },
-        },
-      },
+      ...unitProjects,
       {
         test: {
           name: 'hybrid',
