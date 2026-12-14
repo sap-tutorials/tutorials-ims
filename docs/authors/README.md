@@ -2,7 +2,7 @@
 
 This folder is the operational manual for everyone working with the SAP Developers tutorial system. It replaces the historical `meta-tutorials` run-book.
 
-For current terminology, see [Product and service name changes: Tranches 1 and 2](product-and-service-name-changes.md). Both tranches are approved and live; the guide covers all 27 entries and their usage rules.
+For upcoming terminology changes, see [Product and service name changes: Tranches 1 and 2](product-and-service-name-changes.md). Both tranches are approved, **but do not take the new names live until the end of February 2027**; the guide covers all 27 entries and their usage rules.
 
 ## Which authoring model is my repo on?
 
