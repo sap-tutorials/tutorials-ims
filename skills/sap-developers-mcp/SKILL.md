@@ -38,7 +38,7 @@ Three services, each mounted separately:
 
 | Service | Endpoint | Curated Tools |
 | --- | --- | --- |
-| Search | `<base>/mcp/search` | `search_tutorials`, `get_tutorial`, `get_tutorial_step`, `list_missions`, `get_mission`, `search_events`, `search_channels`, `search_teched`, `semantic_search` |
+| Search | `<base>/mcp/search` | `search_tutorials`, `get_tutorial`, `get_tutorial_step`, `list_missions`, `get_mission`, `search_events`, `search_channels`, `search_teched`, `semantic_search`, `lookup_sap_term` |
 | Homepage | `<base>/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
 | Knowledge graph | `<base>/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_neighborhood`, `kg_shared_concepts`, `kg_search_concepts`, `kg_community`, `learningPath`, `searchKG` |
 
@@ -48,6 +48,7 @@ Each service also auto-exposes `describe` (returns the service CSN) and a generi
 
 - **`get_tutorial_step(slug, stepNumber, format?, variants?)`** — Available anonymously on `/mcp/search` (and authenticated on `/mcp-pat/api` / `/mcp-auth/api`). Defaults to `format='markdown'` (token-efficient source Markdown matching `/tutorials/<slug>.md`, plus `timeMinutes` and `optional` step-pacing metadata when declared) or `format='html'`. Pass `variants` as a JSON string (e.g. `'{"runtime":"java"}'`) to filter `sync=` option blocks to only the preferred variant.
 - **`semantic_search(query, corpus?, topK?, minScore?)`** — Vector search over `'tutorials'` (default), `'concepts'`, `'external'`, `'teched'`, or `'all'`. The server embeds the text query server-side.
+- **`lookup_sap_term(query, limit?)`** — Query the SAP Naming Center catalog (supports bidirectional old↔new product name lookup) to verify canonical SAP product/service names, approved abbreviations, definitions, and `formerlyKnownAs` mappings.
 - **`search_events` / `search_channels` / `search_teched`** — Search upcoming SAP community events (CodeJams, Devtoberfest, TechEd, user groups), curated SAP/community channels (YouTube, blogs, podcasts), and SAP TechEd 2026 sessions (`BERLIN` or `VIRTUAL`).
 
 **Add to Claude Code:**
@@ -182,6 +183,10 @@ Mounted at `<base>/mcp-admin` (requires `Admin` + the tool's specific scope):
 | Tool | Required scope | What it does |
 | --- | --- | --- |
 | `trigger_rebuild` | `Tutorial.Author` (+ `Admin`) | Dispatches `rebuild-content.yml` on GitHub (`slug` for ~2 min single-tutorial rebuild, or `mode='full'` / `'catalog-only'`) |
+| `curate_homepage_shelves` | `Admin` | Batch-curate homepage shelves & shelf entries (`dryRun` by default; commits with audit + catalog rebuild) |
+| `curate_for_you_candidates` | `Admin` | Batch-curate persona For-You recommendation candidates (`dryRun` by default) |
+| `curate_missions_and_groups` | `Admin` | Batch-curate Missions, Groups, and ordered tutorial assignments (`dryRun` by default) |
+| `curate_concepts` | `Admin` | Batch-curate Knowledge Graph Concepts (`dryRun` by default) |
 | `merge_concepts` | `KnowledgeGraph.Admin` (+ `Admin`) | Merges a duplicate knowledge-graph concept into a canonical one |
 | `promote_community_to_mission` | `SuperAdmin` (+ `Admin`) | Drafts a mission from a Louvain-detected knowledge-graph community |
 | `publish_content` | `SuperAdmin` (+ `Admin`) | Emergency direct HTML publish (prefer `trigger_rebuild`) |
