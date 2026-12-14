@@ -907,7 +907,7 @@ The steps depend on your repo's authoring model (see the note at the top of this
 ### 4.1 Single-repo (migrated repos)
 
 ```text
-1. Branch from main in sap-tutorials/<repo> (or fork, if you have no write access)
+1. Branch from origin/main in sap-tutorials/<repo> (or use a Git worktree for parallel work / AI agents — do not fork if you have write access)
 2. Edit tutorials/<slug>/<slug>.md, images, and rules.vr in the same folder
 3. Open ONE PR against main
 4. The PR workflow syncs any new quiz answers (git pull after its commit) and posts a
@@ -974,7 +974,7 @@ The QA channel is a deployed author-preview environment separate from production
 - **Setup** — the one-time infrastructure setup (CI secrets, dispatch-token distribution, HDI binding, role-collection creation) is documented in [../developers/operations/qa-channel-bootstrap.md](../developers/operations/qa-channel-bootstrap.md). You do not need to repeat this; it is done once per environment.
 - **Local dev server** — your local `npm run dev` does **not** use any QA flag. The QA flag (`hugo.qa.toml`) only applies to the deployed QA build. Running locally is always sufficient for layout and step rendering checks.
 - **Triggering a QA rebuild**
-  - **Single-repo:** push to your PR branch (from a branch in the repo, not a fork; fork PRs get no preview).
+  - **Single-repo:** push to your PR branch (from a branch or Git worktree in `sap-tutorials/<repo>`, not a fork; fork PRs get no preview and block cleartext `rules.vr` edits).
   - **Legacy dual-repo:** push a change to the `*-Contribution` repo. The same repo-dispatch mechanism used for production fires a QA-specific CI workflow that fetches from `-Contribution` repos only, builds with the QA Hugo config, and publishes to the QA HANA instance.
 - **URL pattern** — `https://<approuter>/tutorials-qa/<your-slug>` (requires `Tutorial.Author` scope; access is denied to unauthenticated users).
 

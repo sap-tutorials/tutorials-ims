@@ -67,6 +67,36 @@ How the preview slug set is detected: the workflow lists the folders under `tuto
 
 A local `tutorials-ims` dev server (`npm run fetch-tutorials` + `npm run dev`, see [writing-tutorials.md section 5](writing-tutorials.md)) reads the repo's default branch from GitHub, so it shows merged content only. To preview an unmerged branch use the PR's QA preview or the SAGE VS Code preview.
 
+### Using Git worktrees (recommended for parallel work & AI agents)
+
+If you author multiple tutorials in parallel — or run multiple AI coding agents against the same topic repo at once — use **Git worktrees** from a single direct clone of `sap-tutorials/<repo>` instead of creating multiple clones or forks.
+
+A linked worktree is purely local: it shares the primary clone's `.git` object store and pushes feature branches straight to `origin` (`sap-tutorials/<repo>`), so QA previews, `rules.vr` answer sync, and `gh pr create` all work identically to a normal branch.
+
+```bash
+# From your primary clone of sap-tutorials/<repo>
+git fetch origin
+git worktree add ../wt-my-tutorial -b feat/my-tutorial origin/main
+cd ../wt-my-tutorial
+
+# Edit tutorials/<slug>/<slug>.md and rules.vr, commit, push, open PR
+git push -u origin feat/my-tutorial
+gh pr create --base main --title "Add tutorial: my-tutorial"
+```
+
+Worktree rules to keep in mind:
+
+- **Branch from `origin/main`, never `git checkout main` inside a linked worktree.** Git prevents two worktrees from checking out the same branch (`fatal: 'main' is already used by worktree at ...`). Always run `git fetch origin` and branch off `origin/main`.
+- **Pull after the bot's `rules.vr` sync commit.** Just like a normal clone, run `git pull --rebase origin <your-branch>` inside the worktree before your next push after `sap-tutorials-bot` commits `@stored-in-ims`.
+- **Clean up after Squash and merge.** GitHub deletes the remote branch automatically; remove the local worktree and branch with:
+  ```bash
+  git worktree remove ../wt-my-tutorial
+  git branch -D feat/my-tutorial
+  git fetch --prune
+  ```
+- **Recreate worktrees after repo compaction.** All linked worktrees share the primary clone's `.git` store — after a repo's one-time `#1729` history compaction, remove old worktrees and create new ones from a fresh clone.
+- **Do not combine worktrees with a fork.** A worktree created inside a fork clone still pushes to `<your-username>/<repo>` and opens a fork PR, which loses QA previews and answer sync (see [section 6](#_6-forks-and-external-contributors)).
+
 ## 4. Quiz answers and `rules.vr`
 
 ### 4.1 What is stored where
@@ -154,7 +184,7 @@ You can author a brand-new tutorial (`tutorials/<new-slug>/<new-slug>.md`) **and
 | Where | How |
 | --- | --- |
 | **GitHub.com web UI** | Open the file, click the pencil, edit, and choose "Create a new branch for this commit and start a pull request". Committing to the default branch is blocked. The `rules.vr` you see is the sanitized one; to change an answer, mark `[x]` / type the cleartext as in section 4.2. After the bot commit, the next edit you make in the web UI starts from the bot's version automatically. |
-| **Local Git** | Normal branch, commit, push, PR flow. Run `git pull` (or `git pull --rebase`) after the bot's sync commit before you push again. |
+| **Local Git** | Normal branch (or **Git worktree** for parallel work / parallel AI agents), commit, push to `origin` (`sap-tutorials/<repo>`), PR flow. Do not fork if you have write access. Run `git pull --rebase` after the bot's sync commit before you push again. |
 | **SAGE VS Code extension** | SAGE detects single-repo workspaces automatically (a clone of `<repo>` that contains `.github/workflows/tutorial-pr.yml`, or the `sage.singleRepoGroups` setting), shows and saves the real answers instead of the sanitized file, and opens or updates the single PR for QA preview and squash-merge. The support is merged in the extension but ships with the **next SAGE release after 2.1.3**; check the version on `/api-docs/sage/`. With an older version, edit `rules.vr` as in section 4.2. |
 
 SAGE backend operations (available on both `AuthorService`, which requires `Tutorial.Author`, and `AuthorSageService`, which requires a signed-in user; both enforce tutorial ownership via `MyTutorialsView`, with `Admin` bypass on `AuthorService` — #3423):
@@ -166,12 +196,15 @@ See [sage-extension-migration.md](../developers/reference/sage-extension-migrati
 
 ## 6. Forks and external contributors
 
-The PR workflow only runs for PRs from a branch **inside** the repo (`head.repo` equals the repo). GitHub does not give workflows secrets on fork PRs, so for a fork PR:
+**SAP-internal authors with write access should not use forks.** Forks add remote-sync complexity with no benefit under the single-repo model — use **branches in `sap-tutorials/<repo>`** (or **Git worktrees** for parallel work and parallel AI agents).
+
+The main PR workflow (`pr-qa-and-rules`) only runs for PRs from a branch **inside** the repo (`head.repo` equals the repo). GitHub does not give workflows secrets on fork PRs, so for a fork PR:
 
 - There is **no QA preview** and no preview comment.
-- There is **no quiz-answer sync**.
+- There is **no quiz-answer sync** (`rules.vr` answers are not sent to HANA and are not stripped).
+- A secret-free **`Fork PR Guard (Block Cleartext rules.vr)`** check runs automatically and **fails the PR** if any changed `tutorials/*/rules.vr` contains cleartext `[x]` choices, cleartext `###Match` answers, or cleartext `[CODECHECK_N]` `###ReferenceSolution` bodies — preventing unstripped answers from leaking onto `main` (#3449).
 
-If you do not have write access, you can fork the repo and open a PR for Markdown changes only (see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Do not change `[x]` markers or cleartext answers in a fork PR. A maintainer who wants a preview can push your commits to a branch in the main repo and open a PR from that branch, which starts the full workflow. Reviewers should not merge a fork PR that touches `rules.vr` answers directly: the sync would not have run, so cleartext answers would land on the default branch.
+Forks are strictly for **external community contributors without write access**, for **Markdown-only** PRs (see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Leave existing `rules.vr` files (`@stored-in-ims` / `[ ]`) untouched in a fork PR. A maintainer who wants a QA preview (or needs to add quiz answers) can push the commits to a branch in `sap-tutorials/<repo>` and open a PR from that branch, which starts the full workflow.
 
 ## 7. What happens to answers and history
 
@@ -184,7 +217,9 @@ If you do not have write access, you can fork the repo and open a PR for Markdow
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| No QA preview comment on my PR | PR is from a fork; or the PR changes nothing under `tutorials/**`; or the repo has not been migrated (no `tutorial-pr.yml`); or the workflow run failed before the comment step | Check the PR's **Checks** / the repo's **Actions** tab for "Tutorial PR (QA Preview & Quiz Answer Sync)". For a fork, ask a maintainer to push your branch to the repo. |
+| No QA preview comment on my PR | PR is from a fork; or the PR changes nothing under `tutorials/**`; or the repo has not been migrated (no `tutorial-pr.yml`); or the workflow run failed before the comment step | Check the PR's **Checks** / the repo's **Actions** tab for "Tutorial PR (QA Preview & Quiz Answer Sync)". If you have write access, stop using a fork and push a branch (or Git worktree) directly to `sap-tutorials/<repo>`. For an external fork, ask a maintainer to push the branch to the repo. |
+| "Fork PR Guard (Block Cleartext rules.vr)" check failed | A fork PR added or modified cleartext `[x]`, `###Match`, or `###ReferenceSolution` values in `rules.vr` | Fork PRs cannot sync answers to HANA or strip cleartext. If you have write access, re-open the PR from a same-repo branch or Git worktree in `sap-tutorials/<repo>`. If you are an external contributor, revert the cleartext `rules.vr` changes and submit Markdown-only edits. |
+| `fatal: 'main' is already used by worktree at ...` | You ran `git checkout main` inside a linked Git worktree while `main` is checked out in your primary clone | Run `git fetch origin` and branch directly from `origin/main` (e.g. `git worktree add ../wt-<slug> -b <branch> origin/main`). |
 | Comment appears but the link is 404 | The QA build has not finished (~90 s) or it failed | Wait and refresh. Then check the `tutorials-ims` Actions runs of the QA rebuild (`rebuild-content-qa.yml`). |
 | Comment appears but no QA build runs | More than 20 changed tutorials, or a tutorial folder name that is not lowercase `[a-z0-9-]`. The comment is still posted in these cases. | Split the PR into smaller PRs, or rename the folder to a lowercase slug. |
 | `/tutorials-qa/<slug>` returns 403 | You do not hold `Tutorial.Author`, or your session predates the grant | Request the role ([README](README.md#requesting-qa-channel-access)); log out and back in. |
