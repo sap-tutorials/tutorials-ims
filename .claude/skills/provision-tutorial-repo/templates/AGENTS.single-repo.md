@@ -33,13 +33,15 @@ repository should follow the rules below and load the specialized skills in `.cl
    - **Adding or changing an answer (including brand-new tutorials):** On your PR branch, mark `[x]`, write `###Match`, or write `###ReferenceSolution` normally. On PR push, `.github/workflows/tutorial-pr.yml` (or SAGE's owner-gated `saveRulesVrAnswers` action, #3423) syncs the secret to HANA (staging it for brand-new slugs until first publish, #3420) and strips cleartext to `@stored-in-ims` only after the sync succeeds.
 3. **PR = QA Preview, Squash & Merge = Production (No Forks — Use Branches or Git Worktrees):**
    - Direct pushes to `main` are blocked by org rulesets, and **Squash and Merge** is enforced.
-   - **Do not use forks** when you have write access to `sap-tutorials/<repo>` — fork PRs receive no QA preview, no `rules.vr` answer sync, and are blocked by `Fork PR Guard` if they contain cleartext `rules.vr` answers (#3449).
+   - **Do not use forks** when you have write access to `sap-tutorials/<repo>` — fork PRs receive no QA preview, no `rules.vr` answer sync, and fail the `Fork PR Guard` status check if they contain cleartext `rules.vr` answers (#3449).
    - **Git worktrees are fully supported** and recommended for parallel work and parallel AI agent sessions:
      ```bash
      git fetch origin
-     git worktree add ../wt-<slug> -b feat/<slug> origin/main
+     git worktree add --no-track ../wt-<slug>/<repo> -b feat/<slug> origin/main
+     # ... edit & commit ...
+     git push -u origin feat/<slug>
      ```
-     Branch from `origin/main` (do not run `git checkout main` inside a linked worktree), run `git pull --rebase` inside the worktree after `sap-tutorials-bot` pushes its `rules.vr` sync commit, and clean up with `git worktree remove` + `git branch -D` after Squash & Merge.
+     Branch from `origin/main` with `--no-track` (do not run `git checkout main` inside a linked worktree), push with `git push -u origin <branch>`, run `git pull --rebase` inside the worktree after `sap-tutorials-bot` pushes its `rules.vr` sync commit, and clean up with `git worktree remove` + `git branch -D` after Squash & Merge.
    - Opening or updating a same-repo Pull Request automatically builds `/tutorials-qa/<slug>` from the PR branch and posts a preview comment on the PR.
    - Squash-merging the PR into `main` publishes `/tutorials/<slug>` to Production.
 4. **Frontmatter & tag validation (`parser: v2`):**

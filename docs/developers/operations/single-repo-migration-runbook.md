@@ -78,6 +78,9 @@ comm -23 repo-slugs.txt hana-contrib-slugs.txt
 
    `--enforce-squash` only takes effect together with `--only pr`. It PATCHes the repo to `allow_squash_merge=true`, `allow_merge_commit=false`, `allow_rebase_merge=false`, `delete_branch_on_merge=true`.
 
+   > [!TIP]
+   > **Hard merge gate for fork PRs (optional ruleset hardening, #3449):** `tutorial-pr.yml` includes the secret-free `Fork PR Guard (Block Cleartext rules.vr)` job, which fails with a red X on fork PRs containing cleartext `rules.vr` answers. To turn that red X into a hard merge block (so a maintainer cannot merge a failing fork PR), add `Fork PR Guard (Block Cleartext rules.vr)` as a required status check in the repository/org ruleset. Same-repo PRs mark this job `skipped`, which GitHub treats as passing for required checks.
+
    The org ruleset requires PRs on default branches, so the direct commit is rejected (409) and the installer falls back to a PR from branch `chore/1154-notify-workflow-refresh` (reported as `PR-OPENED` / `PR-UPDATED`). Either merge that PR, or close it and fold `tutorial-pr.yml` into the Step 3 migration PR (the file is identical). If the repo's `notify-tutorials-ims.yml` predates the `**.vr` path trigger, also run `--only prod --repo="$REPO"`; it reuses the same branch and PR.
 
 **Verify:** `gh secret list -R "sap-tutorials/$REPO"` shows both names (never values); `gh api "repos/sap-tutorials/$REPO" --jq '{s:.allow_squash_merge,m:.allow_merge_commit,r:.allow_rebase_merge,d:.delete_branch_on_merge}'` returns `true/false/false/true`.

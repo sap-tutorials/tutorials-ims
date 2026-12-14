@@ -20,7 +20,7 @@ the [`sap-tutorials`](https://github.com/sap-tutorials) GitHub organization.
   - Private QA source & quizzes (`rules.vr`): `sap-tutorials/<repo>-Contribution/tutorials/<slug>/<slug>.md` and `rules.vr`.
 - **Slug rules:** The filename (without `.md`) is the canonical **slug**. Slugs MUST be **lowercase** (`[a-z0-9-]`) and globally unique across `sap-tutorials`.
 - **Images:** Place images in the `<slug>/` folder next to `<slug>.md` and reference them with **relative paths** (`![alt](001-setup.png)`), never raw `https://github.com/...` URLs.
-- **Branch protection, Git worktrees & no forks:** Direct pushes to `main`/`master` are blocked by org rulesets. Always create a feature branch **in `sap-tutorials/<repo>`** (or use **Git worktrees** via `git fetch origin && git worktree add ../wt-<slug> -b feat/<slug> origin/main` for parallel work and parallel AI agent sessions) and open a pull request. Do **not** fork if you have write access — fork PRs lose QA previews and `rules.vr` answer sync, and `Fork PR Guard` blocks cleartext `rules.vr` edits on forks (#3449).
+- **Branch protection, Git worktrees & no forks:** Direct pushes to `main`/`master` are blocked by org rulesets. Always create a feature branch **in `sap-tutorials/<repo>`** (or use **Git worktrees** via `git fetch origin && git worktree add --no-track ../wt-<slug>/<repo> -b feat/<slug> origin/main` + `git push -u origin feat/<slug>` for parallel work and parallel AI agent sessions) and open a pull request. Do **not** fork if you have write access — fork PRs lose QA previews and `rules.vr` answer sync, and `Fork PR Guard` fails the PR check on cleartext `rules.vr` edits (#3449).
 
 ---
 

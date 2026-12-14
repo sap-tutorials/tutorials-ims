@@ -76,8 +76,8 @@ A linked worktree is purely local: it shares the primary clone's `.git` object s
 ```bash
 # From your primary clone of sap-tutorials/<repo>
 git fetch origin
-git worktree add ../wt-my-tutorial -b feat/my-tutorial origin/main
-cd ../wt-my-tutorial
+git worktree add --no-track ../wt-my-tutorial/<repo> -b feat/my-tutorial origin/main
+cd ../wt-my-tutorial/<repo>
 
 # Edit tutorials/<slug>/<slug>.md and rules.vr, commit, push, open PR
 git push -u origin feat/my-tutorial
@@ -86,11 +86,11 @@ gh pr create --base main --title "Add tutorial: my-tutorial"
 
 Worktree rules to keep in mind:
 
-- **Branch from `origin/main`, never `git checkout main` inside a linked worktree.** Git prevents two worktrees from checking out the same branch (`fatal: 'main' is already used by worktree at ...`). Always run `git fetch origin` and branch off `origin/main`.
+- **Branch from `origin/main` with `--no-track`, never `git checkout main` inside a linked worktree.** Git prevents two worktrees from checking out the same branch (`fatal: 'main' is already used by worktree at ...`), and `--no-track` keeps `git pull --rebase` from rebasing onto `origin/main` before your first `git push -u origin <branch>`. Retaining `/<repo>` as the worktree folder basename also keeps older SAGE versions and folder-name tools working seamlessly.
 - **Pull after the bot's `rules.vr` sync commit.** Just like a normal clone, run `git pull --rebase origin <your-branch>` inside the worktree before your next push after `sap-tutorials-bot` commits `@stored-in-ims`.
 - **Clean up after Squash and merge.** GitHub deletes the remote branch automatically; remove the local worktree and branch with:
   ```bash
-  git worktree remove ../wt-my-tutorial
+  git worktree remove ../wt-my-tutorial/<repo>
   git branch -D feat/my-tutorial
   git fetch --prune
   ```
@@ -202,9 +202,9 @@ The main PR workflow (`pr-qa-and-rules`) only runs for PRs from a branch **insid
 
 - There is **no QA preview** and no preview comment.
 - There is **no quiz-answer sync** (`rules.vr` answers are not sent to HANA and are not stripped).
-- A secret-free **`Fork PR Guard (Block Cleartext rules.vr)`** check runs automatically and **fails the PR** if any changed `tutorials/*/rules.vr` contains cleartext `[x]` choices, cleartext `###Match` answers, or cleartext `[CODECHECK_N]` `###ReferenceSolution` bodies — preventing unstripped answers from leaking onto `main` (#3449).
+- A secret-free **`Fork PR Guard (Block Cleartext rules.vr)`** check runs automatically and **fails the PR check** (red X + `::error` annotations) if any changed `tutorials/*/rules.vr` contains cleartext `[x]` choices, cleartext `###Match` answers (including inline `###Match: ...`), or cleartext `[CODECHECK_N]` `###ReferenceSolution` bodies — preventing reviewers from accidentally merging unstripped answers onto `main` (#3449; hard-enforced when added as a required status check).
 
-Forks are strictly for **external community contributors without write access**, for **Markdown-only** PRs (see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Leave existing `rules.vr` files (`@stored-in-ims` / `[ ]`) untouched in a fork PR. A maintainer who wants a QA preview (or needs to add quiz answers) can push the commits to a branch in `sap-tutorials/<repo>` and open a PR from that branch, which starts the full workflow.
+Forks are strictly for **external community contributors without write access**, for **Markdown-only** PRs (see [branch-protection-and-pull-requests.md](branch-protection-and-pull-requests.md)). Leave existing `rules.vr` files (`@stored-in-ims` / `[ ]`) untouched in a fork PR, and reviewers should never merge a fork PR with a red `Fork PR Guard` check. A maintainer who wants a QA preview (or needs to add quiz answers) can push the commits to a branch in `sap-tutorials/<repo>` and open a PR from that branch, which starts the full workflow.
 
 ## 7. What happens to answers and history
 
@@ -219,7 +219,7 @@ Forks are strictly for **external community contributors without write access**,
 | --- | --- | --- |
 | No QA preview comment on my PR | PR is from a fork; or the PR changes nothing under `tutorials/**`; or the repo has not been migrated (no `tutorial-pr.yml`); or the workflow run failed before the comment step | Check the PR's **Checks** / the repo's **Actions** tab for "Tutorial PR (QA Preview & Quiz Answer Sync)". If you have write access, stop using a fork and push a branch (or Git worktree) directly to `sap-tutorials/<repo>`. For an external fork, ask a maintainer to push the branch to the repo. |
 | "Fork PR Guard (Block Cleartext rules.vr)" check failed | A fork PR added or modified cleartext `[x]`, `###Match`, or `###ReferenceSolution` values in `rules.vr` | Fork PRs cannot sync answers to HANA or strip cleartext. If you have write access, re-open the PR from a same-repo branch or Git worktree in `sap-tutorials/<repo>`. If you are an external contributor, revert the cleartext `rules.vr` changes and submit Markdown-only edits. |
-| `fatal: 'main' is already used by worktree at ...` | You ran `git checkout main` inside a linked Git worktree while `main` is checked out in your primary clone | Run `git fetch origin` and branch directly from `origin/main` (e.g. `git worktree add ../wt-<slug> -b <branch> origin/main`). |
+| `fatal: 'main' is already used by worktree at ...` | You ran `git checkout main` inside a linked Git worktree while `main` is checked out in your primary clone | Run `git fetch origin` and branch directly from `origin/main` with `--no-track` (e.g. `git worktree add --no-track ../wt-<slug>/<repo> -b <branch> origin/main`). |
 | Comment appears but the link is 404 | The QA build has not finished (~90 s) or it failed | Wait and refresh. Then check the `tutorials-ims` Actions runs of the QA rebuild (`rebuild-content-qa.yml`). |
 | Comment appears but no QA build runs | More than 20 changed tutorials, or a tutorial folder name that is not lowercase `[a-z0-9-]`. The comment is still posted in these cases. | Split the PR into smaller PRs, or rename the folder to a lowercase slug. |
 | `/tutorials-qa/<slug>` returns 403 | You do not hold `Tutorial.Author`, or your session predates the grant | Request the role ([README](README.md#requesting-qa-channel-access)); log out and back in. |
