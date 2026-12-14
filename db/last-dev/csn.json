@@ -4403,6 +4403,13 @@
           },
           "@cds.persistence.name": "ISLATEST"
         },
+        "isRequired": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISREQUIRED"
+        },
         "publishedAt": {
           "type": "cds.Timestamp",
           "@cds.persistence.name": "PUBLISHEDAT"

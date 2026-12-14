@@ -568,6 +568,12 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/api/sage/version(\\?.*)?$",
+      "target": "/api/sage/version$1",
+      "destination": "srv-api",
+      "authenticationType": "none"
+    },
+    {
       "source": "^/api/(.*)$",
       "target": "/api/$1",
       "destination": "srv-api",

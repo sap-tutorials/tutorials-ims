@@ -155,4 +155,85 @@ describe('SAGE Releases (#3344)', () => {
     expect(layoutHtml).toContain('renderReleaseNotes(notes, latest.releaseNotes, latest.releaseNotesHtml)');
     expect(layoutHtml).not.toContain('notes.textContent = latest.releaseNotes');
   });
+
+  it('serves anonymous GET /api/sage/version with required/recommended policy, transitive minRequiredVersion, and changesSince (#3448)', async () => {
+    // Empty DB returns hasRelease=false without requiring auth
+    const emptyRes = await fetch(`${project.url}/api/sage/version?current=2.1.0`);
+    expect(emptyRes.status).toBe(200);
+    const emptyBody = await emptyRes.json();
+    expect(emptyBody.hasRelease).toBe(false);
+    expect(emptyBody.updateAvailable).toBe(false);
+    expect(emptyBody.updateRequired).toBe(false);
+    expect(emptyBody.updateLevel).toBe('none');
+
+    // Helper to create + upload a release
+    const publishRelease = async ({ version, title, releaseNotes, isLatest = false, isRequired = false, withAsset = true }) => {
+      const r = await fetch(`${project.url}/admin/SageReleases`, {
+        method: 'POST',
+        headers: { ...adminAuth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, title, releaseNotes, isLatest, isRequired }),
+      });
+      expect(r.status).toBe(201);
+      const created = await r.json();
+      if (withAsset) {
+        const bytes = Buffer.from(`PK\x03\x04FAKE-VSIX-${version}`, 'utf8');
+        const up = await fetch(`${project.url}/admin/sage-releases/${created.ID}/upload`, {
+          method: 'POST',
+          headers: { ...adminAuth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: `sage-tutorial-extension-${version}.vsix`,
+            fileBase64: bytes.toString('base64'),
+          }),
+        });
+        expect(up.status).toBe(200);
+      }
+      return created;
+    };
+
+    await publishRelease({ version: '2.1.1', title: 'SAGE 2.1.1', releaseNotes: 'AI grading uploads', isRequired: false });
+    await publishRelease({ version: '2.2.0', title: 'SAGE 2.2.0: Single-Repo Migration', releaseNotes: '**Mandatory** single-repo workflow', isRequired: true });
+    await publishRelease({ version: '2.2.1', title: 'SAGE 2.2.1: Polish', releaseNotes: '- Minor UI fix', isLatest: true, isRequired: false });
+    // Draft required release without .vsix asset must NOT lock out users
+    await publishRelease({ version: '3.0.0', title: 'SAGE 3.0.0 Draft', releaseNotes: 'Draft', isRequired: true, withAsset: false });
+
+    // 1. Client on 2.1.1 skipped required 2.2.0 -> MUST see updateRequired=true even though latest (2.2.1) is recommended
+    const behindReq = await (await fetch(`${project.url}/api/sage/version?current=2.1.1`)).json();
+    expect(behindReq.hasRelease).toBe(true);
+    expect(behindReq.latestVersion).toBe('2.2.1');
+    expect(behindReq.minRequiredVersion).toBe('2.2.0');
+    expect(behindReq.isRequired).toBe(false);
+    expect(behindReq.updateAvailable).toBe(true);
+    expect(behindReq.updateRequired).toBe(true);
+    expect(behindReq.updateLevel).toBe('required');
+    expect(behindReq.downloadUrl).toBe('/api/sage/releases/2.2.1/download');
+    expect(behindReq.contentHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(behindReq.changesSince.map((c) => c.version)).toEqual(['2.2.1', '2.2.0']);
+    expect(behindReq.changesSince[1].isRequired).toBe(true);
+    expect(behindReq.changesSince[1].releaseNotesHtml).toContain('<strong>Mandatory</strong>');
+
+    // 2. Client on 2.2.0 already satisfied minRequiredVersion -> 2.2.1 is recommended only
+    const recOnly = await (await fetch(`${project.url}/api/sage/version?current=2.2.0`)).json();
+    expect(recOnly.updateAvailable).toBe(true);
+    expect(recOnly.updateRequired).toBe(false);
+    expect(recOnly.updateLevel).toBe('recommended');
+    expect(recOnly.changesSince.map((c) => c.version)).toEqual(['2.2.1']);
+
+    // 3. Client on 2.2.1 is up to date
+    const upToDate = await (await fetch(`${project.url}/api/sage/version?current=2.2.1`)).json();
+    expect(upToDate.updateAvailable).toBe(false);
+    expect(upToDate.updateRequired).toBe(false);
+    expect(upToDate.updateLevel).toBe('none');
+    expect(upToDate.changesSince).toEqual([]);
+
+    // 4. Download header carries X-Sage-Content-Hash for client SHA-256 verification
+    const dlRes = await fetch(`${project.url}/api/sage/releases/2.2.1/download`, { headers: authorAuth });
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get('x-sage-content-hash')).toBe(behindReq.contentHash);
+
+    // 5. /api/sage/releases includes isRequired on each row
+    const relList = await (await fetch(`${project.url}/api/sage/releases`, { headers: authorAuth })).json();
+    const byVer = Object.fromEntries(relList.releases.map((r) => [r.version, r]));
+    expect(byVer['2.2.0'].isRequired).toBe(true);
+    expect(byVer['2.2.1'].isRequired).toBe(false);
+  });
 });

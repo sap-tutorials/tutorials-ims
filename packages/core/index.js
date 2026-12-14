@@ -134,3 +134,14 @@ export {
   executeHydrateRulesVr,
   executeSaveRulesVrAnswers,
 } from './rules-vr-ops.js';
+// sage-version.js (#3448 SAGE version check, semver comparison & HTTP 426 gate)
+export {
+  SAGE_VERSION_RE,
+  DEFAULT_SAGE_WEB_DOWNLOAD_URL,
+  normalizeSageVersion,
+  tryNormalizeSageVersion,
+  compareSemver,
+  evaluateSageVersion,
+  isClientBelowMinRequired,
+  createSageVersionGateMiddleware,
+} from './sage-version.js';
