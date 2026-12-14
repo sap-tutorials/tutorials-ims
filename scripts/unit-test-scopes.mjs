@@ -58,11 +58,23 @@ export const HUGO_TEST_INCLUDES = [
   // Compiled CSS (`sap-fundamental.css` / `fundamental-styles-icon.css`) tests:
   'test/codeblock-err-styling.test.js',
   'test/codeblock-hl-styling.test.js',
+  'test/concept-page-container.test.js',
   'test/hugo-css-fingerprint.test.js',
   'test/hugo-step-badges.test.js',
   'test/icon-subset-guard.test.js',
   'test/parsers/blockquote-alert-css.test.ts',
   'test/parsers/option-codeblock-indent-css.test.ts',
+  // Hugo JS / static / data / consent tests (no CAP boot):
+  'test/joule-render.test.js',
+  'test/unit/consent-blackbar-overlay.test.js',
+  'test/unit/consent-trustarc-shim.test.js',
+  'test/unit/copy-clean.test.ts',
+  'test/unit/glossary.test.ts',
+  'test/unit/ktt-lessons-data.test.ts',
+  'test/unit/lightbox.test.ts',
+  'test/unit/os-toggle.test.ts',
+  'test/unit/sync-groups.test.ts',
+  'test/unit/view-transitions.test.ts',
 ];
 
 export const HUGO_PARSER_CSS_TESTS = [

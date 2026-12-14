@@ -2,6 +2,7 @@ name: unit tests
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main, DEV]
 
@@ -149,8 +150,12 @@ jobs:
       - uses: ./.github/actions/setup-unit-deps
         with:
           node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
-      - name: Build parser bundles
-        run: npm run prebuild:parsers-bundle
+      - name: Generate workspace + parser bundles
+        # 7 script tests boot CAP via cds.test() (needs srv/lib/_shared/*),
+        # and parser tests / bundle guards expect parsers.bundle.mjs.
+        run: |
+          node scripts/bundle-shared.cjs
+          npm run prebuild:parsers-bundle
       - name: Run scripts & parser unit tests
         run: npx vitest run --project unit-scripts
 

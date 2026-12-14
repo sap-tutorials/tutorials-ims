@@ -63,6 +63,7 @@ const IGNORED_EXACT_FILES = new Set([
   'deploy-watcher.yaml',
   'mta-activity-badges-redirect.yaml',
   '.github/CODEOWNERS',
+  '.github/workflows/activity-badges-redirect.yml',
 ]);
 
 const IGNORED_PREFIXES = [
@@ -73,8 +74,6 @@ const IGNORED_PREFIXES = [
   '.vscode/',
   '.github/ISSUE_TEMPLATE/',
   '.github/PULL_REQUEST_TEMPLATE',
-  '.github/workflows/',
-  '.github/actions/',
   // Non-unit test tiers (run by hybrid / smoke / e2e / a11y / load / mcp-ux).
   'test/hybrid/',
   'test/hybrid-qa/',
@@ -110,18 +109,29 @@ const HUGO_UNIT_FILES = new Set([
   'test/unit/render-link-attachment-encode.test.ts',
   'test/codeblock-err-styling.test.js',
   'test/codeblock-hl-styling.test.js',
+  'test/concept-page-container.test.js',
   'test/hugo-css-fingerprint.test.js',
   'test/hugo-step-badges.test.js',
   'test/icon-subset-guard.test.js',
   'test/parsers/blockquote-alert-css.test.ts',
   'test/parsers/option-codeblock-indent-css.test.ts',
+  'test/joule-render.test.js',
+  'test/unit/consent-blackbar-overlay.test.js',
+  'test/unit/consent-trustarc-shim.test.js',
+  'test/unit/copy-clean.test.ts',
+  'test/unit/glossary.test.ts',
+  'test/unit/ktt-lessons-data.test.ts',
+  'test/unit/lightbox.test.ts',
+  'test/unit/os-toggle.test.ts',
+  'test/unit/sync-groups.test.ts',
+  'test/unit/view-transitions.test.ts',
 ]);
 
 const SKILLS_UNIT_FILES = new Set([
   'test/unit/author-skills-parity.test.js',
 ]);
 
-const CAP_PREFIXES = [
+const CAP_AND_SCRIPTS_PREFIXES = [
   'srv/',
   'srv-qa/',
   'srv-mcp/',
@@ -133,7 +143,6 @@ const CAP_PREFIXES = [
   'app/display-app/',
   'app/display-app-drawings/',
   'app/scanner/',
-  'data/',
   'graphql/',
   'schemas/',
   'deploy/',
@@ -142,7 +151,7 @@ const CAP_PREFIXES = [
   'tools/',
 ];
 
-const CAP_EXACT_FILES = new Set([
+const CAP_AND_SCRIPTS_EXACT_FILES = new Set([
   'mta-mcp.yaml',
   'mta-sage.yaml',
   'xs-security.json',
@@ -209,8 +218,33 @@ function classifySingleFile(file) {
   if (isFullSuiteTrigger(file)) {
     return { full: true, reason: `shared/root file changed: ${file}` };
   }
+
+  // Specific docs/openspec files read directly by unit tests — checked before
+  // the general docs/ and openspec/ ignore rules so ordinary prose edits still
+  // skip unit tests cleanly.
+  if (file.startsWith('docs/.vitepress/')) {
+    return { scopes: ['cap', 'scripts'] };
+  }
+  if (
+    file.startsWith('docs/developers/operations/credential-') ||
+    file.startsWith('docs/developers/operations/examples/credential-') ||
+    file.startsWith('docs/public/downloads/product-naming/') ||
+    file.startsWith('openspec/changes/credential-coordinated-rotation/')
+  ) {
+    return { scopes: ['cap'] };
+  }
+  if (file === 'docs/authors/tutorial-repo-dispatch.yml') {
+    return { scopes: ['scripts'] };
+  }
+
   if (isIgnoredForUnitTests(file)) {
     return { scopes: [] };
+  }
+
+  // Workflows & actions (read by workflow-pin, secret-scan, rebuild-content,
+  // and credential-rotation tests).
+  if (file.startsWith('.github/workflows/') || file.startsWith('.github/actions/')) {
+    return { scopes: ['cap', 'scripts'] };
   }
 
   // Sub-projects with isolated test suites
@@ -228,12 +262,17 @@ function classifySingleFile(file) {
     return { scopes: ['scripts'] };
   }
 
-  // Hugo & Hugo-apps (coupled via CSS/JS imports, icon subset, prepaint constants)
+  // Hugo & Hugo-apps (coupled via CSS/JS imports, icon subset, prepaint
+  // constants, and static-guard checks). Hugo layouts are also read by several
+  // CAP tests (discovery-visibility, reset-tutorial-progress, sage-releases).
   if (file.startsWith('hugo-apps/')) {
-    return { scopes: ['hugo-apps', 'hugo'] };
+    return { scopes: ['hugo-apps', 'hugo', 'scripts'] };
+  }
+  if (file.startsWith('hugo/layouts/')) {
+    return { scopes: ['hugo', 'hugo-apps', 'cap', 'scripts'] };
   }
   if (file.startsWith('hugo/') || file === 'hugo.qa.toml' || file === 'hugo.prerelease.toml') {
-    return { scopes: ['hugo', 'hugo-apps'] };
+    return { scopes: ['hugo', 'hugo-apps', 'scripts'] };
   }
 
   // Scripts (with specific cross-project edges)
@@ -243,24 +282,39 @@ function classifySingleFile(file) {
   if (file === 'scripts/lib/background-removal-security-patch.mjs') {
     return { scopes: ['scripts', 'hugo-apps'] };
   }
-  if (file === 'scripts/lib/used-sap-icons.cjs' || file === 'scripts/build-icon-subset.cjs') {
+  if (
+    file === 'scripts/lib/used-sap-icons.cjs' ||
+    file === 'scripts/build-icon-subset.cjs' ||
+    file === 'scripts/lib/ktt-lessons-schema.ts' ||
+    file === 'scripts/generate-ktt-lessons.ts'
+  ) {
     return { scopes: ['scripts', 'hugo'] };
   }
   if (file.startsWith('scripts/')) {
     return { scopes: ['scripts', 'cap'] };
   }
 
-  // CAP backend cross-project edges
-  if (file.startsWith('srv/lib/branch/') || file.startsWith('srv/lib/events/')) {
-    return { scopes: ['cap', 'hugo-apps', 'analytics'] };
-  }
-  if (file.startsWith('srv/lib/')) {
-    return { scopes: ['cap', 'analytics'] };
+  // Shared repo data (read by CAP, scripts, Hugo nav, and TechEd/cmd-palette islands)
+  if (file.startsWith('data/')) {
+    return { scopes: ['cap', 'scripts', 'hugo', 'hugo-apps'] };
   }
 
-  // CAP backend & remaining main-platform modules
-  if (CAP_EXACT_FILES.has(file) || CAP_PREFIXES.some((prefix) => file.startsWith(prefix))) {
-    return { scopes: ['cap'] };
+  // CAP backend cross-project edges (all srv/** also runs unit-scripts so
+  // srv-qa cp-list, workspace-import, and profile-sync guards run on PRs).
+  if (file.startsWith('srv/lib/branch/') || file.startsWith('srv/lib/events/')) {
+    return { scopes: ['cap', 'scripts', 'hugo-apps', 'analytics'] };
+  }
+  if (file.startsWith('srv/lib/')) {
+    return { scopes: ['cap', 'scripts', 'analytics'] };
+  }
+
+  // CAP backend & remaining main-platform modules (paired with unit-scripts
+  // for drift/parity guards such as xs-app, mtaext, srv-qa, and ui5 checks).
+  if (
+    CAP_AND_SCRIPTS_EXACT_FILES.has(file) ||
+    CAP_AND_SCRIPTS_PREFIXES.some((prefix) => file.startsWith(prefix))
+  ) {
+    return { scopes: ['cap', 'scripts'] };
   }
 
   // Direct edits inside test/**
@@ -338,7 +392,9 @@ function classifyChangedFiles(files, options = {}) {
 
 function getGitChangedFiles(base, head) {
   const range = `${base}...${head}`;
-  const out = execFileSync('git', ['diff', '--name-only', range], {
+  // --no-renames ensures a file moved between scopes reports BOTH the deleted
+  // old path and the added new path so both scopes run.
+  const out = execFileSync('git', ['diff', '--name-only', '--no-renames', range], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });

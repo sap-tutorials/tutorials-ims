@@ -23,7 +23,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: node_modules
-        key: unit-root-nm-v1-${{ runner.os }}-node22-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/replace-cds-dk-bundles.cjs') }}
+        key: unit-root-nm-v1-${{ runner.os }}-node22-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/replace-cds-dk-bundles.cjs', 'scripts/repair-cds-dk-lock.cjs', 'scripts/check-dependency-security.cjs') }}
 
     - name: Install root dependencies + apply security patches
       if: steps.cache-root.outputs.cache-hit != 'true'
