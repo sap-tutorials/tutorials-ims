@@ -81,6 +81,7 @@ modules:
           srv-url: ${default-url}
     requires:
       - name: tutorials-hana
+      - name: tutorials-objectstore
       - name: tutorials-principal-credstore
         parameters:
           config:
@@ -135,3 +136,12 @@ resources:
     type: org.cloudfoundry.existing-service
     parameters:
       service-name: tutorials-hana
+
+  # tutorials-objectstore is deployed and owned by the main tutorials-ims MTA.
+  # srv-sage adopts the shared Object Store binding so
+  # GET /api/sage/releases/:version/download can stream SAGE .vsix binaries
+  # for in-extension automated upgrades (#3448).
+  - name: tutorials-objectstore
+    type: org.cloudfoundry.existing-service
+    parameters:
+      service-name: tutorials-objectstore

@@ -24,11 +24,22 @@
 import cds from '@sap/cds';
 import authorSageImplementation from './author-sage-service.js';
 import { principalPolicyMiddleware } from './lib/principal-policy.js';
+import {
+  evaluateSageVersion,
+  createCachedSageVersionEvaluator,
+  normalizeSageVersion,
+  createSageVersionGateMiddleware,
+  renderMarkdown,
+} from './lib/sage-version.js';
+import { createRequire } from 'node:module';
 import express from 'express';
 
 import { createSemaphore } from './preview-semaphore.js';
 import { renderPreview, errorHtml } from './preview-renderer.js';
 import { previewIasAuthMiddleware } from './preview-auth-mw.js';
+
+const require = createRequire(import.meta.url);
+const attachmentStore = require('./lib/attachment-store.cjs');
 
 // Process-level safety net. Unhandled promise rejections under Node 22 default
 // to a non-zero exit — a single rejected promise must not take the whole
@@ -51,7 +62,122 @@ cds.on('bootstrap', (app) => {
   cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
   app.disable('x-powered-by');
 
+  const LOG = cds.log('sage');
+
+  const loadSageReleaseRows = async () => {
+    const db = await cds.connect.to('db');
+    const { SageReleases } = cds.entities('com.sap.developers.ims');
+    return db.run(
+      SELECT.from(SageReleases)
+        .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+        .where({ hasAsset: true }),
+    );
+  };
+
+  // Lightweight projection for the HTTP 426 gate (avoids reading releaseNotes NCLOB).
+  const loadSageVersionSummaryRows = async () => {
+    const db = await cds.connect.to('db');
+    const { SageReleases } = cds.entities('com.sap.developers.ims');
+    return db.run(
+      SELECT.from(SageReleases)
+        .columns('version', 'isLatest', 'isRequired', 'publishedAt', 'hasAsset')
+        .where({ hasAsset: true }),
+    );
+  };
+
+  const evaluateCachedSageVersion = createCachedSageVersionEvaluator({
+    loadRows: loadSageReleaseRows,
+    renderMarkdownFn: renderMarkdown,
+    ttlMs: 30_000,
+  });
+
+  // Issue #3448: Server-side defense-in-depth HTTP 426 gate for clients that
+  // send X-Sage-Version below minRequiredVersion. Exempts /healthz,
+  // /api/sage/version, and /api/sage/releases/* so blocked clients can always
+  // check release notes and download the required upgrade.
+  const sageVersionGate = createSageVersionGateMiddleware({
+    loadSummary: async () => {
+      const rows = await loadSageVersionSummaryRows();
+      const summary = evaluateSageVersion(rows, null);
+      return {
+        latestVersion: summary.latestVersion,
+        minRequiredVersion: summary.minRequiredVersion,
+      };
+    },
+    log: LOG,
+  });
+  app.use(sageVersionGate);
+
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', channel: 'sage' }));
+
+  // Issue #3448: Anonymous SAGE version-check metadata endpoint so SAGE can
+  // detect required or recommended updates at startup even before sign-in.
+  app.get('/api/sage/version', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const currentRaw = typeof req.query?.current === 'string' ? req.query.current : null;
+      const payload = await evaluateCachedSageVersion(currentRaw);
+      return res.json(payload);
+    } catch (err) {
+      return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+    }
+  });
+
+  // Issue #3448: Author-gated .vsix binary download directly from srv-sage
+  // using SAGE's own IAS (+XSUAA fallback) bearer token so the extension can
+  // automate download, SHA-256 verification, and VS Code VSIX installation.
+  app.get('/api/sage/releases/:version/download',
+    previewIasAuthMiddleware,
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      try {
+        const db = await cds.connect.to('db');
+        const { SageReleases } = cds.entities('com.sap.developers.ims');
+        const rawVersion = String(req.params.version || '').trim();
+        let row = null;
+        if (rawVersion.toLowerCase() === 'latest') {
+          row = await db.run(
+            SELECT.one.from(SageReleases)
+              .where({ hasAsset: true })
+              .orderBy({ isLatest: 'desc', publishedAt: 'desc', version: 'desc' }),
+          );
+        } else {
+          let norm = rawVersion;
+          try { norm = normalizeSageVersion(rawVersion); } catch { /* allow direct lookup */ }
+          row = await db.run(
+            SELECT.one.from(SageReleases)
+              .where({ version: norm, hasAsset: true }),
+          );
+        }
+        if (!row || !row.sourceUrl) {
+          return res.status(404).json({ error: 'NOT_FOUND', message: 'Requested SAGE release not found' });
+        }
+        const got = await attachmentStore.getStream(row.sourceUrl);
+        if (!got || !got.stream) {
+          return res.status(404).json({ error: 'ASSET_MISSING', message: 'SAGE release binary not found in object store' });
+        }
+        const safeName = String(got.filename || row.filename || `sage-tutorial-extension-${row.version}.vsix`).replace(/["\r\n]/g, '');
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (row.contentHash) {
+          res.setHeader('X-Sage-Content-Hash', String(row.contentHash));
+        }
+        if (row.byteSize) {
+          res.setHeader('Content-Length', String(row.byteSize));
+        }
+        got.stream.on('error', (err) => {
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          } else {
+            res.destroy(err);
+          }
+        });
+        got.stream.pipe(res);
+      } catch (err) {
+        return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+      }
+    });
 
   // POST /preview/render — same contract as srv-qa's /preview/render.
   // Body: { markdown: string, rulesVr?: string }

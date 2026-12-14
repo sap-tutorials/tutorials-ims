@@ -295,3 +295,11 @@ for (const t of sageTargets) {
   });
   console.log('bundled', t.out);
 }
+
+// #3448 — copy attachment-store.cjs beside srv-sage's bundle so
+// GET /api/sage/releases/:version/download can stream .vsix assets from Object Store.
+fs.copyFileSync(
+  path.join(contentPkgDir, 'attachment-store.cjs'),
+  path.join(outDirSage, 'attachment-store.cjs'),
+);
+console.log('copied', path.join(outDirSage, 'attachment-store.cjs'));

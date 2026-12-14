@@ -69,6 +69,9 @@ sap.ui.define([
             row.statusText = row.isLatest ? "Latest" : "Archived";
             row.statusState = row.isLatest ? "Success" : "None";
             row.statusIcon = row.isLatest ? "sap-icon://accept" : "";
+            row.policyText = row.isRequired ? "Required" : "Recommended";
+            row.policyState = row.isRequired ? "Error" : "Information";
+            row.policyIcon = row.isRequired ? "sap-icon://alert" : "sap-icon://hint";
             if (row.hasAsset) {
               var sizeStr = formatBytes(row.byteSize);
               row.assetBadgeText = (row.filename || ("sage-" + row.version + ".vsix")) + (sizeStr ? " (" + sizeStr + ")" : "");
@@ -125,6 +128,7 @@ sap.ui.define([
         title: "",
         releaseNotes: "",
         isLatest: items.length === 0,
+        isRequired: false,
         selectedFileLabel: "No file chosen"
       });
       this._openDialog();
@@ -142,6 +146,7 @@ sap.ui.define([
         title: row.title || "",
         releaseNotes: row.releaseNotes || "",
         isLatest: Boolean(row.isLatest),
+        isRequired: Boolean(row.isRequired),
         selectedFileLabel: row.hasAsset ? (row.filename || "Uploaded") : "No file chosen"
       });
       this._openDialog();
@@ -205,7 +210,8 @@ sap.ui.define([
         version: version,
         title: data.title || ("SAGE " + version.replace(/^[vV]/, "")),
         releaseNotes: data.releaseNotes || null,
-        isLatest: Boolean(data.isLatest)
+        isLatest: Boolean(data.isLatest),
+        isRequired: Boolean(data.isRequired)
       };
 
       this._withCsrf(function (token) {

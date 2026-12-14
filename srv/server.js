@@ -114,6 +114,7 @@ import {
   getSageReleaseStream,
   normalizeSageVersion,
 } from './lib/sage-release-store.js';
+import { createCachedSageVersionEvaluator } from './lib/sage-version.js';
 import { uploadPetSubmission, decodePhotoUpload } from './lib/petoberfest-upload.js';
 import { fetchPetPhoto } from './lib/petoberfest-photo-store.js';
 import { installDbWrap } from './lib/metrics-db-wrap.js';
@@ -1654,6 +1655,34 @@ cds.on('bootstrap', (app) => {
     return user;
   };
 
+  // Issue #3448: Anonymous SAGE version-check metadata endpoint (version,
+  // required/recommended policy, release notes, SHA-256 hash). Cached in-memory
+  // for 30s (and busted on AdminService writes/uploads) to avoid repeated DB/MD work.
+  const evaluateCachedSageVersion = createCachedSageVersionEvaluator({
+    loadRows: async () => {
+      const db = await cds.connect.to('db');
+      const { SageReleases } = cds.entities('com.sap.developers.ims');
+      return db.run(
+        SELECT.from(SageReleases)
+          .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+          .where({ hasAsset: true }),
+      );
+    },
+    renderMarkdownFn: renderMarkdown,
+    ttlMs: 30_000,
+  });
+
+  app.get('/api/sage/version', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const currentRaw = typeof req.query?.current === 'string' ? req.query.current : null;
+      const payload = await evaluateCachedSageVersion(currentRaw);
+      return res.json(payload);
+    } catch (err) {
+      return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+    }
+  });
+
   app.get('/api/sage/releases',
     _photoContextMw, _photoAuthMw,
     captureUserMiddleware(cds),
@@ -1665,7 +1694,7 @@ cds.on('bootstrap', (app) => {
         const { SageReleases } = cds.entities('com.sap.developers.ims');
         const rows = await db.run(
           SELECT.from(SageReleases)
-            .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
+            .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
             .where({ hasAsset: true })
             .orderBy({ isLatest: 'desc', publishedAt: 'desc', version: 'desc' }),
         );
@@ -1677,6 +1706,7 @@ cds.on('bootstrap', (app) => {
             releaseNotes: r.releaseNotes || '',
             releaseNotesHtml: renderMarkdown(r.releaseNotes),
             isLatest: Boolean(r.isLatest),
+            isRequired: Boolean(r.isRequired),
             publishedAt: r.publishedAt,
             filename: r.filename || `sage-tutorial-extension-${r.version}.vsix`,
             byteSize: r.byteSize ?? null,
@@ -1725,11 +1755,18 @@ cds.on('bootstrap', (app) => {
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (row.contentHash) {
+          res.setHeader('X-Sage-Content-Hash', String(row.contentHash));
+        }
         if (row.byteSize) {
           res.setHeader('Content-Length', String(row.byteSize));
         }
         got.stream.on('error', (err) => {
-          if (!res.headersSent) res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          } else {
+            res.destroy(err);
+          }
         });
         got.stream.pipe(res);
       } catch (err) {
