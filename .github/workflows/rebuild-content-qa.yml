@@ -607,20 +607,25 @@ jobs:
       # #2288 — refresh the changed tutorial's images. Image-only edits (same
       # filename) don't change the HTML/markdown hash, so publish-content's delta
       # drops the slug and warmImagesLive never fires — the HANA image store keeps
-      # stale bytes. Re-warm just this slug's images: backfill re-fetches from
-      # GitHub and POSTs bytes; the srv ingest content-hash-dedups (re-stores only
-      # changed images). Slug-targeted only — a full rebuild would re-fetch every
-      # image. Non-fatal: image refresh must never fail the content rebuild.
+      # stale bytes. Moreover, slug-targeted QA builds pin image URLs to the
+      # commit SHA (TUTORIAL_SOURCE_REF), and media-access.js only serves SHA-ref
+      # QA images when pre-stored in tutorials-srv's image store (403 otherwise).
+      # Target tutorials-srv (CAP_SRV_URL_PROD + CONTENT_API_KEY), NOT srv-qa:
+      # srv-qa intentionally does not mount POST /content/image, and AppRouter's
+      # /media-qa/img-cdn reads QA images from tutorials-srv (srv-api).
+      # Slug-targeted only — a full rebuild would re-fetch every image.
+      # Non-fatal: image refresh must never fail the content rebuild.
       # force-publish exclusion removed (#2346): that is exactly the
       # "push my stubborn change through" case where re-warming is needed.
       - name: Refresh QA tutorial images (slug-targeted)
-        if: ${{ (github.event.client_payload.slug || inputs.slug) && steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' }}
+        if: ${{ (github.event.client_payload.slug || inputs.slug || steps.source_errors.outputs.good_slugs) && steps.source_errors.outputs.bad_slug == '' && steps.source_errors.outputs.retired_slug == '' }}
         continue-on-error: true
-        run: npx tsx scripts/backfill-images.ts --channel qa --slug "$BACKFILL_SLUG"
+        run: npx tsx scripts/backfill-images.ts --channel qa --slug "$BACKFILL_SLUG" --slugs "$BACKFILL_SLUGS"
         env:
           BACKFILL_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
-          CAP_QA_BASE_URL: ${{ secrets.CAP_SRV_URL_QA }}
-          CONTENT_API_KEY_QA: ${{ secrets.CONTENT_API_KEY_QA }}
+          BACKFILL_SLUGS: ${{ steps.source_errors.outputs.good_slugs }}
+          CAP_BASE_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIAL_FETCH_TOKEN || secrets.TUTORIALS_GITHUB_TOKEN }}
 
       - name: Summary

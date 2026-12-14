@@ -9,7 +9,7 @@ const CREDENTIAL_REGISTRY = [
   record('GITHUB_DISPATCH_TOKEN', 'github-pat', 'GitHub workflow-dispatch PAT; runtime resolves Credential Store first.', ['srv/lib/rebuild-trigger.js']),
   record('CONTENT_API_KEY', 'content-api-key', 'Content publish/rollback bearer credential; DEV/PROD CI routing, approuter healing and local copies require coordinated mapping.', [
     'packages/content/content-store.js', 'approuter/lib/img-cdn-heal.js',
-    '.github/workflows/rebuild-content.yml', '.github/workflows/deploy.yml',
+    '.github/workflows/rebuild-content.yml', '.github/workflows/rebuild-content-qa.yml', '.github/workflows/deploy.yml',
     'scripts/publish-content.ts', 'scripts/backfill-images.ts', 'scripts/backfill-attachments.ts',
   ], { location: 'credstore+github+local' }),
   record('SUBMISSION_SALT_SECRET', 'salt', 'IP-hash salt for feedback rate limits; rotation changes in-memory buckets.', ['srv/lib/feedback-salt.js']),
@@ -29,7 +29,7 @@ const CREDENTIAL_REGISTRY = [
   // activation and ownership before opting into presence/history monitoring.
   record('CONTENT_API_KEY_QA', 'content-api-key', 'QA publisher credential; store presence and environment fallback must be verified separately.', [
     'srv-qa/server.js', '.github/workflows/rebuild-content-qa.yml', '.github/workflows/rebuild-content.yml',
-    'scripts/publish-content.ts', 'scripts/backfill-images.ts',
+    'scripts/publish-content.ts',
   ], { defaultTracked: false, location: 'credstore+github+local' }),
   record('AKAMAI_FASTPURGE_EDGERC', 'external-api-key', 'Akamai purge credentials; provider-side rotation and cache consumers require review.', ['packages/content/fast-purge.js'], { defaultTracked: false }),
   record('SEMAPHORE_API_KEY', 'external-api-key', 'Semaphore integration credential.', ['srv/lib/semaphore-sync/client.js'], { defaultTracked: false }),
