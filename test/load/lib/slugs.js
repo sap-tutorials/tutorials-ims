@@ -4,6 +4,7 @@
 // default export and shared across VUs (immutable in workers).
 
 import http from 'k6/http';
+import { extractTutorialSlugs, extractAdvocateSlugs } from './slug-parsers.js';
 
 export default function fetchSlugs(srvUrl) {
   const res = http.get(`${srvUrl}/build/catalog`, {
@@ -16,19 +17,27 @@ export default function fetchSlugs(srvUrl) {
     );
   }
   const body = res.json();
-  const tutorialSlugs = [];
-  // Catalog shape: { missions: [ { tutorials: [ { slug } ] } ] }
-  // Defensive: unknown extras are OK, missing arrays are fatal.
-  for (const mission of body.missions || []) {
-    for (const t of mission.tutorials || []) {
-      if (t && typeof t.slug === 'string' && t.slug.length > 0) {
-        tutorialSlugs.push(t.slug);
-      }
-    }
+
+  // Intersect catalog tutorials against /content/hashes so unbaked DB rows
+  // (which return 404 at /tutorials/<slug>/) don't trip the <1% error ceiling.
+  // Fail-open to the raw catalog list if /content/hashes is unreachable.
+  let hashesBody = null;
+  const hashesRes = http.get(`${srvUrl}/content/hashes`, {
+    tags: { endpoint: 'setup-hashes' },
+    timeout: '30s',
+  });
+  if (hashesRes.status === 200) {
+    hashesBody = hashesRes.json();
+  } else {
+    console.warn(
+      `setup: /content/hashes returned ${hashesRes.status} — using unfiltered catalog slugs`,
+    );
   }
+
+  const tutorialSlugs = extractTutorialSlugs(body, hashesBody);
   if (tutorialSlugs.length === 0) {
     throw new Error(
-      'setup: /build/catalog returned zero tutorial slugs — env misconfigured?',
+      'setup: /build/catalog returned zero servable tutorial slugs — env misconfigured?',
     );
   }
 
@@ -37,15 +46,8 @@ export default function fetchSlugs(srvUrl) {
     tags: { endpoint: 'setup-advocates' },
     timeout: '30s',
   });
-  const advocateSlugs = [];
-  if (advRes.status === 200) {
-    const advBody = advRes.json();
-    for (const a of advBody.advocates || advBody || []) {
-      if (a && typeof a.slug === 'string' && a.slug.length > 0) {
-        advocateSlugs.push(a.slug);
-      }
-    }
-  }
+  const advocateSlugs =
+    advRes.status === 200 ? extractAdvocateSlugs(advRes.json()) : [];
   // Advocates being empty is a warning, not fatal — the /api/advocates/:slug/photo
   // scenario step will simply skip if no slugs are available.
   return { tutorialSlugs, advocateSlugs };

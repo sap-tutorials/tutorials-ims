@@ -51,13 +51,24 @@ jobs:
           SRV_URL: ${{ steps.resolve.outputs.srv_url }}
         run: |
           set -euo pipefail
-          # If /content/hashes changes between two reads 10 s apart, a
+          # /content/hashes returns a flat { "<slug>": "<sha256>" } map.
+          # If its canonical digest changes between two reads 10 s apart, a
           # publish is in flight and we bail out cleanly.
-          first=$(curl -sf "$SRV_URL/content/hashes" -H 'Accept: application/json' \
-            | jq -r '.manifestVersion // .version // "unknown"' 2>/dev/null || echo "unreachable")
+          fetch_hash() {
+            local body
+            if ! body=$(curl -sf "$SRV_URL/content/hashes" -H 'Accept: application/json'); then
+              echo "unreachable"
+              return 0
+            fi
+            if ! printf '%s' "$body" | jq -e -S -c . >/dev/null 2>&1; then
+              echo "unreachable"
+              return 0
+            fi
+            printf '%s' "$body" | jq -S -c . | sha256sum | awk '{print $1}'
+          }
+          first=$(fetch_hash)
           sleep 10
-          second=$(curl -sf "$SRV_URL/content/hashes" -H 'Accept: application/json' \
-            | jq -r '.manifestVersion // .version // "unknown"' 2>/dev/null || echo "unreachable")
+          second=$(fetch_hash)
           if [ "$first" = "unreachable" ] || [ "$second" = "unreachable" ]; then
             echo "::warning::/content/hashes unreachable — proceeding anyway"
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -100,13 +111,16 @@ jobs:
           LOAD_SRV_URL: ${{ steps.resolve.outputs.srv_url }}
           FILES: ${{ steps.scenarios.outputs.files }}
         run: |
+          set +e
           set -uo pipefail
           overall=0
           for f in $FILES; do
             name=$(basename "$f" .js)
             echo "::group::k6 run $f"
             docker run --rm \
+              --user "$(id -u):$(id -g)" \
               -v "$PWD:/work" -w /work \
+              -e HOME=/tmp \
               -e LOAD_BASE_URL \
               -e LOAD_SRV_URL \
               -e LOAD_SUMMARY_PATH="k6-summary-${name}.json" \
