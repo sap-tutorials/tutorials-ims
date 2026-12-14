@@ -19,7 +19,7 @@ What changes for you as an owner on a migrated repo:
 - One PR per change. The PR build is the QA preview; the preview link is posted by the **Tutorial PR (QA Preview & Quiz Answer Sync)** workflow as a sticky comment (marker `<!-- tutorial-qa-preview -->`). Open it before approving.
 - Squash-and-merge is the only merge method and publishes to production. Merged branches are deleted automatically.
 - Quiz answers are not in git on `main`: `rules.vr` shows `[ ]` options and `@stored-in-ims` for reference answers. If a PR adds or changes an answer, the bot pushes a `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` commit as `sap-tutorials-bot` to the PR branch. Review that commit like any other: it should only rewrite `rules.vr` files, turning `[x]` into `[ ]` and answer text into `@stored-in-ims`. Reviewers should re-approve after it lands if the approval was dismissed.
-- Fork PRs get no QA preview and no answer sync. If you want a fork contribution previewed, push it to a branch in the repo.
+- Internal authors with write access should use same-repo branches or **Git worktrees** (great for parallel work and AI agents), not forks. Fork PRs get no QA preview and no answer sync, and `Fork PR Guard` fails the PR check (red X) if any changed `rules.vr` contains cleartext answers (#3449 — never merge a red fork PR; repos can also configure it as a required status check). If you want an external fork contribution previewed, push it to a branch in the repo.
 - Contributors need a one-time fresh clone after the repo's history is compacted.
 
 See [branch-protection-and-pull-requests.md §10](branch-protection-and-pull-requests.md) for the rules and behaviour in detail.
@@ -187,7 +187,7 @@ Handle locally:
 - "My PR was rejected by the linter" — review the validation error in the PR check.
 - "Can I add a quiz?" — **Single-repo:** yes, add `tutorials/<slug>/rules.vr` in the same PR as the Markdown (mark `[x]` or write `###Match` on the PR branch; the bot syncs the answers). **Legacy dual-repo:** direct to the `*-Contribution` repo for `rules.vr`. See [single-repo-workflow.md](single-repo-workflow.md) and the quiz authoring tutorials in [meta-tutorials.md](meta-tutorials.md).
 - "My PR has a bot commit I didn't make" — the quiz answer sync commit (`chore(rules): sync quiz answers…`); tell the author to `git pull` before pushing again.
-- "My fork PR has no preview" — fork PRs get no QA build or answer sync; push the change to a branch in the repo.
+- "My fork PR has no preview" / "`Fork PR Guard` failed" — fork PRs get no QA build or answer sync and block cleartext `rules.vr` answers. Authors with write access should switch from forks to same-repo branches or Git worktrees; for external contributors, push their commits to a branch in the repo to preview.
 
 Forward to a [Center Admin](center-admin.md):
 - Tag taxonomy questions or new-tag requests.

@@ -19,6 +19,10 @@
 #      from the PR branch.
 #   4. Posts/updates a sticky PR comment with the direct `/tutorials-qa/<slug>`
 #      preview link(s).
+#   5. On fork PRs (`head.repo.full_name != github.repository`), runs a no-secret
+#      guard (`fork-rules-guard`) that fails the PR if any changed `rules.vr`
+#      contains cleartext `[x]`, `###Match`, or `###ReferenceSolution` answers
+#      so unstripped answers can never leak onto `main` (#3449).
 
 name: Tutorial PR (QA Preview & Quiz Answer Sync)
 
@@ -430,3 +434,146 @@ jobs:
           else
             gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$body" >/dev/null
           fi
+
+  fork-rules-guard:
+    name: Fork PR Guard (Block Cleartext rules.vr)
+    # Runs without secrets on fork PRs so cleartext quiz/code-check answers
+    # are flagged and fail the PR check when `pr-qa-and-rules` is skipped (#3449).
+    if: ${{ github.event.pull_request.head.repo != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check fork PR for cleartext rules.vr answers
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          CHANGED_RULES_FILES=$(git diff --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" \
+            | grep -E '^tutorials/[^/]+/rules\.vr$' || true)
+          export CHANGED_RULES_FILES
+          node - <<'FORK_GUARD_EOF'
+          const fs = require('node:fs');
+
+          const SENTINEL = '@stored-in-ims';
+          const targetRepo = process.env.TARGET_REPO || 'this repository';
+          const files = (process.env.CHANGED_RULES_FILES || '')
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(Boolean);
+
+          console.log(
+            `::notice title=Fork pull request::QA preview and automatic rules.vr answer sync only run on same-repo branches. ` +
+            `Authors with write access should use a branch or Git worktree in ${targetRepo} instead of a fork. ` +
+            `External contributors can submit Markdown-only fork PRs without modifying quiz answers.`
+          );
+
+          function stripInlineHeaderValue(rawHeaderRest) {
+            return (rawHeaderRest || '').replace(/^[:\s]+/, '').trim();
+          }
+
+          let failed = false;
+
+          for (const rulesPath of files) {
+            if (!fs.existsSync(rulesPath)) continue;
+            const raw = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n?/g, '\n');
+            const lines = raw.split('\n');
+            const violations = [];
+            let curStep = null;
+            let curCcStep = null;
+            let block = [];
+
+            const flushValidate = () => {
+              if (curStep === null) return;
+              const bRaw = block.join('\n');
+              const ruleM = bRaw.match(/###Rule\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+              const mM = bRaw.match(/###Match([^\n]*)(?:\n([\s\S]*?))?(?=\n\s*###|$)/);
+              if (mM) {
+                const ruleType = (ruleM?.[1] || '').trim().toLowerCase();
+                const inlineMatch = stripInlineHeaderValue(mM[1]);
+                const matchContent = (mM[2] || '').trim();
+                const isMcq = ruleType === 'single-choice' || ruleType === 'multiple-choice';
+                if (inlineMatch && inlineMatch !== SENTINEL) {
+                  violations.push(`cleartext inline ###Match answer in [VALIDATE_${curStep}]`);
+                }
+                if (isMcq) {
+                  const hasChecked = matchContent
+                    .split('\n')
+                    .some(l => /^\[\s*x\s*\]\s*.+$/i.test(l.trim()));
+                  if (hasChecked) {
+                    violations.push(`cleartext [x] choice answer in [VALIDATE_${curStep}]`);
+                  }
+                } else if (matchContent.length > 0 && matchContent !== SENTINEL) {
+                  violations.push(`cleartext ###Match answer in [VALIDATE_${curStep}]`);
+                }
+              }
+              curStep = null;
+              block = [];
+            };
+
+            const flushCodeCheck = () => {
+              if (curCcStep === null) return;
+              const bRaw = block.join('\n');
+              const refM = bRaw.match(/###ReferenceSolution([^\n]*)(?:\n([\s\S]*?))?(?=\n\s*###|$)/);
+              if (refM) {
+                const inlineRef = stripInlineHeaderValue(refM[1]);
+                const refContent = (refM[2] || '').trim();
+                if (inlineRef && inlineRef !== SENTINEL) {
+                  violations.push(`cleartext inline ###ReferenceSolution in [CODECHECK_${curCcStep}]`);
+                }
+                if (refContent && refContent !== SENTINEL) {
+                  violations.push(`cleartext ###ReferenceSolution in [CODECHECK_${curCcStep}]`);
+                }
+              }
+              curCcStep = null;
+              block = [];
+            };
+
+            for (const line of lines) {
+              const vm = line.match(/^\[VALIDATE_(\d+)\]\s*$/);
+              if (vm) {
+                const n = parseInt(vm[1], 10);
+                flushCodeCheck();
+                if (curStep === null) { curStep = n; block = []; }
+                else if (curStep === n && block.some(l => l.trim().startsWith('###'))) { flushValidate(); }
+                else { flushValidate(); curStep = n; block = []; }
+                continue;
+              }
+              const cm = line.match(/^\[CODECHECK_(\d+)\]\s*$/);
+              if (cm) {
+                const n = parseInt(cm[1], 10);
+                flushValidate();
+                if (curCcStep === null) { curCcStep = n; block = []; }
+                else if (curCcStep === n && block.some(l => l.trim().startsWith('###'))) { flushCodeCheck(); }
+                else { flushCodeCheck(); curCcStep = n; block = []; }
+                continue;
+              }
+              if (/^\[(VALIDATE_END_\d+|CODECHECK_END_\d+|AUTOAUTHOR_[^\]]+|GRADING_CONTEXT|ASSERT_\d+|CHALLENGE_[^\]]+)\]\s*$/.test(line)) {
+                flushValidate();
+                flushCodeCheck();
+                continue;
+              }
+              if (curStep !== null || curCcStep !== null) block.push(line);
+            }
+            flushValidate();
+            flushCodeCheck();
+
+            if (violations.length > 0) {
+              failed = true;
+              console.error(
+                `::error file=${rulesPath}::Cleartext quiz/code-check answer(s) detected on a fork PR (${violations.join('; ')}). ` +
+                `Fork PRs cannot sync answers to HANA or strip cleartext before merge, so merging would leak answers onto main. ` +
+                `Authors with write access: push a branch (or use a Git worktree) in ${targetRepo} instead of a fork. ` +
+                `External contributors: leave rules.vr answers as ${SENTINEL} / [ ] and submit Markdown-only changes.`
+              );
+            }
+          }
+
+          if (failed) process.exit(1);
+          FORK_GUARD_EOF
