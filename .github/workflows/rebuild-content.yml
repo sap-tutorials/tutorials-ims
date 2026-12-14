@@ -485,7 +485,7 @@ jobs:
       - name: Publish Monitor — init & setup
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           RAW_CHANNEL: ${{ steps.env.outputs.target }}
           RAW_MODE: ${{ steps.mode-override.outputs.effective_mode || steps.mode.outputs.effective_mode }}
@@ -625,7 +625,7 @@ jobs:
         if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: node scripts/report-publish-monitor.cjs --phase fetch --status RUNNING --progress 25 --label "Fetching tutorial sources"
 
@@ -865,7 +865,7 @@ jobs:
         if: ${{ steps.mode.outputs.effective_mode != 'catalog-only' }}
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: node scripts/report-publish-monitor.cjs --phase validate --status RUNNING --progress 40 --label "Validating & linting tutorials"
 
@@ -992,7 +992,7 @@ jobs:
       - name: Publish Monitor — Hugo build phase
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: node scripts/report-publish-monitor.cjs --phase hugo_build --status RUNNING --progress 60 --label "Building Hugo pages"
 
@@ -1145,7 +1145,7 @@ jobs:
       - name: Publish Monitor — publish phase
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: node scripts/report-publish-monitor.cjs --phase publish --status RUNNING --progress 75 --label "Publishing tutorial content to HANA"
 
@@ -1180,7 +1180,7 @@ jobs:
           PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
           PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           PUBLISH_MONITOR_KEY: ${{ secrets.CONTENT_API_KEY }}
           # #1278 — single-tutorial fast path. In slug-targeted mode, scope the
           # publish to just the changed slug (publish-content.ts reads
@@ -1379,28 +1379,29 @@ jobs:
             echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Publish Monitor — finalize run
+        if: ${{ always() && steps.env.outputs.target != '' }}
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          JOB_STATUS: ${{ job.status }}
+          TARGET_CHANNEL: ${{ steps.env.outputs.target }}
+        run: |
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase cancelled --status CANCELLED --label "Cancelled" --summary "Content rebuild was cancelled."
+          elif [ "$JOB_STATUS" != "success" ]; then
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase failed --status FAILED --label "Content rebuild failed" --error "Content rebuild failed — inspect the GitHub Actions run for full logs."
+          else
+            node scripts/report-publish-monitor.cjs --channel "$TARGET_CHANNEL" --phase complete --status SUCCESS --progress 100 --label "Published & verified" --summary "Content rebuild completed and verified." --log "Content rebuild completed successfully."
+          fi
+
       # Observability (#observability): if any step above failed, record a FAILED
       # PipelineLog row on the srv so the failure surfaces in the admin
       # PipelineLog dashboard operators watch — not just as a red run in an
       # unwatched CI tab. Best-effort: never fail the job on the report itself.
       # NOTE (#1373): PipelineLog alone is an unwatched surface — the "Notify on
       # rebuild failure" step below is the real alert (auto-filed,
-      - name: Publish Monitor — finalize run
-        if: ${{ always() }}
-        continue-on-error: true
-        env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || secrets.CAP_SRV_URL_PROD }}
-          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          if [ "$JOB_STATUS" = "cancelled" ]; then
-            node scripts/report-publish-monitor.cjs --phase cancelled --status CANCELLED --label "Cancelled" --summary "Content rebuild was cancelled."
-          elif [ "$JOB_STATUS" != "success" ]; then
-            node scripts/report-publish-monitor.cjs --phase failed --status FAILED --label "Content rebuild failed" --error "Content rebuild failed — inspect the GitHub Actions run for full logs."
-          else
-            node scripts/report-publish-monitor.cjs --phase complete --status SUCCESS --progress 100 --label "Published & verified" --summary "Content rebuild completed and verified." --log "Content rebuild completed successfully."
-          fi
-
       # assignee-emailed GitHub issue). This PipelineLog write is a secondary
       # in-admin breadcrumb.
       - name: Report failure to PipelineLog

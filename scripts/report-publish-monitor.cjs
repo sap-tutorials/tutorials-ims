@@ -58,11 +58,32 @@ function parseArgs(argv) {
 }
 
 /**
- * Parses a QA/fetch errors JSON file (e.g. .tutorial-cache-qa/errors.json)
- * into structured ContentPublishRunLogs entries.
+ * Builds the canonical monitor run key. Attempt 1 uses bare GITHUB_RUN_ID for
+ * clean IDs; re-runs (GITHUB_RUN_ATTEMPT > 1) get a distinct suffix so retrying
+ * a failed workflow run starts fresh instead of staying stuck on FAILED.
  */
-function loadStructuredErrors(filePath, defaultPhase) {
+function resolveMonitorRunId(rawRunId, rawAttempt) {
+  const base = String(rawRunId || '').trim();
+  if (!base) return '';
+  const attempt = Number(rawAttempt);
+  if (Number.isFinite(attempt) && attempt > 1) {
+    return `${base}-attempt-${Math.round(attempt)}`;
+  }
+  return base;
+}
+
+/**
+ * Parses a QA/fetch errors JSON file (e.g. .tutorial-cache-qa/errors.json)
+ * into structured ContentPublishRunLogs entries. When `scopeSlugs` is non-empty,
+ * ignores entries belonging to unrelated slugs outside this targeted run.
+ */
+function loadStructuredErrors(filePath, defaultPhase, scopeSlugs = []) {
   if (!filePath || !fs.existsSync(filePath)) return [];
+  const allowed = new Set(
+    (Array.isArray(scopeSlugs) ? scopeSlugs : String(scopeSlugs || '').split(/[\s,]+/))
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.errors) ? raw.errors : []);
@@ -74,6 +95,9 @@ function loadStructuredErrors(filePath, defaultPhase) {
         continue;
       }
       const slug = item.slug || item.tutorialSlug || null;
+      if (allowed.size > 0 && slug && !allowed.has(String(slug).trim().toLowerCase())) {
+        continue;
+      }
       const msg = item.message || item.error || item.reason || JSON.stringify(item);
       const details = item.details || item.file || item.stack || (item.repo ? `Repo: ${item.repo}` : null);
       logs.push({
@@ -92,13 +116,15 @@ function loadStructuredErrors(filePath, defaultPhase) {
 }
 
 function buildPayload(args, env) {
-  const runId = (args['run-id'] || env.GITHUB_RUN_ID || '').trim();
+  const rawRunId = (args['run-id'] || env.GITHUB_RUN_ID || '').trim();
+  const runId = resolveMonitorRunId(rawRunId, args['run-attempt'] || env.GITHUB_RUN_ATTEMPT);
   if (!runId) return null;
 
   const serverUrl = (env.GITHUB_SERVER_URL || 'https://github.com').replace(/\/+$/, '');
   const repo = (env.GITHUB_REPOSITORY || 'sap-tutorials/tutorials-ims').trim();
   const phase = args.phase || 'setup';
   const status = args.status || 'RUNNING';
+  const slugsVal = args.slugs || env.PM_SLUGS || undefined;
 
   const logs = [];
   if (args.log) {
@@ -111,7 +137,7 @@ function buildPayload(args, env) {
     });
   }
   if (args['errors-file']) {
-    logs.push(...loadStructuredErrors(args['errors-file'], phase));
+    logs.push(...loadStructuredErrors(args['errors-file'], phase, slugsVal || []));
   }
   if (args.error && !logs.some((l) => l.level === 'ERROR' && l.message === args.error)) {
     logs.push({
@@ -126,13 +152,14 @@ function buildPayload(args, env) {
   const prNum = Number(args['pr-number'] || env.PM_PR_NUMBER);
   const progress = args.progress !== undefined && args.progress !== '' ? Number(args.progress) : undefined;
   const runNum = Number(env.GITHUB_RUN_NUMBER);
+  const channel = (args.channel || env.PM_CHANNEL || '').trim().toLowerCase() || undefined;
 
   const payload = {
     githubRunId: runId,
     githubRunNumber: Number.isFinite(runNum) && runNum > 0 ? runNum : undefined,
-    githubRunUrl: `${serverUrl}/${repo}/actions/runs/${runId}`,
+    githubRunUrl: `${serverUrl}/${repo}/actions/runs/${rawRunId}`,
     workflowName: args.workflow || env.PM_WORKFLOW || env.GITHUB_WORKFLOW || undefined,
-    channel: args.channel || env.PM_CHANNEL || 'prod',
+    channel,
     mode: args.mode || env.PM_MODE || undefined,
     triggerEvent: args['trigger-event'] || env.PM_TRIGGER_EVENT || env.GITHUB_EVENT_NAME || undefined,
     triggerSource: args['trigger-source'] || env.PM_TRIGGER_SOURCE || undefined,
@@ -140,7 +167,7 @@ function buildPayload(args, env) {
     phase,
     phaseLabel: args.label || undefined,
     progressPct: Number.isFinite(progress) ? progress : undefined,
-    slugs: args.slugs || env.PM_SLUGS || undefined,
+    slugs: slugsVal,
     sourceRepo: args['source-repo'] || env.PM_SOURCE_REPO || undefined,
     sourceRef: args['source-ref'] || env.PM_SOURCE_REF || undefined,
     prNumber: Number.isFinite(prNum) && prNum > 0 ? prNum : undefined,
@@ -205,4 +232,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, loadStructuredErrors, buildPayload, sendEvent };
+module.exports = { parseArgs, resolveMonitorRunId, loadStructuredErrors, buildPayload, sendEvent };

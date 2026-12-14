@@ -1609,7 +1609,14 @@ async function main() {
   // Uses PUBLISH_MONITOR_URL/PUBLISH_MONITOR_KEY (falls back to opts.baseUrl/opts.apiKey
   // for non-QA publishes) when running under GitHub Actions (GITHUB_RUN_ID set).
   // Strictly fail-open: never throws or delays the content publish pipeline.
-  const monitorRunId = process.env.GITHUB_RUN_ID?.trim() || '';
+  // NOTE: Uses PM_CHANNEL (never parseChannel's prod fallback) so DEV runs never flip to PROD,
+  // and suffixes GITHUB_RUN_ATTEMPT > 1 so retried runs get a fresh monitor row.
+  const rawRunId = process.env.GITHUB_RUN_ID?.trim() || '';
+  const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || '1');
+  const monitorRunId = rawRunId
+    ? (Number.isFinite(runAttempt) && runAttempt > 1 ? `${rawRunId}-attempt-${Math.round(runAttempt)}` : rawRunId)
+    : '';
+  const monitorChannel = (process.env.PM_CHANNEL || '').trim().toLowerCase() || undefined;
   const monitorBaseUrl = (process.env.PUBLISH_MONITOR_URL || (channel === 'qa' ? '' : opts.baseUrl) || '').replace(/\/+$/, '');
   const monitorApiKey = (process.env.PUBLISH_MONITOR_KEY || (channel === 'qa' ? '' : opts.apiKey) || '').trim();
   const reportPublishProgress = async (event: Record<string, unknown>) => {
@@ -1618,10 +1625,12 @@ async function main() {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 5000);
       try {
+        const body: Record<string, unknown> = { githubRunId: monitorRunId, ...event };
+        if (monitorChannel) body.channel = monitorChannel;
         await fetch(`${monitorBaseUrl}/content/publish-monitor/event`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${monitorApiKey}` },
-          body: JSON.stringify({ githubRunId: monitorRunId, channel, ...event }),
+          body: JSON.stringify(body),
           signal: controller.signal,
         });
       } finally {
@@ -1634,6 +1643,7 @@ async function main() {
 
   let completedBatches = 0;
   let publishedSlugsSoFar = 0;
+  let lastReportedPct = 74;
   const totalBatches = Math.max(1, batches.length);
 
   try {
@@ -1670,13 +1680,16 @@ async function main() {
         completedBatches++;
         publishedSlugsSoFar += batch.length;
         const pct = Math.round(75 + (completedBatches / totalBatches) * 17);
-        void reportPublishProgress({
-          status: 'RUNNING',
-          phase: 'publish',
-          progressPct: pct,
-          publishedCount: publishedSlugsSoFar,
-          phaseLabel: `Publishing content (${completedBatches}/${totalBatches} batches)`,
-        });
+        if (pct > lastReportedPct || completedBatches === totalBatches) {
+          lastReportedPct = pct;
+          void reportPublishProgress({
+            status: 'RUNNING',
+            phase: 'publish',
+            progressPct: pct,
+            publishedCount: publishedSlugsSoFar,
+            phaseLabel: `Publishing content (${completedBatches}/${totalBatches} batches)`,
+          });
+        }
       }),
       opts.concurrency
     );

@@ -55,6 +55,40 @@ function clampPct(n) {
   return Math.max(0, Math.min(100, Math.round(num)));
 }
 
+function badRequest(message) {
+  const err = new Error(message);
+  err.status = 400;
+  return err;
+}
+
+/**
+ * Validates and normalizes an ISO timestamp; throws HTTP 400 on invalid input.
+ */
+export function parseIsoTimestamp(val, fieldName, fallbackIso) {
+  if (val == null || val === '') return fallbackIso;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) {
+    throw badRequest(`Invalid timestamp for ${fieldName}`);
+  }
+  return d.toISOString();
+}
+
+/**
+ * Accepts only strictly well-formed https:// URLs (blocks javascript:, data:, etc.).
+ */
+export function sanitizeHttpsUrl(raw, maxLen = 500) {
+  if (raw == null || raw === '') return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return truncate(parsed.toString(), maxLen);
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeChannel(raw) {
   const v = String(raw || '').trim().toLowerCase();
   return VALID_CHANNELS.has(v) ? v : 'prod';
@@ -194,7 +228,7 @@ export function computeReadinessMessage(run, { isStale = false } = {}) {
     return 'Rebuild run was cancelled in GitHub Actions.';
   }
   if (isStale) {
-    return `No heartbeat received for over 45 minutes — check the GitHub Actions run to confirm status.`;
+    return 'No heartbeat received for over 45 minutes — check the GitHub Actions run to confirm status.';
   }
   const pct = Number.isFinite(Number(run?.progressPct)) ? Number(run.progressPct) : 0;
   const phase = run?.phaseLabel || defaultPhaseLabel(run?.currentPhase);
@@ -218,25 +252,37 @@ function computeNextProgressPct({ existingPct, existingStatus, incomingPct, phas
   return Math.max(prev, Math.min(99, candidate));
 }
 
+function logDedupKey(entry) {
+  return `${entry.level || 'INFO'}|${entry.slug || ''}|${entry.message || ''}`;
+}
+
 function mergeLogsInput(payload, phase, nowIso) {
   const items = [];
+  const seen = new Set();
+  const pushUnique = (entry) => {
+    const key = logDedupKey(entry);
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(entry);
+  };
+
   if (Array.isArray(payload.logs)) {
     for (const raw of payload.logs.slice(0, MAX_LOGS_PER_EVENT)) {
       if (!raw || !raw.message) continue;
       const lvl = String(raw.level || 'INFO').trim().toUpperCase();
-      items.push({
+      pushUnique({
         phase: normalizePhase(raw.phase || phase),
         level: VALID_LOG_LEVELS.has(lvl) ? lvl : 'INFO',
         slug: raw.slug ? truncate(String(raw.slug).trim().toLowerCase(), 255) : null,
         message: truncate(raw.message, 2000),
         details: raw.details ? truncate(typeof raw.details === 'string' ? raw.details : JSON.stringify(raw.details), 32000) : null,
-        timestamp: raw.timestamp ? new Date(raw.timestamp).toISOString() : nowIso,
+        timestamp: parseIsoTimestamp(raw.timestamp, 'logs[].timestamp', nowIso),
       });
     }
   }
   if (payload.logMessage) {
     const lvl = String(payload.logLevel || (payload.status === 'FAILED' ? 'ERROR' : 'INFO')).trim().toUpperCase();
-    items.push({
+    pushUnique({
       phase,
       level: VALID_LOG_LEVELS.has(lvl) ? lvl : 'INFO',
       slug: payload.logSlug ? truncate(String(payload.logSlug).trim().toLowerCase(), 255) : null,
@@ -250,20 +296,16 @@ function mergeLogsInput(payload, phase, nowIso) {
 
 /**
  * Idempotently upserts a ContentPublishRuns row (keyed by githubRunId) and
- * appends any structured log/error entries into ContentPublishRunLogs.
+ * appends deduplicated structured log/error entries into ContentPublishRunLogs.
  */
 export async function recordPublishMonitorEvent(payload) {
   if (!payload || typeof payload !== 'object') {
-    const err = new Error('Request body must be a JSON object');
-    err.status = 400;
-    throw err;
+    throw badRequest('Request body must be a JSON object');
   }
 
   const githubRunId = truncate(String(payload.githubRunId ?? '').trim(), 64);
   if (!githubRunId) {
-    const err = new Error('githubRunId is required');
-    err.status = 400;
-    throw err;
+    throw badRequest('githubRunId is required');
   }
 
   const { ContentPublishRuns, ContentPublishRunLogs } = cds.entities('com.sap.developers.ims');
@@ -273,23 +315,52 @@ export async function recordPublishMonitorEvent(payload) {
 
   const now = new Date();
   const nowIso = now.toISOString();
+
+  // Validate timestamps upfront so malformed payloads always yield HTTP 400.
+  const validatedStartedAt = payload.startedAt != null ? parseIsoTimestamp(payload.startedAt, 'startedAt', nowIso) : null;
+  const validatedFinishedAt = payload.finishedAt != null ? parseIsoTimestamp(payload.finishedAt, 'finishedAt', nowIso) : null;
+
   const existing = await SELECT.one.from(ContentPublishRuns).where({ githubRunId });
 
-  const channel = payload.channel ? normalizeChannel(payload.channel) : (existing?.channel || 'prod');
-  const mode = payload.mode ? normalizeMode(payload.mode) : (existing?.mode || 'full');
-  const phase = payload.phase ? normalizePhase(payload.phase) : (existing?.currentPhase || 'setup');
-
-  // Protect terminal status against out-of-order RUNNING heartbeats.
-  let nextStatus;
   const incomingStatus = payload.status ? normalizeStatus(payload.status, null) : null;
-  if (existing && TERMINAL_STATUSES.has(existing.status)) {
-    if (incomingStatus && TERMINAL_STATUSES.has(incomingStatus)) {
-      nextStatus = incomingStatus;
-    } else {
-      nextStatus = existing.status;
-    }
+
+  // Protect terminal runs completely from late/out-of-order non-terminal heartbeats
+  // so failure phase, percentage, status, and logs are never overwritten.
+  if (existing && TERMINAL_STATUSES.has(existing.status) && (!incomingStatus || !TERMINAL_STATUSES.has(incomingStatus))) {
+    return {
+      id: existing.ID,
+      githubRunId,
+      channel: existing.channel,
+      status: existing.status,
+      progressPct: Number(existing.progressPct ?? 0),
+      currentPhase: existing.currentPhase,
+      phaseLabel: existing.phaseLabel,
+      errorCount: Number(existing.errorCount ?? 0),
+      logsAppended: 0,
+      ignoredLateHeartbeat: true,
+    };
+  }
+
+  // Preserve the established channel on an existing run so secondary reporters
+  // (e.g. publish-content.ts without PM_CHANNEL) can never flip a DEV run to PROD.
+  const channel = existing?.channel
+    ? existing.channel
+    : normalizeChannel(payload.channel);
+  const mode = payload.mode ? normalizeMode(payload.mode) : (existing?.mode || 'full');
+  const nextStatus = incomingStatus || (existing?.status || 'RUNNING');
+
+  // On terminal FAILED/CANCELLED, keep the last real build phase if incoming phase
+  // is generic 'failed'/'cancelled' so authors see which stage actually broke.
+  const rawIncomingPhase = payload.phase ? normalizePhase(payload.phase) : null;
+  let phase;
+  if (
+    existing?.currentPhase &&
+    (nextStatus === 'FAILED' || nextStatus === 'CANCELLED') &&
+    (!rawIncomingPhase || rawIncomingPhase === 'failed' || rawIncomingPhase === 'cancelled')
+  ) {
+    phase = existing.currentPhase;
   } else {
-    nextStatus = incomingStatus || (existing?.status || 'RUNNING');
+    phase = rawIncomingPhase || existing?.currentPhase || 'setup';
   }
 
   // Merge slugs: union existing + incoming so earlier metadata isn't lost on later batch pings.
@@ -308,15 +379,15 @@ export async function recordPublishMonitorEvent(payload) {
   });
 
   const phaseLabel = truncate(
-    payload.phaseLabel || (payload.phase ? defaultPhaseLabel(phase) : existing?.phaseLabel || defaultPhaseLabel(phase)),
+    payload.phaseLabel || (rawIncomingPhase ? defaultPhaseLabel(phase) : existing?.phaseLabel || defaultPhaseLabel(phase)),
     200
   );
 
-  const startedAt = existing?.startedAt || (payload.startedAt ? new Date(payload.startedAt).toISOString() : nowIso);
+  const startedAt = existing?.startedAt || validatedStartedAt || nowIso;
   let finishedAt = existing?.finishedAt || null;
   let durationMs = existing?.durationMs ?? null;
   if (TERMINAL_STATUSES.has(nextStatus)) {
-    finishedAt = payload.finishedAt ? new Date(payload.finishedAt).toISOString() : (finishedAt || nowIso);
+    finishedAt = validatedFinishedAt || finishedAt || nowIso;
     const startMs = new Date(startedAt).getTime();
     const endMs = new Date(finishedAt).getTime();
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
@@ -325,12 +396,6 @@ export async function recordPublishMonitorEvent(payload) {
   }
 
   const incomingLogs = mergeLogsInput(payload, phase, nowIso);
-  const newErrorLogs = incomingLogs.filter((l) => l.level === 'ERROR').length;
-  const explicitErrorCount = Number.isFinite(Number(payload.errorCount)) ? Math.max(0, Number(payload.errorCount)) : null;
-  const errorCount = explicitErrorCount !== null
-    ? Math.max(existing?.errorCount || 0, explicitErrorCount, (existing?.errorCount || 0) + newErrorLogs)
-    : (existing?.errorCount || 0) + newErrorLogs;
-
   const publishedCount = Number.isFinite(Number(payload.publishedCount))
     ? Math.max(existing?.publishedCount || 0, Math.max(0, Number(payload.publishedCount)))
     : (existing?.publishedCount || 0);
@@ -345,16 +410,21 @@ export async function recordPublishMonitorEvent(payload) {
     : (existing?.prNumber ?? null);
 
   const sourceRepo = truncate(payload.sourceRepo || existing?.sourceRepo, 200);
-  let prUrl = truncate(payload.prUrl || existing?.prUrl, 500);
+  const sanitizedGithubRunUrl = payload.githubRunUrl !== undefined
+    ? sanitizeHttpsUrl(payload.githubRunUrl, 500)
+    : (existing?.githubRunUrl ?? null);
+  let prUrl = payload.prUrl !== undefined
+    ? sanitizeHttpsUrl(payload.prUrl, 500)
+    : (existing?.prUrl ?? null);
   if (!prUrl && prNumber && sourceRepo && /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(sourceRepo)) {
     prUrl = `https://github.com/${sourceRepo}/pull/${prNumber}`;
   }
 
-  const fields = {
+  const baseFields = {
     githubRunNumber: Number.isFinite(Number(payload.githubRunNumber))
       ? Math.round(Number(payload.githubRunNumber))
       : (existing?.githubRunNumber ?? null),
-    githubRunUrl: truncate(payload.githubRunUrl || existing?.githubRunUrl, 500),
+    githubRunUrl: sanitizedGithubRunUrl,
     workflowName: truncate(payload.workflowName || existing?.workflowName, 120),
     channel,
     mode,
@@ -367,7 +437,7 @@ export async function recordPublishMonitorEvent(payload) {
     slugs: JSON.stringify(mergedSlugs),
     slugCount,
     publishedCount,
-    errorCount,
+    errorCount: existing?.errorCount || 0,
     sourceRepo,
     sourceRef: truncate(payload.sourceRef || existing?.sourceRef, 120),
     prNumber,
@@ -389,45 +459,70 @@ export async function recordPublishMonitorEvent(payload) {
   let runId;
   if (existing) {
     runId = existing.ID;
-    await UPDATE(ContentPublishRuns).set(fields).where({ ID: runId });
+    await UPDATE(ContentPublishRuns).set(baseFields).where({ ID: runId });
   } else {
     runId = randomUUID();
     try {
       await INSERT.into(ContentPublishRuns).entries({
         ID: runId,
         githubRunId,
-        ...fields,
+        ...baseFields,
       });
     } catch (insertErr) {
       // Handle concurrent first-event upsert race on unique githubRunId.
       const raced = await SELECT.one.from(ContentPublishRuns).where({ githubRunId });
       if (!raced) throw insertErr;
       runId = raced.ID;
-      await UPDATE(ContentPublishRuns).set(fields).where({ ID: runId });
+      await UPDATE(ContentPublishRuns).set(baseFields).where({ ID: runId });
     }
   }
 
+  // Dedupe incoming logs against already-persisted logs for this run so
+  // repeated --errors-file posts or HTTP retries never duplicate rows or double errorCount.
   let logsAppended = 0;
+  let finalErrorCount = existing?.errorCount || 0;
+
   if (incomingLogs.length > 0) {
-    const lastLog = await SELECT.one.from(ContentPublishRunLogs)
-      .columns('seq')
+    const existingLogs = await SELECT.from(ContentPublishRunLogs)
+      .columns('seq', 'level', 'slug', 'message')
       .where({ run_ID: runId })
       .orderBy('seq desc');
-    let nextSeq = (lastLog?.seq || 0) + 1;
 
-    const entries = incomingLogs.map((l) => ({
-      ID: randomUUID(),
-      run_ID: runId,
-      seq: nextSeq++,
-      timestamp: l.timestamp,
-      phase: l.phase,
-      level: l.level,
-      slug: l.slug,
-      message: l.message,
-      details: l.details,
-    }));
-    await INSERT.into(ContentPublishRunLogs).entries(entries);
-    logsAppended = entries.length;
+    const existingKeys = new Set(existingLogs.map(logDedupKey));
+    let nextSeq = (existingLogs[0]?.seq || 0) + 1;
+    const toInsert = incomingLogs.filter((l) => !existingKeys.has(logDedupKey(l)));
+
+    if (toInsert.length > 0) {
+      const entries = toInsert.map((l) => ({
+        ID: randomUUID(),
+        run_ID: runId,
+        seq: nextSeq++,
+        timestamp: l.timestamp,
+        phase: l.phase,
+        level: l.level,
+        slug: l.slug,
+        message: l.message,
+        details: l.details,
+      }));
+      await INSERT.into(ContentPublishRunLogs).entries(entries);
+      logsAppended = entries.length;
+    }
+
+    const totalPersistedErrors =
+      existingLogs.filter((l) => l.level === 'ERROR').length +
+      toInsert.filter((l) => l.level === 'ERROR').length;
+    const explicitErrorCount = Number.isFinite(Number(payload.errorCount))
+      ? Math.max(0, Number(payload.errorCount))
+      : 0;
+    finalErrorCount = Math.max(totalPersistedErrors, explicitErrorCount);
+    if (finalErrorCount !== baseFields.errorCount) {
+      await UPDATE(ContentPublishRuns).set({ errorCount: finalErrorCount }).where({ ID: runId });
+    }
+  } else if (Number.isFinite(Number(payload.errorCount))) {
+    finalErrorCount = Math.max(existing?.errorCount || 0, Math.max(0, Number(payload.errorCount)));
+    if (finalErrorCount !== baseFields.errorCount) {
+      await UPDATE(ContentPublishRuns).set({ errorCount: finalErrorCount }).where({ ID: runId });
+    }
   }
 
   return {
@@ -438,7 +533,7 @@ export async function recordPublishMonitorEvent(payload) {
     progressPct,
     currentPhase: phase,
     phaseLabel,
-    errorCount,
+    errorCount: finalErrorCount,
     logsAppended,
   };
 }
@@ -493,6 +588,11 @@ async function resolveCallerMatchContext(user) {
   return { ownedSlugs, identityTokens };
 }
 
+/**
+ * Exact-token matching for "My Jobs": matches owned tutorial slugs, exact actor,
+ * structured CAP triggerSource user segments (e.g. `author-ui:rebuild-button:<user>`),
+ * or non-CI initiator — never loose arbitrary substrings.
+ */
 function isRunMine(run, slugs, { ownedSlugs, identityTokens }) {
   if (slugs.length > 0 && ownedSlugs.size > 0) {
     for (const s of slugs) {
@@ -503,9 +603,11 @@ function isRunMine(run, slugs, { ownedSlugs, identityTokens }) {
   if (actor && identityTokens.has(actor)) return true;
 
   const triggerSource = String(run.triggerSource || '').trim().toLowerCase();
-  if (triggerSource) {
-    for (const tok of identityTokens) {
-      if (tok.length >= 3 && triggerSource.includes(tok)) return true;
+  if (triggerSource && triggerSource.includes(':')) {
+    const segments = triggerSource.split(':').map((p) => p.trim()).filter(Boolean);
+    for (const seg of segments) {
+      if (identityTokens.has(seg)) return true;
+      if (seg.includes('@') && identityTokens.has(seg.split('@')[0])) return true;
     }
   }
   const initiator = String(run.initiator || '').trim().toLowerCase();
@@ -529,7 +631,7 @@ function formatRunDto(row, matchCtx, nowMs) {
     ID: row.ID,
     githubRunId: row.githubRunId,
     githubRunNumber: row.githubRunNumber ?? null,
-    githubRunUrl: row.githubRunUrl ?? null,
+    githubRunUrl: sanitizeHttpsUrl(row.githubRunUrl, 500),
     workflowName: row.workflowName ?? null,
     channel: row.channel,
     mode: row.mode,
@@ -546,7 +648,7 @@ function formatRunDto(row, matchCtx, nowMs) {
     sourceRepo: row.sourceRepo ?? null,
     sourceRef: row.sourceRef ?? null,
     prNumber: row.prNumber ?? null,
-    prUrl: row.prUrl ?? null,
+    prUrl: sanitizeHttpsUrl(row.prUrl, 500),
     actor: row.actor ?? null,
     initiator: row.initiator ?? null,
     manifestVersion: row.manifestVersion ?? null,
@@ -564,9 +666,19 @@ function formatRunDto(row, matchCtx, nowMs) {
   };
 }
 
+const LIST_COLUMNS = [
+  'ID', 'githubRunId', 'githubRunNumber', 'githubRunUrl', 'workflowName',
+  'channel', 'mode', 'triggerEvent', 'triggerSource', 'status',
+  'progressPct', 'currentPhase', 'phaseLabel', 'slugs', 'slugCount',
+  'publishedCount', 'errorCount', 'sourceRepo', 'sourceRef', 'prNumber',
+  'prUrl', 'actor', 'initiator', 'manifestVersion', 'previewUrls',
+  'summary', 'errorSummary', 'startedAt', 'finishedAt', 'durationMs',
+  'lastHeartbeatAt', 'createdAt', 'modifiedAt',
+];
+
 /**
- * Lists recent ContentPublishRuns with "My Jobs" tagging, filtering, KPI counts,
- * and adaptive pollIntervalMs (3s while any run is active, 30s when idle).
+ * Lists recent ContentPublishRuns with "My Jobs" tagging, filtering, channel-independent
+ * KPI counts, and adaptive pollIntervalMs (3s while any run is active, 30s when idle).
  */
 export async function listPublishRunsForCaller({
   user,
@@ -585,40 +697,50 @@ export async function listPublishRunsForCaller({
   const normSlug = String(slug || '').trim().toLowerCase();
   const cappedLimit = Math.max(1, Math.min(MAX_LIST_LIMIT, Number(limit) || DEFAULT_LIST_LIMIT));
 
-  const query = SELECT.from(ContentPublishRuns)
+  const nowMs = Date.now();
+  const dayAgoIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+
+  // Lightweight KPI query across all channels (active + last 24h) so channel filters
+  // never distort global KPI counts or adaptive polling cadence.
+  const kpiQuery = SELECT.from(ContentPublishRuns)
+    .columns('ID', 'status', 'startedAt', 'lastHeartbeatAt', 'modifiedAt', 'createdAt', 'slugs', 'actor', 'triggerSource', 'initiator')
+    .where`status in ('QUEUED', 'RUNNING') or startedAt >= ${dayAgoIso}`;
+
+  const listQuery = SELECT.from(ContentPublishRuns)
+    .columns(...LIST_COLUMNS)
     .orderBy('startedAt desc', 'createdAt desc')
-    .limit(200);
+    .limit(normScope === 'mine' || normSearch || normSlug ? 250 : Math.max(cappedLimit, 100));
   if (VALID_CHANNELS.has(normChannel)) {
-    query.where({ channel: normChannel });
+    listQuery.where({ channel: normChannel });
   }
 
-  const [rows, matchCtx] = await Promise.all([
-    query,
+  const [kpiRows, rows, matchCtx] = await Promise.all([
+    kpiQuery,
+    listQuery,
     resolveCallerMatchContext(user),
   ]);
 
-  const nowMs = Date.now();
   const dayAgoMs = nowMs - 24 * 60 * 60 * 1000;
-
-  const allDtos = rows.map((r) => formatRunDto(r, matchCtx, nowMs));
-
   let activeCount = 0;
   let myActiveCount = 0;
   let succeeded24h = 0;
   let failed24h = 0;
 
-  for (const dto of allDtos) {
-    if (ACTIVE_STATUSES.has(dto.status) && !dto.isStale) {
+  for (const r of kpiRows) {
+    const stale = isRunStale(r, nowMs);
+    if (ACTIVE_STATUSES.has(r.status) && !stale) {
       activeCount++;
-      if (dto.isMine) myActiveCount++;
+      const slugs = parseJsonArray(r.slugs);
+      if (isRunMine(r, slugs, matchCtx)) myActiveCount++;
     }
-    const ts = dto.startedAt ? new Date(dto.startedAt).getTime() : 0;
+    const ts = r.startedAt ? new Date(r.startedAt).getTime() : 0;
     if (ts >= dayAgoMs) {
-      if (dto.status === 'SUCCESS' || dto.status === 'PARTIAL') succeeded24h++;
-      if (dto.status === 'FAILED') failed24h++;
+      if (r.status === 'SUCCESS' || r.status === 'PARTIAL') succeeded24h++;
+      if (r.status === 'FAILED') failed24h++;
     }
   }
 
+  const allDtos = rows.map((r) => formatRunDto(r, matchCtx, nowMs));
   const filtered = allDtos.filter((dto) => {
     if (normScope === 'mine' && !dto.isMine) return false;
     if (normStatus === 'ACTIVE') {
@@ -673,7 +795,7 @@ export async function getPublishRunDetail({ runId, user } = {}) {
   const [logs, matchCtx] = await Promise.all([
     SELECT.from(ContentPublishRunLogs)
       .where({ run_ID: row.ID })
-      .orderBy('seq asc', 'timestamp asc')
+      .orderBy('timestamp asc', 'seq asc')
       .limit(MAX_DETAIL_LOGS),
     resolveCallerMatchContext(user),
   ]);

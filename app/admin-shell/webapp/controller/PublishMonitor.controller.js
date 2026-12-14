@@ -8,7 +8,16 @@ sap.ui.define([
   var DEFAULT_ACTIVE_POLL_MS = 3000;
 
   function odataQuote(s) {
-    return "'" + String(s || "").replace(/'/g, "''") + "'";
+    return "'" + encodeURIComponent(String(s || "").replace(/'/g, "''")) + "'";
+  }
+
+  function isSafeHttpsUrl(raw) {
+    if (typeof raw !== "string" || !raw) return false;
+    try {
+      return new URL(raw).protocol === "https:";
+    } catch (_e) {
+      return false;
+    }
   }
 
   function formatDuration(ms) {
@@ -141,6 +150,8 @@ sap.ui.define([
       this._pollMs = DEFAULT_IDLE_POLL_MS;
       this._active = false;
       this._selectedRunId = null;
+      this._runsReqSeq = 0;
+      this._detailReqSeq = 0;
 
       this._model = new JSONModel({
         loading: false,
@@ -191,6 +202,10 @@ sap.ui.define([
       }
       if (this._onVisibilityChange) {
         document.removeEventListener("visibilitychange", this._onVisibilityChange);
+      }
+      var oComp = this.getOwnerComponent();
+      if (oComp && oComp.getRouter) {
+        oComp.getRouter().detachRouteMatched(this._onAnyRouteMatched, this);
       }
     },
 
@@ -288,6 +303,7 @@ sap.ui.define([
 
     _refreshRuns: function (showBusy) {
       var self = this;
+      var seq = ++this._runsReqSeq;
       if (showBusy) {
         this._model.setProperty("/loading", true);
       }
@@ -308,6 +324,7 @@ sap.ui.define([
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
       }).then(function (data) {
+        if (seq !== self._runsReqSeq) return;
         var runs = (data.runs || []).map(decorateRun);
         self._model.setProperty("/runs", runs);
         self._model.setProperty("/activeCount", data.activeCount || 0);
@@ -327,11 +344,17 @@ sap.ui.define([
         self._pollMs = Number(data.pollIntervalMs) || ((data.activeCount || 0) > 0 ? DEFAULT_ACTIVE_POLL_MS : DEFAULT_IDLE_POLL_MS);
 
         if (self._selectedRunId) {
-          self._loadRunDetail(self._selectedRunId, false);
+          var selected = runs.find(function (x) { return x.ID === self._selectedRunId; });
+          var curStatus = (selected && selected.status) || self._model.getProperty("/selectedRun/status");
+          if (curStatus === "RUNNING" || curStatus === "QUEUED" || !curStatus) {
+            self._loadRunDetail(self._selectedRunId, false);
+          }
         }
       }).catch(function (err) {
+        if (seq !== self._runsReqSeq) return;
         self._model.setProperty("/loadError", "Unable to load publish monitor data: " + (err && err.message ? err.message : err));
       }).finally(function () {
+        if (seq !== self._runsReqSeq) return;
         self._model.setProperty("/loading", false);
         self._scheduleNextPoll();
       });
@@ -361,6 +384,7 @@ sap.ui.define([
 
     _loadRunDetail: function (runId, showBusy) {
       var self = this;
+      var seq = ++this._detailReqSeq;
       if (showBusy) {
         this._model.setProperty("/detailLoading", true);
       }
@@ -374,6 +398,7 @@ sap.ui.define([
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
       }).then(function (detail) {
+        if (seq !== self._detailReqSeq || self._selectedRunId !== runId) return;
         var decorated = decorateRun(detail);
         var logs = decorateLogs(detail.logs);
         self._model.setProperty("/selectedRun", decorated);
@@ -382,6 +407,7 @@ sap.ui.define([
       }).catch(function () {
         // Keep existing detail on transient poll error.
       }).finally(function () {
+        if (seq !== self._detailReqSeq) return;
         self._model.setProperty("/detailLoading", false);
       });
     },
@@ -415,7 +441,7 @@ sap.ui.define([
     onOpenPrimaryPreview: function (oEvent) {
       var ctx = oEvent.getSource().getBindingContext();
       var run = ctx && ctx.getObject();
-      if (run && run.primaryPreviewUrl) {
+      if (run && isSafeHttpsUrl(run.primaryPreviewUrl)) {
         window.open(run.primaryPreviewUrl, "_blank", "noopener,noreferrer");
       }
     },
@@ -423,7 +449,7 @@ sap.ui.define([
     onOpenGithubRun: function (oEvent) {
       var ctx = oEvent.getSource().getBindingContext();
       var run = ctx && ctx.getObject();
-      if (run && run.githubRunUrl) {
+      if (run && isSafeHttpsUrl(run.githubRunUrl)) {
         window.open(run.githubRunUrl, "_blank", "noopener,noreferrer");
       }
     }

@@ -234,7 +234,9 @@ jobs:
         env:
           PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
-        run: node scripts/report-publish-monitor.cjs --phase fetch --status RUNNING --progress 25 --label "Fetching QA tutorial sources"
+        run: |
+          rm -f .tutorial-cache-qa/errors.json
+          node scripts/report-publish-monitor.cjs --phase fetch --status RUNNING --progress 25 --label "Fetching QA tutorial sources"
 
       - name: Fetch QA tutorials (-Contribution repos)
         if: ${{ steps.cc.outputs.delete_only != 'true' }}
@@ -747,12 +749,6 @@ jobs:
           echo "- **AI authoring:** enabled (cap=$S_AI_CAP)" >> "$GITHUB_STEP_SUMMARY"
 
       # Observability (#observability): report CI failures (build gate,
-      # verify-qa-build, publish 503) to the QA srv's PipelineLog so they surface
-      # in the admin dashboard instead of only as a red CI run. Best-effort.
-      # NOTE (#1373): PipelineLog alone is an unwatched surface — the
-      # "Notify on rebuild failure" step below is the real alert (auto-filed,
-      # assignee-emailed GitHub issue). This PipelineLog write is kept as a
-      # secondary in-admin breadcrumb.
       - name: Publish Monitor — finalize run (QA)
         if: ${{ always() }}
         continue-on-error: true
@@ -762,20 +758,33 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           BAD_SLUG: ${{ steps.source_errors.outputs.bad_slug }}
           RETIRED_SLUG: ${{ steps.source_errors.outputs.retired_slug }}
-          GOOD_SLUGS: ${{ steps.source_errors.outputs.good_slugs }}
+          DELETE_ONLY: ${{ steps.cc.outputs.delete_only }}
         run: |
+          SCOPED_ERRS=$(node -e '
+            const { loadStructuredErrors } = require("./scripts/report-publish-monitor.cjs");
+            const errs = loadStructuredErrors(".tutorial-cache-qa/errors.json", "validate", process.env.PM_SLUGS || "");
+            console.log(errs.filter((e) => e.level === "ERROR").length);
+          ' 2>/dev/null || echo 0)
           if [ "$JOB_STATUS" = "cancelled" ]; then
             node scripts/report-publish-monitor.cjs --phase cancelled --status CANCELLED --label "Cancelled" --summary "QA rebuild was cancelled."
           elif [ "$JOB_STATUS" != "success" ]; then
             node scripts/report-publish-monitor.cjs --phase failed --status FAILED --label "QA rebuild failed" --error "QA content rebuild failed — check the GitHub Actions log for full details."
           elif [ -n "$BAD_SLUG" ]; then
             node scripts/report-publish-monitor.cjs --phase failed --status FAILED --label "Author source error" --slug "$BAD_SLUG" --error "Tutorial '$BAD_SLUG' failed source fetch/validation and was not published to QA." --errors-file .tutorial-cache-qa/errors.json
-          elif [ -f .tutorial-cache-qa/errors.json ] && [ "$(jq 'if type=="array" then length else (.errors // [] | length) end' .tutorial-cache-qa/errors.json 2>/dev/null || echo 0)" -gt 0 ]; then
+          elif [ "$DELETE_ONLY" = "true" ] || [ -n "$RETIRED_SLUG" ]; then
+            node scripts/report-publish-monitor.cjs --phase complete --status SUCCESS --progress 100 --label "Deleted / retired tutorial" --summary "Tutorial was deleted or retired — QA publish skipped." --log "Deletion/retirement handled; no tutorial pages published."
+          elif [ "$SCOPED_ERRS" -gt 0 ]; then
             node scripts/report-publish-monitor.cjs --phase partial --status PARTIAL --progress 100 --label "Published with source errors" --summary "Some tutorials published to QA while others had source errors." --errors-file .tutorial-cache-qa/errors.json
           else
             node scripts/report-publish-monitor.cjs --phase complete --status SUCCESS --progress 100 --label "QA preview ready" --summary "QA content published and verified." --log "QA rebuild completed successfully."
           fi
 
+      # verify-qa-build, publish 503) to the QA srv's PipelineLog so they surface
+      # in the admin dashboard instead of only as a red CI run. Best-effort.
+      # NOTE (#1373): PipelineLog alone is an unwatched surface — the
+      # "Notify on rebuild failure" step below is the real alert (auto-filed,
+      # assignee-emailed GitHub issue). This PipelineLog write is kept as a
+      # secondary in-admin breadcrumb.
       - name: Report failure to PipelineLog (QA)
         if: ${{ failure() }}
         continue-on-error: true

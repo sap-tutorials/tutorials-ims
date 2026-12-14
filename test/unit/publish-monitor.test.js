@@ -132,7 +132,7 @@ describe('Content Publishing Monitor (#3447)', () => {
     expect(bDone.status).toBe('SUCCESS');
     expect(bDone.progressPct).toBe(100);
 
-    // 5. Stray RUNNING heartbeat after SUCCESS must NOT reopen the run
+    // 5. Stray RUNNING heartbeat after SUCCESS must NOT reopen the run or overwrite phase/logs
     const sStray = await fetch(`${project.url}/content/publish-monitor/event`, {
       method: 'POST',
       headers: contentKeyAuth,
@@ -140,12 +140,25 @@ describe('Content Publishing Monitor (#3447)', () => {
         githubRunId: '900100',
         status: 'RUNNING',
         phase: 'verify',
+        phaseLabel: 'Should be ignored',
         progressPct: 95,
+        logMessage: 'Late stray log must not be appended',
       }),
     });
-    expect((await sStray.json()).status).toBe('SUCCESS');
+    const strayBody = await sStray.json();
+    expect(strayBody.status).toBe('SUCCESS');
+    expect(strayBody.currentPhase).toBe('complete');
+    expect(strayBody.logsAppended).toBe(0);
+    expect(strayBody.ignoredLateHeartbeat).toBe(true);
 
-    // Read detail via AuthorService
+    // Read detail via AuthorService (including URL-encoded #123 PR search)
+    const prSearchRes = await fetch(
+      `${project.url}/author/getPublishMonitorRuns(scope='all',channel='all',status='all',search='${encodeURIComponent('#123')}',slug='',limit=50)`,
+      { headers: authorAuth }
+    );
+    expect(prSearchRes.status).toBe(200);
+    expect((await prSearchRes.json()).runs.map((r) => r.githubRunId)).toEqual(['900100']);
+
     const detailRes = await fetch(
       `${project.url}/author/getPublishMonitorRunDetail(runId='900100')`,
       { headers: authorAuth }
@@ -160,12 +173,13 @@ describe('Content Publishing Monitor (#3447)', () => {
     expect(detail.previewUrls).toEqual([
       { slug: 'my-cool-tutorial', url: 'https://developers.sap.com/tutorials-qa/my-cool-tutorial', channel: 'qa' },
     ]);
-    expect(detail.logs.length).toBeGreaterThanOrEqual(2);
+    expect(detail.logs.length).toBe(2);
+    expect(detail.logs.some((l) => l.message.includes('Late stray log'))).toBe(false);
     expect(detail.logs[0].seq).toBe(1);
     expect(detail.manifestVersion).toBe(77);
   });
 
-  it('preserves failure stage percentage and structured per-slug errors on FAILED runs', async () => {
+  it('deduplicates repeated error logs without doubling errorCount and preserves failure phase', async () => {
     await fetch(`${project.url}/content/publish-monitor/event`, {
       method: 'POST',
       headers: contentKeyAuth,
@@ -177,16 +191,26 @@ describe('Content Publishing Monitor (#3447)', () => {
         phase: 'validate',
         progressPct: 40,
         slugs: ['broken-tutorial'],
+        logs: [
+          {
+            phase: 'validate',
+            level: 'ERROR',
+            slug: 'broken-tutorial',
+            message: 'Missing frontmatter primary_tag',
+            details: 'tutorials/broken-tutorial/broken-tutorial.md:1',
+          },
+        ],
       }),
     });
 
+    // Finalizer posts the exact same error log again (e.g. re-reading errors.json)
     await fetch(`${project.url}/content/publish-monitor/event`, {
       method: 'POST',
       headers: contentKeyAuth,
       body: JSON.stringify({
         githubRunId: '900200',
         status: 'FAILED',
-        phase: 'validate',
+        phase: 'failed',
         errorSummary: 'Missing frontmatter primary_tag',
         logs: [
           {
@@ -200,6 +224,19 @@ describe('Content Publishing Monitor (#3447)', () => {
       }),
     });
 
+    // Late heartbeat after FAILED must not alter failure phase or logs
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900200',
+        status: 'RUNNING',
+        phase: 'hugo_build',
+        progressPct: 60,
+        logMessage: 'Late build heartbeat',
+      }),
+    });
+
     const res = await fetch(
       `${project.url}/author/getPublishMonitorRunDetail(runId='900200')`,
       { headers: authorAuth }
@@ -207,6 +244,7 @@ describe('Content Publishing Monitor (#3447)', () => {
     expect(res.status).toBe(200);
     const detail = await res.json();
     expect(detail.status).toBe('FAILED');
+    expect(detail.currentPhase).toBe('validate');
     expect(detail.progressPct).toBe(40);
     expect(detail.readyToPreview).toBe(false);
     expect(detail.errorCount).toBe(1);
@@ -214,6 +252,151 @@ describe('Content Publishing Monitor (#3447)', () => {
     expect(detail.logs).toHaveLength(1);
     expect(detail.logs[0].level).toBe('ERROR');
     expect(detail.logs[0].slug).toBe('broken-tutorial');
+  });
+
+  it('preserves DEV channel across secondary publish pings, builds DEV/PROD preview URLs, and rejects bad inputs/URLs', async () => {
+    // Missing githubRunId → 400
+    const missingId = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({ channel: 'dev', status: 'RUNNING' }),
+    });
+    expect(missingId.status).toBe(400);
+
+    // Invalid timestamp → 400 (never 500)
+    const badDate = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({ githubRunId: '900400', startedAt: 'not-a-date' }),
+    });
+    expect(badDate.status).toBe(400);
+
+    const badLogDate = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900400',
+        logs: [{ level: 'INFO', message: 'hi', timestamp: 'invalid-ts' }],
+      }),
+    });
+    expect(badLogDate.status).toBe(400);
+
+    // Create DEV run with unsafe javascript: URLs (must be stripped to null)
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900401',
+        channel: 'dev',
+        mode: 'slug-targeted',
+        status: 'RUNNING',
+        phase: 'setup',
+        slugs: ['dev-tutorial'],
+        prUrl: 'javascript:alert(1)',
+        githubRunUrl: 'http://insecure.example.com/run',
+      }),
+    });
+
+    // Secondary batch ping sending channel='prod' or omitting channel must NOT flip DEV → PROD
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900401',
+        channel: 'prod',
+        status: 'RUNNING',
+        phase: 'publish',
+        progressPct: 85,
+      }),
+    });
+
+    const devDetail = await (await fetch(
+      `${project.url}/author/getPublishMonitorRunDetail(runId='900401')`,
+      { headers: authorAuth }
+    )).json();
+    expect(devDetail.channel).toBe('dev');
+    expect(devDetail.previewUrls[0].channel).toBe('dev');
+    expect(devDetail.previewUrls[0].url).toContain('/tutorials/dev-tutorial');
+    expect(devDetail.prUrl).toBeNull();
+    expect(devDetail.githubRunUrl).toBeNull();
+
+    // PROD run preview URL check
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900402',
+        channel: 'prod',
+        mode: 'slug-targeted',
+        status: 'SUCCESS',
+        phase: 'complete',
+        slugs: ['prod-tutorial'],
+      }),
+    });
+    const prodDetail = await (await fetch(
+      `${project.url}/author/getPublishMonitorRunDetail(runId='900402')`,
+      { headers: authorAuth }
+    )).json();
+    expect(prodDetail.channel).toBe('prod');
+    expect(prodDetail.previewUrls[0].url).toBe('https://developers.sap.com/tutorials/prod-tutorial');
+    expect(prodDetail.readinessMessage).toContain('Published to Production');
+  });
+
+  it('flags stale runs (>45m old heartbeat) and avoids My Jobs substring false positives', async () => {
+    const { ContentPublishRuns } = cds.entities('com.sap.developers.ims');
+    const oldIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900501',
+        channel: 'qa',
+        status: 'RUNNING',
+        phase: 'fetch',
+        slugs: ['stale-slug'],
+        // Contains "dev" substring, but NOT exact token "developer" — must NOT match My Jobs!
+        triggerSource: 'custom-developer-ish-dispatch',
+        actor: 'other-user',
+      }),
+    });
+    await UPDATE(ContentPublishRuns).set({ lastHeartbeatAt: oldIso, startedAt: oldIso }).where({ githubRunId: '900501' });
+
+    // Structured CAP triggerSource containing exact token "developer" MUST match My Jobs
+    await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '900502',
+        channel: 'prod',
+        status: 'SUCCESS',
+        phase: 'complete',
+        slugs: ['rebuilt-slug'],
+        triggerSource: 'author-ui:rebuild-button:developer',
+        actor: 'ci-bot',
+      }),
+    });
+
+    // Filtering by channel='qa' must still report global 24h KPIs (succeeded24h = 1 from prod run)
+    const qaRes = await fetch(
+      `${project.url}/author/getPublishMonitorRuns(scope='all',channel='qa',status='all',search='',slug='',limit=50)`,
+      { headers: authorAuth }
+    );
+    const qaBody = await qaRes.json();
+    expect(qaBody.runs).toHaveLength(1);
+    expect(qaBody.runs[0].isStale).toBe(true);
+    expect(qaBody.runs[0].isMine).toBe(false);
+    expect(qaBody.runs[0].readinessMessage).toContain('45 minutes');
+    expect(qaBody.activeCount).toBe(0);
+    expect(qaBody.succeeded24h).toBe(1);
+    expect(qaBody.pollIntervalMs).toBe(30000);
+
+    const mineRes = await fetch(
+      `${project.url}/author/getPublishMonitorRuns(scope='mine',channel='all',status='all',search='',slug='',limit=50)`,
+      { headers: authorAuth }
+    );
+    const mineBody = await mineRes.json();
+    expect(mineBody.runs.map((r) => r.githubRunId)).toEqual(['900502']);
   });
 
   it('defaults to All Rebuilds, supports My Jobs + channel/status/search filters, and adapts pollIntervalMs', async () => {
@@ -316,12 +499,13 @@ describe('Content Publishing Monitor (#3447)', () => {
     expect(idleBody.pollIntervalMs).toBe(30000);
   });
 
-  it('report-publish-monitor CLI parses flags, structured errors JSON, and fails open without env', async () => {
+  it('report-publish-monitor CLI handles run attempts, scopes errors.json to run slugs, and fails open without env', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pm-test-'));
     try {
       const errFile = join(dir, 'errors.json');
       writeFileSync(errFile, JSON.stringify([
         { slug: 'bad-slug', message: 'Markdown file not found', file: 'tutorials/bad-slug/bad-slug.md' },
+        { slug: 'unrelated-stale-slug', message: 'Old error from another tutorial' },
       ]));
 
       const args = reporter.parseArgs([
@@ -332,6 +516,7 @@ describe('Content Publishing Monitor (#3447)', () => {
       ]);
       const payload = reporter.buildPayload(args, {
         GITHUB_RUN_ID: '555666',
+        GITHUB_RUN_ATTEMPT: '1',
         GITHUB_RUN_NUMBER: '99',
         GITHUB_SERVER_URL: 'https://github.com',
         GITHUB_REPOSITORY: 'sap-tutorials/tutorials-ims',
@@ -344,9 +529,39 @@ describe('Content Publishing Monitor (#3447)', () => {
 
       expect(payload.githubRunId).toBe('555666');
       expect(payload.prNumber).toBe(45);
+      // Unrelated slug error was filtered out
       expect(payload.logs).toHaveLength(1);
       expect(payload.logs[0].slug).toBe('bad-slug');
       expect(payload.logs[0].level).toBe('ERROR');
+
+      // Re-run attempt 2 produces a distinct githubRunId while keeping the Actions run URL
+      const retryPayload = reporter.buildPayload(
+        reporter.parseArgs(['--phase', 'setup', '--status', 'RUNNING', '--progress', '10']),
+        {
+          GITHUB_RUN_ID: '555666',
+          GITHUB_RUN_ATTEMPT: '2',
+          GITHUB_SERVER_URL: 'https://github.com',
+          GITHUB_REPOSITORY: 'sap-tutorials/tutorials-ims',
+          PM_CHANNEL: 'qa',
+        }
+      );
+      expect(retryPayload.githubRunId).toBe('555666-attempt-2');
+      expect(retryPayload.githubRunUrl).toBe('https://github.com/sap-tutorials/tutorials-ims/actions/runs/555666');
+
+      // Posting attempt 2 after attempt 1 failed creates a fresh RUNNING row
+      await fetch(`${project.url}/content/publish-monitor/event`, {
+        method: 'POST',
+        headers: contentKeyAuth,
+        body: JSON.stringify({ githubRunId: '555666', channel: 'qa', status: 'FAILED', phase: 'validate', progressPct: 40 }),
+      });
+      const retryRes = await fetch(`${project.url}/content/publish-monitor/event`, {
+        method: 'POST',
+        headers: contentKeyAuth,
+        body: JSON.stringify(retryPayload),
+      });
+      const retryBody = await retryRes.json();
+      expect(retryBody.status).toBe('RUNNING');
+      expect(retryBody.progressPct).toBe(10);
 
       // Fail-open when PUBLISH_MONITOR_URL is unset
       const skipped = await reporter.sendEvent(payload, {});
