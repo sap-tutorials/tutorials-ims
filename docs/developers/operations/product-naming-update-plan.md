@@ -5,7 +5,7 @@ description: Research and coordinated rollout plan for the approved Tranche 1 an
 
 # Developers.sap.com product naming update plan
 
-**Prepared:** 3 December 2026. **Naming status:** Tranche 1 and Tranche 2 are approved and live, as confirmed by the platform owner. **Naming migration status:** research and documentation only; no Developers.sap.com content or catalog data has been updated by this work.
+**Prepared:** 3 December 2026. **Naming status:** Tranche 1 and Tranche 2 are approved, **but must not go live on Developers.sap.com until the end of February 2027** (updated 14 December 2026; originally confirmed approved on 3 December 2026). **Naming migration status:** research and documentation only; no Developers.sap.com content or catalog data has been updated by this work.
 
 Use the [author naming guide](../../authors/product-and-service-name-changes.md) for all 27 entries and their usage rules.
 
@@ -19,7 +19,7 @@ Treat this as a coordinated editorial and platform release. Tutorial source repo
 
 Build on the existing `scripts/btp-audit/` export/report/changeset workflow for catalog data, and extend its coverage with source and served-content adapters. Its current homepage-only rules need revision for these exact service names; do not run the existing classifier or apply a historical changeset unchanged. Prefer deterministic suggestions for approved literal names and human review for contextual prose.
 
-Both tranches are already live, so prioritize high-traffic entry points and shared labels immediately, while scheduling the longer author and media work. Do not wait for a new naming launch. The workbook's parent name **SAP Business AI Platform** and the embedded phrase **SAP platform** are distinct. These tabs do not provide a blanket rule for every “BTP” occurrence or rename unrelated products such as SAP HANA Cloud, SAP AI Core, or SAP Build. Broader terminology decisions require their own approved mapping.
+Both tranches are approved, **but must not go live on Developers.sap.com until the end of February 2027** (updated 14 December 2026). Use the time before then to complete the inventory, prepare shared-label and catalog changes, and stage author and media updates without publishing the new names to live public pages before the end of February 2027. The workbook's parent name **SAP Business AI Platform** and the embedded phrase **SAP platform** are distinct. These tabs do not provide a blanket rule for every “BTP” occurrence or rename unrelated products such as SAP HANA Cloud, SAP AI Core, or SAP Build. Broader terminology decisions require their own approved mapping.
 
 ## Research baseline and evidence
 
