@@ -1200,15 +1200,15 @@ jobs:
       #    entirely so no tutorial image can have changed.
       #
       # Best-effort: a warm failure must never fail the content rebuild.
-      # CAP_BASE_URL is the already target-resolved srv url; the QA target
-      # needs its own key.
+      # The image store (POST /content/image) lives on tutorials-srv, never on
+      # tutorials-srv-qa, so target=qa pushes to CAP_SRV_URL_PROD + CONTENT_API_KEY.
 
       - name: Refresh tutorial images (slug-targeted)
         if: ${{ steps.publish.outcome == 'success' && (steps.mode-override.outputs.effective_mode || steps.mode.outputs.effective_mode) == 'slug-targeted' }}
         continue-on-error: true
         env:
-          CAP_BASE_URL:    ${{ steps.srv.outputs.srv_url }}
-          CONTENT_API_KEY: ${{ steps.env.outputs.target == 'qa' && secrets.CONTENT_API_KEY_QA || secrets.CONTENT_API_KEY }}
+          CAP_BASE_URL:    ${{ steps.env.outputs.target == 'qa' && secrets.CAP_SRV_URL_PROD || steps.srv.outputs.srv_url }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           GITHUB_TOKEN:    ${{ steps.app-token.outputs.token || secrets.TUTORIALS_GITHUB_TOKEN }}
           REFRESH_SLUG:    ${{ inputs.slug || steps.mode.outputs.dispatch_slug }}
           REFRESH_SLUGS:   ${{ inputs.slugs || steps.mode-override.outputs.dispatch_slugs || steps.mode.outputs.dispatch_slugs }}
@@ -1218,8 +1218,8 @@ jobs:
         if: ${{ steps.publish.outcome == 'success' && steps.mode.outputs.effective_mode == 'full' && inputs.warm-images != false }}
         continue-on-error: true
         env:
-          CAP_BASE_URL:    ${{ steps.srv.outputs.srv_url }}
-          CONTENT_API_KEY: ${{ steps.env.outputs.target == 'qa' && secrets.CONTENT_API_KEY_QA || secrets.CONTENT_API_KEY }}
+          CAP_BASE_URL:    ${{ steps.env.outputs.target == 'qa' && secrets.CAP_SRV_URL_PROD || steps.srv.outputs.srv_url }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           GITHUB_TOKEN:    ${{ steps.app-token.outputs.token || secrets.TUTORIALS_GITHUB_TOKEN }}
         run: npx tsx scripts/backfill-images.ts
 

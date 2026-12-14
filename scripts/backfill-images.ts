@@ -13,7 +13,7 @@
 //   CAP_BASE_URL=<srv-url> CONTENT_API_KEY=<key> npm run backfill-images
 //   ...            [--slug <slug>]    # only images for one tutorial (#2288); comma-separated or multi
 //   ...            [--slugs <a,b,c>]  # comma-list of slugs (#2805); union with --slug
-//   ...            [--channel qa]    # QA: reads CAP_QA_BASE_URL/CONTENT_API_KEY_QA + hugo/public-qa
+//   ...            [--channel qa]    # QA: scans hugo/public-qa; still pushes to tutorials-srv (CAP_BASE_URL/CONTENT_API_KEY)
 //   ...            [--limit N]        # only the first N unique images (smoke)
 //   ...            [--concurrency N]  # parallel fetch+push (default 12)
 //   ...            [--dry-run]        # enumerate + count only, no fetch/push
@@ -59,6 +59,27 @@ export function parseSlugs(argv: string[]): string[] {
 export function parseChannel(argv: string[]): 'prod' | 'qa' {
   const i = argv.indexOf('--channel');
   return i >= 0 && argv[i + 1]?.trim().toLowerCase() === 'qa' ? 'qa' : 'prod';
+}
+
+/**
+ * Resolve the image-store ingest target and Hugo output dir for a channel.
+ *
+ * Both prod and QA images live in the main `tutorials-srv` image store
+ * (`POST /content/image`, authenticated with `CONTENT_API_KEY`). `tutorials-srv-qa`
+ * intentionally does not mount `/content/image`, and AppRouter's `/media-qa/img-cdn`
+ * reads QA images from `tutorials-srv` (`srv-api`). `--channel qa` therefore
+ * switches only the scanned Hugo build output (`public-qa` vs `public`), never
+ * the ingest target URL or key.
+ */
+export function resolveImageStoreTarget(
+  channel: 'prod' | 'qa',
+  env: Record<string, string | undefined> = process.env,
+): { baseUrl: string; apiKey: string; publicDirName: 'public' | 'public-qa' } {
+  return {
+    baseUrl: (env.CAP_BASE_URL || '').replace(/\/$/, ''),
+    apiKey: env.CONTENT_API_KEY || '',
+    publicDirName: channel === 'qa' ? 'public-qa' : 'public',
+  };
 }
 
 function parseArgs(argv: string[]): Args {
@@ -138,17 +159,23 @@ async function pushImage(baseUrl: string, apiKey: string, u: string, slug: strin
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  // Channel selects the srv + built-HTML dir, mirroring publish-content.ts.
-  const isQa = args.channel === 'qa';
-  const baseUrl = ((isQa ? process.env.CAP_QA_BASE_URL : process.env.CAP_BASE_URL) || '').replace(/\/$/, '');
-  const apiKey = (isQa ? process.env.CONTENT_API_KEY_QA : process.env.CONTENT_API_KEY) || '';
+  // Channel selects the built-HTML dir (public vs public-qa). Both prod and QA
+  // images are stored on tutorials-srv (CAP_BASE_URL / CONTENT_API_KEY) —
+  // tutorials-srv-qa does not mount POST /content/image and /media-qa/img-cdn
+  // reads from tutorials-srv.
+  const { baseUrl, apiKey, publicDirName } = resolveImageStoreTarget(args.channel, process.env);
   const token = process.env.TUTORIALS_GITHUB_TOKEN || process.env.GITHUB_TOKEN || undefined;
-  const envHint = isQa ? 'CAP_QA_BASE_URL / CONTENT_API_KEY_QA' : 'CAP_BASE_URL / CONTENT_API_KEY';
 
-  if (!baseUrl) { console.error(`Fatal: ${isQa ? 'CAP_QA_BASE_URL' : 'CAP_BASE_URL'} not set`); process.exit(1); }
-  if (!apiKey && !args.dryRun) { console.error(`Fatal: ${isQa ? 'CONTENT_API_KEY_QA' : 'CONTENT_API_KEY'} not set (${envHint})`); process.exit(1); }
+  if (!baseUrl) {
+    console.error('Fatal: CAP_BASE_URL not set (both prod and QA images are ingested into tutorials-srv via CAP_BASE_URL / CONTENT_API_KEY)');
+    process.exit(1);
+  }
+  if (!apiKey && !args.dryRun) {
+    console.error('Fatal: CONTENT_API_KEY not set (CAP_BASE_URL / CONTENT_API_KEY)');
+    process.exit(1);
+  }
 
-  const publicDir = join(process.cwd(), 'hugo', isQa ? 'public-qa' : 'public');
+  const publicDir = join(process.cwd(), 'hugo', publicDirName);
   const slugList = args.slugs;
   const slugLabel = slugList.length ? `(slugs: ${slugList.join(',')}) ` : '';
   console.log(`Enumerating image URLs under ${publicDir}/tutorials ${slugLabel}...`);
@@ -163,6 +190,7 @@ async function main() {
   if (args.dryRun) { console.log('Dry run — no fetch/push performed.'); process.exit(0); }
 
   const stats = { stored: 0, unchanged: 0, fetchFailed: 0, pushFailed: 0 };
+  let pushFailLogged = 0;
   let done = 0;
   const total = entries.length;
 
@@ -178,7 +206,13 @@ async function main() {
           stats.fetchFailed++;
         } else {
           const pushed = await pushImage(baseUrl, apiKey, u, slug, got.buffer!, got.mimeType!, args.force);
-          if (!pushed.ok) stats.pushFailed++;
+          if (!pushed.ok) {
+            stats.pushFailed++;
+            if (pushFailLogged < 5) {
+              pushFailLogged++;
+              console.warn(`[backfill-images] push-fail HTTP ${pushed.status} for ${u}`);
+            }
+          }
           else if (pushed.action === 'unchanged') stats.unchanged++;
           else stats.stored++;
         }

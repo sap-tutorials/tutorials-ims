@@ -56,5 +56,11 @@ function textSummary(data) {
     m[name] && m[name].values && m[name].values['p(95)']
       ? `${m[name].values['p(95)'].toFixed(1)}ms`
       : 'n/a';
-  return `smoke: http_req_duration p95=${p95('http_req_duration')} errors=${m.http_req_failed?.values?.rate?.toFixed(4) ?? 'n/a'}\n`;
+  const errRate =
+    m.http_req_failed &&
+    m.http_req_failed.values &&
+    typeof m.http_req_failed.values.rate === 'number'
+      ? m.http_req_failed.values.rate.toFixed(4)
+      : 'n/a';
+  return `smoke: http_req_duration p95=${p95('http_req_duration')} errors=${errRate}\n`;
 }
