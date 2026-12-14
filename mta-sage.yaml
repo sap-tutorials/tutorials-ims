@@ -138,8 +138,9 @@ resources:
       service-name: tutorials-hana
 
   # tutorials-objectstore is deployed and owned by the main tutorials-ims MTA.
-  # srv-sage adopts it (read-only) to stream SAGE .vsix binaries on
-  # GET /api/sage/releases/:version/download for in-extension automated upgrades (#3448).
+  # srv-sage adopts the shared Object Store binding so
+  # GET /api/sage/releases/:version/download can stream SAGE .vsix binaries
+  # for in-extension automated upgrades (#3448).
   - name: tutorials-objectstore
     type: org.cloudfoundry.existing-service
     parameters:

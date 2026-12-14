@@ -60,6 +60,7 @@ import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) a
 import * as adminCuration from './lib/admin-curation-tools.js'; // #3393 batch curation tools
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
+import { bustSageVersionCache } from './lib/sage-version.js'; // #3448
 import { parseNamingWorkbook } from './lib/naming/naming-workbook-parser.js'; // #3384
 import { syncNamingCatalog } from './lib/naming/naming-sync.js'; // #3384
 import { invalidateNamingBundleCache } from './lib/naming/naming-queries.js'; // #3384
@@ -3529,6 +3530,7 @@ export default class AdminService extends cds.ApplicationService {
         const { SageReleases } = cds.entities('com.sap.developers.ims');
         await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
       }
+      bustSageVersionCache();
     });
 
     this.before('DELETE', 'SageReleases', async (req) => {
@@ -3545,6 +3547,10 @@ export default class AdminService extends cds.ApplicationService {
       }
     });
 
+    this.after('DELETE', 'SageReleases', () => {
+      bustSageVersionCache();
+    });
+
     this.on('setAsLatest', 'SageReleases', async (req) => {
       const param = req.params?.[0];
       const id = typeof param === 'object' ? param?.ID : param;
@@ -3554,6 +3560,7 @@ export default class AdminService extends cds.ApplicationService {
       if (!row) return req.reject(404, 'SAGE release not found');
       await UPDATE(SageReleases).set({ isLatest: false }).where('ID !=', id).and({ isLatest: true });
       await UPDATE(SageReleases).set({ isLatest: true }).where({ ID: id });
+      bustSageVersionCache();
       return SELECT.one.from(SageReleases).where({ ID: id });
     });
 

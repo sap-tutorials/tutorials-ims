@@ -7,6 +7,8 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   compareSemver,
   evaluateSageVersion,
+  createCachedSageVersionEvaluator,
+  bustSageVersionCache,
   isClientBelowMinRequired,
   createSageVersionGateMiddleware,
   tryNormalizeSageVersion,
@@ -27,7 +29,7 @@ function makeMockRes() {
 }
 
 describe('SAGE Version Check helpers (#3448)', () => {
-  it('compares semantic versions including v-prefix and prereleases', () => {
+  it('compares semantic versions including v-prefix, prereleases, and +build metadata', () => {
     expect(compareSemver('2.1.0', '2.1.1')).toBe(-1);
     expect(compareSemver('2.2.0', '2.1.9')).toBe(1);
     expect(compareSemver('v2.2.0', '2.2.0')).toBe(0);
@@ -35,7 +37,73 @@ describe('SAGE Version Check helpers (#3448)', () => {
     expect(compareSemver('2.2.0-beta.2', '2.2.0-beta.10')).toBe(-1);
     expect(compareSemver('2.2.0-alpha.1', '2.2.0-beta.1')).toBe(-1);
     expect(compareSemver('2.10.0', '2.2.0')).toBe(1);
+    // SemVer 2.0.0 §10: +build metadata is valid and ignored for precedence
+    expect(tryNormalizeSageVersion('2.2.0+build.123')).toBe('2.2.0+build.123');
+    expect(compareSemver('2.2.0+build.1', '2.2.0+build.99')).toBe(0);
+    expect(compareSemver('2.2.0-rc.1+sha.abc', '2.2.0')).toBe(-1);
     expect(tryNormalizeSageVersion('not-a-version')).toBeNull();
+  });
+
+  it('promotes download target to minRequiredVersion if isLatest was left on an older version', () => {
+    const rows = [
+      { version: '2.1.0', isLatest: true, isRequired: false, hasAsset: true, releaseNotes: 'old latest' },
+      { version: '2.2.0', isLatest: false, isRequired: true, hasAsset: true, releaseNotes: 'required migration' },
+    ];
+    const res = evaluateSageVersion(rows, '2.0.0');
+    expect(res.minRequiredVersion).toBe('2.2.0');
+    expect(res.latestVersion).toBe('2.2.0');
+    expect(res.downloadUrl).toBe('/api/sage/releases/2.2.0/download');
+    expect(res.updateRequired).toBe(true);
+  });
+
+  it('ignores invalid ?current= values gracefully and caps changesSince', () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      version: `2.${i + 1}.0`,
+      isLatest: i === 24,
+      isRequired: false,
+      hasAsset: true,
+      releaseNotes: `Notes ${i + 1}`,
+    }));
+
+    const badCurrent = evaluateSageVersion(rows, 'garbage!!!');
+    expect(badCurrent.currentVersion).toBeNull();
+    expect(badCurrent.updateAvailable).toBeNull();
+    expect(badCurrent.changesSince).toEqual([]);
+
+    const capped = evaluateSageVersion(rows, '1.0.0', { maxChangesSince: 5 });
+    expect(capped.changesSince).toHaveLength(5);
+    expect(capped.changesSince[0].version).toBe('2.25.0');
+  });
+
+  it('caches GET /api/sage/version rows within TTL and refreshes on expiry or bustSageVersionCache', async () => {
+    let now = 1_000_000;
+    const loadRows = vi.fn().mockResolvedValue([
+      { version: '2.2.0', isLatest: true, isRequired: false, hasAsset: true, releaseNotes: '**Hello**' },
+    ]);
+    const renderMarkdownFn = vi.fn((md) => `<p>${md}</p>`);
+    const evaluate = createCachedSageVersionEvaluator({
+      loadRows,
+      renderMarkdownFn,
+      ttlMs: 30_000,
+      nowFn: () => now,
+    });
+
+    const r1 = await evaluate('2.1.0');
+    const r2 = await evaluate('2.2.0');
+    expect(loadRows).toHaveBeenCalledTimes(1);
+    expect(renderMarkdownFn).toHaveBeenCalledTimes(1);
+    expect(r1.updateAvailable).toBe(true);
+    expect(r2.updateAvailable).toBe(false);
+
+    // Advance past TTL -> refreshes
+    now += 31_000;
+    await evaluate('2.1.0');
+    expect(loadRows).toHaveBeenCalledTimes(2);
+
+    // Bust cache explicitly -> refreshes immediately
+    bustSageVersionCache();
+    await evaluate('2.1.0');
+    expect(loadRows).toHaveBeenCalledTimes(3);
   });
 
   it('computes minRequiredVersion transitively across downloadable releases', () => {
@@ -121,7 +189,7 @@ describe('SAGE Version Check helpers (#3448)', () => {
       expect(loadSummary).toHaveBeenCalledTimes(1);
     });
 
-    it('exempts /healthz, /api/sage/version, and /api/sage/releases/* even for outdated clients', async () => {
+    it('exempts exact /healthz, /api/sage/version, and /api/sage/releases/* but NOT /healthzX or /api/sage/versionX', async () => {
       const loadSummary = vi.fn().mockResolvedValue({ latestVersion: '2.2.0', minRequiredVersion: '2.2.0' });
       const mw = createSageVersionGateMiddleware({ loadSummary });
 
@@ -131,6 +199,35 @@ describe('SAGE Version Check helpers (#3448)', () => {
         expect(next).toHaveBeenCalledOnce();
       }
       expect(loadSummary).not.toHaveBeenCalled();
+
+      // Boundary paths must NOT be exempt
+      for (const path of ['/healthzX', '/api/sage/versionX', '/api/sage/releases']) {
+        const next = vi.fn();
+        const res = makeMockRes();
+        await mw({ path, headers: { 'x-sage-version': '1.0.0' } }, res, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(426);
+      }
+    });
+
+    it('re-fetches release policy after TTL expires', async () => {
+      let now = 10_000;
+      const loadSummary = vi.fn()
+        .mockResolvedValueOnce({ latestVersion: '2.1.0', minRequiredVersion: null })
+        .mockResolvedValueOnce({ latestVersion: '2.2.0', minRequiredVersion: '2.2.0' });
+      const mw = createSageVersionGateMiddleware({ loadSummary, ttlMs: 30_000, nowFn: () => now });
+
+      const next1 = vi.fn();
+      await mw({ path: '/author/Tags', headers: { 'x-sage-version': '2.1.0' } }, makeMockRes(), next1);
+      expect(next1).toHaveBeenCalledOnce();
+
+      now += 31_000;
+      const next2 = vi.fn();
+      const res2 = makeMockRes();
+      await mw({ path: '/author/Tags', headers: { 'x-sage-version': '2.1.0' } }, res2, next2);
+      expect(next2).not.toHaveBeenCalled();
+      expect(res2.statusCode).toBe(426);
+      expect(loadSummary).toHaveBeenCalledTimes(2);
     });
 
     it('fails open when loadSummary throws a DB error', async () => {

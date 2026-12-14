@@ -138,10 +138,13 @@ export {
 export {
   SAGE_VERSION_RE,
   DEFAULT_SAGE_WEB_DOWNLOAD_URL,
+  DEFAULT_MAX_CHANGES_SINCE,
+  bustSageVersionCache,
   normalizeSageVersion,
   tryNormalizeSageVersion,
   compareSemver,
   evaluateSageVersion,
+  createCachedSageVersionEvaluator,
   isClientBelowMinRequired,
   createSageVersionGateMiddleware,
 } from './sage-version.js';

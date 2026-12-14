@@ -1,12 +1,25 @@
 // packages/core/sage-version.js
 //
 // Issue #3448: Shared semantic-version comparison, release-policy evaluation,
-// and server-side HTTP 426 gate helpers for the SAGE VS Code extension.
+// cached version-endpoint loader, and server-side HTTP 426 gate helpers for
+// the SAGE VS Code extension.
 // Bundled into both srv/lib/_shared/core.bundle.mjs and
 // srv-sage/lib/_shared/core.bundle.mjs via scripts/bundle-shared.cjs.
 
-export const SAGE_VERSION_RE = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?$/;
+// SemVer 2.0.0: major.minor.patch[-prerelease][+build]
+export const SAGE_VERSION_RE = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 export const DEFAULT_SAGE_WEB_DOWNLOAD_URL = 'https://developers.sap.com/api-docs/sage/';
+export const DEFAULT_MAX_CHANGES_SINCE = 20;
+
+let _cacheGeneration = 0;
+
+/**
+ * Invalidate all in-process cached SAGE release rows / version summaries
+ * (called after AdminService SageReleases mutations or .vsix uploads).
+ */
+export function bustSageVersionCache() {
+  _cacheGeneration += 1;
+}
 
 /**
  * Normalize a version string (e.g. "v2.2.0" -> "2.2.0").
@@ -37,6 +50,7 @@ function parseSemver(version) {
   if (!norm) return null;
   const m = SAGE_VERSION_RE.exec(norm);
   if (!m) return null;
+  // Build metadata (+build) is ignored for version precedence per SemVer 2.0.0 §10.
   return {
     major: Number(m[1]),
     minor: Number(m[2]),
@@ -91,14 +105,20 @@ export function compareSemver(a, b) {
 /**
  * Evaluate the current SAGE release catalog for GET /api/sage/version.
  *
- * Key invariant: `minRequiredVersion` is the highest semver among all
- * downloadable (`hasAsset === true`) releases marked `isRequired === true`.
- * That way, if v2.2.0 is marked required and v2.2.1 is later released as a
- * recommended patch, a client still on v2.1.1 is STILL forced to upgrade.
+ * Key invariants:
+ * 1. `minRequiredVersion` is the highest semver among all downloadable
+ *    (`hasAsset === true`) releases marked `isRequired === true`.
+ *    If v2.2.0 is required and v2.2.1 is later released as recommended,
+ *    a client on v2.1.1 is still forced to upgrade.
+ * 2. The advertised download target (`latestVersion` / `downloadUrl`) is always
+ *    at least `minRequiredVersion` — even if an admin accidentally left `isLatest`
+ *    on an older version — so installing the advertised release ALWAYS unlocks
+ *    the client.
  */
 export function evaluateSageVersion(rows, currentVersionRaw, {
   renderMarkdownFn,
   webDownloadUrl = DEFAULT_SAGE_WEB_DOWNLOAD_URL,
+  maxChangesSince = DEFAULT_MAX_CHANGES_SINCE,
 } = {}) {
   const currentVersion = tryNormalizeSageVersion(
     typeof currentVersionRaw === 'string' ? currentVersionRaw : null,
@@ -142,12 +162,17 @@ export function evaluateSageVersion(rows, currentVersionRaw, {
     return db - da;
   });
 
-  // Latest release: explicit isLatest flag wins, otherwise highest semver.
-  const latest = sortedBySemverDesc.find((r) => Boolean(r.isLatest)) || sortedBySemverDesc[0];
-
   // Highest semver among all published releases marked isRequired === true.
-  const requiredReleases = sortedBySemverDesc.filter((r) => Boolean(r.isRequired));
-  const minRequiredVersion = requiredReleases.length > 0 ? requiredReleases[0].version : null;
+  const highestRequired = sortedBySemverDesc.find((r) => Boolean(r.isRequired)) || null;
+  const minRequiredVersion = highestRequired ? highestRequired.version : null;
+
+  // Explicit isLatest wins UNLESS it falls below minRequiredVersion (which would
+  // point clients at a version that still fails the required-update lock).
+  const markedLatest = sortedBySemverDesc.find((r) => Boolean(r.isLatest)) || sortedBySemverDesc[0];
+  const latest =
+    highestRequired && compareSemver(markedLatest.version, highestRequired.version) < 0
+      ? highestRequired
+      : markedLatest;
 
   let updateAvailable = null;
   let updateRequired = null;
@@ -163,20 +188,21 @@ export function evaluateSageVersion(rows, currentVersionRaw, {
     updateLevel = updateRequired ? 'required' : (updateAvailable ? 'recommended' : 'none');
 
     if (updateAvailable) {
-      const upperBound = minRequiredVersion && compareSemver(minRequiredVersion, latest.version) > 0
-        ? minRequiredVersion
-        : latest.version;
+      const cap = Number.isInteger(maxChangesSince) && maxChangesSince > 0
+        ? maxChangesSince
+        : DEFAULT_MAX_CHANGES_SINCE;
       changesSince = sortedBySemverDesc
         .filter((r) =>
           compareSemver(r.version, currentVersion) > 0
-          && compareSemver(r.version, upperBound) <= 0
+          && compareSemver(r.version, latest.version) <= 0
         )
+        .slice(0, cap)
         .map((r) => ({
           version: r.version,
           title: r.title || `SAGE ${r.version}`,
           isRequired: Boolean(r.isRequired),
           releaseNotes: r.releaseNotes || '',
-          releaseNotesHtml: render(r.releaseNotes || ''),
+          releaseNotesHtml: r.releaseNotesHtml ?? render(r.releaseNotes || ''),
           publishedAt: r.publishedAt || null,
         }));
     }
@@ -188,7 +214,7 @@ export function evaluateSageVersion(rows, currentVersionRaw, {
     latestVersion: latest.version,
     title: latest.title || `SAGE ${latest.version}`,
     releaseNotes: latest.releaseNotes || '',
-    releaseNotesHtml: render(latest.releaseNotes || ''),
+    releaseNotesHtml: latest.releaseNotesHtml ?? render(latest.releaseNotes || ''),
     publishedAt: latest.publishedAt || null,
     isRequired: Boolean(latest.isRequired),
     minRequiredVersion,
@@ -206,6 +232,54 @@ export function evaluateSageVersion(rows, currentVersionRaw, {
 }
 
 /**
+ * Create a short-TTL in-memory cache around SageReleases rows + pre-rendered
+ * releaseNotesHtml so anonymous GET /api/sage/version requests do not hit HANA
+ * or re-render Markdown on every poll.
+ */
+export function createCachedSageVersionEvaluator({
+  loadRows,
+  renderMarkdownFn,
+  ttlMs = 30_000,
+  nowFn = () => Date.now(),
+  maxChangesSince = DEFAULT_MAX_CHANGES_SINCE,
+} = {}) {
+  const render = typeof renderMarkdownFn === 'function' ? renderMarkdownFn : () => '';
+  let cached = null; // { expiresAt, generation, rows }
+
+  const getRows = async () => {
+    const now = nowFn();
+    if (cached && cached.generation === _cacheGeneration && cached.expiresAt > now) {
+      return cached.rows;
+    }
+    const rawRows = await loadRows();
+    const enriched = (Array.isArray(rawRows) ? rawRows : []).map((r) => ({
+      ...r,
+      releaseNotesHtml: render(r.releaseNotes || ''),
+    }));
+    cached = {
+      expiresAt: now + ttlMs,
+      generation: _cacheGeneration,
+      rows: enriched,
+    };
+    return enriched;
+  };
+
+  const evaluate = async (currentVersionRaw) => {
+    const rows = await getRows();
+    return evaluateSageVersion(rows, currentVersionRaw, {
+      renderMarkdownFn: render,
+      maxChangesSince,
+    });
+  };
+
+  evaluate.clearCache = () => {
+    cached = null;
+  };
+
+  return evaluate;
+}
+
+/**
  * Helper used by the server-side HTTP 426 middleware on srv-sage.
  * Returns true ONLY when clientVersion is a valid semver strictly below minRequiredVersion.
  */
@@ -216,38 +290,44 @@ export function isClientBelowMinRequired(clientVersionRaw, minRequiredVersion) {
   return compareSemver(client, minReq) < 0;
 }
 
-const DEFAULT_EXEMPT_PREFIXES = [
-  '/healthz',
-  '/api/sage/version',
-  '/api/sage/releases/',
-];
+const DEFAULT_EXEMPT_EXACT = ['/healthz', '/api/sage/version'];
+const DEFAULT_EXEMPT_PREFIXES = ['/api/sage/releases/'];
+
+function isExemptPath(reqPath, exemptExact, exemptPrefixes) {
+  const cleanPath = String(reqPath || '').split('?')[0];
+  if (exemptExact.includes(cleanPath)) return true;
+  return exemptPrefixes.some((p) => cleanPath.startsWith(p));
+}
 
 /**
  * Express middleware that enforces `minRequiredVersion` with HTTP 426 Upgrade Required
  * whenever a client supplies the `X-Sage-Version` request header.
  *
  * - Backwards-compatible: requests without `X-Sage-Version` pass through untouched.
- * - Exempts `/healthz`, `/api/sage/version`, and `/api/sage/releases/*` so blocked
- *   clients can always inspect release notes and download the required upgrade.
+ * - Exempts exact `/healthz`, `/api/sage/version`, and prefix `/api/sage/releases/`
+ *   so blocked clients can always inspect release notes and download the required upgrade.
  * - Short-TTL cached and fail-open on DB errors so transient DB hiccups cannot
  *   cause a false lockout.
  */
 export function createSageVersionGateMiddleware({
   loadSummary,
   ttlMs = 30_000,
+  nowFn = () => Date.now(),
+  exemptExact = DEFAULT_EXEMPT_EXACT,
   exemptPrefixes = DEFAULT_EXEMPT_PREFIXES,
   log,
 } = {}) {
-  let cached = null; // { expiresAt, minRequiredVersion, latestVersion }
+  let cached = null; // { expiresAt, generation, minRequiredVersion, latestVersion }
 
   const getSummary = async () => {
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
+    const now = nowFn();
+    if (cached && cached.generation === _cacheGeneration && cached.expiresAt > now) {
       return cached;
     }
     const fresh = await loadSummary();
     cached = {
       expiresAt: now + ttlMs,
+      generation: _cacheGeneration,
       minRequiredVersion: fresh?.minRequiredVersion ?? null,
       latestVersion: fresh?.latestVersion ?? null,
     };
@@ -256,7 +336,7 @@ export function createSageVersionGateMiddleware({
 
   const middleware = async (req, res, next) => {
     const reqPath = req.path || req.url || '';
-    if (exemptPrefixes.some((p) => reqPath === p || reqPath.startsWith(p))) {
+    if (isExemptPath(reqPath, exemptExact, exemptPrefixes)) {
       return next();
     }
 

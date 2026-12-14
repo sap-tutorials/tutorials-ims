@@ -1,5 +1,6 @@
 using { com.sap.developers.ims } from '../db/schema';
 using from '../db/views';
+using from '../db/tutorial-assets';
 
 // AuthorSageService — isolated IAS-authenticated author surface for the SAGE
 // VS Code extension. Exposes ONLY the 5 operations SAGE actually uses; no

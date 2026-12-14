@@ -5,6 +5,9 @@
 try {
   module.exports = require('@tutorials/content/attachment-store.cjs');
 } catch (e) {
-  if (e.code !== 'MODULE_NOT_FOUND') throw e;
+  const isOuterMissing =
+    e && e.code === 'MODULE_NOT_FOUND' &&
+    String(e.message || '').includes('@tutorials/content/attachment-store.cjs');
+  if (!isOuterMissing) throw e;
   module.exports = require('./_shared/attachment-store.cjs');
 }

@@ -26,6 +26,7 @@ import authorSageImplementation from './author-sage-service.js';
 import { principalPolicyMiddleware } from './lib/principal-policy.js';
 import {
   evaluateSageVersion,
+  createCachedSageVersionEvaluator,
   normalizeSageVersion,
   createSageVersionGateMiddleware,
   renderMarkdown,
@@ -68,10 +69,27 @@ cds.on('bootstrap', (app) => {
     const { SageReleases } = cds.entities('com.sap.developers.ims');
     return db.run(
       SELECT.from(SageReleases)
-        .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'sourceUrl', 'hasAsset')
+        .columns('ID', 'version', 'title', 'releaseNotes', 'isLatest', 'isRequired', 'publishedAt', 'filename', 'byteSize', 'contentHash', 'hasAsset')
         .where({ hasAsset: true }),
     );
   };
+
+  // Lightweight projection for the HTTP 426 gate (avoids reading releaseNotes NCLOB).
+  const loadSageVersionSummaryRows = async () => {
+    const db = await cds.connect.to('db');
+    const { SageReleases } = cds.entities('com.sap.developers.ims');
+    return db.run(
+      SELECT.from(SageReleases)
+        .columns('version', 'isLatest', 'isRequired', 'publishedAt', 'hasAsset')
+        .where({ hasAsset: true }),
+    );
+  };
+
+  const evaluateCachedSageVersion = createCachedSageVersionEvaluator({
+    loadRows: loadSageReleaseRows,
+    renderMarkdownFn: renderMarkdown,
+    ttlMs: 30_000,
+  });
 
   // Issue #3448: Server-side defense-in-depth HTTP 426 gate for clients that
   // send X-Sage-Version below minRequiredVersion. Exempts /healthz,
@@ -79,7 +97,7 @@ cds.on('bootstrap', (app) => {
   // check release notes and download the required upgrade.
   const sageVersionGate = createSageVersionGateMiddleware({
     loadSummary: async () => {
-      const rows = await loadSageReleaseRows();
+      const rows = await loadSageVersionSummaryRows();
       const summary = evaluateSageVersion(rows, null);
       return {
         latestVersion: summary.latestVersion,
@@ -97,9 +115,8 @@ cds.on('bootstrap', (app) => {
   app.get('/api/sage/version', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const rows = await loadSageReleaseRows();
       const currentRaw = typeof req.query?.current === 'string' ? req.query.current : null;
-      const payload = evaluateSageVersion(rows, currentRaw, { renderMarkdownFn: renderMarkdown });
+      const payload = await evaluateCachedSageVersion(currentRaw);
       return res.json(payload);
     } catch (err) {
       return res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
@@ -150,7 +167,11 @@ cds.on('bootstrap', (app) => {
           res.setHeader('Content-Length', String(row.byteSize));
         }
         got.stream.on('error', (err) => {
-          if (!res.headersSent) res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'STREAM_ERROR', message: err.message });
+          } else {
+            res.destroy(err);
+          }
         });
         got.stream.pipe(res);
       } catch (err) {
