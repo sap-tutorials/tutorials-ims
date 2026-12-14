@@ -1,0 +1,326 @@
+<mvc:View
+  controllerName="sap.tutorials.admin.shell.controller.PublishMonitor"
+  xmlns="sap.m"
+  xmlns:mvc="sap.ui.core.mvc"
+  xmlns:layout="sap.ui.layout"
+  xmlns:core="sap.ui.core">
+  <Page title="Content Publish Monitor" showNavButton="false" class="sapUiContentPadding">
+    <headerContent>
+      <ObjectStatus
+        text="{/pollStatusText}"
+        state="{/pollStatusState}"
+        icon="{/pollStatusIcon}"
+        class="sapUiSmallMarginEnd"/>
+      <Label text="Auto-refresh" labelFor="pmAutoRefreshSwitch" class="sapUiTinyMarginEnd"/>
+      <Switch
+        id="pmAutoRefreshSwitch"
+        state="{/autoRefresh}"
+        customTextOn="On"
+        customTextOff="Off"
+        change=".onToggleAutoRefresh"/>
+      <Button
+        icon="sap-icon://refresh"
+        text="Refresh"
+        type="Transparent"
+        press=".onManualRefresh"/>
+    </headerContent>
+
+    <content>
+      <MessageStrip
+        visible="{= !!${/loadError} }"
+        text="{/loadError}"
+        type="Error"
+        showIcon="true"
+        showCloseButton="true"
+        class="sapUiSmallMarginBottom"/>
+
+      <!-- Summary KPI Strip -->
+      <layout:Grid defaultSpan="XL3 L3 M6 S12" hSpacing="1" vSpacing="1" class="sapUiNoContentPadding sapUiSmallMarginBottom">
+        <Panel>
+          <VBox>
+            <Label text="Active Rebuilds"/>
+            <ObjectNumber
+              number="{/activeCount}"
+              state="{= ${/activeCount} > 0 ? 'Information' : 'None' }"
+              emphasized="true"/>
+            <Text text="{/activeSubtext}" class="sapUiTinyMarginTop"/>
+          </VBox>
+        </Panel>
+        <Panel>
+          <VBox>
+            <Label text="Succeeded (24h)"/>
+            <ObjectNumber
+              number="{/succeeded24h}"
+              state="{= ${/succeeded24h} > 0 ? 'Success' : 'None' }"
+              emphasized="true"/>
+            <Text text="Safe to preview / live" class="sapUiTinyMarginTop"/>
+          </VBox>
+        </Panel>
+        <Panel>
+          <VBox>
+            <Label text="Failed (24h)"/>
+            <ObjectNumber
+              number="{/failed24h}"
+              state="{= ${/failed24h} > 0 ? 'Error' : 'None' }"
+              emphasized="true"/>
+            <Text text="Click any failed run for error log" class="sapUiTinyMarginTop"/>
+          </VBox>
+        </Panel>
+        <Panel>
+          <VBox>
+            <Label text="Last Updated"/>
+            <Title text="{/lastRefreshedDisplay}" level="H4" class="sapUiTinyMarginTop"/>
+            <Text text="{/scopeSummary}" class="sapUiTinyMarginTop"/>
+          </VBox>
+        </Panel>
+      </layout:Grid>
+
+      <!-- Filter Bar -->
+      <OverflowToolbar class="sapUiSmallMarginBottom">
+        <SegmentedButton
+          selectedKey="{/filters/scope}"
+          selectionChange=".onFilterChange">
+          <items>
+            <SegmentedButtonItem key="all" text="All Rebuilds"/>
+            <SegmentedButtonItem key="mine" text="My Jobs"/>
+          </items>
+        </SegmentedButton>
+
+        <ToolbarSpacer width="0.5rem"/>
+
+        <Select
+          selectedKey="{/filters/channel}"
+          change=".onFilterChange"
+          tooltip="Filter by channel">
+          <items>
+            <core:Item key="all" text="All Channels"/>
+            <core:Item key="qa" text="QA Preview"/>
+            <core:Item key="prod" text="Production"/>
+            <core:Item key="dev" text="DEV"/>
+          </items>
+        </Select>
+
+        <Select
+          selectedKey="{/filters/status}"
+          change=".onFilterChange"
+          tooltip="Filter by status">
+          <items>
+            <core:Item key="all" text="All Statuses"/>
+            <core:Item key="ACTIVE" text="Active (Running / Queued)"/>
+            <core:Item key="SUCCESS" text="Succeeded"/>
+            <core:Item key="PARTIAL" text="Partial (Warnings/Errors)"/>
+            <core:Item key="FAILED" text="Failed"/>
+          </items>
+        </Select>
+
+        <ToolbarSpacer/>
+
+        <SearchField
+          width="18rem"
+          value="{/filters/search}"
+          placeholder="Search slug, PR #, repo, or author…"
+          liveChange=".onSearchLiveChange"
+          search=".onFilterChange"/>
+      </OverflowToolbar>
+
+      <!-- Live Content Publish Runs Table -->
+      <Table
+        id="publishRunsTable"
+        items="{/runs}"
+        mode="SingleSelectMaster"
+        selectionChange=".onSelectRun"
+        busy="{/loading}"
+        busyIndicatorDelay="250"
+        noDataText="No content rebuild runs match the current filters."
+        class="sapUiSmallMarginBottom">
+        <columns>
+          <Column width="5.5rem"><Text text="Channel"/></Column>
+          <Column width="8rem"><Text text="Status"/></Column>
+          <Column width="16rem"><Text text="Progress &amp; Phase"/></Column>
+          <Column minScreenWidth="Tablet" demandPopin="true"><Text text="Tutorials / PR"/></Column>
+          <Column width="10rem" minScreenWidth="Desktop" demandPopin="true"><Text text="Author / Mode"/></Column>
+          <Column width="10rem" minScreenWidth="Tablet" demandPopin="true"><Text text="Started / Duration"/></Column>
+          <Column width="10.5rem" hAlign="End"><Text text="Actions"/></Column>
+        </columns>
+        <items>
+          <ColumnListItem type="Active" press=".onPressRunItem">
+            <cells>
+              <ObjectStatus
+                text="{channelLabel}"
+                state="{channelState}"
+                inverted="true"/>
+
+              <VBox>
+                <ObjectStatus
+                  text="{statusLabel}"
+                  state="{statusState}"
+                  icon="{statusIcon}"/>
+                <Text text="{errorBadge}" visible="{= ${errorCount} > 0 }" class="sapUiTinyMarginTop"/>
+              </VBox>
+
+              <VBox>
+                <ProgressIndicator
+                  percentValue="{progressPct}"
+                  displayValue="{progressDisplay}"
+                  state="{progressState}"
+                  showValue="true"
+                  height="1.25rem"/>
+                <Text text="{phaseLabel}" wrapping="false" class="sapUiTinyMarginTop"/>
+              </VBox>
+
+              <VBox>
+                <HBox alignItems="Center" wrap="Wrap">
+                  <Text text="{slugsDisplay}" class="sapUiTinyMarginEnd"/>
+                  <ObjectStatus text="Mine" state="Indication05" inverted="true" visible="{isMine}"/>
+                </HBox>
+                <HBox alignItems="Center" wrap="Wrap" class="sapUiTinyMarginTop">
+                  <Link
+                    text="{prLabel}"
+                    href="{prUrl}"
+                    target="_blank"
+                    visible="{= !!${prUrl} }"
+                    class="sapUiTinyMarginEnd"/>
+                  <Text text="{sourceRepo}" visible="{= !!${sourceRepo} }"/>
+                </HBox>
+              </VBox>
+
+              <VBox>
+                <Text text="{actorDisplay}"/>
+                <Text text="{modeDisplay}" class="sapUiTinyMarginTop"/>
+              </VBox>
+
+              <VBox>
+                <Text text="{startedAtDisplay}"/>
+                <Text text="{durationDisplay}" class="sapUiTinyMarginTop"/>
+              </VBox>
+
+              <HBox justifyContent="End" alignItems="Center">
+                <Button
+                  text="{previewButtonText}"
+                  type="{= ${readyToPreview} ? 'Emphasized' : 'Transparent' }"
+                  enabled="{= ${readyToPreview} &amp;&amp; !!${primaryPreviewUrl} }"
+                  press=".onOpenPrimaryPreview"
+                  class="sapUiTinyMarginEnd"/>
+                <Button
+                  icon="sap-icon://inspect"
+                  tooltip="Open GitHub Actions run"
+                  type="Transparent"
+                  enabled="{= !!${githubRunUrl} }"
+                  press=".onOpenGithubRun"/>
+              </HBox>
+            </cells>
+          </ColumnListItem>
+        </items>
+      </Table>
+
+      <!-- Selected Run Details & Structured Error / Phase Log -->
+      <Panel
+        visible="{/hasSelectedRun}"
+        expandable="false"
+        class="sapUiSmallMarginTop">
+        <headerToolbar>
+          <OverflowToolbar>
+            <Title text="{/selectedRun/headerTitle}" level="H4"/>
+            <ObjectStatus
+              text="{/selectedRun/channelLabel}"
+              state="{/selectedRun/channelState}"
+              inverted="true"
+              class="sapUiTinyMarginBegin"/>
+            <ObjectStatus
+              text="{/selectedRun/statusLabel}"
+              state="{/selectedRun/statusState}"
+              icon="{/selectedRun/statusIcon}"
+              class="sapUiTinyMarginBegin"/>
+            <ToolbarSpacer/>
+            <Link
+              text="Open PR #{/selectedRun/prNumber}"
+              href="{/selectedRun/prUrl}"
+              target="_blank"
+              visible="{= !!${/selectedRun/prUrl} }"
+              class="sapUiSmallMarginEnd"/>
+            <Link
+              text="GitHub Actions Log"
+              href="{/selectedRun/githubRunUrl}"
+              target="_blank"
+              visible="{= !!${/selectedRun/githubRunUrl} }"
+              class="sapUiSmallMarginEnd"/>
+            <Button
+              icon="sap-icon://decline"
+              tooltip="Close run details"
+              type="Transparent"
+              press=".onCloseDetail"/>
+          </OverflowToolbar>
+        </headerToolbar>
+
+        <content>
+          <VBox busy="{/detailLoading}" busyIndicatorDelay="200">
+            <!-- Readiness Banner -->
+            <MessageStrip
+              text="{/selectedRun/readinessMessage}"
+              type="{/selectedRun/readinessStripType}"
+              showIcon="true"
+              class="sapUiSmallMarginBottom"/>
+
+            <!-- Preview / Live Links for Targeted Tutorials -->
+            <HBox
+              visible="{= ${/selectedRun/previewUrls}.length > 0 }"
+              alignItems="Center"
+              wrap="Wrap"
+              class="sapUiSmallMarginBottom">
+              <Label text="{/selectedRun/previewSectionLabel}" class="sapUiSmallMarginEnd"/>
+              <HBox items="{/selectedRun/previewUrls}" wrap="Wrap">
+                <Link
+                  text="{slug}"
+                  href="{url}"
+                  target="_blank"
+                  enabled="{/selectedRun/readyToPreview}"
+                  class="sapUiSmallMarginEnd"/>
+              </HBox>
+            </HBox>
+
+            <!-- Log Filter Toolbar -->
+            <OverflowToolbar design="Transparent" class="sapUiTinyMarginBottom">
+              <Title text="Build Log &amp; Errors" level="H5"/>
+              <ToolbarSpacer/>
+              <SegmentedButton
+                selectedKey="{/detailLogFilter}"
+                selectionChange=".onDetailLogFilterChange">
+                <items>
+                  <SegmentedButtonItem key="errors" text="{/detailErrorTabLabel}"/>
+                  <SegmentedButtonItem key="all" text="{/detailAllTabLabel}"/>
+                </items>
+              </SegmentedButton>
+            </OverflowToolbar>
+
+            <!-- Structured Logs Table -->
+            <Table
+              items="{/filteredDetailLogs}"
+              noDataText="{/detailLogsEmptyText}">
+              <columns>
+                <Column width="7rem"><Text text="Time"/></Column>
+                <Column width="5.5rem"><Text text="Level"/></Column>
+                <Column width="8rem" minScreenWidth="Tablet" demandPopin="true"><Text text="Phase"/></Column>
+                <Column width="12rem" minScreenWidth="Tablet" demandPopin="true"><Text text="Tutorial"/></Column>
+                <Column><Text text="Message &amp; Details"/></Column>
+              </columns>
+              <items>
+                <ColumnListItem>
+                  <cells>
+                    <Text text="{timeDisplay}" class="kg-mono"/>
+                    <ObjectStatus text="{level}" state="{levelState}" inverted="true"/>
+                    <Text text="{phase}"/>
+                    <Text text="{slugDisplay}" class="kg-mono"/>
+                    <VBox>
+                      <Text text="{message}"/>
+                      <Text text="{details}" visible="{= !!${details} }" class="kg-mono sapUiTinyMarginTop"/>
+                    </VBox>
+                  </cells>
+                </ColumnListItem>
+              </items>
+            </Table>
+          </VBox>
+        </content>
+      </Panel>
+    </content>
+  </Page>
+</mvc:View>

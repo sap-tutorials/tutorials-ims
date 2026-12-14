@@ -71,6 +71,10 @@ const SRV_QA_SERVER = join(REPO_ROOT, 'srv-qa', 'server.js');
  * Format: 'METHOD /path'
  */
 const ALLOWLIST_ONLY_ON_SRV: Record<string, string> = {
+  'POST /content/publish-monitor/event':
+    'Unified Content Publishing Monitor ingestion (#3447) — lives on main CAP (tutorials-hana) so ' +
+    'both rebuild-content.yml (DEV/PROD) and rebuild-content-qa.yml (QA) report into one store ' +
+    'readable by Admin-UI (AuthorService/AdminService) and SAGE (AuthorSageService) without cross-HDI grants.',
   'GET /content/media-${channel}/image-source':
     'Protected QA/prerelease mounts are on main CAP, which owns TutorialImages and catalog/lifecycle metadata. ' +
     'AppRouter routes both channels to srv-api; CAP independently authenticates and checks channel-specific roles.',

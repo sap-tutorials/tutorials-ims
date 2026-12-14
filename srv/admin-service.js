@@ -20,6 +20,7 @@ import { invalidateSecret } from './lib/secret-resolver.js';
 import { checkSecretPresence, invalidatePresence } from './lib/secret-presence.js';
 import { invalidateInstallationToken } from './lib/github-app-token.js';
 import { scheduleRebuild } from './lib/rebuild-trigger.js';
+import { listPublishRunsForCaller, getPublishRunDetail } from './lib/publish-monitor.js'; // #3447
 import { createAuditEmitter } from './lib/audit-event.js';
 import { handleRebuildAction } from './lib/rebuild-action-handler.js';
 import { attachTagsMdFormatHandlers } from './lib/tag-md-format-handlers.js';
@@ -4163,6 +4164,32 @@ export default class AdminService extends cds.ApplicationService {
         audit: auditEvent,
         schedule: scheduleRebuild,
       });
+    });
+
+    // ── Issue #3447: Real-time Content Publishing Monitor & Log ──────────────
+    this.on('getPublishMonitorRuns', async (req) => {
+      const { scope, channel, status, search, slug, limit } = req.data || {};
+      return listPublishRunsForCaller({
+        user: req.user,
+        scope,
+        channel,
+        status,
+        search,
+        slug,
+        limit,
+      });
+    });
+
+    this.on('getPublishMonitorRunDetail', async (req) => {
+      const { runId } = req.data || {};
+      if (!runId || typeof runId !== 'string' || !runId.trim()) {
+        return req.reject(400, 'runId is required');
+      }
+      const detail = await getPublishRunDetail({ runId, user: req.user });
+      if (!detail) {
+        return req.reject(404, `Publish run '${runId}' not found`);
+      }
+      return detail;
     });
 
     // ── promoteCommunityToMission — #917 ──

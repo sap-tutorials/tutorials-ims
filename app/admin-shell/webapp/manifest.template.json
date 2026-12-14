@@ -99,6 +99,7 @@
         { "__generated__": "componentRoutes" },
         { "name": "feedbackDashboard", "pattern": "feedback/dashboard", "target": "feedbackDashboardTarget" },
         { "name": "board", "pattern": "board", "target": "boardTarget" },
+        { "name": "publishMonitor", "pattern": "publishMonitor", "target": "publishMonitorTarget" },
         { "name": "dashboard", "pattern": "", "target": "dashboardTarget" },
         { "name": "statistics", "pattern": "statistics", "target": "statisticsTarget" },
         { "name": "metrics", "pattern": "metrics", "target": "metricsTarget" },
@@ -114,6 +115,10 @@
         },
         "boardTarget": {
           "viewName": "Board",
+          "viewLevel": 1
+        },
+        "publishMonitorTarget": {
+          "viewName": "PublishMonitor",
           "viewLevel": 1
         },
         "dashboardTarget": {
