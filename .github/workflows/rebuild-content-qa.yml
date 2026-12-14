@@ -70,11 +70,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - name: Publish Monitor — init & setup (QA)
+      - name: Publish Monitor — init metadata (QA)
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
-          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           RAW_SLUG: ${{ github.event.client_payload.slug || inputs.slug }}
           RAW_SLUGS: ${{ github.event.client_payload.slugs }}
           RAW_REPO: ${{ github.event.client_payload.source_repo || github.event.client_payload.repository || github.event.client_payload.repo }}
@@ -108,7 +106,17 @@ jobs:
             ];
             fs.appendFileSync(process.env.GITHUB_ENV, lines.join("\n") + "\n");
           '
+
+      # Separate step so GITHUB_ENV variables written above (PM_CHANNEL=qa,
+      # PM_SLUGS, PM_PR_NUMBER, PM_ACTOR, etc.) are loaded in process.env.
+      - name: Publish Monitor — setup phase (QA)
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ secrets.CAP_SRV_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: |
           node scripts/report-publish-monitor.cjs \
+            --channel qa \
             --phase setup --status RUNNING --progress 10 \
             --label "Setting up QA build environment" \
             --log "QA rebuild started"

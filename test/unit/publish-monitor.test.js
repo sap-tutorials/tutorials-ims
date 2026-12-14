@@ -570,4 +570,79 @@ describe('Content Publishing Monitor (#3447)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('infers QA channel from env.CHANNEL / workflow name and corrects an initially defaulted prod row when explicit qa arrives', async () => {
+    // 1. Reporter falls back to top-level workflow env.CHANNEL when PM_CHANNEL is unset
+    const fromWorkflowEnv = reporter.buildPayload(
+      reporter.parseArgs(['--phase', 'setup', '--status', 'RUNNING', '--progress', '10']),
+      {
+        GITHUB_RUN_ID: '777888',
+        CHANNEL: 'qa',
+      }
+    );
+    expect(fromWorkflowEnv.channel).toBe('qa');
+
+    // 2. Reporter infers qa from rebuild-content-qa.yml / "Rebuild Content (QA)" when channel envs are absent
+    const fromWorkflowName = reporter.buildPayload(
+      reporter.parseArgs(['--phase', 'setup', '--status', 'RUNNING', '--progress', '10']),
+      {
+        GITHUB_RUN_ID: '777889',
+        GITHUB_WORKFLOW: 'Rebuild Content (QA)',
+      }
+    );
+    expect(fromWorkflowName.channel).toBe('qa');
+
+    // 3. Server: initial setup ping without channel defaults to prod, then explicit qa corrects it and updates previewUrls
+    const r1 = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '777900',
+        status: 'RUNNING',
+        phase: 'setup',
+        progressPct: 10,
+      }),
+    });
+    expect(r1.status).toBe(200);
+    expect((await r1.json()).channel).toBe('prod');
+
+    const r2 = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '777900',
+        channel: 'qa',
+        status: 'RUNNING',
+        phase: 'fetch',
+        progressPct: 25,
+        slugs: 'teched2025-sapbpa-basic-trial',
+      }),
+    });
+    expect(r2.status).toBe(200);
+    expect((await r2.json()).channel).toBe('qa');
+
+    // 4. Secondary reporter omitting channel (or sending prod) must NOT flip an established qa run back to prod
+    const r3 = await fetch(`${project.url}/content/publish-monitor/event`, {
+      method: 'POST',
+      headers: contentKeyAuth,
+      body: JSON.stringify({
+        githubRunId: '777900',
+        status: 'RUNNING',
+        phase: 'publish',
+        progressPct: 80,
+      }),
+    });
+    expect(r3.status).toBe(200);
+    expect((await r3.json()).channel).toBe('qa');
+
+    const listRes = await fetch(
+      `${project.url}/author/getPublishMonitorRuns(scope='all',channel='qa',status='all',search='',slug='teched2025-sapbpa-basic-trial',limit=10)`,
+      { headers: authorAuth }
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json();
+    expect(listBody.runs).toHaveLength(1);
+    expect(listBody.runs[0].channel).toBe('qa');
+    expect(listBody.runs[0].previewUrls[0].url).toContain('/tutorials-qa/teched2025-sapbpa-basic-trial');
+  });
 });
