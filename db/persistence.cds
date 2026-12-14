@@ -122,3 +122,10 @@ annotate ext.TechEdSessions with @cds.persistence.journal;
 annotate ext.TechEdSpeakers with @cds.persistence.journal;
 annotate ext.TechEdTracks with @cds.persistence.journal;
 annotate ext.TechEdSessionSpeakers with @cds.persistence.journal;
+
+// #3446 — SAP Naming Center tables (#3384). Must be journaled so HDI deploys
+// them as .hdbmigrationtable (including NamingEntries.embeddingVec REAL_VECTOR)
+// under db/src/.hdiconfig (which registers hdbmigrationtable, not hdbtable).
+annotate ims.NamingEntries with @cds.persistence.journal;
+annotate ims.NamingTermMappings with @cds.persistence.journal;
+annotate ims.NamingImportRuns with @cds.persistence.journal;

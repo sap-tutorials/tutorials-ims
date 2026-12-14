@@ -33,10 +33,11 @@ import cds from '@sap/cds';
 import { embed as defaultEmbed } from './embedding-client.js';
 import { topConceptsByCosine } from './kg/concept-embedding-query.js';
 import { filterServableSlugs } from './servable-slugs.js';
+import { expandQueryWithNaming } from './naming/naming-queries.js';
 
 const LOG = cds.log('semantic-search');
 
-export const VALID_CORPORA = Object.freeze(['tutorials', 'concepts', 'external', 'teched', 'all']);
+export const VALID_CORPORA = Object.freeze(['tutorials', 'concepts', 'external', 'teched', 'naming', 'all']);
 export const DEFAULT_CORPUS = 'tutorials';
 export const TOPK_MIN = 1;
 export const TOPK_MAX = 50;
@@ -339,12 +340,100 @@ async function searchTechEd({ db, qVec, topK }) {
   return searchExternalSource({ db, qVec, topK, ...TECHED_SOURCE });
 }
 
+function parseJsonStringArray(val) {
+  if (Array.isArray(val)) return val.filter(Boolean).map(String);
+  let str = val;
+  if (Buffer.isBuffer(val)) {
+    str = val.toString('utf8');
+  } else if (val instanceof Uint8Array) {
+    str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  }
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function shapeNaming(slug, title, abbr, former, definition, url, score) {
+  const parts = [];
+  if (abbr && String(abbr).trim().toLowerCase() !== String(title || '').trim().toLowerCase()) {
+    parts.push(`(${String(abbr).trim()})`);
+  }
+  const formerList = parseJsonStringArray(former);
+  if (formerList.length > 0) {
+    parts.push(`Formerly: ${formerList.join(', ')}.`);
+  }
+  if (definition) {
+    parts.push(String(definition).trim());
+  }
+  return {
+    slug: slug || '',
+    title: title || '',
+    stepNumber: null,
+    snippet: parts.join(' ').slice(0, SNIPPET_LEN),
+    score: Number(score) || 0,
+    url: url || '',
+    contentType: 'naming',
+  };
+}
+
+// #3446: SAP Naming Center semantic corpus (public-safe fields only — never
+// selects or leaks author-only brand guidance or raw vectors).
+async function searchNaming({ db, qVec, topK }) {
+  try {
+    if (isHana(db)) {
+      const sql = `
+        SELECT TOP ${topK}
+          "SLUG" AS "slug",
+          "CANONICALNAME" AS "title",
+          "APPROVEDABBREVIATION" AS "abbr",
+          TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000)) AS "former",
+          "DEFINITION" AS "definition",
+          "PUBLICDOCSURL" AS "url",
+          COSINE_SIMILARITY("EMBEDDINGVEC", TO_REAL_VECTOR(?)) AS "score"
+        FROM "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES"
+        WHERE "EMBEDDINGVEC" IS NOT NULL
+          AND ("STATUS" IS NULL OR "STATUS" = 'Approved')
+        ORDER BY "score" DESC`;
+      const rows = await db.run(sql, [hanaVecStr(qVec)]);
+      return (rows || []).map((r) => shapeNaming(
+        r.slug ?? r.SLUG,
+        r.title ?? r.TITLE,
+        r.abbr ?? r.ABBR,
+        r.former ?? r.FORMER,
+        r.definition ?? r.DEFINITION,
+        r.url ?? r.URL,
+        r.score ?? r.SCORE,
+      ));
+    }
+    const rows = await db.run(
+      `SELECT slug, canonicalName AS title, approvedAbbreviation AS abbr,
+              formerlyKnownAs AS former, definition, publicDocsUrl AS url, embedding
+       FROM com_sap_developers_ims_NamingEntries
+       WHERE embedding IS NOT NULL AND (status IS NULL OR status = 'Approved')`,
+    );
+    return (rows || []).map((r) => {
+      const v = decodeF32(r.embedding);
+      if (!v) return null;
+      return shapeNaming(r.slug, r.title, r.abbr, r.former, r.definition, r.url, cosine(v, qVec));
+    }).filter(Boolean);
+  } catch (err) {
+    LOG.warn('naming corpus failed:', err.message);
+    return [];
+  }
+}
+
 /**
  * Public semantic search over the selected corpus.
  *
  * @param {object} args
  * @param {string} args.query     Free-text query. Empty/whitespace → [].
- * @param {string} [args.corpus]  'tutorials' (default) | 'concepts' | 'external' | 'teched' | 'all'.
+ * @param {string} [args.corpus]  'tutorials' (default) | 'concepts' | 'external' | 'teched' | 'naming' | 'all'.
  * @param {number} [args.topK]    Clamped to [1, 50]. Default from settings.embeddingTopK (5).
  * @param {number} [args.minScore] Rows scoring strictly below are dropped. Default settings.embeddingMinScore (0.25).
  * @param {object} args.settings  ChatSettings snapshot: { embeddingModel, embeddingTopK, embeddingMinScore }.
@@ -360,16 +449,27 @@ export async function semanticSearch({ query, corpus, topK, minScore, settings =
   const floor = resolveMinScore(minScore ?? settings.embeddingMinScore);
   const model = settings.embeddingModel || 'text-embedding-3-small';
 
-  const qVec = await getQueryEmbedding(text, model);
+  // #3446: Bidirectionally expand legacy ↔ canonical SAP product names before
+  // embedding so queries using an old name find current content and vice versa.
+  let effectiveText = text;
+  try {
+    const expanded = await expandQueryWithNaming(text);
+    if (expanded?.expandedQuery) effectiveText = expanded.expandedQuery;
+  } catch {
+    // fail-open: embed raw text
+  }
+
+  const qVec = await getQueryEmbedding(effectiveText, model);
   if (!qVec) return [];
 
   const db = cds.db;
-  const wanted = chosen === 'all' ? ['tutorials', 'concepts', 'external'] : [chosen];
+  const wanted = chosen === 'all' ? ['tutorials', 'concepts', 'external', 'naming'] : [chosen];
   const parts = await Promise.all(wanted.map((c) => {
     if (c === 'tutorials') return searchTutorials({ db, qVec, model, topK: k });
     if (c === 'concepts') return searchConcepts({ db, qVec, topK: k });
     if (c === 'external') return searchExternal({ db, qVec, topK: k });
     if (c === 'teched') return searchTechEd({ db, qVec, topK: k });
+    if (c === 'naming') return searchNaming({ db, qVec, topK: k });
     return Promise.resolve([]);
   }));
 

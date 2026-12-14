@@ -199,7 +199,7 @@ export default cds.service.impl(async function () {
     if (!query || typeof query !== 'string' || !query.trim()) {
       return req.reject(400, 'query must be a non-empty string');
     }
-    return lookupNamingTerms({ query, limit, audience: 'author' });
+    return lookupNamingTerms({ query, limit, audience: 'author', includeVectorFallback: true });
   });
 
   this.on('auditMarkdownNaming', async (req) => {

@@ -79,5 +79,8 @@
     "src/gen/com.sap.developers.ims.external.TechEdSpeakers.hdbtable",
     "src/gen/com.sap.developers.ims.external.TechEdTracks.hdbtable",
     "src/gen/com.sap.developers.ims.external.TechEdSessionSpeakers.hdbtable",
+    "src/gen/com.sap.developers.ims.NamingEntries.hdbtable",
+    "src/gen/com.sap.developers.ims.NamingTermMappings.hdbtable",
+    "src/gen/com.sap.developers.ims.NamingImportRuns.hdbtable",
     "src/gen/sap.changelog.ChangeLog.hdbtable"
 ]

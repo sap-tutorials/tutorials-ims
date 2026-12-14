@@ -15,6 +15,7 @@ export const {
   projectPublicNamingEntry,
   projectAuthorNamingEntry,
   invalidateNamingBundleCache,
+  _setTestNamingEmbedClient,
   buildNamingBundle,
   lookupNamingTerms,
   expandQueryWithNaming,

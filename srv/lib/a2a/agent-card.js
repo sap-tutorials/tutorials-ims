@@ -23,6 +23,10 @@ const SKILLS = [
     description: 'Return the tutorial step content most relevant to a question so a central agent can quote exact instructions.',
     tags: ['content', 'steps'],
     examples: ['How do I define a CDS entity in the getting-started tutorial?'] },
+  { id: 'sap-terminology', name: 'Look up official SAP terminology',
+    description: 'Look up authoritative SAP product/service canonical names, abbreviations, public definitions, and old↔new rename history from the SAP Naming Center (lexical + semantic RAG).',
+    tags: ['terminology', 'naming', 'glossary', 'rag'],
+    examples: ['What replaced SAP Cloud Platform Integration Suite?', 'What is SAP Integration Suite?'] },
 ];
 SKILLS.forEach(Object.freeze);
 Object.freeze(SKILLS);

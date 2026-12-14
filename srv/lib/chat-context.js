@@ -38,6 +38,8 @@ Never include credentials, API keys, or production URLs in responses.`;
 
 const RAG_GUIDANCE = `When the getRelevantSteps tool returns step excerpts, treat them as authoritative ground truth for the question. Quote them naturally and cite each step inline using the form [tutorial-slug #stepNumber]. If no relevant steps come back (empty hits or all below the threshold), say so explicitly rather than guessing — invite the user to refine the question or use the searchTutorials tool to discover candidates.`;
 
+const NAMING_GUIDANCE = `When the user asks about official SAP product or service names, abbreviations, definitions, or product renames ("what is SAP X?", "what replaced Y?", "what was Z called before?"), call the lookupSapTerm tool. Treat the returned Naming Center definition, canonicalName, approvedAbbreviation, and formerlyKnownAs fields as authoritative ground truth, and mention both current and former names clearly when relevant.`;
+
 const BRANCHING_GUIDANCE = "When the user asks about branch choices, recommendations, or 'why this branch', call `getBranchRecommendation` rather than guessing — it returns the engine's recommendation with reason. Cite the recommended branch's label (not its key).";
 
 // What's New guidance (#1859). Appended on the learner path only when
@@ -437,7 +439,7 @@ export async function buildSystemPrompt(pageContext, user, settings = null) {
   // admin + devtoberfest + advocates + puzzle — none of those kinds register
   // the getUserProgress tool, so the guidance would dangle.
   const layers = [persona];
-  if (!isDevtoberfest && !isAdvocates && !isPuzzle) layers.push(RAG_GUIDANCE);
+  if (!isDevtoberfest && !isAdvocates && !isPuzzle) layers.push(RAG_GUIDANCE, NAMING_GUIDANCE);
   if (!isAdmin && !isDevtoberfest && !isAdvocates && !isPuzzle) layers.push(PROGRESS_GUIDANCE);
   // What's New guidance (#1859): learner path only, gated on whatsNewEnabled —
   // matches the getWhatsNew tool gate in buildToolRegistry.
