@@ -47,6 +47,7 @@ service.
 | `GET /build/slug-mapping` | slug → internal ID map |
 | `GET /build/mission/{slug}` | One mission's structure (including branch/alt-group metadata) |
 | `GET /build/tags` | Canonical tag taxonomy (`{ tags: string[] }`) — authoritative list for `primary_tag` and `tags` |
+| `GET /build/glossary` | Published SAP Naming Center glossary & canonical product terminology |
 | `GET /build/topics-gallery` | Topic gallery grouping |
 | `GET /build/topic-clusters` | Knowledge-graph topic clusters |
 | `GET /build/featured-topics` | Featured topics snapshot |
@@ -107,6 +108,7 @@ Typed OData **functions** (return structured shapes):
 - `GET /search/search_channels(query='cap',platform='YouTube',ownerScope='sap',limit=10)`
 - `GET /search/search_teched(query='agent',venue='BERLIN',limit=10)`
 - `GET /search/semantic_search(query='vector embeddings in HANA',corpus='tutorials',topK=5)`
+- `GET /search/lookup_sap_term(query='Cloud Foundry runtime',limit=10)`
 - `GET /search/getFacets(...)`
 
 There is also a public GraphQL surface at `POST /graphql/public`.
@@ -121,7 +123,7 @@ is the easiest way to give any MCP-capable agent live tutorial search, step-by-s
 markdown retrieval, and knowledge-graph traversal:
 
 ```
-https://developers.sap.com/mcp/search      # search_tutorials, get_tutorial, get_tutorial_step, list_missions, get_mission, search_events, search_channels, search_teched, semantic_search
+https://developers.sap.com/mcp/search      # search_tutorials, get_tutorial, get_tutorial_step, list_missions, get_mission, search_events, search_channels, search_teched, semantic_search, lookup_sap_term
 https://developers.sap.com/mcp/homepage    # get_recent_news, get_recent_videos, get_news_detail
 https://developers.sap.com/mcp/graph       # kg_prerequisites, kg_what_to_learn_next, kg_neighborhood, kg_shared_concepts, kg_search_concepts, kg_community, learningPath
 ```

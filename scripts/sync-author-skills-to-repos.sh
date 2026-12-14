@@ -7,15 +7,19 @@
 #
 # Differentiates public source repos vs private *-Contribution repos:
 #   - Public source repos (<name>, tutorial-repo-template):
-#       AGENTS.md (from templates/AGENTS.source.md)
+#       AGENTS.md (from templates/AGENTS.source.md or AGENTS.single-repo.md)
 #       CLAUDE.md (@AGENTS.md)
 #       .claude/skills/sap-tutorial-author/SKILL.md
 #       .claude/skills/sap-tutorial-branching/SKILL.md
 #       .claude/skills/sap-tutorial-freshness-upgrade/SKILL.md
+#       .claude/skills/sap-blog-to-tutorial/SKILL.md
+#       .claude/skills/sap-architecture-center-to-tutorial/SKILL.md
+#       .claude/skills/sap-tutorial-author-onboarding/SKILL.md
+#       (Single-repo topics also include sap-tutorial-quiz-and-grading/SKILL.md)
 #   - Private QA repos (<name>-Contribution, tutorial-repo-Contribution-template):
 #       AGENTS.md (from templates/AGENTS.contribution.md)
 #       CLAUDE.md (@AGENTS.md)
-#       All 3 skills above PLUS:
+#       All source skills above PLUS:
 #       .claude/skills/sap-tutorial-quiz-and-grading/SKILL.md
 #       .claude/skills/tutorial-qa-to-prod/SKILL.md
 #
@@ -51,6 +55,9 @@ SOURCE_SKILLS=(
   "sap-tutorial-author"
   "sap-tutorial-branching"
   "sap-tutorial-freshness-upgrade"
+  "sap-blog-to-tutorial"
+  "sap-architecture-center-to-tutorial"
+  "sap-tutorial-author-onboarding"
 )
 
 CONTRIB_EXTRA_SKILLS=(
