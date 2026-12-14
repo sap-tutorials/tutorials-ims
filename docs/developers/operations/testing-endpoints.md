@@ -349,7 +349,7 @@ Actions below are POST (`/author/<action>`, bare names accepted) unless noted.
 
 SAGE extension note: support for `hydrateRulesVr` / `saveRulesVrAnswers` is merged in the extension (PR #108) and ships with the next release after 2.1.3; the backend actions are live.
 
-Admin-side Naming Center operations live on `AdminService` (`/admin`, `Admin` scope): entities `NamingEntries`, `NamingTermMappings`, `NamingImportRuns`, and actions `importNamingWorkbook` (`{ fileBase64, filename, dryRun, force }`) and `linkNamingToConcepts` (`{ dryRun }`). The public glossary feed at `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe naming entries.
+Admin-side Naming Center operations live on `AdminService` (`/admin`, `Admin` scope): entities `NamingEntries`, `NamingTermMappings`, `NamingImportRuns`, and actions `importNamingWorkbook` (`{ fileBase64, filename, dryRun, force }`), `linkNamingToConcepts` (`{ dryRun }`), and `seedNamingEmbeddings` (`{ batchLimit, force }`, #3446). The public glossary feed at `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe naming entries.
 
 ---
 

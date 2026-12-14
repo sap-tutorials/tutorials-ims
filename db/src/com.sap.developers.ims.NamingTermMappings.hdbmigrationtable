@@ -1,0 +1,14 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_NamingTermMappings (
+  ID NVARCHAR(36) NOT NULL,
+  entry_ID NVARCHAR(36),
+  term NVARCHAR(250),
+  termLower NVARCHAR(250),
+  kind NVARCHAR(30),
+  replacementText NVARCHAR(250),
+  firstMentionText NVARCHAR(300),
+  confidence NVARCHAR(15) DEFAULT 'HIGH',
+  caseSensitive BOOLEAN DEFAULT FALSE,
+  ruleSummary NVARCHAR(500),
+  PRIMARY KEY(ID)
+)

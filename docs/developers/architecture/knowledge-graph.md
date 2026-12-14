@@ -124,7 +124,7 @@ Schema: `db/naming.cds`.
 
 | Entity | Purpose |
 |--------|---------|
-| `NamingEntries` | One row per Naming Center request (`requestId`, `canonicalName`, `approvedAbbreviation`, `definition`, `formerlyKnownAs`, author-only guidance fields, parsed rule flags). Editorial overlay columns (`isGlossaryTerm`, `isInLocalBundle`, `shortTooltip`, `publicDocsUrl`, `concept`, embeddings) survive re-imports. |
+| `NamingEntries` | One row per Naming Center request (`requestId`, `canonicalName`, `approvedAbbreviation`, `definition`, `formerlyKnownAs`, author-only guidance fields, parsed rule flags, `embedding`/`embeddingVec`). Editorial overlay columns (`isGlossaryTerm`, `isInLocalBundle`, `shortTooltip`, `publicDocsUrl`, `concept`) survive re-imports; stale embeddings are cleared when `contentHash` changes so updated rows re-embed automatically (#3446). |
 | `NamingTermMappings` | Flattened lookup of trigger terms (`DEPRECATED_NAME`, `TRANCHE_RENAME`, `INCORRECT_TERM`, `INCORRECT_PHRASE`, `APPROVED_ABBR`, `CANONICAL_NAME`) with `replacementText` and `confidence` (`HIGH` / `CONTEXTUAL`). |
 | `NamingImportRuns` | Audit trail of imports (source file SHA-256, inserted / updated / unchanged counts). |
 
@@ -142,16 +142,26 @@ definition, former names, tooltip, docs URL). Author / Admin / SAGE surfaces
 use `projectAuthorNamingEntry`, which adds usage guidance, incorrect terms,
 naming history, `brandUrl`, and PPMS number.
 
+**Embeddings & RAG (#3446).** `srv/jobs/naming-embedding-job.js` (nightly job
+`naming-embedding-backfill` at `03:27 UTC`, plus `AdminService.seedNamingEmbeddings`)
+populates `NamingEntries.embeddingVec` (`REAL_VECTOR(1536)`) from **public-safe
+fields only** (`canonicalName`, `approvedAbbreviation`, `nameType`,
+`productCategory`, `descriptors`, `formerlyKnownAs`, `definition`). Per the
+`#2810` forward rule, HANA defaults to DB-native `VECTOR_EMBEDDING` over
+`TUTORIALS_AICORE` (`text-embedding-3-small.1`), falling back cleanly to the
+Node `embed()` client if needed.
+
 **Consumers.**
 
 | Surface | How |
 |---------|-----|
 | KG concepts | `AdminService.linkNamingToConcepts(dryRun)` (`linkConceptsToNaming`) matches active `Concepts` to entries by slug, canonical name, abbreviation, or term mapping; sets `NamingEntries.concept`, aligns `Concepts.name` to the canonical name, seeds a `DRAFT` description from the public definition when the concept has none (never overwrites an existing or `APPROVED` one), and inserts `ConceptAliases` with `source = 'NAMING_CENTER'` so search resolves old names and acronyms. |
 | Glossary | Anonymous `GET /build/glossary` merges `hugo/data/glossary.yaml` with public-safe entries flagged `isGlossaryTerm` (`buildGlossaryFeed`). |
-| MCP | Anonymous `SearchService` function `lookup_sap_term(query, limit)` (public-safe fields only; resolves outdated names via term mappings). |
-| Joule | `expandQueryWithNaming()` expands legacy names before `searchTutorials` / `getRelevantSteps` retrieval; see [Joule](./joule.md). |
+| Public Search | `SearchService.SearchableItems` runs bidirectional `expandQueryWithNaming()` (old → new AND new → old) via OR-variant word-boundary predicates so searching either an old or new product name returns tutorials using both names (#3446). |
+| MCP | Anonymous `SearchService` exposes `lookup_sap_term(query, limit)` (lexical + cosine vector fallback, public-safe fields only) and `semantic_search` with `corpus='naming'` (and included in `corpus='all'`), plus bidirectional query expansion before embedding (#3446). |
+| Joule & A2A | Dedicated `lookupSapTerm` tool (and A2A `sap-terminology` skill) for direct authoritative terminology/rename answers, plus bidirectional `expandQueryWithNaming()` before `getRelevantSteps` and `searchTutorials`; see [Joule](./joule.md). |
 | Freshness detector | `scanProductNaming()` adds `category: 'product-naming'` findings from HIGH-confidence rules (fail-open). |
-| Authors / SAGE | `AuthorService` and `AuthorSageService` expose `getNamingBundle(etag)` (ETag-cached rule bundle for the fast local linter), `lookupNaming(query, limit)`, and `auditMarkdownNaming(markdown)`; scope `Tutorial.Author`. |
+| Authors / SAGE | `AuthorService` and `AuthorSageService` expose `getNamingBundle(etag)` (ETag-cached rule bundle for the fast local linter), `lookupNaming(query, limit)` (with semantic vector fallback), and `auditMarkdownNaming(markdown)`; scope `Tutorial.Author`. |
 
 For the approved-name rename program itself, see
 [Product naming update plan](../operations/product-naming-update-plan.md).

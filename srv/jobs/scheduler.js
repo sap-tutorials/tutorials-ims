@@ -1238,6 +1238,18 @@ export function registerJobs() {
     fn: (logId) => import('./freshness-corpus-embedding-job.js').then(m => m.runFreshnessCorpusEmbedding(logId)),
   });
 
+  // #3446: nightly SAP Naming Center embedding backfill (DB-native HANA
+  // VECTOR_EMBEDDING over TUTORIALS_AICORE, with Node fallback). Runs at
+  // 03:27 UTC — off-minute between freshness-corpus-embedding (:17) and
+  // embedding-orphan-prune (:30).
+  registerJob({
+    jobName: 'naming-embedding-backfill',
+    schedule: '27 3 * * *',
+    ttlMs: 1800000,
+    description: 'Backfill NamingEntries embeddings for semantic search & Joule RAG',
+    fn: (logId) => import('./naming-embedding-job.js').then(m => m.runNamingEmbeddingBackfill(logId)),
+  });
+
   // Task 9 (spec 2026-08-22): nightly bulk tutorial freshness scan.
   // Default OFF — gated by FRESHNESS_SCAN_ENABLED env var; self-skips when unset.
   // 04:23 UTC is already used by fetch-blog-posts (daily) and publish-timings-

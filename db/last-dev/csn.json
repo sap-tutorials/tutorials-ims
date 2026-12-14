@@ -4459,6 +4459,404 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_SAGERELEASES"
     },
+    "com.sap.developers.ims.NamingEntries": {
+      "kind": "entity",
+      "@assert.unique.requestId": [
+        {
+          "=": "requestId"
+        }
+      ],
+      "@assert.unique.slugField": [
+        {
+          "=": "slug"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "requestId": {
+          "type": "cds.String",
+          "length": 32,
+          "@cds.persistence.name": "REQUESTID"
+        },
+        "slug": {
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "SLUG"
+        },
+        "canonicalName": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "CANONICALNAME"
+        },
+        "status": {
+          "type": "cds.String",
+          "length": 20,
+          "default": {
+            "val": "Approved"
+          },
+          "@cds.persistence.name": "STATUS"
+        },
+        "nameType": {
+          "type": "cds.String",
+          "length": 50,
+          "@cds.persistence.name": "NAMETYPE"
+        },
+        "productCategory": {
+          "type": "cds.String",
+          "length": 60,
+          "@cds.persistence.name": "PRODUCTCATEGORY"
+        },
+        "industryLob": {
+          "type": "cds.String",
+          "length": 100,
+          "@cds.persistence.name": "INDUSTRYLOB"
+        },
+        "relationships": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "RELATIONSHIPS"
+        },
+        "descriptors": {
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "DESCRIPTORS"
+        },
+        "approvedAbbreviation": {
+          "type": "cds.String",
+          "length": 200,
+          "@cds.persistence.name": "APPROVEDABBREVIATION"
+        },
+        "trademark": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "TRADEMARK"
+        },
+        "approvedDateRaw": {
+          "type": "cds.String",
+          "length": 40,
+          "@cds.persistence.name": "APPROVEDDATERAW"
+        },
+        "approvedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "APPROVEDAT"
+        },
+        "definition": {
+          "type": "cds.String",
+          "length": 5000,
+          "@cds.persistence.name": "DEFINITION"
+        },
+        "formerlyKnownAs": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "FORMERLYKNOWNAS"
+        },
+        "brandUrl": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "BRANDURL"
+        },
+        "ppmsNumber": {
+          "type": "cds.String",
+          "length": 30,
+          "@cds.persistence.name": "PPMSNUMBER"
+        },
+        "usageGuidance": {
+          "type": "cds.String",
+          "length": 5000,
+          "@cds.persistence.name": "USAGEGUIDANCE"
+        },
+        "usageNotes": {
+          "type": "cds.String",
+          "length": 5000,
+          "@cds.persistence.name": "USAGENOTES"
+        },
+        "namingHistory": {
+          "type": "cds.String",
+          "length": 4000,
+          "@cds.persistence.name": "NAMINGHISTORY"
+        },
+        "incorrectTermsRaw": {
+          "type": "cds.String",
+          "length": 1000,
+          "@cds.persistence.name": "INCORRECTTERMSRAW"
+        },
+        "translatable": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "TRANSLATABLE"
+        },
+        "translationNote": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "TRANSLATIONNOTE"
+        },
+        "onPriceList": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ONPRICELIST"
+        },
+        "forbidSapPrefix": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "FORBIDSAPPREFIX"
+        },
+        "forbidAbbreviation": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "FORBIDABBREVIATION"
+        },
+        "requiresLowercase": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "REQUIRESLOWERCASE"
+        },
+        "isInLocalBundle": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISINLOCALBUNDLE"
+        },
+        "isGlossaryTerm": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISGLOSSARYTERM"
+        },
+        "shortTooltip": {
+          "type": "cds.String",
+          "length": 350,
+          "@cds.persistence.name": "SHORTTOOLTIP"
+        },
+        "publicDocsUrl": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "PUBLICDOCSURL"
+        },
+        "concept_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "concept",
+          "@cds.persistence.name": "CONCEPT_ID"
+        },
+        "contentHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "CONTENTHASH"
+        },
+        "ingestBatch": {
+          "type": "cds.String",
+          "length": 40,
+          "@cds.persistence.name": "INGESTBATCH"
+        },
+        "embedding": {
+          "type": "cds.LargeBinary",
+          "@cds.persistence.name": "EMBEDDING"
+        },
+        "embeddingVec": {
+          "type": "cds.Vector",
+          "length": 1536,
+          "@cds.persistence.name": "EMBEDDINGVEC"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "requestId": {
+            "paths": [
+              {
+                "ref": [
+                  "requestId"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.NamingEntries"
+          },
+          "slugField": {
+            "paths": [
+              {
+                "ref": [
+                  "slug"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.NamingEntries"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES"
+    },
+    "com.sap.developers.ims.NamingTermMappings": {
+      "kind": "entity",
+      "doc": "Flattened, indexed lookup table for SAGE diagnostics, freshness detector,\nKG alias resolution, and Joule query expansion.",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "entry_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "entry",
+          "@cds.persistence.name": "ENTRY_ID"
+        },
+        "term": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "TERM"
+        },
+        "termLower": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "TERMLOWER"
+        },
+        "kind": {
+          "type": "cds.String",
+          "length": 30,
+          "@cds.persistence.name": "KIND"
+        },
+        "replacementText": {
+          "type": "cds.String",
+          "length": 250,
+          "@cds.persistence.name": "REPLACEMENTTEXT"
+        },
+        "firstMentionText": {
+          "type": "cds.String",
+          "length": 300,
+          "@cds.persistence.name": "FIRSTMENTIONTEXT"
+        },
+        "confidence": {
+          "type": "cds.String",
+          "length": 15,
+          "default": {
+            "val": "HIGH"
+          },
+          "@cds.persistence.name": "CONFIDENCE"
+        },
+        "caseSensitive": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "CASESENSITIVE"
+        },
+        "ruleSummary": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "RULESUMMARY"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_NAMINGTERMMAPPINGS"
+    },
+    "com.sap.developers.ims.NamingImportRuns": {
+      "kind": "entity",
+      "doc": "Audit trail of Naming Center imports (CLI or Admin UI).",
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "sourceFilename": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "SOURCEFILENAME"
+        },
+        "sourceSha256": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "SOURCESHA256"
+        },
+        "totalRows": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "TOTALROWS"
+        },
+        "insertedCount": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "INSERTEDCOUNT"
+        },
+        "updatedCount": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "UPDATEDCOUNT"
+        },
+        "unchangedCount": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "UNCHANGEDCOUNT"
+        },
+        "mappingsCount": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "MAPPINGSCOUNT"
+        },
+        "initiatedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "INITIATEDBY"
+        },
+        "summaryJson": {
+          "type": "cds.String",
+          "length": 5000,
+          "@cds.persistence.name": "SUMMARYJSON"
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_NAMINGIMPORTRUNS"
+    },
     "com.sap.developers.ims.HomepageFeaturedTopics": {
       "kind": "entity",
       "@assert.unique.concept": [

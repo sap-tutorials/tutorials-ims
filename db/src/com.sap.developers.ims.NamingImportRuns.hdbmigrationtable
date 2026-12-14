@@ -1,0 +1,18 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_NamingImportRuns (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  sourceFilename NVARCHAR(255),
+  sourceSha256 NVARCHAR(64),
+  totalRows INTEGER,
+  insertedCount INTEGER,
+  updatedCount INTEGER,
+  unchangedCount INTEGER,
+  mappingsCount INTEGER,
+  initiatedBy NVARCHAR(255),
+  summaryJson NVARCHAR(5000),
+  PRIMARY KEY(ID)
+)

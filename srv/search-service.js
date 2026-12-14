@@ -9,7 +9,7 @@ import { semanticSearch, clampTopK } from './lib/semantic-search.js';
 import { filterServableSlugs } from './lib/servable-slugs.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { createIpRateLimiter, IpRateLimitError } from './lib/ip-rate-limit.js';
-import { lookupNamingTerms } from './lib/naming/naming-queries.js'; // #3384 Phase 4
+import { lookupNamingTerms, expandQueryWithNaming } from './lib/naming/naming-queries.js'; // #3384 Phase 4, #3446
 
 const LOG = cds.log('search-service');
 
@@ -125,6 +125,19 @@ const STOPWORDS = new Set([
   'of', 'on', 'or', 'so', 'the', 'to', 'with',
 ]);
 
+function tokenizeSearchPhrase(term) {
+  return String(term ?? '')
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+}
+
+function _tokenAnyColumnSQL(tok) {
+  const lit = _safeQuotedLiteral(tok);
+  return `(${_padCol('title')} like ${lit} or ${_padCol('description')} like ${lit} or ${_padCol('primaryTag')} like ${lit} or ${_padCol('tagBag')} like ${lit})`;
+}
+
 // Word-boundary search across @cds.search columns (title, description, primaryTag, tagBag).
 //
 // Substring LIKE matches "CAP" inside "Capture/Capability"; HANA fuzzy matches
@@ -135,29 +148,69 @@ const STOPWORDS = new Set([
 // search requires every token to match somewhere across the four columns) —
 // but stopwords (`in`, `on`, `to`, …) are filtered first so incomplete typing
 // like "abap in " doesn't drop the result set to zero.
-function applyWordBoundarySearch(query, term) {
-  const tokens = String(term ?? '')
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
-  if (!tokens.length) return tokens;
-
-  for (const tok of tokens) {
-    const safe = tok.replace(/[%_]/g, '');
-    if (!safe) continue;
-    const padded = `% ${safe} %`;
-    // The replace chain works on both HANA and SQLite — ANSI replace + lower +
-    // coalesce. Separators chosen to cover hyphenated tags (sap-btp--abap-…),
-    // namespaced tags (products>sap-hana), and prose punctuation.
-    query.where`(
-      (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(title,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-      or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(description,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-      or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(primaryTag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-      or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(tagBag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-    )`;
+//
+// #3446: When `variants` carries bidirectional SAP Naming Center alternatives
+// (e.g. searching an old product name also checks the new canonical name, and
+// searching a new canonical name also checks its former name(s)), each variant's
+// tokens AND together and variants OR together so tutorials using EITHER name
+// surface in one search.
+function applyWordBoundarySearch(query, term, variants = null) {
+  const rawVariants = Array.isArray(variants) && variants.length > 1 ? variants : [term];
+  const variantTokenSets = [];
+  const seenKeys = new Set();
+  for (const v of rawVariants) {
+    const toks = tokenizeSearchPhrase(v);
+    if (!toks.length) continue;
+    const key = [...toks].sort().join(' ');
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    variantTokenSets.push(toks);
   }
-  return tokens;
+  if (!variantTokenSets.length) return [];
+
+  if (variantTokenSets.length === 1) {
+    const tokens = variantTokenSets[0];
+    for (const tok of tokens) {
+      const safe = tok.replace(/[%_]/g, '');
+      if (!safe) continue;
+      const padded = `% ${safe} %`;
+      // The replace chain works on both HANA and SQLite — ANSI replace + lower +
+      // coalesce. Separators chosen to cover hyphenated tags (sap-btp--abap-…),
+      // namespaced tags (products>sap-hana), and prose punctuation.
+      query.where`(
+        (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(title,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
+        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(description,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
+        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(primaryTag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
+        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(tagBag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
+      )`;
+    }
+    return tokens;
+  }
+
+  // Multi-variant bidirectional naming OR clause: (v1_tok1 AND v1_tok2 ...) OR (v2_tok1 AND ...)
+  const variantClauses = [];
+  const unionTokens = [];
+  const seenTok = new Set();
+  for (const toks of variantTokenSets) {
+    const tokenClauses = [];
+    for (const tok of toks) {
+      const safe = tok.replace(/[%_'\\]/g, '');
+      if (!safe) continue;
+      tokenClauses.push(_tokenAnyColumnSQL(safe));
+      if (!seenTok.has(safe)) {
+        seenTok.add(safe);
+        unionTokens.push(safe);
+      }
+    }
+    if (tokenClauses.length) {
+      variantClauses.push(`(${tokenClauses.join(' and ')})`);
+    }
+  }
+  if (variantClauses.length) {
+    const orExpr = cds.parse.expr(`(${variantClauses.join(' or ')})`);
+    query.where(orExpr);
+  }
+  return unionTokens;
 }
 
 // Build the per-column "any token matches" OR fragment using the same
@@ -295,7 +348,23 @@ export default class SearchService extends cds.ApplicationService {
       const phrase = search.map((e) => e?.val ?? '').join(' ').trim();
       if (!phrase) return;
       delete sel.search;
-      const tokens = applyWordBoundarySearch(req.query, phrase);
+      // #3446: Bidirectionally expand old ↔ new SAP product names so searching
+      // an old name returns tutorials using the new name and vice versa.
+      // Fail-open to the original phrase if the Naming Center tables are absent.
+      let queryVariants = [phrase];
+      let effectiveKgPhrase = phrase;
+      try {
+        const expanded = await expandQueryWithNaming(phrase);
+        if (Array.isArray(expanded?.queryVariants) && expanded.queryVariants.length > 1) {
+          queryVariants = expanded.queryVariants;
+        }
+        if (expanded?.expandedQuery) {
+          effectiveKgPhrase = expanded.expandedQuery;
+        }
+      } catch {
+        // fail-open
+      }
+      const tokens = applyWordBoundarySearch(req.query, phrase, queryVariants);
 
       // Fetch flag once per request. Failure to read ChatSettings → skip KG
       // silently and use fuzzy-only rank (same behaviour as flag=false).
@@ -306,7 +375,7 @@ export default class SearchService extends cds.ApplicationService {
         if (settings?.searchKgRerankEnabled) {
           const { model: embeddingModel } = await resolveEmbeddingSettings();
           const signal = await computeKgSignal({
-            phrase,
+            phrase: effectiveKgPhrase,
             db: cds.db,
             embeddingModel,
             enabled: true,

@@ -21,6 +21,7 @@ export const SKILL_TOOL_MAP = {
   'user-progress':    { tool: 'getUserProgress' },
   'knowledge-graph':  { tool: 'expandSearchConcepts', arg: 'query' },
   'tutorial-steps':   { tool: 'getRelevantSteps', arg: 'question' },
+  'sap-terminology':  { tool: 'lookupSapTerm', arg: 'query' },
 };
 
 export function resolveSkillId(message, params) {

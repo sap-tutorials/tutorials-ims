@@ -127,8 +127,8 @@ extend service SearchService {
       embedding vectors and NEVER accepts a caller-supplied vector. Off (503)
       unless ChatSettings.semanticSearchEnabled is set. Fails open ([]) on any
       retrieval error so a backfill gap never surfaces as an error to an agent.
-      @param query    Free-text query. Empty → []. The server embeds this.
-      @param corpus   'tutorials' (default) | 'concepts' | 'external' | 'teched' | 'all'.
+      @param query    Free-text query. Empty → []. The server embeds this (with bidirectional old↔new SAP product name expansion).
+      @param corpus   'tutorials' (default) | 'concepts' | 'external' | 'teched' | 'naming' | 'all'.
       @param topK     Max results, clamped [1, 50]. Default ChatSettings.embeddingTopK (5).
       @param minScore Cosine floor; rows below are dropped. Default ChatSettings.embeddingMinScore (0.25). */
   @(requires: 'any')

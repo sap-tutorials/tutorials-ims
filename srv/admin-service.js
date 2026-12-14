@@ -3617,6 +3617,13 @@ export default class AdminService extends cds.ApplicationService {
       return linkConceptsToNaming({ db, commit: dryRun !== true });
     });
 
+    this.on('seedNamingEmbeddings', async (req) => {
+      const { batchLimit, force = false } = req.data || {};
+      const { runNamingEmbeddingBackfill } = await import('./jobs/naming-embedding-job.js');
+      const db = await cds.connect.to('db');
+      return runNamingEmbeddingBackfill(null, { db, batchLimit, force: force === true });
+    });
+
     // Task 17 (#600) — audit listener for the TutorialProgressReset event
     // declared in srv/developer-service.cds and emitted by the reset action
     // in srv/developer-service.js. cds.emit + cds.on share the same in-process

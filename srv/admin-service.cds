@@ -1271,6 +1271,16 @@ service AdminService {
     dryRun             : Boolean;
   };
 
+  @requires: 'Admin'
+  action seedNamingEmbeddings(batchLimit : Integer, force : Boolean) returns {
+    processed : Integer;
+    embedded  : Integer;
+    skipped   : Integer;
+    failed    : Integer;
+    remaining : Integer;
+    mode      : String;
+  };
+
   // Phase 2-B (#464): Secrets-visibility metadata-only.
   // Full CRUD over tracked-secret rows. NOT @odata.singleton — this is a list,
   // not a singleton (unlike ChatSettings / KnowledgeGraphSettings).
