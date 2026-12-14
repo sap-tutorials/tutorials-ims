@@ -438,8 +438,8 @@ jobs:
   fork-rules-guard:
     name: Fork PR Guard (Block Cleartext rules.vr)
     # Runs without secrets on fork PRs so cleartext quiz/code-check answers
-    # cannot slip onto `main` when `pr-qa-and-rules` is skipped (#3449).
-    if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+    # are flagged and fail the PR check when `pr-qa-and-rules` is skipped (#3449).
+    if: ${{ github.event.pull_request.head.repo != null && github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -455,7 +455,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           TARGET_REPO: ${{ github.repository }}
         run: |
-          CHANGED_RULES_FILES=$(git diff --name-only --diff-filter=d "$BASE_SHA" "$HEAD_SHA" \
+          CHANGED_RULES_FILES=$(git diff --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" \
             | grep -E '^tutorials/[^/]+/rules\.vr$' || true)
           export CHANGED_RULES_FILES
           node - <<'FORK_GUARD_EOF'
@@ -474,9 +474,8 @@ jobs:
             `External contributors can submit Markdown-only fork PRs without modifying quiz answers.`
           );
 
-          function extractSection(raw, name) {
-            const m = raw.match(new RegExp(`###${name}[^\\n]*\\n([\\s\\S]*?)(?=\\n###|$)`));
-            return m ? m[1].trim() : '';
+          function stripInlineHeaderValue(rawHeaderRest) {
+            return (rawHeaderRest || '').replace(/^[:\s]+/, '').trim();
           }
 
           let failed = false;
@@ -494,11 +493,15 @@ jobs:
               if (curStep === null) return;
               const bRaw = block.join('\n');
               const ruleM = bRaw.match(/###Rule\s*\n([\s\S]*?)(?=\n\s*###|$)/);
-              const mM = bRaw.match(/###Match\s*\n([\s\S]*?)(?=\n\s*###|$)/);
+              const mM = bRaw.match(/###Match([^\n]*)(?:\n([\s\S]*?))?(?=\n\s*###|$)/);
               if (mM) {
                 const ruleType = (ruleM?.[1] || '').trim().toLowerCase();
-                const matchContent = mM[1].trim();
+                const inlineMatch = stripInlineHeaderValue(mM[1]);
+                const matchContent = (mM[2] || '').trim();
                 const isMcq = ruleType === 'single-choice' || ruleType === 'multiple-choice';
+                if (inlineMatch && inlineMatch !== SENTINEL) {
+                  violations.push(`cleartext inline ###Match answer in [VALIDATE_${curStep}]`);
+                }
                 if (isMcq) {
                   const hasChecked = matchContent
                     .split('\n')
@@ -517,10 +520,16 @@ jobs:
             const flushCodeCheck = () => {
               if (curCcStep === null) return;
               const bRaw = block.join('\n');
-              const hasRefSec = /###ReferenceSolution[^\n]*\n/.test(bRaw);
-              const refContent = hasRefSec ? extractSection(bRaw, 'ReferenceSolution') : '';
-              if (hasRefSec && refContent && refContent !== SENTINEL) {
-                violations.push(`cleartext ###ReferenceSolution in [CODECHECK_${curCcStep}]`);
+              const refM = bRaw.match(/###ReferenceSolution([^\n]*)(?:\n([\s\S]*?))?(?=\n\s*###|$)/);
+              if (refM) {
+                const inlineRef = stripInlineHeaderValue(refM[1]);
+                const refContent = (refM[2] || '').trim();
+                if (inlineRef && inlineRef !== SENTINEL) {
+                  violations.push(`cleartext inline ###ReferenceSolution in [CODECHECK_${curCcStep}]`);
+                }
+                if (refContent && refContent !== SENTINEL) {
+                  violations.push(`cleartext ###ReferenceSolution in [CODECHECK_${curCcStep}]`);
+                }
               }
               curCcStep = null;
               block = [];

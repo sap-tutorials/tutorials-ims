@@ -176,28 +176,28 @@ If you work on multiple tutorials at once — or run parallel AI coding agents a
 ```bash
 # From your primary clone of sap-tutorials/<repo>
 git fetch origin
-git worktree add ../wt-abap-cloud-ui -b fix/typo-in-abap-cloud-ui origin/main
-cd ../wt-abap-cloud-ui
+git worktree add --no-track ../wt-abap-cloud-ui/<repo> -b fix/typo-in-abap-cloud-ui origin/main
+cd ../wt-abap-cloud-ui/<repo>
 
 # Edit, commit, push to origin (sap-tutorials/<repo>), and open a PR
 git push -u origin fix/typo-in-abap-cloud-ui
 gh pr create --base main --title "Fix broken image path in abap-cloud-ui-from-interface"
 
 # After your PR is merged, remove the local worktree and branch
-cd ../abap-core-development
-git worktree remove ../wt-abap-cloud-ui
+cd ../../<repo>
+git worktree remove ../wt-abap-cloud-ui/<repo>
 git branch -D fix/typo-in-abap-cloud-ui
 git fetch --prune
 ```
 
-Because every linked worktree pushes directly to `origin` (`sap-tutorials/<repo>`), GitHub treats it identically to a regular same-repo branch — QA previews, `rules.vr` answer sync, and `git pull --rebase` after bot commits all work end-to-end. Remember to branch from `origin/main` (do not run `git checkout main` inside a linked worktree while `main` is checked out in the primary clone).
+Because every linked worktree pushes directly to `origin` (`sap-tutorials/<repo>`), GitHub treats it identically to a regular same-repo branch — QA previews, `rules.vr` answer sync, and `git pull --rebase` after bot commits all work end-to-end. Remember to branch from `origin/main` with `--no-track` (do not run `git checkout main` inside a linked worktree while `main` is checked out in the primary clone), and push with `git push -u origin <branch>`.
 
 ---
 
 ## 5. Step by step — external contributors without write access (fork + PR)
 
 Use this **only** if you are an external community contributor or `git push` to a new branch fails with a
-`403`/permission error. SAP-internal authors with write access should use §4 (branches or Git worktrees) instead of forks. On migrated single-repo topics, fork PRs are **Markdown-only** — an automated CI guard blocks cleartext `rules.vr` answers on fork PRs.
+`403`/permission error. SAP-internal authors with write access should use §4 (branches or Git worktrees) instead of forks. On migrated single-repo topics, fork PRs are **Markdown-only** — `Fork PR Guard` fails the PR check if any changed `rules.vr` contains cleartext answers.
 
 ```bash
 # 1. Fork via the CLI (or click "Fork" on the repo page in the browser)
@@ -350,8 +350,8 @@ Applies to topic repos that have been migrated to the [single-repo model](single
 | Branch cleanup | Head branches are **deleted automatically** after merge. |
 | Review | The same org ruleset rules as the public repos in §1 (≥ 1 approval, last-push approval, no direct pushes). |
 | Bot sync commit | If your PR adds a new quiz question or changes an answer, the workflow stores the answer in the platform and pushes a commit `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` to **your PR branch** as `sap-tutorials-bot`. Run `git pull` before your next push. The commit is a new push to the PR, so — as with any push — it may dismiss an existing approval; ask the reviewer to re-approve if that happens. |
-| Git worktrees | **Fully supported.** Linked worktrees created from a direct clone of `sap-tutorials/<repo>` push same-repo branches, so QA preview, bot `rules.vr` sync, and `git pull --rebase` work end-to-end — ideal for parallel work and parallel AI agents. Branch from `origin/main` (not `git checkout main` inside a linked worktree) and remove the worktree after merge. |
-| Fork PRs | **Not recommended for internal authors; Markdown-only for external contributors.** Fork PRs get **no QA preview and no answer sync** (forks have no access to repo secrets), and the `Fork PR Guard` job **fails the PR** if any changed `rules.vr` contains cleartext `[x]`, `###Match`, or `###ReferenceSolution` answers (#3449). Authors with write access should use same-repo branches or Git worktrees instead of forks. |
+| Git worktrees | **Fully supported.** Linked worktrees created from a direct clone of `sap-tutorials/<repo>` push same-repo branches, so QA preview, bot `rules.vr` sync, and `git pull --rebase` work end-to-end — ideal for parallel work and parallel AI agents. Branch from `origin/main` with `--no-track` (not `git checkout main` inside a linked worktree), push with `git push -u origin <branch>`, and remove the worktree after merge. |
+| Fork PRs | **Not recommended for internal authors; Markdown-only for external contributors.** Fork PRs get **no QA preview and no answer sync** (forks have no access to repo secrets), and the `Fork PR Guard` job **fails the PR check** if any changed `rules.vr` contains cleartext `[x]`, `###Match`, or `###ReferenceSolution` answers (#3449; reviewers must not merge a red fork PR, and repos may enforce it as a required status check). Authors with write access should use same-repo branches or Git worktrees instead of forks. |
 | Clones | After a repo's history is compacted during migration, do a **one-time fresh clone** (`rm -rf <repo>`, then clone again); old clones have unrelated history. Contributor credits are preserved by the platform. |
 
 > [!NOTE]
