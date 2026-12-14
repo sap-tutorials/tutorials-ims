@@ -39,9 +39,12 @@ Asked to "set up a new repo in sap-tutorials", "create the main and
 - **Authoring skills (`AGENTS.md`, `CLAUDE.md`, `.claude/skills/`) are seeded automatically.**
   `provision.sh` invokes `scripts/sync-author-skills-to-repos.sh --pair <name>` to push
   the canonical authoring skills from `tutorials-ims/skills/` into both new repos
-  (`sap-tutorial-author`, `sap-tutorial-branching`, and `sap-tutorial-freshness-upgrade`
-  on the public repo, plus `sap-tutorial-quiz-and-grading` and `tutorial-qa-to-prod`
-  on the private `-Contribution` repo). To update the template repos or roll out skill
+  (`sap-tutorial-author`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`,
+  `sap-blog-to-tutorial`, `sap-architecture-center-to-tutorial`, and
+  `sap-tutorial-author-onboarding` on the public repo — plus
+  `sap-tutorial-quiz-and-grading` on single-repo topics, or both
+  `sap-tutorial-quiz-and-grading` and `tutorial-qa-to-prod` on the private
+  `-Contribution` repo). To update the template repos or roll out skill
   updates across existing org repos, run `scripts/sync-author-skills-to-repos.sh --templates`
   or `scripts/sync-author-skills-to-repos.sh --all --pr`.
 - **No tutorials-ims code change.** The platform auto-discovers any org repo

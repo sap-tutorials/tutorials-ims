@@ -37,7 +37,10 @@ skills/
 | [`sap-tutorial-author`](sap-tutorial-author/SKILL.md) | Write, modernize, and lint SAP developer tutorials (`parser: v2`). Covers frontmatter & live `/build/tags` validation, step pacing (`{time=5m optional}`), UI directives (`:ui`, `:menu`, `:kbd`, `:icon`, `:ask`), callouts (`[!NOTE]`, `[!RESULT]`, `[!HINT]`, `[!SOLUTION]`, `[!TROUBLESHOOT]`), code blocks (`console`, `tree`, diff/focus, `:::walkthrough`), smart links (`:tutorial`, `::requires`, `::include`), rich media (`:::figure`, `::compare`, hotspots, `::cast`, `::diagram`, sortable tables), variables/placeholders, and pre-PR lint checks. |
 | [`sap-tutorial-quiz-and-grading`](sap-tutorial-quiz-and-grading/SKILL.md) | Author and maintain `rules.vr` validation files in `sap-tutorials/<repo>` (single-repo topics; answers are kept in the platform via `@stored-in-ims`) or `sap-tutorials/<repo>-Contribution` (topics not yet migrated) - single/multiple-choice quizzes, AI-graded free-text answers (`###Grading: ai-judged`), build-time `[AUTOAUTHOR_*]` & `[AUTOAUTHOR_VIDEO_*]`, domain `[GRADING_CONTEXT]`, `[CODECHECK_N]` code grading, and `[ASSERT_N]` executable verification specs (which power downloadable `verify.sh` skill bundles). |
 | [`sap-tutorial-branching`](sap-tutorial-branching/SKILL.md) | Design and author multi-path tutorials and missions — choosing between OS-conditional `[OPTION BEGIN]` blocks (`osOverrides`), Synced Option Tabs (`sync=runtime\|account\|ide`, `syncTabs: auto`, custom `syncGroups`), in-tutorial `[BRANCH_BEGIN ...]` groups, step skip-runs (`skipIf`), and branched missions. |
-| [`sap-tutorial-freshness-upgrade`](sap-tutorial-freshness-upgrade/SKILL.md) | Audit and upgrade existing tutorials for technical freshness, deprecated CLI flags (`cf` v8, `@sap/cds` 7–10, `npm`), CAP 10 breaking changes, `testedWith` declarations, provenance confidence, and the 27 approved SAP product/service name changes (Tranches 1 & 2). |
+| [`sap-tutorial-freshness-upgrade`](sap-tutorial-freshness-upgrade/SKILL.md) | Audit and upgrade existing tutorials for technical freshness, deprecated CLI flags (`cf` v8, `@sap/cds` 7–10, `npm`), CAP 10 breaking changes, `testedWith` declarations, provenance confidence, SAP Naming Center verification (`lookup_sap_term` / `/build/glossary`), and the 27 approved SAP product/service name changes (Tranches 1 & 2). |
+| [`sap-blog-to-tutorial`](sap-blog-to-tutorial/SKILL.md) | Convert an existing online blog post (SAP Community, Medium, Dev.to, GitHub Pages, or local HTML/Markdown) and its images into a `parser: v2` SAP developer tutorial with localized images, semantic directives, verified `/build/tags`, optional `rules.vr`, and a single-repo PR. |
+| [`sap-architecture-center-to-tutorial`](sap-architecture-center-to-tutorial/SKILL.md) | Import and adapt an SAP Architecture Center item (`architecture.learning.sap.com` / `SAP/architecture-center` `dev` branch) into a hands-on `parser: v2` tutorial — converting Docusaurus MDX/admonitions, acquiring or exporting `.drawio` diagrams as accessible `::diagram` SVGs/PNGs, translating architectural flows into timed steps, and opening a PR with source attribution. |
+| [`sap-tutorial-author-onboarding`](sap-tutorial-author-onboarding/SKILL.md) | Interactive step-by-step onboarding coach for new SAP Developers tutorial authors grounded in [`mission-tutorial-authoring`](https://developers.sap.com/tutorials/mission-tutorial-authoring) (6 groups, 25 tutorials) — GitHub access, `Tutorials Author` BTP role, Git/VS Code/worktrees, SAGE setup, first tutorial & `rules.vr`, QA preview, and PR publish. |
 | [`tutorial-qa-to-prod`](tutorial-qa-to-prod/SKILL.md) | Legacy dual-repo only: promote a QA-previewed tutorial from `sap-tutorials/<product>-Contribution` (`/tutorials-qa/<slug>`) to the canonical `sap-tutorials/Tutorials` PROD repo via `gh api`, with drift & authoring-aid guards and cross-linked PRs. For migrated single-repo topics the PR is the QA preview and squash-merge publishes. |
 
 ## Distributing author skills to `sap-tutorials/*` repositories
@@ -51,7 +54,10 @@ visible without N-repo maintenance drift, use a **3-tier distribution model**
 1. **Template + Rollout (`AGENTS.md` + `.claude/skills/` in `tutorial-repo-template` & `tutorial-repo-Contribution-template`):**
    - Include a concise root `AGENTS.md` (and `@AGENTS.md` in `CLAUDE.md`) plus
      the author skills in `sap-tutorials/tutorial-repo-template` (public source:
-     `sap-tutorial-author`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`)
+     `sap-tutorial-author`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`,
+     `sap-blog-to-tutorial`, `sap-architecture-center-to-tutorial`,
+     `sap-tutorial-author-onboarding`; single-repo topics also include
+     `sap-tutorial-quiz-and-grading`)
      and `sap-tutorials/tutorial-repo-Contribution-template` (adds
      `sap-tutorial-quiz-and-grading` and `tutorial-qa-to-prod`).
    - `.claude/skills/provision-tutorial-repo/provision.sh` calls
@@ -90,7 +96,10 @@ visible without N-repo maintenance drift, use a **3-tier distribution model**
    - `sap-tutorial-author — write, modernize, and lint SAP developer tutorials (v2 parser, directives, callouts, walkthroughs, /build/tags)`
    - `sap-tutorial-quiz-and-grading — author rules.vr quizzes, AI-judged free-text answers, [AUTOAUTHOR_*], [GRADING_CONTEXT], [CODECHECK_N], and [ASSERT_N]`
    - `sap-tutorial-branching — design multi-path SAP tutorials and missions (OS variants, synced tabs, [BRANCH_BEGIN], skipIf)`
-   - `sap-tutorial-freshness-upgrade — audit and upgrade SAP tutorials for CLI deprecations, CAP 10, testedWith, and Tranche 1 & 2 product naming`
+   - `sap-tutorial-freshness-upgrade — audit and upgrade SAP tutorials for CLI deprecations, CAP 10, testedWith, SAP Naming Center, and Tranche 1 & 2 product naming`
+   - `sap-blog-to-tutorial — convert an online blog post (SAP Community, Medium, Dev.to, etc.) with images into a parser: v2 SAP developer tutorial with localized images and verified /build/tags`
+   - `sap-architecture-center-to-tutorial — import and adapt an SAP Architecture Center item (ref-arch, golden-path, north-star, agent) with exported .drawio diagrams into a hands-on parser: v2 SAP developer tutorial`
+   - `sap-tutorial-author-onboarding — interactive step-by-step onboarding coach for new SAP tutorial authors following mission-tutorial-authoring (access, Git/VS Code/worktrees, SAGE, first tutorial, rules.vr, QA preview, PR publish)`
    - `tutorial-qa-to-prod — promote a QA-previewed tutorial from <product>-Contribution to sap-tutorials/Tutorials with cross-linked PRs`
 
 ## Notes

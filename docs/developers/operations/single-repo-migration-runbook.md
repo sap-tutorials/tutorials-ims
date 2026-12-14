@@ -140,7 +140,7 @@ bash scripts/sync-author-skills-to-repos.sh --repo "$REPO" --dry-run
 bash scripts/sync-author-skills-to-repos.sh --repo "$REPO" --pr
 ```
 
-The script auto-detects `kind=single-repo` by the presence of `tutorial-pr.yml` on the default branch, writes `AGENTS.md` from `.claude/skills/provision-tutorial-repo/templates/AGENTS.single-repo.md`, `CLAUDE.md`, and the skills `sap-tutorial-author`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`, `sap-tutorial-quiz-and-grading` under `.claude/skills/`. It opens (or reuses) a PR from `chore/sync-author-skills`. Squash and Merge it.
+The script auto-detects `kind=single-repo` by the presence of `tutorial-pr.yml` on the default branch, writes `AGENTS.md` from `.claude/skills/provision-tutorial-repo/templates/AGENTS.single-repo.md`, `CLAUDE.md`, and the skills `sap-tutorial-author`, `sap-tutorial-branching`, `sap-tutorial-freshness-upgrade`, `sap-blog-to-tutorial`, `sap-architecture-center-to-tutorial`, `sap-tutorial-author-onboarding`, and `sap-tutorial-quiz-and-grading` under `.claude/skills/`. It opens (or reuses) a PR from `chore/sync-author-skills`. Squash and Merge it.
 
 **Verify:** the PR output says `kind=single-repo`; after merge, a re-run prints `All N files already match`.
 
