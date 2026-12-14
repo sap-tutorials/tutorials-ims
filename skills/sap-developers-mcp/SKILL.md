@@ -185,8 +185,8 @@ Mounted at `<base>/mcp-admin` (requires `Admin` + the tool's specific scope):
 | `trigger_rebuild` | `Tutorial.Author` (+ `Admin`) | Dispatches `rebuild-content.yml` on GitHub (`slug` for ~2 min single-tutorial rebuild, or `mode='full'` / `'catalog-only'`) |
 | `curate_homepage_shelves` | `Admin` | Batch-curate homepage shelves & shelf entries (`dryRun` by default; commits with audit + catalog rebuild) |
 | `curate_for_you_candidates` | `Admin` | Batch-curate persona For-You recommendation candidates (`dryRun` by default) |
-| `curate_missions_and_groups` | `Admin` | Batch-curate Missions, Groups, and ordered tutorial assignments (`dryRun` by default) |
-| `curate_concepts` | `Admin` | Batch-curate Knowledge Graph Concepts (`dryRun` by default) |
+| `curate_missions_and_groups` | `Admin` *(action allows `Admin` or `Tutorial.Author`; `AdminService` requires `Admin`)* | Batch-curate Missions, Groups, and ordered tutorial assignments (`dryRun` by default) |
+| `curate_concepts` | `Admin` *(action allows `Admin` or `KnowledgeGraph.Admin`; `AdminService` requires `Admin`)* | Batch-curate Knowledge Graph Concepts (`dryRun` by default) |
 | `merge_concepts` | `KnowledgeGraph.Admin` (+ `Admin`) | Merges a duplicate knowledge-graph concept into a canonical one |
 | `promote_community_to_mission` | `SuperAdmin` (+ `Admin`) | Drafts a mission from a Louvain-detected knowledge-graph community |
 | `publish_content` | `SuperAdmin` (+ `Admin`) | Emergency direct HTML publish (prefer `trigger_rebuild`) |

@@ -12,10 +12,10 @@ repository) into an outcome-driven, hands-on `parser: v2` SAP developer tutorial
 for [developers.sap.com](https://developers.sap.com).
 
 > **Companion skills:** Load [`sap-tutorial-author`](../sap-tutorial-author/SKILL.md)
-> for full v2 directive syntax, [`sap-tutorial-freshness-upgrade`](../sap-tutorial-freshness-upgrade/SKILL.md)
-> for Tranche 1 & 2 SAP product naming and CLI rules, and
-> [`sap-tutorial-quiz-and-grading`](../sap-tutorial-quiz-and-grading/SKILL.md)
-> when scaffolding `rules.vr`.
+> for full v2 directive syntax and [`sap-tutorial-freshness-upgrade`](../sap-tutorial-freshness-upgrade/SKILL.md)
+> for Tranche 1 & 2 SAP product naming and CLI rules. When scaffolding `rules.vr`
+> in a single-repo or `-Contribution` workspace, also load
+> `sap-tutorial-quiz-and-grading` (installed under `.claude/skills/` in those repos).
 
 ---
 
@@ -36,7 +36,7 @@ for [developers.sap.com](https://developers.sap.com).
 
 ## Global Guardrails
 
-- **Never push directly to `main`/`master`.** Always create a feature branch (or linked Git worktree) inside `sap-tutorials/<repo>` and open a Pull Request. Do **not** fork when you have write access (#3449).
+- **Never push directly to `main`/`master`.** Always create a feature branch (or linked Git worktree) inside `sap-tutorials/<repo>` and open a Pull Request. **Do not fork if you have write access** (#3449); external community contributors without write access may open a Markdown-only fork PR.
 - **Never commit raw `.drawio` image links** (`![drawio](...drawio)`) into `<slug>.md`.
 - **Never invent fake CLI commands or unverified code.** Where a reference architecture describes a conceptual pattern without concrete implementation steps, either wire a verified linked `SAP-samples` / official CLI workflow or mark steps that need live verification with QA-only author notes (`%% @author: verify exact command/output %%`) and flag them clearly in the Phase A report.
 - **Stop for human review before committing or opening a PR.**
@@ -178,7 +178,11 @@ Print the **Phase A Draft Report**:
 
 ## Phase B — Branch, Commit & Open Pull Request (After Confirmation)
 
-1. Create a fresh same-repo branch (or linked Git worktree — never a fork if you have write access):
+Detect repo mode by checking whether `.github/workflows/tutorial-pr.yml` exists in `sap-tutorials/<repo>`.
+
+### Single-Repo Topics (`tutorial-pr.yml` present — preferred)
+
+1. Create a fresh same-repo branch (or linked Git worktree — do not fork if you have write access):
    ```bash
    git fetch origin
    git switch -c feat/<slug> origin/main
@@ -196,7 +200,12 @@ Source: https://github.com/SAP/architecture-center/tree/${SOURCE_SHA}/<item-fold
      --title "Add <slug> tutorial (adapted from SAP Architecture Center <RA-id>)" \
      --body "Adapts SAP Architecture Center item (<live-url>, \`SAP/architecture-center@${SOURCE_SHA}\`) into a hands-on \`parser: v2\` tutorial with exported SVG/PNG diagrams and verified \`/build/tags\` metadata."
    ```
-3. **Single-Repo post-PR reminder:**
+3. **Post-PR reminder:**
    - Wait ~30–90 seconds for `tutorial-pr.yml` to sync `rules.vr` secrets (`@stored-in-ims`) and post `/tutorials-qa/<slug>`.
    - Run `git pull --rebase` if `sap-tutorials-bot` pushed a sync commit.
    - Resolve any `%% @author` QA notes before requesting final peer review, verify `/tutorials-qa/<slug>` (including dark-mode diagram legibility), and publish via **Squash and merge**.
+
+### Legacy Dual-Repo Topics (no `tutorial-pr.yml`; companion `<repo>-Contribution` exists)
+
+1. Branch from `origin/main` in `sap-tutorials/<repo>-Contribution`, commit `tutorials/<slug>/<slug>.md`, exported diagrams, and optional `tutorials/<slug>/rules.vr` with the `Source:` commit SHA attribution, and open a PR against `main` to preview at `/tutorials-qa/<slug>`.
+2. After QA verification, promote `<slug>.md` and exported diagrams (never `rules.vr`) to PROD using the `tutorial-qa-to-prod` skill in the `-Contribution` repository.

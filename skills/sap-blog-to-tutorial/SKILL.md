@@ -12,16 +12,16 @@ hands-on, `parser: v2` SAP developer tutorial for
 [developers.sap.com](https://developers.sap.com).
 
 > **Companion skills:** Load [`sap-tutorial-author`](../sap-tutorial-author/SKILL.md)
-> for full v2 directive syntax, [`sap-tutorial-freshness-upgrade`](../sap-tutorial-freshness-upgrade/SKILL.md)
-> for Tranche 1 & 2 SAP product naming and CLI deprecation rules, and
-> [`sap-tutorial-quiz-and-grading`](../sap-tutorial-quiz-and-grading/SKILL.md)
-> when scaffolding `rules.vr`.
+> for full v2 directive syntax and [`sap-tutorial-freshness-upgrade`](../sap-tutorial-freshness-upgrade/SKILL.md)
+> for Tranche 1 & 2 SAP product naming and CLI deprecation rules. When scaffolding
+> `rules.vr` in a single-repo or `-Contribution` workspace, also load
+> `sap-tutorial-quiz-and-grading` (installed under `.claude/skills/` in those repos).
 
 ---
 
 ## Global Guardrails
 
-- **Never push directly to `main`/`master`.** Always create a feature branch (or a linked Git worktree) inside `sap-tutorials/<repo>` and open a Pull Request. Do **not** fork when you have write access (#3449).
+- **Never push directly to `main`/`master`.** Always create a feature branch (or a linked Git worktree) inside `sap-tutorials/<repo>` and open a Pull Request. **Do not fork if you have write access** (#3449); external community contributors without write access may open a Markdown-only fork PR.
 - **No external hotlinked images.** Every image referenced in the tutorial MUST be downloaded locally into `tutorials/<slug>/` and referenced with a relative path (`![Descriptive alt text](01-step-name.png)`). Never leave `https://community.sap.com/...`, `https://miro.medium.com/...`, or `https://github.com/...` image URLs in `<slug>.md`.
 - **Rights & privacy check.** Confirm the author owns or has permission to republish the blog text and screenshots under the repository's license, and flag any screenshot containing personal emails, API keys, tenant IDs, or private internal URLs for redaction.
 - **Stop for human review before committing or opening a PR.** Always draft locally, print the Phase A review report, and wait for explicit confirmation before committing or running `gh pr create`.
@@ -176,7 +176,9 @@ Print a concise **Phase A Draft Report** listing:
 
 ## Phase B — Branch, Commit & Open Pull Request (After Confirmation)
 
-1. Ensure you are on a fresh same-repo feature branch (or linked Git worktree — never a fork if you have write access):
+### Single-Repo Topics (`.github/workflows/tutorial-pr.yml` present — preferred)
+
+1. Ensure you are on a fresh same-repo feature branch (or linked Git worktree — do not fork if you have write access):
    ```bash
    git fetch origin
    git switch -c feat/<slug> origin/main
@@ -192,7 +194,12 @@ Print a concise **Phase A Draft Report** listing:
      --title "Add <slug> tutorial (adapted from blog post)" \
      --body "Converts blog post (<blog-url>) into a parser: v2 SAP developer tutorial with localized images and validated /build/tags metadata."
    ```
-3. **Single-Repo post-PR reminder:**
+3. **Post-PR reminder:**
    - Wait ~30–90 seconds for `.github/workflows/tutorial-pr.yml` to sync any `rules.vr` secrets (`@stored-in-ims`) and post the `/tutorials-qa/<slug>` preview comment.
    - Run `git pull --rebase` locally if `sap-tutorials-bot` pushed a rules sync commit.
    - Request peer review **after** the bot commit lands, verify `/tutorials-qa/<slug>`, and publish via **Squash and merge**.
+
+### Legacy Dual-Repo Topics (no `tutorial-pr.yml`; companion `<repo>-Contribution` exists)
+
+1. Branch from `origin/main` in `sap-tutorials/<repo>-Contribution` (not the public repo), commit `tutorials/<slug>/<slug>.md`, localized images, and optional `tutorials/<slug>/rules.vr`, and open a PR against `main` to preview at `/tutorials-qa/<slug>`.
+2. After QA verification, promote `<slug>.md` and images (never `rules.vr`) to PROD using the `tutorial-qa-to-prod` skill in the `-Contribution` repository.
