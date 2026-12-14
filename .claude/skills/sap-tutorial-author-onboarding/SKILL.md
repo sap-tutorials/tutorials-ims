@@ -1,6 +1,6 @@
 ---
 name: sap-tutorial-author-onboarding
-description: "Interactive, step-by-step onboarding coach for new SAP Developers tutorial authors grounded in the official Tutorial Authoring mission (https://developers.sap.com/tutorials/mission-tutorial-authoring — 6 groups, 25 tutorials). Hand-holds new authors through orientation, GitHub sap-tutorials organization access, Tutorials Author BTP role collection, Git/VS Code workspace and worktree setup, installing and configuring the SAGE VS Code extension, creating and validating their first v2 tutorial and rules.vr quiz, previewing on /tutorials-qa/, and publishing via single-repo Pull Request. Use when someone asks to onboard as a tutorial author, become an SAP tutorial author, set up their machine for sap-tutorials, or walk through mission-tutorial-authoring."
+description: "Interactive, step-by-step onboarding coach for new SAP Developers tutorial authors grounded in the official Tutorial Authoring mission (https://developers.sap.com/tutorials/mission-tutorial-authoring). Hand-holds new authors through orientation, GitHub sap-tutorials organization access, Tutorials Author BTP role collection, Git/VS Code workspace and worktree setup, installing and configuring the SAGE VS Code extension, creating and validating their first v2 tutorial and rules.vr quiz, previewing on /tutorials-qa/, and publishing via single-repo Pull Request. Use when someone asks to onboard as a tutorial author, become an SAP tutorial author, set up their machine for sap-tutorials, or walk through mission-tutorial-authoring."
 ---
 
 # SAP Tutorial Author Onboarding Coach
@@ -8,8 +8,7 @@ description: "Interactive, step-by-step onboarding coach for new SAP Developers 
 Use this skill to **hand-hold a new SAP Developers tutorial author** from zero to
 their first published tutorial on [developers.sap.com](https://developers.sap.com),
 following the official **Tutorial Authoring** mission
-([`mission-tutorial-authoring`](https://developers.sap.com/tutorials/mission-tutorial-authoring) —
-6 groups, 25 tutorials, ~415 min total).
+([`mission-tutorial-authoring`](https://developers.sap.com/tutorials/mission-tutorial-authoring)).
 
 ## Coaching Style
 
@@ -21,8 +20,8 @@ following the official **Tutorial Authoring** mission
   ```
   (Or via the `sap-developers-search` MCP tool `get_tutorial_step(slug, stepNumber, format='markdown')`.) Fetch the exact tutorial whenever the author wants full step-by-step details, examples, or troubleshooting for a specific topic.
 - **Support contacts** (mention whenever the author needs access grants or human review):
-  - **Developer Tutorial Authors** channel in Microsoft Teams
-  - `thomas.jung@sap.com`
+  - **Developer Tutorial Authors** channel in Microsoft Teams (for SAP-internal authors)
+  - The tutorials maintainer contact listed in [`authoring-workspace-setup`](https://developers.sap.com/tutorials/authoring-workspace-setup) or a GitHub issue on `sap-tutorials/tutorials-ims`
 
 ---
 
@@ -38,7 +37,7 @@ skip steps they already finished and tailor commands to their OS:
    - [ ] Public GitHub.com account with 2FA enabled + verified work email
    - [ ] `sap-tutorials` GitHub org membership & topic repo write access
    - [ ] **`Tutorials Author`** BTP role collection (`Tutorial.Author` scope)
-   - [ ] Git (`2.47+`) & Visual Studio Code installed
+   - [ ] Current Git & Visual Studio Code installed
    - [ ] SAGE VS Code extension installed from `developers.sap.com/api-docs/sage/`
 
 Skip straight to the first unchecked item below!
@@ -71,15 +70,15 @@ Walk the author through each sub-step and verify completion:
 
 1. **GitHub.com account & `sap-tutorials` org membership:**
    - Verify 2FA is active and SAP work email is verified under GitHub **Settings → Emails**.
-   - **SAP employees:** Open the [SAP Open Source Portal](https://portal.opensource.tools.sap/), link your public GitHub.com username, request membership in **`sap-tutorials`**, and accept the invite at `https://github.com/orgs/sap-tutorials/invitation`.
-   - Post in the **Developer Tutorial Authors** MS Teams channel (or email `thomas.jung@sap.com`) naming your target topic repo so maintainers add you to its author team.
-   - *(External contributors without write access: skip org membership and fork the public repo for Markdown-only PRs.)*
+   - **SAP employees:** Follow [`authoring-workspace-setup`](https://developers.sap.com/tutorials/authoring-workspace-setup) to link your public GitHub.com username via the SAP Open Source Portal, request membership in **`sap-tutorials`**, and accept the invite at `https://github.com/orgs/sap-tutorials/invitation`.
+   - Post in the **Developer Tutorial Authors** MS Teams channel (or use the maintainer contact listed in `authoring-workspace-setup`) naming your target topic repo so maintainers add you to its author team.
+   - *(External community contributors without write access: skip org membership and fork the public repo for Markdown-only PRs.)*
 
 2. **Request the `Tutorials Author` BTP role collection:**
-   - Request **`Tutorials Author`** (`Tutorial.Author` scope — regular authors do **not** need `Tutorials Admin`) in **Developer Tutorial Authors** on Teams or via `thomas.jung@sap.com` with your SAP email / IAS user ID.
+   - Request **`Tutorials Author`** (`Tutorial.Author` scope — regular authors do **not** need `Tutorials Admin`) in **Developer Tutorial Authors** on Teams or via the maintainer contact in `authoring-workspace-setup` with your SAP email / IAS user ID.
    - **Critical gotcha:** Once granted, **sign out of `https://developers.sap.com` completely and sign back in** so XSUAA issues a fresh token with `Tutorial.Author`. Otherwise `/tutorials-qa/*` and SAGE return `403 Forbidden`.
 
-3. **Install & configure Git (`2.47+`) and VS Code:**
+3. **Install & configure Git and VS Code:**
    ```bash
    git config --global user.name "<Your Full Name>"
    git config --global user.email "<your-verified-github-email>"
@@ -117,7 +116,7 @@ Walk the author through SAGE installation:
    - Select your `sap-tutorials/<group>` repo group(s).
    - **Sign in to GitHub** and **Sign in to SAP Developers** (`/sap-oauth/authorize`).
    - Click **Complete Setup** — SAGE clones/links your repos and automatically wires the **SAP Developers MCP servers** (`.vscode/mcp.json` & `.mcp.json`) and **`.claude/skills/`** authoring skills!
-4. Run **Sage: Initialize Session** and verify the three sidebar views (**My Tutorials**, **My GitHub Issues**, **My Pull Requests**) and line-1 CodeLens (`Preview Tutorial | QA Preview | Validate | Validation Rules (rules.vr) | Record Step | Admin Portal`).
+4. Run **Sage: Initialize Session** and verify the three sidebar views (**My Tutorials**, **My GitHub Issues**, **My Pull Requests**) and the line-1 tutorial CodeLens actions (preview, QA preview, validate, `rules.vr` studio, and step recording).
 5. Point out key studios for later: **Front Matter Studio** (`Sage: Edit Current File Front Matter` with live `/build/tags` search and `testedWith` auto-detect), **Graphical Validation Rules Studio** (auto-hydrates and saves `@stored-in-ims` answers with HANA), **side-by-side idle-debounced Preview** (`Mod+Shift+V`), and **PAT management** at `https://developers.sap.com/me`.
 
 **Checkpoint 3:** Author can open any tutorial `.md` in VS Code and render side-by-side Horizon Preview cleanly.
@@ -157,7 +156,7 @@ Guide the author through creating their first tutorial folder on a new branch (`
 - [`use-autoauthor-to-generate-quiz-questions`](https://developers.sap.com/tutorials/use-autoauthor-to-generate-quiz-questions) — `[AUTOAUTHOR_*]` & `[AUTOAUTHOR_VIDEO_*]`
 - [`use-assertions-and-challenges`](https://developers.sap.com/tutorials/use-assertions-and-challenges) — `[ASSERT_N]` (powers downloadable `verify.sh`) & `[CHALLENGE_*]`
 
-Coach the author on adding a starter `tutorials/<slug>/rules.vr` (load [`sap-tutorial-quiz-and-grading`](../sap-tutorial-quiz-and-grading/SKILL.md) for exact syntax):
+Coach the author on adding a starter `tutorials/<slug>/rules.vr` (on single-repo and `-Contribution` repositories, load the `sap-tutorial-quiz-and-grading` skill from `.claude/skills/` for exact syntax):
 1. Set `auto_validation: true` in `<slug>.md` frontmatter.
 2. Add at least one `[VALIDATE_N]` where `N` matches the exact 1-based `###` step number.
 3. **Explain the `@stored-in-ims` workflow clearly:**
@@ -194,7 +193,7 @@ Guide the author through their **first Pull Request**:
 
 | Blocker | Cause & Fix |
 |---|---|
-| `403 Forbidden` on `/tutorials-qa/<slug>` or `/api-docs/sage/` | Missing `Tutorials Author` role or stale browser session. Sign out of `developers.sap.com` and sign back in (or test in incognito with the corporate account). Request role in **Developer Tutorial Authors** Teams channel / `thomas.jung@sap.com`. |
+| `403 Forbidden` on `/tutorials-qa/<slug>` or `/api-docs/sage/` | Missing `Tutorials Author` role or stale browser session. Sign out of `developers.sap.com` and sign back in (or test in incognito with the corporate account). Request the role in **Developer Tutorial Authors** Teams channel (or via the maintainer contact in `authoring-workspace-setup`). |
 | `.git/index.lock` errors or slow Git | Repo was cloned inside OneDrive / iCloud / Dropbox. Move clone to a non-synced folder (`C:\sap-tutorials`, `D:\projects`, `~/projects`). |
 | PR requires **2** approvals instead of 1 | Commit `user.email` does not match a verified GitHub.com email. Fix `git config --global user.email` and amend/recommit. |
 | `Fork PR Guard` fails / no QA preview comment | PR was opened from a personal fork. SAP-internal authors with write access should push a branch (or Git worktree) directly to `sap-tutorials/<repo>`. |
