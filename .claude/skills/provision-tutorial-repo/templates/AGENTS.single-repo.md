@@ -31,9 +31,16 @@ repository should follow the rules below and load the specialized skills in `.cl
    - All quiz and code-check validation runs server-side against HANA (`POST /content/validate-rule`, `POST /api/validate-answer`, `POST /api/codecheck`). On `main`, multiple-choice options appear unchecked (`[ ]`) and reference answers / `[CODECHECK_N] ###ReferenceSolution` bodies carry `@stored-in-ims` because secret answers live in HANA (#3421).
    - **Editing `[VALIDATE_N]` wording, options, or step order:** Stored answers are verified against a normalized question+options fingerprint (#3422). Whenever you change question text, options, `[VALIDATE_N]` step numbers, or question order, also re-mark `[x]` or write the cleartext `###Match` answer (or edit via SAGE); for `[CODECHECK_N]`, editing only `###Goal` or `###Hints` preserves the stored `###ReferenceSolution`.
    - **Adding or changing an answer (including brand-new tutorials):** On your PR branch, mark `[x]`, write `###Match`, or write `###ReferenceSolution` normally. On PR push, `.github/workflows/tutorial-pr.yml` (or SAGE's owner-gated `saveRulesVrAnswers` action, #3423) syncs the secret to HANA (staging it for brand-new slugs until first publish, #3420) and strips cleartext to `@stored-in-ims` only after the sync succeeds.
-3. **PR = QA Preview, Squash & Merge = Production:**
+3. **PR = QA Preview, Squash & Merge = Production (No Forks — Use Branches or Git Worktrees):**
    - Direct pushes to `main` are blocked by org rulesets, and **Squash and Merge** is enforced.
-   - Opening or updating a Pull Request automatically builds `/tutorials-qa/<slug>` from the PR branch and posts a preview comment on the PR.
+   - **Do not use forks** when you have write access to `sap-tutorials/<repo>` — fork PRs receive no QA preview, no `rules.vr` answer sync, and are blocked by `Fork PR Guard` if they contain cleartext `rules.vr` answers (#3449).
+   - **Git worktrees are fully supported** and recommended for parallel work and parallel AI agent sessions:
+     ```bash
+     git fetch origin
+     git worktree add ../wt-<slug> -b feat/<slug> origin/main
+     ```
+     Branch from `origin/main` (do not run `git checkout main` inside a linked worktree), run `git pull --rebase` inside the worktree after `sap-tutorials-bot` pushes its `rules.vr` sync commit, and clean up with `git worktree remove` + `git branch -D` after Squash & Merge.
+   - Opening or updating a same-repo Pull Request automatically builds `/tutorials-qa/<slug>` from the PR branch and posts a preview comment on the PR.
    - Squash-merging the PR into `main` publishes `/tutorials/<slug>` to Production.
 4. **Frontmatter & tag validation (`parser: v2`):**
    - Required frontmatter keys: `parser: v2`, `primary_tag`, `tags` (first element must be `tutorial>beginner`, `tutorial>intermediate`, or `tutorial>advanced`), `time` (integer minutes), `author_name`, `author_profile`.

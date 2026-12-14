@@ -86,12 +86,12 @@ A **fork** is your *personal copy of the entire repository* under your own GitHu
 ("upstream"). You push branches to your fork, then open a PR **from your fork into the upstream
 `sap-tutorials` repo**.
 
-**Do you need a fork?** It depends on your access:
+**Do you need a fork?** **No, if you have write access — move away from forks.** Forks add extra remote-sync complexity with no benefit, and on migrated single-repo topics fork PRs lose automatic QA previews and `rules.vr` answer sync.
 
 | Your situation | Use | Why |
 |----------------|-----|-----|
-| You have **write (push) access** to the `sap-tutorials` repo | **Branch directly in the repo** (§4) | Simpler — no fork to keep in sync. You still cannot push to `main`, only to your own branch. |
-| You are an **external contributor** with no write access | **Fork** (§5) | You can't create branches in a repo you can't push to. Fork, branch in your fork, PR upstream. |
+| You have **write (push) access** to the `sap-tutorials` repo (all SAP-internal authors & AI agents) | **Branch directly in the repo** (§4) — or **Git worktrees** (§4.3) for parallel work / parallel AI agents | Simpler, zero fork sync overhead, and required for single-repo QA previews + `rules.vr` answer sync. You still cannot push to `main`, only to your own branch. |
+| You are an **external contributor** with no write access | **Fork** (§5, Markdown-only on single-repo topics) | You can't create branches in a repo you can't push to. Fork, branch in your fork, PR upstream. |
 | Not sure | Try §4; if `git push` to a new branch is rejected with a permissions error, use §5 | — |
 
 Both paths end at the same place: **a pull request into the protected `main`.**
@@ -169,12 +169,35 @@ You can do the whole thing in the browser — good for quick text edits:
 
 That's the same result as the CLI path — a branch plus a PR into `main`.
 
+### 4.3 Parallel work with Git worktrees (human & AI agents)
+
+If you work on multiple tutorials at once — or run parallel AI coding agents against the same repository — use **Git worktrees** from one direct clone of `sap-tutorials/<repo>` instead of forks or extra clones:
+
+```bash
+# From your primary clone of sap-tutorials/<repo>
+git fetch origin
+git worktree add ../wt-abap-cloud-ui -b fix/typo-in-abap-cloud-ui origin/main
+cd ../wt-abap-cloud-ui
+
+# Edit, commit, push to origin (sap-tutorials/<repo>), and open a PR
+git push -u origin fix/typo-in-abap-cloud-ui
+gh pr create --base main --title "Fix broken image path in abap-cloud-ui-from-interface"
+
+# After your PR is merged, remove the local worktree and branch
+cd ../abap-core-development
+git worktree remove ../wt-abap-cloud-ui
+git branch -D fix/typo-in-abap-cloud-ui
+git fetch --prune
+```
+
+Because every linked worktree pushes directly to `origin` (`sap-tutorials/<repo>`), GitHub treats it identically to a regular same-repo branch — QA previews, `rules.vr` answer sync, and `git pull --rebase` after bot commits all work end-to-end. Remember to branch from `origin/main` (do not run `git checkout main` inside a linked worktree while `main` is checked out in the primary clone).
+
 ---
 
-## 5. Step by step — you do NOT have write access (fork + PR)
+## 5. Step by step — external contributors without write access (fork + PR)
 
-Use this if you're an external contributor or `git push` to a new branch fails with a
-`403`/permission error.
+Use this **only** if you are an external community contributor or `git push` to a new branch fails with a
+`403`/permission error. SAP-internal authors with write access should use §4 (branches or Git worktrees) instead of forks. On migrated single-repo topics, fork PRs are **Markdown-only** — an automated CI guard blocks cleartext `rules.vr` answers on fork PRs.
 
 ```bash
 # 1. Fork via the CLI (or click "Fork" on the repo page in the browser)
@@ -264,7 +287,8 @@ identity and re-pushing clears it; otherwise you'll simply need a second approve
 | `git push --force` rejected | Force-push to a protected branch is blocked. | Don't force-push shared branches; if you must rewrite, do it on your **feature** branch before others pull it. |
 | I'm a repo admin — can't I just bypass? | Only **org admins** can bypass the ruleset. | No. Repo admins use PRs like everyone else. |
 | PR in a `*-Contribution` repo demands a review | The repo should be exempt — it was likely re-added to the ruleset's target list. | Tell the platform team; an org owner fixes it (§9, "How is the exemption maintained?"). |
-| My fork PR has no QA preview comment (migrated repos) | The PR workflow only runs for same-repo branches. | Ask a maintainer to push your change to a branch in the repo (§10). |
+| My fork PR has no QA preview comment (migrated repos) | The PR workflow only runs for same-repo branches. | If you have write access, move away from forks and push a branch (or Git worktree) to `sap-tutorials/<repo>`. For an external contributor, ask a maintainer to push the branch to the repo (§10). |
+| "Fork PR Guard (Block Cleartext rules.vr)" failed on my PR | Fork PR added cleartext `[x]` / `###Match` / `###ReferenceSolution` in `rules.vr`. | Re-open from a same-repo branch/worktree (internal authors), or revert cleartext `rules.vr` edits and keep the fork PR Markdown-only (external contributors) (§10). |
 | `git push` rejected after the bot added a commit (migrated repos) | `sap-tutorials-bot` pushed a quiz-answer sync commit to your PR branch. | `git pull --rebase`, then push again (§10). |
 
 ---
@@ -326,7 +350,8 @@ Applies to topic repos that have been migrated to the [single-repo model](single
 | Branch cleanup | Head branches are **deleted automatically** after merge. |
 | Review | The same org ruleset rules as the public repos in §1 (≥ 1 approval, last-push approval, no direct pushes). |
 | Bot sync commit | If your PR adds a new quiz question or changes an answer, the workflow stores the answer in the platform and pushes a commit `chore(rules): sync quiz answers to HANA and strip cleartext (#1729)` to **your PR branch** as `sap-tutorials-bot`. Run `git pull` before your next push. The commit is a new push to the PR, so — as with any push — it may dismiss an existing approval; ask the reviewer to re-approve if that happens. |
-| Fork PRs | **No QA preview and no answer sync.** The workflow does not run for PRs from forks (forks have no access to the repo secrets). Fork contributors can still edit Markdown; a maintainer must push the change to a branch in the repo to get a preview. |
+| Git worktrees | **Fully supported.** Linked worktrees created from a direct clone of `sap-tutorials/<repo>` push same-repo branches, so QA preview, bot `rules.vr` sync, and `git pull --rebase` work end-to-end — ideal for parallel work and parallel AI agents. Branch from `origin/main` (not `git checkout main` inside a linked worktree) and remove the worktree after merge. |
+| Fork PRs | **Not recommended for internal authors; Markdown-only for external contributors.** Fork PRs get **no QA preview and no answer sync** (forks have no access to repo secrets), and the `Fork PR Guard` job **fails the PR** if any changed `rules.vr` contains cleartext `[x]`, `###Match`, or `###ReferenceSolution` answers (#3449). Authors with write access should use same-repo branches or Git worktrees instead of forks. |
 | Clones | After a repo's history is compacted during migration, do a **one-time fresh clone** (`rm -rf <repo>`, then clone again); old clones have unrelated history. Contributor credits are preserved by the platform. |
 
 > [!NOTE]
