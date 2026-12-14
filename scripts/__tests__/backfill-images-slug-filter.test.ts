@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { collectImageUrls, parseSlug, parseChannel } from '../backfill-images'
+import { collectImageUrls, parseSlug, parseChannel, resolveImageStoreTarget } from '../backfill-images'
 
 // Two built tutorials, each referencing one image via /img-cdn?u=<encoded raw url>.
 const RAW = 'https://raw.githubusercontent.com/sap-tutorials/tutorials-ims/main/tutorials'
@@ -77,5 +77,42 @@ describe('backfill-images --slug filter', () => {
     expect(parseChannel(['node', 'backfill-images.ts', '--channel', 'qa'])).toBe('qa')
     expect(parseChannel(['node', 'backfill-images.ts', '--channel', 'prod'])).toBe('prod')
     expect(parseChannel(['node', 'backfill-images.ts', '--channel', 'QA'])).toBe('qa')
+  })
+
+  it('resolveImageStoreTarget always targets tutorials-srv (CAP_BASE_URL/CONTENT_API_KEY) even for --channel qa', () => {
+    const env = {
+      CAP_BASE_URL: 'https://tutorials-srv.example/',
+      CONTENT_API_KEY: 'srv-key',
+      CAP_QA_BASE_URL: 'https://tutorials-srv-qa.example/',
+      CONTENT_API_KEY_QA: 'qa-key',
+    }
+    expect(resolveImageStoreTarget('prod', env)).toEqual({
+      baseUrl: 'https://tutorials-srv.example',
+      apiKey: 'srv-key',
+      publicDirName: 'public',
+    })
+    expect(resolveImageStoreTarget('qa', env)).toEqual({
+      baseUrl: 'https://tutorials-srv.example',
+      apiKey: 'srv-key',
+      publicDirName: 'public-qa',
+    })
+    expect(resolveImageStoreTarget('qa', { CAP_QA_BASE_URL: 'https://tutorials-srv-qa.example', CONTENT_API_KEY_QA: 'qa-key' })).toEqual({
+      baseUrl: '',
+      apiKey: '',
+      publicDirName: 'public-qa',
+    })
+  })
+
+  it('rebuild-content-qa.yml refreshes QA images against tutorials-srv, not tutorials-srv-qa', () => {
+    const wf = readFileSync(join(process.cwd(), '.github/workflows/rebuild-content-qa.yml'), 'utf8')
+    const m = wf.match(/- name: Refresh QA tutorial images[\s\S]*?(?=\n\s+- name: )/)
+    expect(m).not.toBeNull()
+    const step = m![0]
+    expect(step).toContain('CAP_BASE_URL: ${{ secrets.CAP_SRV_URL_PROD }}')
+    expect(step).toContain('CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}')
+    expect(step).toContain('--slugs "$BACKFILL_SLUGS"')
+    expect(step).not.toContain('CAP_QA_BASE_URL')
+    expect(step).not.toContain('CAP_SRV_URL_QA')
+    expect(step).not.toContain('CONTENT_API_KEY_QA')
   })
 })
