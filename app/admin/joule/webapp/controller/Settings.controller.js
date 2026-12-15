@@ -42,6 +42,13 @@ sap.ui.define([
         // branch recommender, getBranchRecommendation Joule tool, and
         // mission alt-group rendering (see docs/authors/pilot-runbook.md).
         branchingEnabled: false,
+        // Joule Memory (#3476). Master switch defaults false (ships dark).
+        // Implicit capture platform kill-switch defaults true (still strictly
+        // per-user opt-in via DeveloperMemorySettings.autoCaptureEnabled).
+        memoryEnabled: false,
+        memoryImplicitCaptureEnabled: true,
+        maxMemoriesPerUser: 100,
+        memoryTokenBudget: 800,
         // KG community peers (#1126). Default false to mirror the schema
         // default (db/schema.cds:667). Flipping on registers the
         // findCommunityPeers Joule tool; the budget caps the nightly
@@ -216,6 +223,10 @@ sap.ui.define([
             codeCheckEnabled: !!data.codeCheckEnabled,
             gradingContextEnabled: !!data.gradingContextEnabled,
             branchingEnabled: !!data.branchingEnabled,
+            memoryEnabled: !!data.memoryEnabled,
+            memoryImplicitCaptureEnabled: data.memoryImplicitCaptureEnabled ?? true,
+            maxMemoriesPerUser: data.maxMemoriesPerUser != null ? Number(data.maxMemoriesPerUser) : 100,
+            memoryTokenBudget: data.memoryTokenBudget != null ? Number(data.memoryTokenBudget) : 800,
             communityPeersEnabled: !!data.communityPeersEnabled,
             communityLabelLlmBudgetPerDay: data.communityLabelLlmBudgetPerDay != null ? data.communityLabelLlmBudgetPerDay : 50,
             puzzleHintEnabled: !!data.puzzleHintEnabled,
@@ -265,6 +276,18 @@ sap.ui.define([
         codeCheckEnabled: !!data.codeCheckEnabled,
         gradingContextEnabled: !!data.gradingContextEnabled,
         branchingEnabled: !!data.branchingEnabled,
+        memoryEnabled: !!data.memoryEnabled,
+        memoryImplicitCaptureEnabled: !!data.memoryImplicitCaptureEnabled,
+        maxMemoriesPerUser: (function () {
+          var v = parseInt(data.maxMemoriesPerUser, 10);
+          if (!isFinite(v)) { return 100; }
+          return Math.min(Math.max(v, 10), 250);
+        })(),
+        memoryTokenBudget: (function () {
+          var v = parseInt(data.memoryTokenBudget, 10);
+          if (!isFinite(v)) { return 800; }
+          return Math.min(Math.max(v, 200), 2000);
+        })(),
         communityPeersEnabled: !!data.communityPeersEnabled,
         communityLabelLlmBudgetPerDay: parseInt(data.communityLabelLlmBudgetPerDay, 10) || 50,
         puzzleHintEnabled: !!data.puzzleHintEnabled,

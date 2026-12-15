@@ -42,7 +42,7 @@ export async function runChatSkillStream({ message, user, res, taskId, contextId
   // FIX 5: buildChatInvocation runs BEFORE SSE headers are sent so that a
   // throw here (pre-flight failure) allows the router's outer catch to emit a
   // proper -32603 JSON-RPC error instead of sending an empty stream.
-  const { system, tools } = await buildChatInvocation({ pageContext, user, settings, isAdmin });
+  const { system, tools, memoryRefMap } = await buildChatInvocation({ pageContext, user, settings, isAdmin });
 
   // FIX 5: SSE headers are set AFTER the pre-flight succeeds so early-exit
   // errors in buildChatInvocation do not produce a committed SSE response.
@@ -66,7 +66,7 @@ export async function runChatSkillStream({ message, user, res, taskId, contextId
       res: shim, system, messages,
       deploymentId: settings.deploymentId, modelName: settings.modelName,
       temperature: settings.temperature, maxTokens: settings.maxTokens,
-      signal: abort.signal, tools, user, pageContext,
+      signal: abort.signal, tools, user, pageContext, memoryRefMap,
     });
     // FIX 3: use sawError to set correct terminal state.
     await putTask(taskId, { id: taskId, contextId, userId: user?.id, state: sawError ? 'failed' : 'completed' });

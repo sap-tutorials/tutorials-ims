@@ -497,4 +497,37 @@ service DeveloperService {
     mimeType : String;
     content  : LargeString;
   };
+
+  // #3476 — internal service-to-service write path for srv-mcp (/mcp-auth/api).
+  // Mirrors completeStepFor / resetTutorialProgressFor (#1105 C1): gated by the
+  // InternalWrite scope (CC-only, never a browser user).
+  @(requires: 'InternalWrite')
+  action manageDeveloperMemoryFor(
+    actingSapId   : String,
+    actingOwnerId : UUID,
+    actorToken    : LargeString,
+    action        : String,
+    category      : String,
+    content       : String,
+    memoryId      : UUID
+  ) returns {
+    status       : String;
+    action       : String;
+    undoable     : Boolean;
+    reasonCode   : String;
+    userMessage  : String;
+    deletedCount : Integer;
+    memory       : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
 }

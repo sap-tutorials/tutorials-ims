@@ -15,3 +15,7 @@ export const handleGetMyOwnedTutorials = mod.handleGetMyOwnedTutorials;
 export const handleGetMyTutorialFeedback = mod.handleGetMyTutorialFeedback;
 export const handleCheckSlugAvailable = mod.handleCheckSlugAvailable;
 export const handleSearchTaxonomyTags = mod.handleSearchTaxonomyTags;
+export const assertPatWriteScope = mod.assertPatWriteScope;
+export const validateManageMyMemoriesArgs = mod.validateManageMyMemoriesArgs;
+export const handleGetMyMemories = mod.handleGetMyMemories;
+export const handleManageMyMemories = mod.handleManageMyMemories;

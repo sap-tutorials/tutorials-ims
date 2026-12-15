@@ -965,6 +965,21 @@ export default class AdminService extends cds.ApplicationService {
           }
         }
       }
+
+      // #3476: Validate Joule Memory numeric bounds (maxMemoriesPerUser: 10..250,
+      // memoryTokenBudget: 200..2000).
+      if ('maxMemoriesPerUser' in req.data && req.data.maxMemoriesPerUser != null) {
+        const cap = Number(req.data.maxMemoriesPerUser);
+        if (!Number.isInteger(cap) || cap < 10 || cap > 250) {
+          return req.reject(400, 'maxMemoriesPerUser must be an integer between 10 and 250.');
+        }
+      }
+      if ('memoryTokenBudget' in req.data && req.data.memoryTokenBudget != null) {
+        const budget = Number(req.data.memoryTokenBudget);
+        if (!Number.isInteger(budget) || budget < 200 || budget > 2000) {
+          return req.reject(400, 'memoryTokenBudget must be an integer between 200 and 2000.');
+        }
+      }
     });
 
     // DevtoberfestConfig is multi-row + draft-enabled (spec 2026-06-24).

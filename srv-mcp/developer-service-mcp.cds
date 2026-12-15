@@ -177,4 +177,62 @@ extend service DeveloperService {
     titlePath : String;
     mdFormat  : String;
   };
+
+  // #3476 — Joule Memory (Individual Developer Profile Memory) curated MCP tools
+
+  /** Return the signed-in developer's Joule Memory profile, including settings
+      (memoryEnabled, autoCaptureEnabled), capacity (count, maxMemories), and
+      active atomic memory items. Optionally filter by category.
+      @param category  Optional filter: 'tech_stack' | 'environment_tooling' | 'response_preferences' | 'learning_goals'. */
+  @(requires: 'authenticated-user')
+  function get_my_memories(category: String) returns {
+    featureEnabled           : Boolean;
+    implicitCaptureAvailable : Boolean;
+    memoryEnabled            : Boolean;
+    autoCaptureEnabled       : Boolean;
+    maxMemories              : Integer;
+    count                    : Integer;
+    items                    : array of {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
+
+  /** Create, update, delete, or clear the signed-in developer's Joule Memory items.
+      All writes run through enterprise secret/PII/prompt-injection guardrails and
+      conflict deduplication. PAT callers must carry write scope; JWT/OAuth callers
+      are always allowed. Returns 503 when Joule Memory is disabled platform-wide.
+      @param action    One of 'create' | 'update' | 'delete' | 'clear_all'.
+      @param category  One of 'tech_stack' | 'environment_tooling' | 'response_preferences' | 'learning_goals' (required for create; optional for update).
+      @param content   Concise 3rd-person plain-text fact (3-240 chars, no secrets/PII/URLs). Required for create; optional for update.
+      @param memoryId  UUID of an existing memory (required for update and delete). */
+  @(requires: 'authenticated-user')
+  action manage_my_memories(action: String, category: String, content: String, memoryId: UUID) returns {
+    status       : String;
+    action       : String;
+    undoable     : Boolean;
+    reasonCode   : String;
+    userMessage  : String;
+    deletedCount : Integer;
+    memory       : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
 }

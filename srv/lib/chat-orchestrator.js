@@ -10,6 +10,12 @@ import { FIND_COMMUNITY_PEERS_TOOL, findCommunityPeersHandler } from './kg/joule
 import { DESCRIBE_COMMUNITY_TOOL, describeCommunityHandler } from './kg/joule-tool-describe-community.js';
 import { PUZZLE_HINT_TOOL, puzzleHintHandler } from './kg/joule-tool-puzzle-hint.js';
 import { EXPAND_SEARCH_CONCEPTS_TOOL, expandSearchConceptsHandler } from './kg/joule-tool-expand-concepts.js';
+import {
+  MANAGE_DEVELOPER_MEMORY_TOOL,
+  MANAGE_DEVELOPER_MEMORY_TOOL_NAME,
+  buildManageDeveloperMemoryTool,
+  manageDeveloperMemoryHandler,
+} from './memory/joule-tool-memory.js';
 import { embed as embedInputs } from './embedding-client.js';
 import { resolveEmbeddingSettings } from './chat-settings-resolver.js';
 
@@ -323,7 +329,7 @@ const FIND_RELATED_CONTENT_TOOL = {
  * not admin) when omitted — matches what a bare `buildToolRegistry({ settings })`
  * call in tests should reasonably return.
  */
-export function buildToolRegistry({ settings, pageContext, isAdmin = false } = {}) {
+export function buildToolRegistry({ settings, pageContext, isAdmin = false, user, userMemoryState } = {}) {
   if (pageContext?.kind === 'devtoberfest') {
     // Devtoberfest pages get a scoped tool set: catalog search (the persona
     // instructs the model to pass tags=['devtoberfest']) + the dedicated
@@ -368,6 +374,18 @@ export function buildToolRegistry({ settings, pageContext, isAdmin = false } = {
     // whatsNewLayer prompt block in chat-context.js (same flag gate).
     if (settings?.whatsNewEnabled) {
       tools.push(GET_WHATS_NEW_TOOL);
+    }
+    // Joule Memory (#3476) — individual developer profile memory. Only registered
+    // when platform flag is ON, non-admin learner surface, and an authenticated
+    // user is present. Implicit mode is strictly opt-in (autoCaptureEnabled).
+    const hasAuthenticatedUser = user !== undefined
+      ? Boolean(user?.id && user.id !== 'anonymous')
+      : Boolean(userMemoryState && userMemoryState.authenticated !== false);
+    if (settings?.memoryEnabled === true && !isAdmin && pageContext?.kind !== 'admin' && hasAuthenticatedUser) {
+      const allowImplicit =
+        settings.memoryImplicitCaptureEnabled !== false &&
+        userMemoryState?.autoCaptureEnabled === true;
+      tools.push(buildManageDeveloperMemoryTool({ allowImplicit }));
     }
   }
   if (settings?.ragEnabled) {
@@ -437,10 +455,10 @@ export function buildSystemPromptLines({ settings, pageContext, isAdmin = false 
   return lines;
 }
 
-async function toolsForContext({ pageContext, isAdmin }) {
-  let settings = null;
+async function toolsForContext({ pageContext, isAdmin, user, settings: passedSettings, userMemoryState: passedUserMemoryState } = {}) {
+  let settings = passedSettings ?? null;
   // Devtoberfest short-circuits without a DB read — settings are irrelevant there.
-  if (pageContext?.kind !== 'devtoberfest') {
+  if (!settings && pageContext?.kind !== 'devtoberfest') {
     try {
       const { ChatSettings } = cds.entities('com.sap.developers.ims');
       settings = await SELECT.one.from(ChatSettings);
@@ -448,7 +466,32 @@ async function toolsForContext({ pageContext, isAdmin }) {
       LOG.warn('toolsForContext: could not read ChatSettings', err.message);
     }
   }
-  return buildToolRegistry({ settings, pageContext, isAdmin });
+  let userMemoryState = passedUserMemoryState;
+  const kind = pageContext?.kind;
+  const isMemoryEligibleSurface =
+    !isAdmin &&
+    kind !== 'admin' &&
+    kind !== 'devtoberfest' &&
+    kind !== 'advocates' &&
+    kind !== 'puzzle';
+  if (
+    userMemoryState === undefined &&
+    settings?.memoryEnabled === true &&
+    isMemoryEligibleSurface &&
+    user?.id &&
+    user.id !== 'anonymous'
+  ) {
+    try {
+      const { resolveDbUserScoped } = await import('./resolve-db-user.js');
+      const { getUserMemorySettings } = await import('./memory/memory-store.js');
+      const dbUser = await resolveDbUserScoped({ user }, ['ID']);
+      userMemoryState = await getUserMemorySettings(dbUser?.ID ?? null);
+    } catch (err) {
+      LOG.warn('toolsForContext: could not read user memory settings', err.message);
+      userMemoryState = { memoryEnabled: true, autoCaptureEnabled: false };
+    }
+  }
+  return buildToolRegistry({ settings, pageContext, isAdmin, user, userMemoryState });
 }
 
 function sse(res, payload) {
@@ -460,7 +503,7 @@ function safeJsonParse(s) {
   try { return JSON.parse(s); } catch { return {}; }
 }
 
-export async function dispatchTool(name, args, user) {
+export async function dispatchTool(name, args, user, context = {}) {
   // Registry membership limits each model turn; direct callers must also
   // satisfy the tool's role policy before any imports, model reads, or IO.
   if (ADMIN_TOOLS.has(name) && !(typeof user?.is === 'function' && user.is('Admin'))) {
@@ -848,10 +891,25 @@ export async function dispatchTool(name, args, user) {
     }
   }
 
+  if (name === MANAGE_DEVELOPER_MEMORY_TOOL_NAME) {
+    try {
+      return await manageDeveloperMemoryHandler({
+        args,
+        user,
+        memoryRefMap: context?.memoryRefMap ?? null,
+        settings: context?.settings ?? null,
+        userMemoryState: context?.userMemoryState ?? null,
+      });
+    } catch (err) {
+      LOG.warn('manage_developer_memory dispatch failed:', err.message);
+      return { status: 'error', error: 'memory_dispatch_failed', applied: [], blocked: [], results: [] };
+    }
+  }
+
   return { error: 'unknown_tool' };
 }
 
-export async function streamChat({ res, system, messages, deploymentId, modelName, temperature, maxTokens, signal, tools, user, pageContext }) {
+export async function streamChat({ res, system, messages, deploymentId, modelName, temperature, maxTokens, signal, tools, user, pageContext, memoryRefMap }) {
   // streamChat receives `deploymentId`/`modelName` from its callers — srv/server.js's
   // /chat/stream route already reads ChatSettings before invoking us (see server.js
   // around line 1086), and unit tests pass explicit values. Unifying through
@@ -944,7 +1002,11 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
           const args = tc.function?.arguments;
           const parsedArgs = typeof args === 'string' ? safeJsonParse(args) : (args || {});
           collectedToolCalls.push({ id: tc.id, name: tc.function?.name, args: parsedArgs });
-          sse(res, { type: 'tool', name: tc.function?.name, args: parsedArgs });
+          // Suppress generic "Searching for …" tool chip for manage_developer_memory (#3476);
+          // dedicated memory-event / memory-blocked SSE frames render the inline pill.
+          if (tc.function?.name !== MANAGE_DEVELOPER_MEMORY_TOOL_NAME) {
+            sse(res, { type: 'tool', name: tc.function?.name, args: parsedArgs });
+          }
         }
       }
 
@@ -967,7 +1029,7 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
 
       for (const tc of collectedToolCalls) {
         const result = allowedToolNames.has(tc.name)
-          ? await dispatchTool(tc.name, tc.args || {}, user)
+          ? await dispatchTool(tc.name, tc.args || {}, user, { memoryRefMap })
           : { error: 'tool_not_allowed' };
         history.push({
           role: 'tool',
@@ -992,6 +1054,19 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
           sse(res, { type: 'community-peers-cards', label: result.label, items: result.peers });
         } else if (tc.name === 'describeCommunity' && result && Array.isArray(result.members) && result.members.length > 0) {
           sse(res, { type: 'community-peers-cards', label: result.label, items: result.members });
+        } else if (tc.name === MANAGE_DEVELOPER_MEMORY_TOOL_NAME && result) {
+          if (Array.isArray(result.applied) && result.applied.length > 0) {
+            sse(res, { type: 'memory-event', events: result.applied });
+          }
+          if (Array.isArray(result.blocked) && result.blocked.length > 0) {
+            sse(res, {
+              type: 'memory-blocked',
+              items: result.blocked.map((b) => ({
+                reasonCode: b.reasonCode,
+                message: b.userMessage || b.message,
+              })),
+            });
+          }
         }
       }
 
@@ -1031,4 +1106,4 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
   }
 }
 
-export { SEARCH_TUTORIALS_TOOL, SEARCH_ADMIN_DOCS_TOOL, ANALYTICS_QUERY_TOOL, GET_RELEVANT_STEPS_TOOL, GET_USER_PROGRESS_TOOL, CHECK_CODE_TOOL, GET_DEVTOBERFEST_INFO_TOOL, GET_WHATS_NEW_TOOL, GET_BRANCH_RECOMMENDATION_TOOL, FIND_LEARNING_PATH_TOOL, EXPAND_SEARCH_CONCEPTS_TOOL, FIND_RELATED_CONTENT_TOOL, FIND_COMMUNITY_PEERS_TOOL, DESCRIBE_COMMUNITY_TOOL, toolsForContext };
+export { SEARCH_TUTORIALS_TOOL, SEARCH_ADMIN_DOCS_TOOL, ANALYTICS_QUERY_TOOL, GET_RELEVANT_STEPS_TOOL, GET_USER_PROGRESS_TOOL, CHECK_CODE_TOOL, GET_DEVTOBERFEST_INFO_TOOL, GET_WHATS_NEW_TOOL, GET_BRANCH_RECOMMENDATION_TOOL, FIND_LEARNING_PATH_TOOL, EXPAND_SEARCH_CONCEPTS_TOOL, FIND_RELATED_CONTENT_TOOL, FIND_COMMUNITY_PEERS_TOOL, DESCRIBE_COMMUNITY_TOOL, MANAGE_DEVELOPER_MEMORY_TOOL, buildManageDeveloperMemoryTool, toolsForContext };

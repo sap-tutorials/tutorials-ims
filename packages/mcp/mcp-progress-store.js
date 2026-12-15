@@ -10,8 +10,10 @@ import cds from '@sap/cds';
 import { getUserProgress } from '@tutorials/core/user-progress.js';
 import { resolveDbUser } from '@tutorials/core/resolve-db-user.js';
 import { titlePathToMdFormat } from '@tutorials/core/tag-md-format.js';
+import { MEMORY_CATEGORIES } from '@tutorials/core/memory-guardrails.js';
 
 const NS = 'com.sap.developers.ims';
+const MEMORY_CATEGORY_ORDER = new Map(MEMORY_CATEGORIES.map((c, idx) => [c, idx]));
 
 // ---- reads used by Task 11 handlers ----
 
@@ -398,4 +400,113 @@ export async function searchTaxonomyTags(query, { limit = 20 } = {}) {
     : enriched;
 
   return matched.slice(0, limit);
+}
+
+// ---- Joule Memory (#3476, PR 2) — authenticated MCP read store ----
+
+/**
+ * Return the signed-in developer's Joule Memory profile for `get_my_memories`.
+ * Runs locally on BOTH `tutorials-srv` (/mcp-pat/api) and `srv-mcp` (/mcp-auth/api)
+ * using direct SELECTs on the shared HANA schema.
+ */
+export async function getMyMemories(user, { category } = {}) {
+  const entities = cds.entities(NS) || {};
+  const { ChatSettings, DeveloperMemorySettings, DeveloperMemories, Concepts } = entities;
+
+  let featureEnabled = false;
+  let implicitCaptureAvailable = true;
+  let maxMemories = 100;
+  if (ChatSettings) {
+    try {
+      const cfg = await SELECT.one.from(ChatSettings).columns(
+        'memoryEnabled',
+        'memoryImplicitCaptureEnabled',
+        'maxMemoriesPerUser',
+      );
+      featureEnabled = Boolean(cfg?.memoryEnabled);
+      implicitCaptureAvailable = cfg?.memoryImplicitCaptureEnabled !== false;
+      maxMemories = Math.min(Math.max(Number(cfg?.maxMemoriesPerUser) || 100, 10), 250);
+    } catch {
+      // fail-closed on featureEnabled
+    }
+  }
+
+  const dbUser = await resolveDbUser(user, ['ID']);
+  if (!dbUser?.ID) {
+    return {
+      featureEnabled,
+      implicitCaptureAvailable,
+      memoryEnabled: true,
+      autoCaptureEnabled: false,
+      maxMemories,
+      count: 0,
+      items: [],
+    };
+  }
+
+  let memoryEnabled = true;
+  let autoCaptureEnabled = false;
+  if (DeveloperMemorySettings) {
+    const sRow = await SELECT.one.from(DeveloperMemorySettings).where({ user_ID: dbUser.ID });
+    if (sRow) {
+      memoryEnabled = sRow.memoryEnabled !== false;
+      autoCaptureEnabled = Boolean(sRow.autoCaptureEnabled);
+    }
+  }
+
+  const where = { user_ID: dbUser.ID, status: 'ACTIVE' };
+  if (category && MEMORY_CATEGORY_ORDER.has(category)) {
+    where.category = category;
+  }
+
+  const rows = DeveloperMemories
+    ? await SELECT.from(DeveloperMemories).where(where).orderBy('createdAt asc', 'ID asc')
+    : [];
+
+  const conceptIds = [...new Set(rows.map((r) => r.concept_ID).filter(Boolean))];
+  const conceptMap = new Map();
+  if (conceptIds.length > 0 && Concepts) {
+    try {
+      const conceptRows = await SELECT.from(Concepts)
+        .columns('ID', 'slug', 'name')
+        .where({ ID: { in: conceptIds } });
+      for (const c of conceptRows || []) conceptMap.set(c.ID, c);
+    } catch { /* fail-open */ }
+  }
+
+  const items = rows
+    .map((r) => {
+      const c = r.concept_ID ? conceptMap.get(r.concept_ID) : null;
+      return {
+        ID: r.ID,
+        category: r.category,
+        content: r.content,
+        source: r.source,
+        revision: r.revision ?? 1,
+        lastConfirmedAt: r.lastConfirmedAt ?? null,
+        createdAt: r.createdAt ?? null,
+        modifiedAt: r.modifiedAt ?? null,
+        conceptSlug: c?.slug ?? null,
+        conceptName: c?.name ?? null,
+      };
+    })
+    .sort((a, b) => {
+      const ca = MEMORY_CATEGORY_ORDER.get(a.category) ?? 99;
+      const cb = MEMORY_CATEGORY_ORDER.get(b.category) ?? 99;
+      if (ca !== cb) return ca - cb;
+      const ta = String(a.createdAt || '');
+      const tb = String(b.createdAt || '');
+      if (ta !== tb) return ta.localeCompare(tb);
+      return String(a.ID).localeCompare(String(b.ID));
+    });
+
+  return {
+    featureEnabled,
+    implicitCaptureAvailable,
+    memoryEnabled,
+    autoCaptureEnabled,
+    maxMemories,
+    count: items.length,
+    items,
+  };
 }

@@ -6,6 +6,9 @@
 
 // mcp-developer-tools.js
 export {
+  assertPatWriteScope,
+  validateManageMyMemoriesArgs,
+  MANAGE_MEMORY_ACTIONS,
   handleGetTutorialStep,
   handleCompleteStep,
   handleGetMyTutorials,
@@ -17,6 +20,8 @@ export {
   handleGetMyTutorialFeedback,
   handleCheckSlugAvailable,
   handleSearchTaxonomyTags,
+  handleGetMyMemories,
+  handleManageMyMemories,
 } from './mcp-developer-tools.js';
 // mcp-arg-validators.js
 export { assertRange, assertEnum, clampLimit } from './mcp-arg-validators.js';
@@ -30,6 +35,7 @@ export {
   getMyTutorialFeedback,
   checkSlugAvailable,
   searchTaxonomyTags,
+  getMyMemories,
 } from './mcp-progress-store.js';
 // tutorial-step-slicer.js
 export { sliceStep, sliceStepMarkdown, sliceAllSteps, invalidateSlug, filterVariants } from './tutorial-step-slicer.js';
