@@ -148,9 +148,20 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
       slug: 'core',
       turtleSource: modifiedTtl,
       commitMessage: 'Add DemoExtension class',
+      expectedRevision: 1,
     });
     expect(saved.revisionNumber).toBe(2);
     expect(saved.classCount).toBe(bundle1.workspace.classCount + 1);
+
+    // Stale expectedRevision must be rejected with 409 Conflict (lost-update protection)
+    await expect(
+      asAdmin().send('saveOntologyRevision', {
+        slug: 'core',
+        turtleSource: modifiedTtl,
+        commitMessage: 'Stale writer',
+        expectedRevision: 1,
+      })
+    ).rejects.toThrow(/Revision conflict/i);
 
     const rolled = await asAdmin().send('rollbackOntologyRevision', {
       slug: 'core',

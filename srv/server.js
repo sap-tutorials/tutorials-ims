@@ -2481,6 +2481,7 @@ cds.on('served', async () => {
       givenName: user.attr?.given_name || user.attr?.givenName || '',
       familyName: user.attr?.family_name || user.attr?.familyName || '',
       isAdmin: user.is?.('Admin') === true,
+      isKgAdmin: user.is?.('KnowledgeGraph.Admin') === true,
       isAuthor: user.is?.('Tutorial.Author') === true,
       environment,
       // #2615: expose the originating IdP so the client can point "Manage my

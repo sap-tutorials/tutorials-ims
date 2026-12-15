@@ -112,6 +112,12 @@ build-parameters:
         # copy here, before mbt packs the approuter module.
         - mkdir -p approuter/static/explore-ui
         - cp -r app/explore/dist/. approuter/static/explore-ui/
+        # Ontology Studio (#3473) — standalone React 19 + Vite 6 SPA, base '/ontology-ui/'.
+        - npm --prefix app/ontology-studio install --no-audit --no-fund
+        - npm --prefix app/ontology-studio run build
+        - rm -rf approuter/static/ontology-ui
+        - mkdir -p approuter/static/ontology-ui
+        - cp -r app/ontology-studio/dist/. approuter/static/ontology-ui/
         # Data Inspector UI (#999) — bundled inside @cap-js/data-inspector's
         # node_modules. Rewrite the UI5 bootstrap CDN in index.html from
         # sapui5.hana.ondemand.com (plugin default) to ui5.sap.com — the

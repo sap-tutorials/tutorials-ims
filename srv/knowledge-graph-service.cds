@@ -547,10 +547,11 @@ service KnowledgeGraphService {
 
   @requires : ['KnowledgeGraph.Admin', 'Admin']
   action saveOntologyRevision(
-    slug          : String,
-    turtleSource  : LargeString,
-    commitMessage : String,
-    prefixesJson  : String
+    slug             : String,
+    turtleSource     : LargeString,
+    commitMessage    : String,
+    prefixesJson     : String,
+    expectedRevision : Integer
   ) returns OntologySaveResult;
 
   @requires : ['KnowledgeGraph.Admin', 'Admin']

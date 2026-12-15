@@ -1,0 +1,246 @@
+import { csrfFetch } from './csrf-fetch';
+
+export interface OntologySessionInfo {
+  authenticated: boolean;
+  canEditOntology: boolean;
+  userId: string | null;
+}
+
+export interface OntologyWorkspaceSummary {
+  ID: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  ontologyIri: string;
+  tboxGraphIri: string;
+  aboxGraphIri: string | null;
+  defaultPrefix: string;
+  defaultNamespace: string;
+  prefixesJson: string | null;
+  isSystemSeeded: boolean;
+  isPublic: boolean;
+  currentRevision: number;
+  classCount: number;
+  propertyCount: number;
+  tripleCount: number;
+  validationErrors: number;
+  modifiedAt: string | null;
+}
+
+export interface OntologyDiagramDto {
+  ID: string;
+  lensKey: string;
+  name: string;
+  description: string | null;
+  sortOrder: number;
+  isDefault: boolean;
+  layoutAlgorithm: string;
+  positionsJson: string | null;
+  viewportJson: string | null;
+}
+
+export interface OntologyTableMappingDto {
+  ID: string;
+  subjectClassIri: string;
+  predicateIri: string | null;
+  mappingKind: string;
+  cdsEntityName: string;
+  hanaTableName: string;
+  keyColumn: string | null;
+  valueColumn: string | null;
+  uriTemplate: string | null;
+  projectionModule: string | null;
+  notes: string | null;
+}
+
+export interface OntologyBundle {
+  workspace: OntologyWorkspaceSummary;
+  revisionNumber: number;
+  turtleSource: string;
+  commitMessage: string | null;
+  contentHash: string | null;
+  diagrams: OntologyDiagramDto[];
+  tableMappings: OntologyTableMappingDto[];
+}
+
+export interface OntologySaveResult {
+  slug: string;
+  revisionNumber: number;
+  contentHash: string;
+  turtleSource: string;
+  classCount: number;
+  propertyCount: number;
+  tripleCount: number;
+  validationErrors: number;
+  syncedToKge: boolean;
+}
+
+function escapeODataString(val: string): string {
+  return encodeURIComponent(val.replace(/'/g, "''"));
+}
+
+export async function parseODataJson<T>(res: Response, fallbackLabel: string): Promise<T> {
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    if (!res.ok) {
+      throw new Error(`${fallbackLabel} (${res.status}): ${text.slice(0, 200)}`);
+    }
+    throw new Error(`${fallbackLabel}: unexpected non-JSON response`);
+  }
+
+  if (!res.ok) {
+    const errObj = parsed as { error?: { message?: string } } | null;
+    const msg = errObj?.error?.message || `${fallbackLabel} failed with HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+
+  return parsed as T;
+}
+
+/**
+ * Unwrap OData v4 function/action payloads that CAP may return either directly
+ * as an object or inside `{ value: ... }`.
+ */
+export function unwrapOData<T>(payload: unknown): T {
+  if (payload && typeof payload === 'object' && 'value' in (payload as Record<string, unknown>)) {
+    return (payload as { value: T }).value;
+  }
+  return payload as T;
+}
+
+function isJsonResponse(res: Response): boolean {
+  if (!res.ok || res.redirected) return false;
+  const ct = (res.headers?.get?.('content-type') ?? '').toLowerCase();
+  return ct.includes('application/json');
+}
+
+/**
+ * Probe the active user's session safely without triggering a login wall for
+ * anonymous visitors.
+ *
+ * On BTP AppRouter, `authenticationType: "none"` routes strip the XSUAA JWT,
+ * whereas `/auth/user` (and `/graph/ontologySession()`) run under `xsuaa`:
+ *  - Anonymous browser → AppRouter answers `/auth/user` with 200 text/html
+ *    interstitial or 401 → we treat cleanly as `{ authenticated: false }`.
+ *  - Signed-in browser → AppRouter forwards JWT → `/auth/user` returns JSON
+ *    with `{ authenticated: true, id, isAdmin, isKgAdmin }`.
+ *  - If `/auth/user` is absent (e.g. minimal local CAP mock), fall back to
+ *    `/graph/ontologySession()` only when JSON is returned.
+ */
+export async function fetchOntologySession(): Promise<OntologySessionInfo> {
+  const anon: OntologySessionInfo = {
+    authenticated: false,
+    canEditOntology: false,
+    userId: null,
+  };
+
+  try {
+    const authRes = await fetch('/auth/user', {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (isJsonResponse(authRes)) {
+      const body = (await authRes.json()) as {
+        authenticated?: boolean;
+        id?: string;
+        userId?: string;
+        isAdmin?: boolean;
+        isKgAdmin?: boolean;
+      };
+      if (!body || body.authenticated !== true) {
+        return anon;
+      }
+      const userId =
+        typeof body.userId === 'string'
+          ? body.userId
+          : typeof body.id === 'string'
+            ? body.id
+            : null;
+      if (typeof body.isKgAdmin === 'boolean' || typeof body.isAdmin === 'boolean') {
+        return {
+          authenticated: true,
+          canEditOntology: Boolean(body.isAdmin || body.isKgAdmin),
+          userId,
+        };
+      }
+      // Authenticated session without explicit role booleans — confirm with CAP
+      const sessRes = await fetch('/graph/ontologySession()', {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (isJsonResponse(sessRes)) {
+        const info = unwrapOData<Partial<OntologySessionInfo>>(await sessRes.json()) || {};
+        return {
+          authenticated: Boolean(info.authenticated),
+          canEditOntology: Boolean(info.canEditOntology),
+          userId: typeof info.userId === 'string' ? info.userId : userId,
+        };
+      }
+      return { authenticated: true, canEditOntology: false, userId };
+    }
+
+    // Only fall back to /graph/ontologySession() if /auth/user returned 404 (not mounted)
+    if (authRes.status === 404) {
+      const sessRes = await fetch('/graph/ontologySession()', {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (isJsonResponse(sessRes)) {
+        const info = unwrapOData<Partial<OntologySessionInfo>>(await sessRes.json()) || {};
+        return {
+          authenticated: Boolean(info.authenticated),
+          canEditOntology: Boolean(info.canEditOntology),
+          userId: typeof info.userId === 'string' ? info.userId : null,
+        };
+      }
+    }
+  } catch {
+    // Fail open to anonymous Public Viewer on network error
+  }
+
+  return anon;
+}
+
+export async function fetchOntologyWorkspaces(): Promise<OntologyWorkspaceSummary[]> {
+  const res = await fetch('/graph/listOntologies()', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseODataJson<unknown>(res, 'listOntologies');
+  const list = unwrapOData<OntologyWorkspaceSummary[]>(data);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function fetchOntologyBundle(slug: string): Promise<OntologyBundle> {
+  const safeSlug = escapeODataString(slug.trim().toLowerCase() || 'core');
+  const res = await fetch(`/graph/getOntologyBundle(slug='${safeSlug}')`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseODataJson<unknown>(res, `getOntologyBundle(${slug})`);
+  return unwrapOData<OntologyBundle>(data);
+}
+
+export async function saveOntologyRevisionApi(params: {
+  slug: string;
+  turtleSource: string;
+  commitMessage: string;
+  prefixesJson: string;
+  expectedRevision?: number;
+}): Promise<OntologySaveResult> {
+  const res = await csrfFetch('/graph/saveOntologyRevision', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseODataJson<unknown>(res, 'saveOntologyRevision');
+  return unwrapOData<OntologySaveResult>(data);
+}

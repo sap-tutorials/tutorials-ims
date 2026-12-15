@@ -144,6 +144,18 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/ontology/?(\\?.*)?$",
+      "target": "/ontology-ui/index.html$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
+      "source": "^/ontology-ui/(.*)$",
+      "target": "/ontology-ui/$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
       "source": "^/admin-ui/(.*)$",
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
@@ -434,10 +446,16 @@
       "authenticationType": "xsuaa"
     },
     {
-      "source": "^/graph/(neighborhood(?:Full)?|ConceptEdges|TutorialConceptLinks|pathBetween|explore-data|clusters-data|path|searchKG|PublishedConcepts|ontologySession|listOntologies|getOntologyBundle|previewClassInstances|runPublicOntologySparql)(\\(.*\\))?(/.*)?(\\?.*)?$",
+      "source": "^/graph/(neighborhood(?:Full)?|ConceptEdges|TutorialConceptLinks|pathBetween|explore-data|clusters-data|path|searchKG|PublishedConcepts|listOntologies|getOntologyBundle|previewClassInstances|runPublicOntologySparql)(\\(.*\\))?(/.*)?(\\?.*)?$",
       "target": "/graph/$1$2$3$4",
       "destination": "srv-api",
       "authenticationType": "none"
+    },
+    {
+      "source": "^/graph/ontologySession(\\(.*\\))?(\\?.*)?$",
+      "target": "/graph/ontologySession$1$2",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa"
     },
     {
       "source": "^/graph/(.*)$",

@@ -224,6 +224,11 @@ describe('classifyChangedFiles', () => {
       runFull: false,
       active: ['analytics'],
     });
+    const ontologyRes = classifyChangedFiles(['app/ontology-studio/src/App.tsx']);
+    expect(ontologyRes.runFull).toBe(false);
+    expect(ontologyRes.ontologyStudio).toBe(true);
+    const pkgOntologyRes = classifyChangedFiles(['packages/ontology/validator.js']);
+    expect(pkgOntologyRes.ontologyStudio).toBe(true);
     expect(activeScopes(['skills/sap-tutorial-author/SKILL.md'])).toEqual({
       runFull: false,
       active: ['skills'],
