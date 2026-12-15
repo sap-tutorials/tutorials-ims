@@ -156,6 +156,40 @@ describe('@tutorials/ontology — inheritance BFS & semantic commands', () => {
     const afterDelete = computeModelStats(store);
     expect(afterDelete.classCount).toBe(beforeStats.classCount);
   });
+
+  it('applies ADD/REMOVE_EQUIVALENT_CLASS and ADD/REMOVE_DISJOINT_CLASS commands cleanly', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+
+    applySemanticCommand(store, prefixes, {
+      type: 'ADD_EQUIVALENT_CLASS',
+      classIri: 'kg:Tutorial',
+      equivalentClassIri: 'kg:Mission',
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'ADD_DISJOINT_CLASS',
+      classIri: 'kg:Tutorial',
+      disjointClassIri: 'kg:Concept',
+    });
+
+    let tut = extractClasses(store, prefixes).find((c) => c.curie === 'kg:Tutorial');
+    expect(tut?.equivalentClasses).toContain('https://developers.sap.com/kg/Mission');
+    expect(tut?.disjointClasses).toContain('https://developers.sap.com/kg/Concept');
+
+    applySemanticCommand(store, prefixes, {
+      type: 'REMOVE_EQUIVALENT_CLASS',
+      classIri: 'kg:Tutorial',
+      equivalentClassIri: 'kg:Mission',
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'REMOVE_DISJOINT_CLASS',
+      classIri: 'kg:Tutorial',
+      disjointClassIri: 'kg:Concept',
+    });
+
+    tut = extractClasses(store, prefixes).find((c) => c.curie === 'kg:Tutorial');
+    expect(tut?.equivalentClasses).not.toContain('https://developers.sap.com/kg/Mission');
+    expect(tut?.disjointClasses).not.toContain('https://developers.sap.com/kg/Concept');
+  });
 });
 
 describe('@tutorials/ontology — format converters (.ttl, .nt, .jsonld, .owl)', () => {

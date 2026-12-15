@@ -42,6 +42,22 @@ export default defineConfig({
             }
             if (id.includes('/n3/') || id.includes('\\n3\\')) return 'rdf';
             if (
+              id.includes('@xyflow/') ||
+              id.includes('@xyflow\\') ||
+              id.includes('/d3-force/') ||
+              id.includes('\\d3-force\\') ||
+              id.includes('/d3-quadtree/') ||
+              id.includes('\\d3-quadtree\\') ||
+              id.includes('/d3-dispatch/') ||
+              id.includes('\\d3-dispatch\\') ||
+              id.includes('/d3-timer/') ||
+              id.includes('\\d3-timer\\') ||
+              id.includes('/html-to-image/') ||
+              id.includes('\\html-to-image\\')
+            ) {
+              return 'canvas';
+            }
+            if (
               id.includes('/react/') ||
               id.includes('\\react\\') ||
               id.includes('/react-dom/') ||

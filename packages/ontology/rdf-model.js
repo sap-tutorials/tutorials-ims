@@ -639,6 +639,50 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       return { store, prefixes, mutated: true };
     }
 
+    case 'ADD_EQUIVALENT_CLASS': {
+      const cls = resolve(command.classIri);
+      const eq = resolve(command.equivalentClassIri);
+      if (!cls || !eq) {
+        throw new TypeError('ADD_EQUIVALENT_CLASS requires classIri and equivalentClassIri');
+      }
+      store.addQuad(quad(namedNode(cls), namedNode(OWL_EQUIV_CLASS), namedNode(eq)));
+      return { store, prefixes, mutated: true };
+    }
+
+    case 'REMOVE_EQUIVALENT_CLASS': {
+      const cls = resolve(command.classIri);
+      const eq = resolve(command.equivalentClassIri);
+      if (!cls || !eq) {
+        throw new TypeError('REMOVE_EQUIVALENT_CLASS requires classIri and equivalentClassIri');
+      }
+      for (const q of store.getQuads(namedNode(cls), namedNode(OWL_EQUIV_CLASS), namedNode(eq), null)) {
+        store.removeQuad(q);
+      }
+      return { store, prefixes, mutated: true };
+    }
+
+    case 'ADD_DISJOINT_CLASS': {
+      const cls = resolve(command.classIri);
+      const dj = resolve(command.disjointClassIri);
+      if (!cls || !dj) {
+        throw new TypeError('ADD_DISJOINT_CLASS requires classIri and disjointClassIri');
+      }
+      store.addQuad(quad(namedNode(cls), namedNode(OWL_DISJOINT), namedNode(dj)));
+      return { store, prefixes, mutated: true };
+    }
+
+    case 'REMOVE_DISJOINT_CLASS': {
+      const cls = resolve(command.classIri);
+      const dj = resolve(command.disjointClassIri);
+      if (!cls || !dj) {
+        throw new TypeError('REMOVE_DISJOINT_CLASS requires classIri and disjointClassIri');
+      }
+      for (const q of store.getQuads(namedNode(cls), namedNode(OWL_DISJOINT), namedNode(dj), null)) {
+        store.removeQuad(q);
+      }
+      return { store, prefixes, mutated: true };
+    }
+
     case 'CREATE_OBJECT_PROPERTY': {
       const iri = resolve(command.iri);
       if (!iri) throw new TypeError('CREATE_OBJECT_PROPERTY requires iri');
