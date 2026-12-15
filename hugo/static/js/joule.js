@@ -415,10 +415,21 @@
     mcp: 'MCP',
   };
 
+  const MEMORY_PROFILE_TTL_MS = 60_000;
+
   let memoryFeatureEnabled = false;
   let memoryUserPaused = false;
   let currentMemoryProfile = null;
+  let memoryProfileFetchedAt = 0;
   let memoryLoadSeq = 0;
+
+  function isMemoryProfileFresh() {
+    return Boolean(currentMemoryProfile && (Date.now() - memoryProfileFetchedAt) < MEMORY_PROFILE_TTL_MS);
+  }
+
+  function invalidateMemoryProfileCache() {
+    memoryProfileFetchedAt = 0;
+  }
 
   let memoryChannel = null;
   try {
@@ -426,10 +437,11 @@
       memoryChannel = new BroadcastChannel('joule-memory');
       memoryChannel.addEventListener('message', (e) => {
         if (e && e.data && e.data.type === 'memory-changed') {
+          invalidateMemoryProfileCache();
           if (memoryEl && !memoryEl.hidden) {
-            loadMemoryProfile();
+            loadMemoryProfile({ force: true });
           } else if (memoryFeatureEnabled) {
-            refreshMemoryPausedState();
+            refreshMemoryPausedState({ force: true });
           }
         }
       });
@@ -437,6 +449,7 @@
   } catch { /* BroadcastChannel unavailable */ }
 
   function broadcastMemoryChanged() {
+    invalidateMemoryProfileCache();
     if (!memoryChannel) return;
     try {
       memoryChannel.postMessage({ type: 'memory-changed' });
@@ -461,14 +474,23 @@
     }
   }
 
-  async function refreshMemoryPausedState() {
+  async function refreshMemoryPausedState(opts) {
     if (!memoryFeatureEnabled) return;
+    const force = Boolean(opts && opts.force);
+    if (!force && isMemoryProfileFresh()) {
+      updateMemoryPausedIndicator(currentMemoryProfile.memoryEnabled !== false);
+      return;
+    }
     try {
       const r = await fetch('/api/getDeveloperMemoryProfile()', { credentials: 'include' });
       if (!r.ok) return;
       const data = await r.json();
-      if (data && typeof data.memoryEnabled === 'boolean') {
-        updateMemoryPausedIndicator(data.memoryEnabled);
+      if (data && typeof data === 'object') {
+        currentMemoryProfile = data;
+        memoryProfileFetchedAt = Date.now();
+        if (typeof data.memoryEnabled === 'boolean') {
+          updateMemoryPausedIndicator(data.memoryEnabled);
+        }
       }
     } catch { /* fail-open */ }
   }
@@ -619,10 +641,14 @@
 
   function renderMemoryBlockedPill(items, beforeEl) {
     if (!Array.isArray(items) || items.length === 0) return null;
-    const first = items[0] || {};
-    const msg = (typeof first.message === 'string' && first.message.trim())
-      ? first.message.trim()
-      : 'Not saved to Joule Memory — content could not be stored safely.';
+    const fallbackMsg = 'Not saved to Joule Memory — content could not be stored safely.';
+    const uniqueMsgs = [];
+    for (const item of items) {
+      const m = (item && typeof item.message === 'string' && item.message.trim())
+        ? item.message.trim()
+        : fallbackMsg;
+      if (!uniqueMsgs.includes(m)) uniqueMsgs.push(m);
+    }
 
     const pill = document.createElement('div');
     pill.className = 'joule-memory-pill joule-memory-pill--blocked';
@@ -636,7 +662,23 @@
 
     const textEl = document.createElement('span');
     textEl.className = 'joule-memory-pill__text';
-    textEl.textContent = msg;
+    if (items.length === 1) {
+      textEl.textContent = uniqueMsgs[0];
+    } else if (uniqueMsgs.length === 1) {
+      textEl.textContent = `Not saved (${items.length}): ${uniqueMsgs[0]}`;
+    } else {
+      const summary = document.createElement('span');
+      summary.textContent = `Not saved (${items.length}):`;
+      textEl.appendChild(summary);
+      const ul = document.createElement('ul');
+      ul.className = 'joule-memory-pill__list';
+      for (const m of uniqueMsgs) {
+        const li = document.createElement('li');
+        li.textContent = m;
+        ul.appendChild(li);
+      }
+      textEl.appendChild(ul);
+    }
     pill.appendChild(textEl);
 
     if (beforeEl && beforeEl.parentNode === transcript) {
@@ -839,6 +881,8 @@
     cancelBtn.addEventListener('click', () => {
       clearMemoryAlert();
       renderMemoryItemView(li, item);
+      const editBtn = li.querySelector('[data-memory-action="edit"]');
+      if (editBtn) editBtn.focus();
     });
 
     btnRow.appendChild(saveBtn);
@@ -939,8 +983,55 @@
     memoryListEl.replaceChildren(frag);
   }
 
-  async function loadMemoryProfile() {
+  function renderMemoryLoadErrorState(message, allowRetry = true) {
+    if (currentMemoryProfile || !memoryListEl) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'joule-memory__empty';
+    const p = document.createElement('p');
+    p.className = 'joule-memory__empty-text';
+    p.textContent = message;
+    wrap.appendChild(p);
+    if (allowRetry) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'joule-memory__row-btn joule-memory__retry-btn';
+      retryBtn.dataset.memoryAction = 'retry';
+      retryBtn.textContent = 'Retry';
+      retryBtn.addEventListener('click', () => {
+        clearMemoryAlert();
+        loadMemoryProfile({ force: true });
+      });
+      wrap.appendChild(retryBtn);
+    }
+    memoryListEl.replaceChildren(wrap);
+  }
+
+  function applyMemoryProfile(data) {
+    currentMemoryProfile = data;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const count = typeof data.count === 'number' ? data.count : items.length;
+    const maxMemories = typeof data.maxMemories === 'number' && data.maxMemories > 0 ? data.maxMemories : 100;
+
+    if (memoryCounterEl) {
+      memoryCounterEl.textContent = `${count} / ${maxMemories}`;
+      memoryCounterEl.hidden = false;
+      memoryCounterEl.classList.toggle('joule-memory__counter--warn', count >= Math.ceil(maxMemories * 0.9));
+    }
+    if (memoryClearStartBtn) {
+      memoryClearStartBtn.disabled = count === 0;
+    }
+
+    updateMemorySettingsUI(data);
+    renderMemoryList(items);
+  }
+
+  async function loadMemoryProfile(opts) {
     if (!memoryEl) return;
+    const force = Boolean(opts && opts.force);
+    if (!force && isMemoryProfileFresh()) {
+      applyMemoryProfile(currentMemoryProfile);
+      return;
+    }
     const seq = ++memoryLoadSeq;
     if (!currentMemoryProfile && memoryListEl) {
       const loading = document.createElement('p');
@@ -952,35 +1043,28 @@
       const res = await fetch('/api/getDeveloperMemoryProfile()', { credentials: 'include' });
       if (seq !== memoryLoadSeq) return;
       if (res.status === 401) {
-        showMemoryAlert('Please sign in to manage Joule Memory.', 'error');
+        const msg = 'Please sign in to manage Joule Memory.';
+        showMemoryAlert(msg, 'error');
+        renderMemoryLoadErrorState(msg, false);
         return;
       }
       if (!res.ok) {
-        showMemoryAlert(res.status === 503 ? 'Joule Memory is currently unavailable.' : 'Could not load Joule Memory. Please try again.', 'error');
+        const msg = res.status === 503
+          ? 'Joule Memory is currently unavailable.'
+          : 'Could not load Joule Memory. Please try again.';
+        showMemoryAlert(msg, 'error');
+        renderMemoryLoadErrorState(msg, true);
         return;
       }
       const data = await res.json();
       if (seq !== memoryLoadSeq) return;
-      currentMemoryProfile = data;
-
-      const items = Array.isArray(data.items) ? data.items : [];
-      const count = typeof data.count === 'number' ? data.count : items.length;
-      const maxMemories = typeof data.maxMemories === 'number' && data.maxMemories > 0 ? data.maxMemories : 100;
-
-      if (memoryCounterEl) {
-        memoryCounterEl.textContent = `${count} / ${maxMemories}`;
-        memoryCounterEl.hidden = false;
-        memoryCounterEl.classList.toggle('joule-memory__counter--warn', count >= Math.ceil(maxMemories * 0.9));
-      }
-      if (memoryClearStartBtn) {
-        memoryClearStartBtn.disabled = count === 0;
-      }
-
-      updateMemorySettingsUI(data);
-      renderMemoryList(items);
+      memoryProfileFetchedAt = Date.now();
+      applyMemoryProfile(data);
     } catch {
       if (seq !== memoryLoadSeq) return;
-      showMemoryAlert('Could not load Joule Memory. Please try again.', 'error');
+      const msg = 'Could not load Joule Memory. Please try again.';
+      showMemoryAlert(msg, 'error');
+      renderMemoryLoadErrorState(msg, true);
     }
   }
 
@@ -994,6 +1078,7 @@
     memoryEl.hidden = false;
     setClearConfirmVisible(false);
     clearMemoryAlert();
+    if (memoryBackBtn) memoryBackBtn.focus();
     loadMemoryProfile();
   }
 
@@ -1005,6 +1090,8 @@
     if (footerEl) footerEl.hidden = false;
     const hasHistory = (loadHistory() || []).length > 0;
     if (hasHistory) showChat(); else showHero();
+    if (memoryHeaderBtn && !memoryHeaderBtn.hidden) memoryHeaderBtn.focus();
+    else if (input) input.focus();
   }
 
   async function saveMemorySettings(changedToggle) {
@@ -1032,12 +1119,14 @@
         showMemoryAlert(res.status === 503 ? 'Joule Memory is currently unavailable.' : 'Could not update memory settings.', 'error');
       } else {
         const data = await res.json();
+        const hasItems = Boolean(currentMemoryProfile && Array.isArray(currentMemoryProfile.items));
         currentMemoryProfile = {
           ...(currentMemoryProfile || {}),
           memoryEnabled: data.memoryEnabled !== false,
           autoCaptureEnabled: Boolean(data.autoCaptureEnabled),
         };
         broadcastMemoryChanged();
+        if (hasItems) memoryProfileFetchedAt = Date.now();
       }
     } catch {
       if (changedToggle === 'enabled') memoryEnabledToggle.checked = prevEnabled;
@@ -1129,7 +1218,7 @@
           a.click();
           a.remove();
         } finally {
-          URL.revokeObjectURL(url);
+          setTimeout(() => URL.revokeObjectURL(url), 0);
         }
       } catch {
         showMemoryAlert('Could not export memories. Please try again.', 'error');
@@ -1181,6 +1270,24 @@
     memoryHeaderBtn.addEventListener('click', () => {
       if (memoryEl && !memoryEl.hidden) hideMemoryDrawer();
       else showMemoryDrawer();
+    });
+  }
+  if (memoryEl) {
+    memoryEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || memoryEl.hidden) return;
+      const activeEditForm = memoryEl.querySelector('.joule-memory__edit-form');
+      if (activeEditForm) {
+        const cancelBtn = activeEditForm.querySelector('[data-memory-action="cancel"]');
+        if (cancelBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelBtn.click();
+          return;
+        }
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      hideMemoryDrawer();
     });
   }
 
@@ -1604,7 +1711,8 @@
   async function _openImpl(opts) {
     const user = await ensureAuth();
     if (!user) {
-      const returnTo = location.pathname + location.search + (location.search ? '&' : '?') + 'joule=open';
+      const jouleParam = (opts && opts.openMemory) ? 'joule=memory' : 'joule=open';
+      const returnTo = location.pathname + location.search + (location.search ? '&' : '?') + jouleParam;
       window.location.href = '/login?returnTo=' + encodeURIComponent(returnTo);
       return;
     }
@@ -1785,13 +1893,16 @@
     // /explore/about/ #751). _openImpl's existing opts.autoSendText path skips
     // the hero/starters and sends the prompt immediately.
     const params = new URLSearchParams(location.search);
-    if (params.get('joule') === 'open') {
+    const jouleAction = params.get('joule');
+    if (jouleAction === 'open' || jouleAction === 'memory') {
       const prefillPrompt = params.get('joule_prompt') || null;
       params.delete('joule');
       params.delete('joule_prompt');
       const cleaned = params.toString();
       history.replaceState(null, '', location.pathname + (cleaned ? '?' + cleaned : '') + location.hash);
-      if (prefillPrompt) {
+      if (jouleAction === 'memory') {
+        _openImpl({ openMemory: true });
+      } else if (prefillPrompt) {
         _openImpl({ autoSendText: prefillPrompt });
       } else {
         _openImpl();

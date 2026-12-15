@@ -437,6 +437,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.joule-memory-pill__list {
+  margin: .2rem 0 0 1.1rem;
+  padding: 0;
+}
+.joule-memory-pill__list li {
+  margin: .1rem 0;
+}
 .joule-memory-pill__actions {
   display: inline-flex;
   align-items: center;
@@ -668,6 +675,12 @@
   color: var(--joule-muted);
   border: 1px dashed rgba(255, 255, 255, .14);
   border-radius: 10px;
+}
+.joule-memory__empty-text {
+  margin: 0 0 .5rem;
+}
+.joule-memory__empty-text:last-child {
+  margin-bottom: 0;
 }
 .joule-memory__group-title {
   margin: 0 0 .35rem;

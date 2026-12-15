@@ -386,4 +386,107 @@ describe('joule.js — inline memory pills & ChatConfig gating (#3476 PR 3)', ()
     // needsTurnBreak fired on memory-blocked
     expect(document.querySelector('.joule-msg--assistant')?.textContent).toBe('Checking that.\n\nPlease rotate any real credential.');
   });
+
+  it('surfaces count and all unique messages for multi-item memory-blocked frames', async () => {
+    const secretMsg = 'Not saved — looks like a secret token.';
+    const piiMsg = 'Not saved — looks like personal contact info.';
+    bootJoule(async (url) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/auth/user') return makeJsonResponse({ authenticated: true }, 200, { 'x-csrf-token': 'tok-1' });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        return makeJsonResponse({ featureEnabled: true, memoryEnabled: true, autoCaptureEnabled: false, maxMemories: 100, count: 0, items: [] });
+      }
+      if (url === '/chat/stream') {
+        return makeSseResponse([
+          {
+            type: 'memory-blocked',
+            items: [
+              { reasonCode: 'secret_detected', message: secretMsg },
+              { reasonCode: 'pii_detected', message: piiMsg },
+            ],
+          },
+          {
+            type: 'memory-blocked',
+            items: [
+              { reasonCode: 'secret_detected', message: secretMsg },
+              { reasonCode: 'secret_detected', message: secretMsg },
+            ],
+          },
+          { type: 'delta', content: 'Please avoid secrets and PII.' },
+          { type: 'done' },
+        ]);
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    (window as unknown as { joule: { open: () => void } }).joule.open();
+    await flushMicrotasks();
+    await submitPrompt('Remember my token and email');
+
+    const blockedPills = document.querySelectorAll<HTMLElement>('.joule-memory-pill--blocked');
+    expect(blockedPills).toHaveLength(2);
+
+    // Distinct messages: count + list of both messages
+    const firstText = blockedPills[0].querySelector('.joule-memory-pill__text')!;
+    expect(firstText.textContent).toContain('Not saved (2)');
+    expect(firstText.textContent).toContain(secretMsg);
+    expect(firstText.textContent).toContain(piiMsg);
+    expect(firstText.querySelectorAll('li')).toHaveLength(2);
+
+    // Identical messages deduplicated with count
+    const secondText = blockedPills[1].querySelector('.joule-memory-pill__text')!;
+    expect(secondText.textContent).toBe(`Not saved (2): ${secretMsg}`);
+  });
+
+  it('handles partial Undo failure on a multi-event pill (broadcasts sync and shows error status)', async () => {
+    let callNum = 0;
+    bootJoule(async (url, init) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/auth/user') return makeJsonResponse({ authenticated: true }, 200, { 'x-csrf-token': 'tok-partial' });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        return makeJsonResponse({ featureEnabled: true, memoryEnabled: true, autoCaptureEnabled: false, maxMemories: 100, count: 2, items: [] });
+      }
+      if (url === '/chat/stream') {
+        return makeSseResponse([
+          {
+            type: 'memory-event',
+            events: [
+              { memoryId: 'm-1', revision: 1, action: 'created', category: 'tech_stack', content: 'Uses CAP' },
+              { memoryId: 'm-2', revision: 2, action: 'updated', category: 'environment_tooling', content: 'Uses Linux' },
+            ],
+          },
+          { type: 'delta', content: 'Updated.' },
+          { type: 'done' },
+        ]);
+      }
+      if (url === '/api/undoDeveloperMemory' && init?.method === 'POST') {
+        callNum++;
+        if (callNum === 1) {
+          return makeJsonResponse({ undone: true, status: 'undone' });
+        }
+        return makeJsonResponse({ undone: false, status: 'revision_conflict', reasonCode: 'revision_conflict', userMessage: 'Already edited.' });
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    (window as unknown as { joule: { open: () => void } }).joule.open();
+    await flushMicrotasks();
+    await submitPrompt('Remember CAP and Linux');
+
+    const memChan = channels.find(c => c.name === 'joule-memory')!;
+    const beforeBroadcasts = memChan.posted.length;
+
+    const pill = document.querySelector<HTMLElement>('.joule-memory-pill')!;
+    pill.querySelector<HTMLButtonElement>('[data-action="memory-undo"]')!.click();
+    await flushMicrotasks();
+
+    expect(callNum).toBe(2);
+    expect(pill.classList.contains('joule-memory-pill--error')).toBe(true);
+    expect(pill.classList.contains('joule-memory-pill--undone')).toBe(false);
+    expect(pill.querySelector('.joule-memory-pill__status--error')?.textContent).toBe('Already changed');
+    // Partial success still broadcasts memory-changed so other tabs refresh
+    expect(memChan.posted.length).toBe(beforeBroadcasts + 1);
+  });
 });

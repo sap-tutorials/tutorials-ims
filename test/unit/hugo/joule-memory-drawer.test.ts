@@ -584,4 +584,301 @@ describe('joule.js — in-panel Joule Memory Manager drawer (#3476 PR 3)', () =>
     expect(document.querySelector('.joule-memory__content')?.textContent).toBe('Synced from /me tab');
     expect(document.querySelector<HTMLButtonElement>('[data-action="memory"]')!.dataset.memoryPaused).toBe('true');
   });
+
+  it('replaces "Loading memories…" on first-load failures (401, 503, network error) and supports Retry', async () => {
+    let mode: '401' | '503' | 'network' | 'ok' = '503';
+    bootJoule(async (url) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        if (mode === '401') return makeJsonResponse({ error: { message: 'Unauthorized' } }, 401);
+        if (mode === '503') return makeJsonResponse({ error: { message: 'Unavailable' } }, 503);
+        if (mode === 'network') throw new Error('offline');
+        return makeJsonResponse(makeProfile({
+          items: [{ ID: 'm-ok', category: 'tech_stack', content: 'Loaded after retry', source: 'manual', revision: 1, createdAt: '2026-12-15T10:00:00Z' }],
+        }));
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    const api = (window as unknown as { joule: { openMemory: () => void } }).joule;
+    const listEl = document.querySelector<HTMLElement>('[data-memory-list]')!;
+    const alertEl = document.querySelector<HTMLElement>('[data-memory-alert]')!;
+
+    // 503 error replaces Loading placeholder and provides Retry button
+    api.openMemory();
+    await flushMicrotasks();
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.textContent).toContain('currently unavailable');
+    expect(listEl.textContent).not.toContain('Loading memories');
+    expect(listEl.querySelector('[data-memory-action="retry"]')).not.toBeNull();
+
+    // Network error via Retry replaces Loading placeholder
+    mode = 'network';
+    listEl.querySelector<HTMLButtonElement>('[data-memory-action="retry"]')!.click();
+    await flushMicrotasks();
+    expect(alertEl.textContent).toContain('Could not load Joule Memory');
+    expect(listEl.textContent).not.toContain('Loading memories');
+
+    // 401 error replaces Loading placeholder without Retry button
+    mode = '401';
+    listEl.querySelector<HTMLButtonElement>('[data-memory-action="retry"]')!.click();
+    await flushMicrotasks();
+    expect(alertEl.textContent).toContain('Please sign in');
+    expect(listEl.textContent).not.toContain('Loading memories');
+    expect(listEl.querySelector('[data-memory-action="retry"]')).toBeNull();
+
+    // Reopen with OK response succeeds cleanly
+    mode = 'ok';
+    document.querySelector<HTMLButtonElement>('[data-action="memory-back"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-action="memory"]')!.click();
+    await flushMicrotasks();
+    expect(document.querySelector('.joule-memory__content')?.textContent).toBe('Loaded after retry');
+  });
+
+  it('reuses cached profile from refreshMemoryPausedState when opening drawer within TTL', async () => {
+    let profileCalls = 0;
+    bootJoule(async (url) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        profileCalls++;
+        return makeJsonResponse(makeProfile({
+          memoryEnabled: false,
+          items: [{ ID: 'm-cache', category: 'tech_stack', content: 'Cached item', source: 'manual', revision: 1, createdAt: '2026-12-15T10:00:00Z' }],
+        }));
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    // Opening panel triggers refreshMemoryPausedState (1 fetch)
+    (window as unknown as { joule: { open: () => void } }).joule.open();
+    await flushMicrotasks();
+    expect(profileCalls).toBe(1);
+    expect(document.querySelector<HTMLButtonElement>('[data-action="memory"]')!.dataset.memoryPaused).toBe('true');
+
+    // Opening drawer immediately reuses the cached profile (still 1 fetch)
+    document.querySelector<HTMLButtonElement>('[data-action="memory"]')!.click();
+    await flushMicrotasks();
+    expect(profileCalls).toBe(1);
+    expect(document.querySelector('.joule-memory__content')?.textContent).toBe('Cached item');
+  });
+
+  it('handles overflow menu Memory item, (Paused) label, focus movement, Escape-to-cancel-edit and Escape-to-close', async () => {
+    bootJoule(async (url) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        return makeJsonResponse(makeProfile({
+          memoryEnabled: false,
+          items: [{ ID: 'm-esc', category: 'tech_stack', content: 'Uses CAP', source: 'manual', revision: 1, createdAt: '2026-12-15T10:00:00Z' }],
+        }));
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    (window as unknown as { joule: { open: () => void } }).joule.open();
+    await flushMicrotasks();
+
+    const overflowBtn = document.querySelector<HTMLButtonElement>('[data-action="overflow"]')!;
+    const overflowMenu = document.querySelector<HTMLElement>('.joule-panel__overflow')!;
+    const overflowMemBtn = document.querySelector<HTMLButtonElement>('[data-overflow="memory"]')!;
+    const headerMemBtn = document.querySelector<HTMLButtonElement>('[data-action="memory"]')!;
+    const drawer = document.querySelector<HTMLElement>('.joule-panel__memory')!;
+    const backBtn = document.querySelector<HTMLButtonElement>('[data-action="memory-back"]')!;
+
+    expect(overflowMemBtn.textContent).toBe('Joule Memory (Paused)');
+
+    // Open overflow menu and click Memory item
+    overflowBtn.click();
+    expect(overflowMenu.hidden).toBe(false);
+    expect(overflowBtn.getAttribute('aria-expanded')).toBe('true');
+
+    overflowMemBtn.click();
+    await flushMicrotasks();
+
+    expect(overflowMenu.hidden).toBe(true);
+    expect(overflowBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(drawer.hidden).toBe(false);
+    expect(document.activeElement).toBe(backBtn);
+
+    // Start inline edit -> first Escape cancels edit without closing drawer
+    document.querySelector<HTMLButtonElement>('[data-memory-id="m-esc"] [data-memory-action="edit"]')!.click();
+    expect(document.querySelector('.joule-memory__edit-form')).not.toBeNull();
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(document.querySelector('.joule-memory__edit-form')).toBeNull();
+    expect(drawer.hidden).toBe(false);
+
+    // Second Escape closes drawer and returns focus to header Memory button
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(drawer.hidden).toBe(true);
+    expect(document.activeElement).toBe(headerMemBtn);
+  });
+
+  it('handles inline Edit blocked & skipped responses, settings 503 revert, and Delete / Clear-all failure alerts', async () => {
+    let nextUpdateResp: Record<string, unknown> = {};
+    bootJoule(async (url, init) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/auth/user') return makeJsonResponse({ authenticated: true }, 200, { 'x-csrf-token': 'tok-err' });
+      if (url === '/api/getDeveloperMemoryProfile()') {
+        return makeJsonResponse(makeProfile({
+          memoryEnabled: true,
+          autoCaptureEnabled: false,
+          items: [{ ID: 'm-1', category: 'tech_stack', content: 'Uses CAP', source: 'manual', revision: 1, createdAt: '2026-12-15T10:00:00Z' }],
+        }));
+      }
+      if (url === '/api/updateDeveloperMemory' && init?.method === 'POST') {
+        return makeJsonResponse(nextUpdateResp);
+      }
+      if (url === '/api/setDeveloperMemorySettings' && init?.method === 'POST') {
+        return makeJsonResponse({ error: { message: 'Disabled' } }, 503);
+      }
+      if (url === '/api/deleteDeveloperMemory' && init?.method === 'POST') {
+        return makeJsonResponse({ error: { message: 'Failed' } }, 500);
+      }
+      if (url === '/api/clearAllDeveloperMemories' && init?.method === 'POST') {
+        return makeJsonResponse({ error: { message: 'Failed' } }, 500);
+      }
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    (window as unknown as { joule: { openMemory: () => void } }).joule.openMemory();
+    await flushMicrotasks();
+
+    const alertEl = document.querySelector<HTMLElement>('[data-memory-alert]')!;
+
+    // Inline Edit -> blocked keeps form open and shows error alert
+    const row = document.querySelector<HTMLLIElement>('[data-memory-id="m-1"]')!;
+    row.querySelector<HTMLButtonElement>('[data-memory-action="edit"]')!.click();
+    const editForm = row.querySelector<HTMLFormElement>('.joule-memory__edit-form')!;
+    nextUpdateResp = { status: 'blocked', reasonCode: 'pii_detected', userMessage: 'Cannot save personal email.' };
+    editForm.querySelector<HTMLInputElement>('input[name="content"]')!.value = 'Email me at a@b.com';
+    editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.classList.contains('joule-memory__alert--error')).toBe(true);
+    expect(alertEl.textContent).toBe('Cannot save personal email.');
+    expect(row.querySelector('.joule-memory__edit-form')).not.toBeNull();
+
+    // Inline Edit -> skipped shows info notice and exits edit mode
+    nextUpdateResp = { status: 'skipped', reasonCode: 'duplicate', userMessage: null };
+    editForm.querySelector<HTMLInputElement>('input[name="content"]')!.value = 'Uses CAP';
+    editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(alertEl.classList.contains('joule-memory__alert--info')).toBe(true);
+    expect(alertEl.textContent).toBe('Already saved in your memories.');
+    expect(row.querySelector('.joule-memory__edit-form')).toBeNull();
+
+    // Settings 503 reverts toggle and shows error alert
+    const enabledToggle = document.querySelector<HTMLInputElement>('[data-memory-toggle="enabled"]')!;
+    enabledToggle.checked = false;
+    enabledToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushMicrotasks();
+    expect(enabledToggle.checked).toBe(true);
+    expect(alertEl.classList.contains('joule-memory__alert--error')).toBe(true);
+    expect(alertEl.textContent).toContain('currently unavailable');
+
+    // Delete failure shows error alert and re-enables button
+    const deleteBtn = document.querySelector<HTMLButtonElement>('[data-memory-id="m-1"] [data-memory-action="delete"]')!;
+    deleteBtn.click();
+    await flushMicrotasks();
+    expect(alertEl.textContent).toContain('Could not delete memory');
+    expect(deleteBtn.disabled).toBe(false);
+
+    // Clear-all failure shows error alert and re-enables button
+    document.querySelector<HTMLButtonElement>('[data-memory-clear="start"]')!.click();
+    const confirmBtn = document.querySelector<HTMLButtonElement>('[data-memory-clear="confirm"]')!;
+    confirmBtn.click();
+    await flushMicrotasks();
+    expect(alertEl.textContent).toContain('Could not clear memories');
+    expect(confirmBtn.disabled).toBe(false);
+  });
+
+  it('preserves openMemory() intent across /login redirect via joule=memory and restores body/footer on AI Notice Back', async () => {
+    // 1. Unauthenticated openMemory() redirects with joule=memory
+    document.documentElement.dataset.authenticated = 'false';
+    delete document.documentElement.dataset.user;
+
+    const origHref = window.location.href;
+    let redirectedTo = '';
+    const hrefSetter = vi.fn((val: string) => { redirectedTo = val; });
+    const origLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        pathname: '/tutorials/cap-intro/',
+        search: '?step=2',
+        hash: '',
+        get href() { return redirectedTo || origHref; },
+        set href(val: string) { hrefSetter(val); },
+      },
+    });
+
+    try {
+      bootJoule(async (url) => {
+        if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+        if (url === '/auth/user') return makeJsonResponse({ authenticated: false });
+        return makeJsonResponse({});
+      });
+      await flushMicrotasks();
+
+      (window as unknown as { joule: { openMemory: () => void } }).joule.openMemory();
+      await flushMicrotasks();
+
+      expect(hrefSetter).toHaveBeenCalledTimes(1);
+      expect(redirectedTo).toBe('/login?returnTo=' + encodeURIComponent('/tutorials/cap-intro/?step=2&joule=memory'));
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: origLocation });
+    }
+
+    // 2. Post-login landing on ?joule=memory strips param and auto-opens Memory drawer
+    sessionStorage.clear();
+    document.documentElement.dataset.authenticated = 'true';
+    document.documentElement.dataset.user = JSON.stringify({ firstName: 'Grace', id: 'user-2' });
+    document.body.innerHTML = `<button id="joule-trigger" hidden>Joule</button>${RAW_PANEL_HTML}`;
+    history.replaceState(null, '', '/tutorials/cap-intro/?step=2&joule=memory');
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+
+    bootJoule(async (url) => {
+      if (url === '/api/ChatConfig') return makeJsonResponse({ enabled: true, memoryEnabled: true });
+      if (url === '/api/getDeveloperMemoryProfile()') return makeJsonResponse(makeProfile());
+      return makeJsonResponse({});
+    });
+    await flushMicrotasks();
+
+    expect(replaceSpy).toHaveBeenCalledWith(null, '', '/tutorials/cap-intro/?step=2');
+    expect(document.getElementById('joule-panel')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('.joule-panel__memory')!.hidden).toBe(false);
+
+    // 3. AI Notice -> Back -> Hero/Chat properly restores body and footer visibility
+    const bodyEl = document.querySelector<HTMLElement>('.joule-panel__body')!;
+    const footerEl = document.querySelector<HTMLElement>('.joule-panel__footer')!;
+    const heroEl = document.querySelector<HTMLElement>('.joule-panel__hero')!;
+    const chatEl = document.querySelector<HTMLElement>('.joule-panel__chat')!;
+    const aiNoticeEl = document.querySelector<HTMLElement>('.joule-panel__ai-notice')!;
+
+    document.querySelector<HTMLButtonElement>('[data-overflow="ai-notice"]')!.click();
+    expect(aiNoticeEl.hidden).toBe(false);
+    expect(bodyEl.hidden).toBe(true);
+    expect(footerEl.hidden).toBe(true);
+
+    // Back with no history -> restores body, footer, and hero
+    document.querySelector<HTMLButtonElement>('[data-action="ai-notice-back"]')!.click();
+    expect(aiNoticeEl.hidden).toBe(true);
+    expect(bodyEl.hidden).toBe(false);
+    expect(footerEl.hidden).toBe(false);
+    expect(heroEl.hidden).toBe(false);
+    expect(chatEl.hidden).toBe(true);
+
+    // Back with history -> restores body, footer, and chat
+    sessionStorage.setItem('joule.history', JSON.stringify([{ role: 'user', content: 'hello' }]));
+    document.querySelector<HTMLButtonElement>('[data-overflow="ai-notice"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-action="ai-notice-back"]')!.click();
+    expect(aiNoticeEl.hidden).toBe(true);
+    expect(bodyEl.hidden).toBe(false);
+    expect(footerEl.hidden).toBe(false);
+    expect(chatEl.hidden).toBe(false);
+    expect(heroEl.hidden).toBe(true);
+  });
 });
