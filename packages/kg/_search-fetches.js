@@ -287,13 +287,15 @@ const NAMING_SEED_STOPWORDS = new Set([
 const MAX_NAMING_LOOKUP_KEYS = 30
 const NAMING_EXACT_SEED_SCORE = 0.95
 const NAMING_SUBPHRASE_BASE_SCORE = 0.85
+const MAX_NAMING_ONLY_SLOTS_WITH_COSINE = 2
 
 /**
  * Extract bounded lowercase lookup keys (full phrase, multi-word n-grams up to
- * 4 words, and meaningful tokens >= 2 chars) for deterministic ConceptAliases
- * and NamingTermMappings resolution. Keeps short SAP acronyms (`cap`, `btp`,
- * `cpi`, `sac`, `bas`, `rap`, `ui5`) while filtering common English stopwords
- * and bare `"sap"`.
+ * 4 words, and meaningful single tokens >= 3 chars) for deterministic
+ * ConceptAliases and NamingTermMappings resolution. Keeps 3-char SAP acronyms
+ * (`cap`, `btp`, `cpi`, `sac`, `bas`, `rap`, `ui5`) while rejecting 2-char
+ * ambiguous tokens (`ai`, `ui`, `ml`) as sub-phrase triggers and filtering
+ * common English stopwords and bare `"sap"`.
  *
  * @param {string} phrase
  * @returns {{ qLower: string, keys: string[] }}
@@ -316,10 +318,10 @@ export function extractNamingLookupKeys(phrase) {
     if (keySet.size >= MAX_NAMING_LOOKUP_KEYS) break
   }
 
-  // Meaningful single tokens (>= 2 chars, non-stopword) for acronyms like CAP/BTP/CPI.
+  // Meaningful single tokens (>= 3 chars, non-stopword) for acronyms like CAP/BTP/CPI.
   for (const w of words) {
     if (keySet.size >= MAX_NAMING_LOOKUP_KEYS) break
-    if (w.length >= 2 && !NAMING_SEED_STOPWORDS.has(w)) {
+    if (w.length >= 3 && !NAMING_SEED_STOPWORDS.has(w)) {
       keySet.add(w)
     }
   }
@@ -331,6 +333,11 @@ export function extractNamingLookupKeys(phrase) {
  * Deterministically resolve published, ACTIVE Concepts matching a user query
  * via `ConceptAliases` and linked `NamingEntries` / `NamingTermMappings`
  * (including short approved abbreviations and deprecated/incorrect names).
+ *
+ * For `ConceptAliases`, LLM-generated aliases (`source = 'LLM'`) only trigger
+ * on exact full-phrase matches; sub-phrase/token matches require authoritative
+ * sources (`source != 'LLM'`, e.g. `NAMING_CENTER` / `MANUAL`) so generic LLM
+ * aliases like "api" or "app" cannot pollute multi-word queries.
  *
  * Fail-open: returns `[]` if any table is absent or a query fails. Never
  * selects embedding/NCLOB columns so it is HANA LOB-safe.
@@ -348,15 +355,15 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
   const hana = isHana(db)
 
   // Single UNION ALL round-trip (avoids spawning extra pool connections on
-  // in-memory SQLite test DBs and cuts HANA round-trips from 3 to 1).
+  // in-memory SQLite test DBs and cuts HANA round-trips from 4 to 1).
   const sql = hana
-    ? `SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", a.ALIASLOWER as "matched_key"
+    ? `SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", a.ALIASLOWER as "matched_key", a.SOURCE as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_CONCEPTALIASES a
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = a.CONCEPT_ID
          WHERE a.ALIASLOWER IN (${placeholders})
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key", 'NAMING_CENTER' as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGTERMMAPPINGS m
          JOIN COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e ON e.ID = m.ENTRY_ID
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
@@ -366,26 +373,26 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.CANONICALNAME) as "matched_key"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.CANONICALNAME) as "matched_key", 'NAMING_CENTER' as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
          WHERE LOWER(e.CANONICALNAME) IN (${placeholders})
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.APPROVEDABBREVIATION) as "matched_key"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.APPROVEDABBREVIATION) as "matched_key", 'NAMING_CENTER' as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
          WHERE LOWER(e.APPROVEDABBREVIATION) IN (${placeholders})
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL`
-    : `SELECT c.ID as id, c.slug as slug, c.name as name, a.aliasLower as matched_key
+    : `SELECT c.ID as id, c.slug as slug, c.name as name, a.aliasLower as matched_key, a.source as alias_source
          FROM com_sap_developers_ims_ConceptAliases a
          JOIN com_sap_developers_ims_Concepts c ON c.ID = a.concept_ID
          WHERE a.aliasLower IN (${placeholders})
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key
+       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key, 'NAMING_CENTER' as alias_source
          FROM com_sap_developers_ims_NamingTermMappings m
          JOIN com_sap_developers_ims_NamingEntries e ON e.ID = m.entry_ID
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
@@ -395,14 +402,14 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
            AND (e.status IS NULL OR e.status = 'Approved')
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.canonicalName) as matched_key
+       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.canonicalName) as matched_key, 'NAMING_CENTER' as alias_source
          FROM com_sap_developers_ims_NamingEntries e
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
          WHERE LOWER(e.canonicalName) IN (${placeholders})
            AND (e.status IS NULL OR e.status = 'Approved')
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.approvedAbbreviation) as matched_key
+       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.approvedAbbreviation) as matched_key, 'NAMING_CENTER' as alias_source
          FROM com_sap_developers_ims_NamingEntries e
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
          WHERE LOWER(e.approvedAbbreviation) IN (${placeholders})
@@ -420,7 +427,11 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
   for (const row of rows) {
     if (!row?.id || !row.slug || !row.name || !row.matched_key) continue
     const keyLower = String(row.matched_key).toLowerCase()
-    const score = keyLower === qLower
+    const isExact = keyLower === qLower
+    // LLM-generated aliases only trigger on exact full-phrase match, never on
+    // incidental sub-tokens, to prevent generic-word pollution.
+    if (!isExact && String(row.alias_source || '').toUpperCase() === 'LLM') continue
+    const score = isExact
       ? NAMING_EXACT_SEED_SCORE
       : Math.min(0.92, NAMING_SUBPHRASE_BASE_SCORE + keyLower.length * 0.002)
     const existing = byId.get(row.id)
@@ -435,24 +446,38 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
 
 /**
  * Merge cosine concept seeds with deterministic Naming/Alias seeds.
- * Takes `Math.max(cosineScore, aliasScore)` per concept ID, sorts descending,
- * and caps to `limit`.
+ * Takes `Math.max(cosineScore, aliasScore)` for overlapping concepts.
+ * When positive-score cosine seeds are present, caps net-new naming-only
+ * additions to `Math.min(2, limit)` so incidental alias hits never crowd out
+ * semantic cosine seeds.
  */
 export function mergeConceptSeeds(cosineSeeds, aliasSeeds, limit = 5) {
+  const cap = Number.isInteger(limit) && limit > 0 ? limit : 5
+  const positiveCosine = (cosineSeeds || []).filter((s) => s?.id && (Number(s.score) || 0) > 0)
+  const sortedAliases = [...(aliasSeeds || [])]
+    .filter((a) => a?.id)
+    .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
+
   const merged = new Map()
   for (const s of cosineSeeds || []) {
     if (!s?.id) continue
     merged.set(s.id, { ...s })
   }
-  for (const a of aliasSeeds || []) {
-    if (!a?.id) continue
+
+  const maxNewNaming = positiveCosine.length > 0
+    ? Math.min(MAX_NAMING_ONLY_SLOTS_WITH_COSINE, cap)
+    : cap
+  let addedNamingOnly = 0
+
+  for (const a of sortedAliases) {
     const prev = merged.get(a.id)
-    if (prev) {
+    if (prev && (Number(prev.score) || 0) > 0) {
       prev.score = Math.max(Number(prev.score) || 0, Number(a.score) || 0)
-    } else {
+    } else if (addedNamingOnly < maxNewNaming) {
       merged.set(a.id, { ...a })
+      addedNamingOnly++
     }
   }
-  const cap = Number.isInteger(limit) && limit > 0 ? limit : 5
-  return [...merged.values()].sort((a, b) => b.score - a.score).slice(0, cap)
+
+  return [...merged.values()].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0)).slice(0, cap)
 }

@@ -124,6 +124,7 @@ describe('Phase 1 — Naming Center & ConceptAliases deterministic KG search see
 
     await db.run(INSERT.into('com.sap.developers.ims.ConceptAliases').entries([
       { ID: cds.utils.uuid(), concept_ID: 'c-int-suite', alias: 'SAP CPI', aliasLower: 'sap cpi', source: 'NAMING_CENTER' },
+      { ID: cds.utils.uuid(), concept_ID: 'c-api-mgmt', alias: 'api', aliasLower: 'api', source: 'LLM' },
       { ID: cds.utils.uuid(), concept_ID: 'c-unpublished', alias: 'Secret Legacy', aliasLower: 'secret legacy', source: 'NAMING_CENTER' },
       { ID: cds.utils.uuid(), concept_ID: 'c-merged', alias: 'Old Merged', aliasLower: 'old merged', source: 'NAMING_CENTER' },
     ]));
@@ -274,13 +275,90 @@ describe('Phase 1 — Naming Center & ConceptAliases deterministic KG search see
     expect(out.tutorials.some((t) => t.slug === 'build-integration-flow')).toBe(true);
   });
 
-  it('mergeConceptSeeds takes max score per concept ID and sorts descending', () => {
+  it('mergeConceptSeeds takes max score per concept ID and caps naming-only additions so cosine seeds are not crowded out', () => {
     const merged = mergeConceptSeeds(
       [{ id: 'a', slug: 'a', name: 'A', score: 0.6 }, { id: 'b', slug: 'b', name: 'B', score: 0.7 }],
       [{ id: 'a', slug: 'a', name: 'A', score: 0.95 }, { id: 'c', slug: 'c', name: 'C', score: 0.85 }],
       2,
     );
     expect(merged.map((x) => [x.id, x.score])).toEqual([['a', 0.95], ['c', 0.85]]);
+
+    // 5 positive cosine seeds + 5 naming-only seeds with limit=5 -> at most 2 naming-only slots,
+    // preserving at least 3 cosine seeds.
+    const cosine5 = [1, 2, 3, 4, 5].map((i) => ({ id: `cos-${i}`, slug: `cos-${i}`, name: `Cos ${i}`, score: 0.7 - i * 0.05 }));
+    const alias5 = [1, 2, 3, 4, 5].map((i) => ({ id: `nam-${i}`, slug: `nam-${i}`, name: `Nam ${i}`, score: 0.92 - i * 0.01 }));
+    const capped = mergeConceptSeeds(cosine5, alias5, 5);
+    expect(capped).toHaveLength(5);
+    expect(capped.filter((x) => x.id.startsWith('nam-'))).toHaveLength(2);
+    expect(capped.filter((x) => x.id.startsWith('cos-'))).toHaveLength(3);
+  });
+
+  it('ignores generic LLM aliases on sub-tokens and rejects 2-char tokens like "ai" from sub-phrase keys', async () => {
+    const { keys } = extractNamingLookupKeys('build an ai api service');
+    expect(keys).not.toContain('ai');
+
+    // "api" is an LLM alias on c-api-mgmt: must NOT trigger on multi-word sub-token query
+    const subTokenSeeds = await resolveNamingConceptSeeds(db, 'build an api service', 5);
+    expect(subTokenSeeds.some((s) => s.slug === 'api-management')).toBe(false);
+
+    // Exact full-phrase match on "api" still resolves
+    const exactSeeds = await resolveNamingConceptSeeds(db, 'api', 5);
+    expect(exactSeeds.some((s) => s.slug === 'api-management')).toBe(true);
+  });
+
+  it('rescues known SAP aliases/acronyms when embed() fails, while unknown queries still report embed_failed', async () => {
+    const brokenEmbed = { embed: vi.fn(async () => { throw new Error('AI Core 503'); }) };
+
+    const rescuedSignal = await computeKgSignal({ phrase: 'SAP CPI', db, embedClient: brokenEmbed });
+    expect(rescuedSignal.warning).toBeUndefined();
+    expect(rescuedSignal.topConcepts.some((c) => c.slug === 'sap-integration-suite')).toBe(true);
+    expect(rescuedSignal.slugScores.get('build-integration-flow')).toBeGreaterThan(0.8);
+
+    const rescuedPalette = await searchKgHandler({
+      db,
+      embedClient: brokenEmbed,
+      args: { term: 'SAP CPI', maxConcepts: 5, maxTutorials: 5 },
+    });
+    expect(rescuedPalette.concepts.some((c) => c.slug === 'sap-integration-suite')).toBe(true);
+
+    const unknownSignal = await computeKgSignal({ phrase: 'totally-unknown-flaky-query', db, embedClient: brokenEmbed });
+    expect(unknownSignal.warning).toBe('embed_failed');
+    expect(unknownSignal.slugScores.size).toBe(0);
+  });
+
+  it('1-hop edge walk propagates boost from a high-score cosine seed onto a lower-score linked cosine seed', async () => {
+    // Query vector aligns strongly with c-int-suite (unit 0) and weakly with c-api-mgmt (unit 1).
+    const q = new Array(1536).fill(0);
+    q[0] = 0.99;
+    q[1] = 0.1;
+    const skewedEmbed = { embed: vi.fn(async () => Float32Array.from(q)) };
+    const signal = await computeKgSignal({ phrase: 'integration', db, embedClient: skewedEmbed });
+    const apiConcept = signal.topConcepts.find((c) => c.slug === 'api-management');
+    // Without 1-hop boost over the 0.85 edge, apiConcept score would be ~0.10; with boost it is ~0.42.
+    expect(apiConcept?.score).toBeGreaterThan(0.35);
+  });
+
+  it('generates valid HANA SQL with uppercase tables, double-quoted lowercase aliases, and 4x bind params', async () => {
+    const calls = [];
+    const mockHanaDb = {
+      kind: 'hana',
+      run: vi.fn(async (sql, params) => {
+        calls.push({ sql, params });
+        return [{ id: 'c-1', slug: 'sap-btp', name: 'SAP BTP', matched_key: 'sap btp', alias_source: 'NAMING_CENTER' }];
+      }),
+    };
+    const out = await resolveNamingConceptSeeds(mockHanaDb, 'SAP BTP', 5);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ id: 'c-1', slug: 'sap-btp', score: 0.95 });
+    expect(calls).toHaveLength(1);
+    const { sql, params } = calls[0];
+    expect(sql).toContain('COM_SAP_DEVELOPERS_IMS_CONCEPTALIASES');
+    expect(sql).toContain('COM_SAP_DEVELOPERS_IMS_NAMINGTERMMAPPINGS');
+    expect(sql).toContain('COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES');
+    expect(sql).toContain('as "id"');
+    expect(sql).toContain('as "alias_source"');
+    const { keys } = extractNamingLookupKeys('SAP BTP');
+    expect(params).toHaveLength(keys.length * 4);
   });
 });
 
@@ -457,6 +535,80 @@ describe('Phase 2 — Merge-on-write Naming Center canonicalization & consolidat
     expect(summary.namingAliasesInserted).toBe(0);
     expect(summary.mergesPerformed).toBe(0);
     expect(summary.durationMs).toBe(0); // graphRebuild skipped
+  });
+
+  it('enforces merge-on-write guardrails: ignores LLM aliases, 2-char abbreviations, and unlinked non-bundle entries', async () => {
+    await db.run(INSERT.into('com.sap.developers.ims.ConceptAliases').entries([
+      { ID: cds.utils.uuid(), concept_ID: 'c-btp', alias: 'cloud platform', aliasLower: 'cloud platform', source: 'LLM' },
+    ]));
+    await db.run(INSERT.into('com.sap.developers.ims.NamingEntries').entries([
+      {
+        ID: 'n-non-dev',
+        requestId: '55555',
+        slug: 'consulting-ai-service',
+        canonicalName: 'Consulting AI Service',
+        status: 'Approved',
+        approvedAbbreviation: 'AI',
+        isInLocalBundle: false,
+        concept_ID: null,
+      },
+    ]));
+
+    const registry = await loadConceptRegistry(db);
+    // LLM alias must NOT be in aliasToConcept
+    expect(registry.aliasToConcept.has('cloud platform')).toBe(false);
+    // 2-char abbreviation and non-bundle unlinked canonical name must NOT be in namingCanonicalByTerm
+    expect(registry.namingCanonicalByTerm.has('ai')).toBe(false);
+    expect(registry.namingCanonicalByTerm.has('consulting ai service')).toBe(false);
+  });
+
+  it('does NOT flip-flop NamingEntries.concept_ID when two ACTIVE concepts resolve to one NamingEntry, and real runConsolidateConcepts skips rebuild on run 2', async () => {
+    // Two active concepts both resolve to the same unlinked NamingEntries row:
+    //   c-cap-full ("SAP Cloud Application Programming Model") — priority 1 (exact canonicalName)
+    //   c-cap-abbr ("CAP") — priority 3 (exact approvedAbbreviation)
+    await db.run(INSERT.into('com.sap.developers.ims.Concepts').entries([
+      { ID: 'c-cap-abbr', slug: 'cap', name: 'CAP', embedding: encode(unit(70)), status: 'ACTIVE' },
+      { ID: 'c-cap-full', slug: 'sap-cloud-application-programming-model', name: 'SAP Cloud Application Programming Model', embedding: encode(unit(71)), status: 'ACTIVE' },
+    ]));
+    await db.run(INSERT.into('com.sap.developers.ims.NamingEntries').entries([
+      {
+        ID: 'n-cap-shared',
+        requestId: '7815',
+        slug: 'sap-cloud-application-programming-model',
+        canonicalName: 'SAP Cloud Application Programming Model',
+        status: 'Approved',
+        approvedAbbreviation: 'CAP',
+        concept_ID: null,
+      },
+    ]));
+
+    // Run 1: exact canonical-name concept deterministically wins the link
+    const run1 = await linkConceptsToNaming({ db, commit: true });
+    expect(run1.newlyLinkedCount).toBe(1);
+    const [afterRun1] = await db.run(
+      SELECT.from('com.sap.developers.ims.NamingEntries').columns('concept_ID').where({ ID: 'n-cap-shared' }),
+    );
+    expect(afterRun1.concept_ID).toBe('c-cap-full');
+
+    // Run 2 & Run 3: zero flip-flop, newlyLinkedCount === 0, link remains on c-cap-full
+    const run2 = await linkConceptsToNaming({ db, commit: true });
+    expect(run2.newlyLinkedCount).toBe(0);
+    expect(run2.namesAlignedCount).toBe(0);
+    expect(run2.aliasesInserted).toBe(0);
+
+    const run3 = await linkConceptsToNaming({ db, commit: true });
+    expect(run3.newlyLinkedCount).toBe(0);
+    const [afterRun3] = await db.run(
+      SELECT.from('com.sap.developers.ims.NamingEntries').columns('concept_ID').where({ ID: 'n-cap-shared' }),
+    );
+    expect(afterRun3.concept_ID).toBe('c-cap-full');
+
+    // Real (unmocked) linkConceptsToNaming inside runConsolidateConcepts skips graphRebuild on steady-state
+    const summary = await runConsolidateConcepts({ db });
+    expect(summary.namingLinked).toBe(0);
+    expect(summary.namingAliasesInserted).toBe(0);
+    expect(summary.mergesPerformed).toBe(0);
+    expect(summary.durationMs).toBe(0);
   });
 });
 

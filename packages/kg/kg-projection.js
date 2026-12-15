@@ -1206,7 +1206,7 @@ function toSlugKey(value) {
     .replace(/^-+|-+$/g, '');
 }
 
-function parseJsonStringArray(val) {
+function parseJsonStringArray(val, onMalformed) {
   if (Array.isArray(val)) return val.map((x) => String(x || '').trim()).filter(Boolean);
   let str = val;
   if (Buffer.isBuffer(val)) str = val.toString('utf8');
@@ -1215,7 +1215,9 @@ function parseJsonStringArray(val) {
     try {
       const parsed = JSON.parse(str);
       if (Array.isArray(parsed)) return parsed.map((x) => String(x || '').trim()).filter(Boolean);
-    } catch { /* ignore malformed JSON */ }
+    } catch (err) {
+      if (typeof onMalformed === 'function') onMalformed(err, str);
+    }
   }
   return [];
 }
@@ -2040,10 +2042,16 @@ async function loadFixtures(db) {
       }
     }
 
+    const log = cds.log('kg-projection');
     const entries = [];
     for (const n of rawNamingRows) {
       const concept_slug = conceptById.get(n.concept_ID);
       if (!concept_slug) continue;
+      const warnMalformed = (field) => (err, raw) => {
+        log.warn(
+          `kg-projection: NamingEntries(${n.requestId || concept_slug}).${field} JSON parse failed (len=${raw.length}; possible truncation): ${err?.message || err}`
+        );
+      };
       entries.push({
         concept_slug,
         requestId: n.requestId ?? null,
@@ -2052,8 +2060,8 @@ async function loadFixtures(db) {
         nameType: n.nameType ?? null,
         productCategory: n.productCategory ?? null,
         approvedAbbreviation: n.approvedAbbreviation ?? null,
-        formerlyKnownAs: parseJsonStringArray(n.formerlyKnownAs),
-        relationships: parseJsonStringArray(n.relationships),
+        formerlyKnownAs: parseJsonStringArray(n.formerlyKnownAs, warnMalformed('formerlyKnownAs')),
+        relationships: parseJsonStringArray(n.relationships, warnMalformed('relationships')),
       });
     }
 

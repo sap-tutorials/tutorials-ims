@@ -3613,8 +3613,21 @@ export default class AdminService extends cds.ApplicationService {
       }
 
       const combinedSummary = conceptLinkSummary
-        ? { ...(res.summary || {}), conceptLink: conceptLinkSummary }
-        : res.summary;
+        ? { conceptLink: conceptLinkSummary, ...(res.summary || {}) }
+        : (res.summary || {});
+      let summaryJson = JSON.stringify(combinedSummary);
+      if (summaryJson.length > 5000) {
+        // Keep valid JSON within the 5000-char column limit, always preserving conceptLink.
+        summaryJson = JSON.stringify({
+          ...(conceptLinkSummary ? { conceptLink: conceptLinkSummary } : {}),
+          totalRows: res.totalRows,
+          insertedCount: res.insertedCount,
+          updatedCount: res.updatedCount,
+          unchangedCount: res.unchangedCount,
+          mappingsCount: res.mappingsCount,
+          truncated: true,
+        });
+      }
 
       return {
         sourceFilename: res.sourceFilename,
@@ -3625,7 +3638,7 @@ export default class AdminService extends cds.ApplicationService {
         unchangedCount: res.unchangedCount,
         mappingsCount: res.mappingsCount,
         dryRun: res.dryRun,
-        summaryJson: JSON.stringify(combinedSummary).slice(0, 5000),
+        summaryJson,
       };
     });
 

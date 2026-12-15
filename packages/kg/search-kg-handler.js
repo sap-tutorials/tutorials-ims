@@ -59,16 +59,17 @@ export async function searchKgHandler({ db, embedClient, args, telemetry, timeou
   const timedOut = () => Date.now() >= deadline
 
   try {
-    let queryVector
+    let queryVector = null
     try {
       queryVector = await embedClient.embed(rawQuery, { signal: abort.signal })
     } catch (err) {
-      LOG.warn?.('embed failed:', err.message)
-      return { concepts: [], tutorials: [] }
+      LOG.warn?.('embed failed (falling back to deterministic naming/alias seeds):', err.message)
     }
     if (timedOut()) return { concepts: [], tutorials: [] }
 
-    const cosineSeeds = await topConceptsByCosine({ db, queryVector, limit: maxConcepts })
+    const cosineSeeds = queryVector
+      ? await topConceptsByCosine({ db, queryVector, limit: maxConcepts })
+      : []
     if (timedOut()) return { concepts: [], tutorials: [] }
     const namingSeeds = await resolveNamingConceptSeeds(db, rawQuery, maxConcepts)
     const seeds = mergeConceptSeeds(cosineSeeds, namingSeeds, maxConcepts)

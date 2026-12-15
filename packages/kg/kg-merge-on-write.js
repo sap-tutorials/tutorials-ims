@@ -106,22 +106,31 @@ export async function loadConceptRegistry(db) {
 
   // Best-effort alias + Naming Center canonicalization tables (#3480).
   // Scalar columns only — never selects embedding or NCLOB columns.
-  const registerAlias = (rawKey, concept) => {
+  // Guardrails:
+  //   - Ignore unreviewed `source = 'LLM'` ConceptAliases so noisy LLM aliases
+  //     cannot force deterministic merges without cosine verification.
+  //   - Require >= 3 chars for abbreviations/alias keys (rejects ambiguous 2-char
+  //     tokens like "ai" or "ui").
+  //   - For unlinked NamingEntries, only register developer-relevant entries
+  //     (`isInLocalBundle = true`) or explicit HIGH-confidence rename/incorrect
+  //     mappings (>= 4 chars) so non-developer consulting services never rewrite
+  //     unrelated concepts.
+  const registerAlias = (rawKey, concept, minLen = 3) => {
     const k = String(rawKey || '').trim().toLowerCase();
-    if (!k || k.length < 2) return;
+    if (!k || k.length < minLen) return;
     if (!aliasToConcept.has(k)) aliasToConcept.set(k, concept);
     const kSlug = toConceptSlug(k);
-    if (kSlug && kSlug.length >= 2 && !aliasToConcept.has(kSlug)) {
+    if (kSlug && kSlug.length >= minLen && !aliasToConcept.has(kSlug)) {
       aliasToConcept.set(kSlug, concept);
     }
   };
 
-  const registerNamingCanonical = (rawKey, entry) => {
+  const registerNamingCanonical = (rawKey, entry, minLen = 4) => {
     const k = String(rawKey || '').trim().toLowerCase();
-    if (!k || k.length < 2) return;
+    if (!k || k.length < minLen) return;
     if (!namingCanonicalByTerm.has(k)) namingCanonicalByTerm.set(k, entry);
     const kSlug = toConceptSlug(k);
-    if (kSlug && kSlug.length >= 2 && !namingCanonicalByTerm.has(kSlug)) {
+    if (kSlug && kSlug.length >= minLen && !namingCanonicalByTerm.has(kSlug)) {
       namingCanonicalByTerm.set(kSlug, entry);
     }
   };
@@ -129,11 +138,12 @@ export async function loadConceptRegistry(db) {
   try {
     if (ConceptAliases) {
       const aliasRows = await db.run(
-        SELECT.from(ConceptAliases).columns('concept_ID', 'aliasLower'),
+        SELECT.from(ConceptAliases).columns('concept_ID', 'aliasLower', 'source'),
       );
       for (const a of aliasRows || []) {
+        if (String(a.source || '').toUpperCase() === 'LLM') continue;
         const concept = byId.get(a.concept_ID);
-        if (concept && a.aliasLower) registerAlias(a.aliasLower, concept);
+        if (concept && a.aliasLower) registerAlias(a.aliasLower, concept, 3);
       }
     }
   } catch { /* ConceptAliases optional in minimal test DBs */ }
@@ -142,7 +152,7 @@ export async function loadConceptRegistry(db) {
     if (NamingEntries) {
       const namingRows = await db.run(
         SELECT.from(NamingEntries)
-          .columns('ID', 'slug', 'canonicalName', 'approvedAbbreviation', 'concept_ID', 'status'),
+          .columns('ID', 'slug', 'canonicalName', 'approvedAbbreviation', 'concept_ID', 'status', 'isInLocalBundle'),
       );
       const namingById = new Map();
       for (const n of namingRows || []) {
@@ -153,24 +163,25 @@ export async function loadConceptRegistry(db) {
           slug: toConceptSlug(n.canonicalName) || n.slug,
           canonicalName: n.canonicalName,
           conceptId: n.concept_ID || null,
+          isInLocalBundle: Boolean(n.isInLocalBundle),
         };
         namingById.set(n.ID, entryInfo);
 
         const linkedConcept = n.concept_ID ? byId.get(n.concept_ID) : null;
         if (linkedConcept) {
-          registerAlias(n.canonicalName, linkedConcept);
-          if (n.slug) registerAlias(n.slug, linkedConcept);
+          registerAlias(n.canonicalName, linkedConcept, 3);
+          if (n.slug) registerAlias(n.slug, linkedConcept, 3);
           if (n.approvedAbbreviation) {
             for (const part of String(n.approvedAbbreviation).split(';')) {
-              registerAlias(part, linkedConcept);
+              registerAlias(part, linkedConcept, 3);
             }
           }
-        } else {
-          registerNamingCanonical(n.canonicalName, entryInfo);
+        } else if (entryInfo.isInLocalBundle) {
+          registerNamingCanonical(n.canonicalName, entryInfo, 4);
           if (n.approvedAbbreviation) {
             for (const part of String(n.approvedAbbreviation).split(';')) {
               const trimmed = part.trim();
-              if (trimmed.length >= 2) registerNamingCanonical(trimmed, entryInfo);
+              if (trimmed.length >= 3) registerNamingCanonical(trimmed, entryInfo, 3);
             }
           }
         }
@@ -182,7 +193,7 @@ export async function loadConceptRegistry(db) {
             .columns('entry_ID', 'termLower', 'kind')
             .where({
               confidence: 'HIGH',
-              kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM', 'APPROVED_ABBR'] },
+              kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM', 'APPROVED_ABBR', 'CANONICAL_NAME'] },
             }),
         );
         for (const m of mappingRows || []) {
@@ -190,9 +201,15 @@ export async function loadConceptRegistry(db) {
           if (!entryInfo || !m.termLower) continue;
           const linkedConcept = entryInfo.conceptId ? byId.get(entryInfo.conceptId) : null;
           if (linkedConcept) {
-            registerAlias(m.termLower, linkedConcept);
-          } else {
-            registerNamingCanonical(m.termLower, entryInfo);
+            registerAlias(m.termLower, linkedConcept, 3);
+          } else if (
+            entryInfo.isInLocalBundle
+            || m.kind === 'DEPRECATED_NAME'
+            || m.kind === 'TRANCHE_RENAME'
+            || m.kind === 'INCORRECT_TERM'
+          ) {
+            const minLen = m.kind === 'APPROVED_ABBR' ? 3 : 4;
+            registerNamingCanonical(m.termLower, entryInfo, minLen);
           }
         }
       }

@@ -135,27 +135,62 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
   let descriptionsSeeded = 0;
   let aliasesInserted = 0;
   const touchedConceptIds = new Set();
+  const activeConceptIds = new Set(concepts.map((c) => c.ID));
+  const claimedNamingIds = new Set();
 
+  // Resolve matches with deterministic priority (exact canonical name > slug >
+  // abbreviation > mapped term, tie-broken by slug + ID) so two ACTIVE concepts
+  // matching the same NamingEntries row never flip-flop `concept_ID` across runs.
+  const matchedPairs = [];
   for (const concept of concepts) {
     const cNameLower = String(concept.name || '').trim().toLowerCase();
     const cSlugLower = String(concept.slug || '').trim().toLowerCase();
 
-    const matchedNaming = byNameLower.get(cNameLower)
-      || bySlug.get(cSlugLower)
-      || byAbbrLower.get(cNameLower)
-      || namingByMappedTermLower.get(cNameLower);
+    let matchedNaming = null;
+    let priority = 99;
+    if (byNameLower.has(cNameLower)) {
+      matchedNaming = byNameLower.get(cNameLower);
+      priority = 1;
+    } else if (bySlug.has(cSlugLower)) {
+      matchedNaming = bySlug.get(cSlugLower);
+      priority = 2;
+    } else if (byAbbrLower.has(cNameLower)) {
+      matchedNaming = byAbbrLower.get(cNameLower);
+      priority = 3;
+    } else if (namingByMappedTermLower.has(cNameLower)) {
+      matchedNaming = namingByMappedTermLower.get(cNameLower);
+      priority = 4;
+    }
+    if (matchedNaming) {
+      matchedPairs.push({ concept, cNameLower, cSlugLower, matchedNaming, priority });
+    }
+  }
+  matchedPairs.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    const slugCmp = String(a.concept.slug || '').localeCompare(String(b.concept.slug || ''));
+    if (slugCmp !== 0) return slugCmp;
+    return String(a.concept.ID || '').localeCompare(String(b.concept.ID || ''));
+  });
 
-    if (!matchedNaming) continue;
-
+  for (const { concept, cNameLower, cSlugLower, matchedNaming } of matchedPairs) {
     linkedCount++;
 
-    // 1) Link NamingEntries.concept_ID -> concept.ID
-    if (matchedNaming.concept_ID !== concept.ID) {
-      newlyLinkedCount++;
-      if (commit) {
-        await db.run(
-          UPDATE(NamingEntries).set({ concept_ID: concept.ID }).where({ ID: matchedNaming.ID }),
-        );
+    // 1) Link NamingEntries.concept_ID -> concept.ID without stealing from
+    //    another ACTIVE concept that already holds (or just claimed) the entry.
+    const alreadyHeldByOtherActive = matchedNaming.concept_ID
+      && matchedNaming.concept_ID !== concept.ID
+      && activeConceptIds.has(matchedNaming.concept_ID);
+
+    if (!claimedNamingIds.has(matchedNaming.ID) && !alreadyHeldByOtherActive) {
+      claimedNamingIds.add(matchedNaming.ID);
+      if (matchedNaming.concept_ID !== concept.ID) {
+        newlyLinkedCount++;
+        matchedNaming.concept_ID = concept.ID;
+        if (commit) {
+          await db.run(
+            UPDATE(NamingEntries).set({ concept_ID: concept.ID }).where({ ID: matchedNaming.ID }),
+          );
+        }
       }
     }
 
