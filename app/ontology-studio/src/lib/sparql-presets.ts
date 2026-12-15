@@ -139,14 +139,20 @@ function formatSparqlTerm(
   usedPrefixes: Map<string, string>
 ): string {
   const compacted = compactIri(iri, prefixes);
-  if (compacted !== iri && !compacted.startsWith('http://') && !compacted.startsWith('https://')) {
+  if (
+    compacted !== iri &&
+    !compacted.startsWith('<') &&
+    !compacted.startsWith('http://') &&
+    !compacted.startsWith('https://')
+  ) {
     const colonIdx = compacted.indexOf(':');
     if (colonIdx > 0) {
       const pfx = compacted.slice(0, colonIdx);
-      if (prefixes[pfx]) {
+      const local = compacted.slice(colonIdx + 1);
+      if (prefixes[pfx] && local && !/[\/#\s<>"{}|^`\\]/.test(local)) {
         usedPrefixes.set(pfx, prefixes[pfx]);
+        return compacted;
       }
-      return compacted;
     }
   }
   return `<${iri}>`;
@@ -228,21 +234,212 @@ ORDER BY ?subjectLabel ?objectLabel
 LIMIT 25`;
 }
 
+export type SparqlQueryKind =
+  | 'SELECT'
+  | 'ASK'
+  | 'CONSTRUCT'
+  | 'DESCRIBE'
+  | 'UPDATE'
+  | 'UNKNOWN';
+
+const SPARQL_UPDATE_KEYWORDS = new Set([
+  'INSERT',
+  'DELETE',
+  'LOAD',
+  'CLEAR',
+  'DROP',
+  'CREATE',
+  'ADD',
+  'MOVE',
+  'COPY',
+  'WITH',
+]);
+
 /**
- * Lightweight client-side detection of SPARQL 1.1 UPDATE statements so Admin mode
- * prompts for explicit confirmation before executing mutating operations.
+ * Single-pass SPARQL 1.1 lexer that strips string literals (triple- and single-quoted),
+ * replaces bracketed IRIs `<...>` with `<IRI>`, and strips `#` line comments ONLY outside
+ * strings and IRIs so `#` inside `<http://www.w3.org/2000/01/rdf-schema#>` or `"C#"`
+ * is never mistaken for a comment.
+ */
+export function stripSparqlNonCodeTokens(query: string): string {
+  if (!query || typeof query !== 'string') return '';
+  const out: string[] = [];
+  const len = query.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = query[i];
+
+    // 1. Triple-quoted strings ("""...""" or '''...''')
+    if (
+      (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') ||
+      (ch === "'" && query[i + 1] === "'" && query[i + 2] === "'")
+    ) {
+      const q = ch;
+      i += 3;
+      while (i < len) {
+        if (query[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (query[i] === q && query[i + 1] === q && query[i + 2] === q) {
+          i += 3;
+          break;
+        }
+        i++;
+      }
+      out.push(' ');
+      continue;
+    }
+
+    // 2. Single-line quoted strings ("..." or '...')
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i += 1;
+      while (i < len && query[i] !== '\n' && query[i] !== '\r') {
+        if (query[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (query[i] === q) {
+          i += 1;
+          break;
+        }
+        i++;
+      }
+      out.push(' ');
+      continue;
+    }
+
+    // 3. Bracketed IRIREF <...> (distinguished from comparison `<` operator by checking
+    //    that no whitespace or disallowed IRIREF char appears before closing `>`)
+    if (ch === '<') {
+      let j = i + 1;
+      let isIri = false;
+      while (j < len) {
+        const c = query[j];
+        if (c === '>') {
+          isIri = j > i + 1;
+          break;
+        }
+        if (/[\s<>"{}|^`\\]/.test(c)) {
+          break;
+        }
+        j++;
+      }
+      if (isIri) {
+        i = j + 1;
+        out.push(' <IRI> ');
+        continue;
+      }
+    }
+
+    // 4. Line comment `#...` (only reached outside strings and IRIs)
+    if (ch === '#') {
+      while (i < len && query[i] !== '\n') {
+        i++;
+      }
+      out.push('\n');
+      continue;
+    }
+
+    out.push(ch);
+    i++;
+  }
+
+  return out.join('');
+}
+
+/**
+ * Classify a SPARQL 1.1 query/update string accurately after skipping BASE/PREFIX
+ * prologue declarations. Never matches variables (`?add`, `$load`) or CURIE local
+ * names (`kg:create`), and inspects top-level `;` compound statement boundaries
+ * for SPARQL Update scripts.
+ */
+export function classifySparqlQuery(query: string): SparqlQueryKind {
+  const stripped = stripSparqlNonCodeTokens(query);
+  let pos = 0;
+  const len = stripped.length;
+
+  const skipWs = () => {
+    while (pos < len && /\s/.test(stripped[pos])) pos++;
+  };
+
+  // Skip leading BASE <IRI> and PREFIX pfx: <IRI> prologue clauses
+  while (pos < len) {
+    skipWs();
+    const rest = stripped.slice(pos);
+    const baseMatch = /^BASE\s+<IRI>/i.exec(rest);
+    if (baseMatch) {
+      pos += baseMatch[0].length;
+      continue;
+    }
+    const prefixMatch = /^PREFIX\s+[A-Za-z0-9._-]*:\s*<IRI>/i.exec(rest);
+    if (prefixMatch) {
+      pos += prefixMatch[0].length;
+      continue;
+    }
+    break;
+  }
+
+  skipWs();
+  if (pos >= len) return 'UNKNOWN';
+
+  // Ensure the leading token is not a variable (?x / $x) or prefixed local name (:x)
+  const firstMatch = /^([A-Za-z]+)\b/.exec(stripped.slice(pos));
+  let primary: SparqlQueryKind = 'UNKNOWN';
+  if (firstMatch) {
+    const kw = firstMatch[1].toUpperCase();
+    if (kw === 'SELECT' || kw === 'ASK' || kw === 'CONSTRUCT' || kw === 'DESCRIBE') {
+      primary = kw;
+    } else if (SPARQL_UPDATE_KEYWORDS.has(kw)) {
+      return 'UPDATE';
+    }
+  }
+
+  // Scan top-level (brace-depth 0) statement boundaries separated by `;` in case
+  // of a compound SPARQL 1.1 Update script (e.g. `PREFIX ... ; INSERT ...`).
+  let depth = 0;
+  for (let i = pos; i < len; i++) {
+    const ch = stripped[i];
+    if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ';' && depth === 0) {
+      let j = i + 1;
+      while (j < len && /\s/.test(stripped[j])) j++;
+      // Skip optional prologue before subsequent update statement
+      while (j < len) {
+        const sub = stripped.slice(j);
+        const bm = /^BASE\s+<IRI>\s*/i.exec(sub);
+        if (bm) {
+          j += bm[0].length;
+          continue;
+        }
+        const pm = /^PREFIX\s+[A-Za-z0-9._-]*:\s*<IRI>\s*/i.exec(sub);
+        if (pm) {
+          j += pm[0].length;
+          continue;
+        }
+        break;
+      }
+      const nextWord = /^([A-Za-z]+)\b/.exec(stripped.slice(j));
+      if (nextWord && SPARQL_UPDATE_KEYWORDS.has(nextWord[1].toUpperCase())) {
+        return 'UPDATE';
+      }
+    }
+  }
+
+  return primary;
+}
+
+/**
+ * Client-side detection of SPARQL 1.1 UPDATE statements so Admin mode prompts
+ * for explicit confirmation before executing mutating operations.
  */
 export function detectSparqlUpdate(query: string): boolean {
-  if (!query || typeof query !== 'string') return false;
-  // Strip single-line comments, triple-quoted strings, single/double strings, and <IRIs>
-  const stripped = query
-    .replace(/#[^\n]*/g, ' ')
-    .replace(/"""[\s\S]*?"""/g, ' ')
-    .replace(/'''[\s\S]*?'''/g, ' ')
-    .replace(/"(?:[^"\\]|\\.)*"/g, ' ')
-    .replace(/'(?:[^'\\]|\\.)*'/g, ' ')
-    .replace(/<[^<>\s]*>/g, ' ');
-  return /\b(?:INSERT|DELETE|CLEAR|DROP|CREATE|LOAD|COPY|MOVE|ADD|WITH)\b/i.test(stripped);
+  return classifySparqlQuery(query) === 'UPDATE';
 }
 
 /**

@@ -97,6 +97,7 @@ export default function RevisionHistoryDrawer({
   const loadRevisions = useCallback(async () => {
     if (!open || !isAdmin) return;
     const seq = ++listSeqRef.current;
+    const activeRev = useOntologyStore.getState().revisionNumber;
     setLoadingList(true);
     setListError(null);
     setConfirmRollbackRev(null);
@@ -106,7 +107,7 @@ export default function RevisionHistoryDrawer({
       setRevisions(list);
       if (list.length > 0) {
         // Default-select the first historical revision if one exists so the diff is immediately useful
-        const firstHistorical = list.find((r) => r.revisionNumber !== currentRevision) || list[0];
+        const firstHistorical = list.find((r) => r.revisionNumber !== activeRev) || list[0];
         setSelectedRevNum(firstHistorical.revisionNumber);
         void loadRevisionDetail(firstHistorical.revisionNumber);
       } else {
@@ -122,7 +123,7 @@ export default function RevisionHistoryDrawer({
         setLoadingList(false);
       }
     }
-  }, [open, isAdmin, activeSlug, currentRevision, loadRevisionDetail]);
+  }, [open, isAdmin, activeSlug, loadRevisionDetail]);
 
   useEffect(() => {
     if (open) {
@@ -337,6 +338,16 @@ export default function RevisionHistoryDrawer({
 
                   {confirmRollbackRev !== null && (
                     <div className="inspector-confirm-box" data-testid="revision-rollback-confirm">
+                      {isDirty && (
+                        <MessageStrip
+                          design="Critical"
+                          hideCloseButton
+                          data-testid="revision-rollback-dirty-warning"
+                        >
+                          You have unsaved local edits in the editor. Restoring Revision #
+                          {confirmRollbackRev} will discard your unsaved changes.
+                        </MessageStrip>
+                      )}
                       <span className="inspector-confirm-text">
                         Restore <strong>Revision #{confirmRollbackRev}</strong> as a new forward
                         revision (#{currentRevision + 1}) and re-sync the HANA Cloud KGE TBox graph?

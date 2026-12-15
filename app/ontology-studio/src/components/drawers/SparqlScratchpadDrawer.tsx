@@ -33,7 +33,7 @@ import {
 } from '../../editor/sparql-language';
 import {
   SPARQL_PRESETS,
-  detectSparqlUpdate,
+  classifySparqlQuery,
   parseSparqlRows,
   formatResultsAsCsv,
   formatResultsAsJson,
@@ -51,11 +51,20 @@ type ExecutionMode = 'public' | 'admin';
 type ConstructViewTab = 'turtle' | 'minigraph';
 
 const ADMIN_ACCEPT_MIMES = [
-  { value: 'application/sparql-results+json', label: 'SPARQL JSON (SELECT / ASK)' },
-  { value: 'text/turtle', label: 'Turtle (CONSTRUCT / DESCRIBE)' },
-  { value: 'application/n-triples', label: 'N-Triples' },
-  { value: 'application/ld+json', label: 'JSON-LD' },
+  { value: 'application/sparql-results+json', label: 'SPARQL JSON (SELECT / ASK)', kind: 'tabular' as const },
+  { value: 'text/turtle', label: 'Turtle (CONSTRUCT / DESCRIBE)', kind: 'graph' as const },
+  { value: 'application/n-triples', label: 'N-Triples (CONSTRUCT / DESCRIBE)', kind: 'graph' as const },
+  { value: 'application/ld+json', label: 'JSON-LD (CONSTRUCT / DESCRIBE)', kind: 'graph' as const },
+  { value: 'application/rdf+xml', label: 'RDF/XML (CONSTRUCT / DESCRIBE)', kind: 'graph' as const },
 ] as const;
+
+function getGraphFormatLabel(acceptMime: string | null | undefined): string {
+  const mime = (acceptMime || '').toLowerCase();
+  if (mime.includes('n-triples')) return 'N-Triples';
+  if (mime.includes('ld+json')) return 'JSON-LD';
+  if (mime.includes('rdf+xml')) return 'RDF/XML';
+  return 'Turtle';
+}
 
 function triggerTextDownload(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -115,6 +124,21 @@ export default function SparqlScratchpadDrawer({
 
   queryRef.current = query;
 
+  const queryKind = useMemo(() => classifySparqlQuery(query), [query]);
+
+  // Keep Admin Accept MIME compatible whenever query kind switches
+  useEffect(() => {
+    if (queryKind === 'SELECT' || queryKind === 'ASK') {
+      if (adminAcceptMime !== 'application/sparql-results+json') {
+        setAdminAcceptMime('application/sparql-results+json');
+      }
+    } else if (queryKind === 'CONSTRUCT' || queryKind === 'DESCRIBE') {
+      if (adminAcceptMime === 'application/sparql-results+json') {
+        setAdminAcceptMime('text/turtle');
+      }
+    }
+  }, [queryKind, adminAcceptMime]);
+
   // Reset to public guard if user loses admin privileges
   useEffect(() => {
     if (!canUseAdminSparql && execMode === 'admin') {
@@ -123,8 +147,11 @@ export default function SparqlScratchpadDrawer({
     }
   }, [canUseAdminSparql, execMode]);
 
-  // Reset results when switching workspace
+  // Abort in-flight query and reset results when switching workspace
   useEffect(() => {
+    abortCtrlRef.current?.abort();
+    abortCtrlRef.current = null;
+    setRunning(false);
     setResult(null);
     setErrorMsg(null);
     setPendingUpdateConfirm(false);
@@ -285,7 +312,8 @@ export default function SparqlScratchpadDrawer({
       }
 
       const isAdminExec = execMode === 'admin' && canUseAdminSparql;
-      const isUpdate = detectSparqlUpdate(currentQuery);
+      const detectedKind = classifySparqlQuery(currentQuery);
+      const isUpdate = detectedKind === 'UPDATE';
 
       if (isAdminExec && isUpdate && !opts?.confirmedUpdate) {
         setPendingUpdateConfirm(true);
@@ -304,11 +332,13 @@ export default function SparqlScratchpadDrawer({
       try {
         let resp: OntologySparqlResponse;
         if (isAdminExec) {
-          // Auto-select text/turtle for CONSTRUCT/DESCRIBE if user left default JSON mime
-          const isGraphQuery =
-            !isUpdate && /\b(?:CONSTRUCT|DESCRIBE)\b/i.test(currentQuery.replace(/#[^\n]*/g, ' '));
-          const effectiveMime =
-            isGraphQuery && adminAcceptMime === 'application/sparql-results+json'
+          // Enforce compatible Accept MIME per classified query kind:
+          // SELECT/ASK always use SPARQL JSON; CONSTRUCT/DESCRIBE default to text/turtle.
+          const isGraphQuery = detectedKind === 'CONSTRUCT' || detectedKind === 'DESCRIBE';
+          const isTabularQuery = detectedKind === 'SELECT' || detectedKind === 'ASK';
+          const effectiveMime = isTabularQuery
+            ? 'application/sparql-results+json'
+            : isGraphQuery && adminAcceptMime === 'application/sparql-results+json'
               ? 'text/turtle'
               : adminAcceptMime;
           resp = await runAdminOntologySparqlApi(
@@ -462,6 +492,7 @@ export default function SparqlScratchpadDrawer({
                 type="button"
                 className={`canvas-seg-btn ${execMode === 'public' ? 'canvas-seg-btn-active' : ''}`}
                 aria-pressed={execMode === 'public'}
+                title="Read-only SELECT / ASK / CONSTRUCT (LIMIT ≤ 100)"
                 data-testid="sparql-mode-public"
                 onClick={() => {
                   setExecMode('public');
@@ -474,6 +505,7 @@ export default function SparqlScratchpadDrawer({
                 type="button"
                 className={`canvas-seg-btn ${execMode === 'admin' ? 'canvas-seg-btn-active' : ''}`}
                 aria-pressed={execMode === 'admin'}
+                title="Full Admin SPARQL 1.1 (SELECT / CONSTRUCT / DESCRIBE / ASK / UPDATE)"
                 data-testid="sparql-mode-admin"
                 onClick={() => setExecMode('admin')}
               >
@@ -481,13 +513,19 @@ export default function SparqlScratchpadDrawer({
               </button>
             </div>
           ) : (
-            <Tag design="Information" colorScheme="6" data-testid="sparql-guard-badge">
-              AST-Guarded Read-Only (LIMIT ≤ 100)
+            <Tag
+              design="Information"
+              colorScheme="6"
+              title="Public mode supports read-only SELECT, ASK, and CONSTRUCT queries (LIMIT ≤ 100). DESCRIBE and UPDATE require Admin mode."
+              data-testid="sparql-guard-badge"
+            >
+              Read-only SELECT / ASK / CONSTRUCT (LIMIT ≤ 100)
             </Tag>
           )}
 
           {canUseAdminSparql && execMode === 'admin' && (
             <Select
+              key={queryKind}
               aria-label="Admin Accept MIME Type"
               className="sparql-mime-select"
               data-testid="sparql-mime-select"
@@ -496,7 +534,11 @@ export default function SparqlScratchpadDrawer({
                 if (mime) setAdminAcceptMime(mime);
               }}
             >
-              {ADMIN_ACCEPT_MIMES.map((m) => (
+              {ADMIN_ACCEPT_MIMES.filter((m) => {
+                if (queryKind === 'SELECT' || queryKind === 'ASK') return m.kind === 'tabular';
+                if (queryKind === 'CONSTRUCT' || queryKind === 'DESCRIBE') return m.kind === 'graph';
+                return true;
+              }).map((m) => (
                 <Option
                   key={m.value}
                   data-mime={m.value}
@@ -523,7 +565,7 @@ export default function SparqlScratchpadDrawer({
           <Button
             design="Transparent"
             icon={declineIcon}
-            tooltip="Close SPARQL Scratchpad (Ctrl+Shift+Q / ⌘⇧Q)"
+            tooltip="Close SPARQL Scratchpad (Alt+Shift+Q)"
             aria-label="Close SPARQL Scratchpad"
             data-testid="sparql-close-btn"
             onClick={onClose}
@@ -671,13 +713,16 @@ export default function SparqlScratchpadDrawer({
                     <Button
                       design="Transparent"
                       icon={copyIcon}
-                      tooltip="Copy Turtle output"
+                      tooltip={`Copy ${getGraphFormatLabel(result.acceptMime)} output`}
                       data-testid="sparql-copy-turtle-btn"
                       onClick={() =>
-                        void handleCopyText('Copied Turtle', result.rawResponse || '')
+                        void handleCopyText(
+                          `Copied ${getGraphFormatLabel(result.acceptMime)}`,
+                          result.rawResponse || ''
+                        )
                       }
                     >
-                      Copy Turtle
+                      Copy {getGraphFormatLabel(result.acceptMime)}
                     </Button>
                   )}
                 </div>
@@ -725,7 +770,7 @@ export default function SparqlScratchpadDrawer({
                   </Text>
                 </div>
               ) : isConstructOrDescribe ? (
-                /* CONSTRUCT / DESCRIBE Dual View: Turtle + Mini-Graph */
+                /* CONSTRUCT / DESCRIBE Dual View: Raw RDF Format + Mini-Graph */
                 <div className="sparql-construct-view" data-testid="sparql-construct-view">
                   <div className="sparql-construct-tabs" role="tablist">
                     <button
@@ -738,7 +783,7 @@ export default function SparqlScratchpadDrawer({
                       data-testid="construct-tab-turtle"
                       onClick={() => setConstructTab('turtle')}
                     >
-                      Turtle Output
+                      {getGraphFormatLabel(result.acceptMime)} Output
                     </button>
                     <button
                       type="button"
@@ -761,6 +806,7 @@ export default function SparqlScratchpadDrawer({
                   ) : (
                     <ConstructMiniGraph
                       turtle={result.rawResponse || ''}
+                      acceptMime={result.acceptMime || 'text/turtle'}
                       prefixes={prefixes}
                       focusableIris={focusableIris}
                       onSelectIri={(iri) => requestFocusIri(iri)}

@@ -785,9 +785,15 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const denied = assertAdmin(req);
     if (denied) return denied;
     const { slug = 'core', revisionNumber } = req.data || {};
-    const revNum = Number.parseInt(revisionNumber, 10);
-    if (!Number.isFinite(revNum) || revNum < 1) {
-      return req.reject(400, 'Valid positive revisionNumber is required');
+    const rawRev = typeof revisionNumber === 'string' ? revisionNumber.trim() : revisionNumber;
+    const revNum =
+      typeof rawRev === 'number'
+        ? rawRev
+        : /^\d+$/.test(String(rawRev ?? ''))
+          ? Number(rawRev)
+          : NaN;
+    if (!Number.isInteger(revNum) || revNum < 1) {
+      return req.reject(400, 'Valid positive integer revisionNumber is required');
     }
     const ws = await findWorkspaceOrReject(req, slug, { requirePublicIfAnon: false });
     if (!ws || !ws.ID) return;

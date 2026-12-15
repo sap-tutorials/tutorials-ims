@@ -331,7 +331,7 @@ export default function StudioShellBar({
             <Button
               design={sparqlOpen ? 'Emphasized' : 'Default'}
               icon={commandLineIcon}
-              tooltip="Toggle SPARQL 1.1 Scratchpad (Ctrl+Shift+Q / ⌘⇧Q)"
+              tooltip="Toggle SPARQL 1.1 Scratchpad (Alt+Shift+Q)"
               onClick={onToggleSparql}
               data-testid="toolbar-sparql-toggle-btn"
             >

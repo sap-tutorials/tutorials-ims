@@ -175,6 +175,54 @@ describe('RevisionHistoryDrawer Component (#3473 PR 5)', () => {
     expect(state.classes.map((c) => c.curie)).toEqual(['kg:Concept']);
     expect(state.notice?.design).toBe('Positive');
     expect(state.notice?.text).toContain('Restored Revision #1 as new Revision #3');
+    // Verify no duplicate list refresh fired on rollback (1 initial + 1 post-rollback = 2)
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns explicitly about unsaved local edits before confirming rollback when isDirty is true', async () => {
+    seedAdminStore();
+    useOntologyStore.setState({ isDirty: true });
+
+    vi.spyOn(api, 'fetchOntologyRevisions').mockResolvedValue([
+      {
+        ID: 'r2',
+        revisionNumber: 2,
+        commitMessage: 'Current',
+        contentHash: 'abcdef1234567890',
+        tripleCount: 4,
+        createdAt: '2026-12-15T12:00:00Z',
+        createdBy: 'admin@sap.com',
+      },
+      {
+        ID: 'r1',
+        revisionNumber: 1,
+        commitMessage: 'Initial',
+        contentHash: '1122334455667788',
+        tripleCount: 2,
+        createdAt: '2026-12-14T10:00:00Z',
+        createdBy: 'system',
+      },
+    ]);
+    vi.spyOn(api, 'fetchOntologyRevisionDetail').mockResolvedValue({
+      ID: 'r1',
+      revisionNumber: 1,
+      turtleSource: REV1_TURTLE,
+      commitMessage: 'Initial',
+      contentHash: '1122334455667788',
+      tripleCount: 2,
+      createdAt: '2026-12-14T10:00:00Z',
+      createdBy: 'system',
+    });
+
+    render(<RevisionHistoryDrawer open={true} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('revision-restore-btn')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('revision-restore-btn'));
+    const warn = screen.getByTestId('revision-rollback-dirty-warning');
+    expect(warn.textContent).toContain('unsaved local edits');
+    expect(warn.textContent).toContain('discard');
   });
 
   it('displays error strip cleanly when listOntologyRevisions fails', async () => {

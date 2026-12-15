@@ -7,6 +7,7 @@ import {
   SPARQL_PRESETS,
   generateClassSparqlQuery,
   generateEdgeSparqlQuery,
+  classifySparqlQuery,
   detectSparqlUpdate,
   parseSparqlRows,
   formatResultsAsCsv,
@@ -146,13 +147,54 @@ describe('SPARQL 1.1 Presets, Query Generators & Completions (#3473 PR 5)', () =
     expect(edgeQ).toContain('kg:Concept -> kg:Concept');
   });
 
-  it('detects SPARQL UPDATE mutations while ignoring comments and literals', () => {
+  it('detects SPARQL UPDATE mutations accurately (no # IRI bypass and no variable/CURIE false positives)', () => {
+    // Regression: `#` inside `<http://...#>` on a single line must NEVER swallow INSERT DATA
+    expect(
+      detectSparqlUpdate(
+        'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> INSERT DATA { <urn:a> rdfs:label "x" }'
+      )
+    ).toBe(true);
+    expect(
+      classifySparqlQuery(
+        'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> INSERT DATA { <urn:a> rdfs:label "x" }'
+      )
+    ).toBe('UPDATE');
+
+    // Regression: `#` inside a quoted literal must NEVER swallow the statement
+    expect(
+      detectSparqlUpdate(
+        'PREFIX kg: <https://developers.sap.com/kg/> INSERT DATA { kg:A rdfs:label "C#" }'
+      )
+    ).toBe(true);
+
+    // Regression: variables (?add, ?load) and CURIE local names (kg:create, kg:copy) must NOT false-positive
+    expect(
+      detectSparqlUpdate('SELECT ?add ?load WHERE { ?s kg:create ?add ; kg:copy ?load }')
+    ).toBe(false);
+    expect(
+      detectSparqlUpdate('CONSTRUCT { ?s kg:add ?o } WHERE { ?s kg:load ?o }')
+    ).toBe(false);
+
+    // Regression: "construct" inside a string literal must NOT misclassify a SELECT query
+    expect(classifySparqlQuery('SELECT ?s WHERE { ?s rdfs:label "construct" }')).toBe('SELECT');
+
+    // Standard cases
     expect(detectSparqlUpdate('SELECT ?s WHERE { ?s ?p "INSERT DATA" }')).toBe(false);
     expect(detectSparqlUpdate('# DELETE old stuff\nSELECT ?s WHERE { ?s ?p ?o }')).toBe(false);
     expect(
-      detectSparqlUpdate('PREFIX kg: <https://developers.sap.com/kg/>\nINSERT DATA { GRAPH <urn:g> { kg:A a kg:B } }')
+      detectSparqlUpdate(
+        'PREFIX kg: <https://developers.sap.com/kg/>\nINSERT DATA { GRAPH <urn:g> { kg:A a kg:B } }'
+      )
     ).toBe(true);
-    expect(detectSparqlUpdate('CLEAR GRAPH <https://developers.sap.com/kg/ontology/core>')).toBe(true);
+    expect(
+      detectSparqlUpdate('CLEAR GRAPH <https://developers.sap.com/kg/ontology/core>')
+    ).toBe(true);
+  });
+
+  it('falls back to full <IRI> in 1-click generators when local part contains slash or fragment chars', () => {
+    const prefixes = { kg: 'https://developers.sap.com/kg/' };
+    const clsQ = generateClassSparqlQuery('https://developers.sap.com/kg/sub/Path#Frag', prefixes);
+    expect(clsQ).toContain('?instance a <https://developers.sap.com/kg/sub/Path#Frag> .');
   });
 
   it('parses CAP JSON-stringified rows and formats CSV & JSON cleanly', () => {
@@ -377,6 +419,71 @@ kg:Concept kg:partOfPortfolio kg:Tutorial .
       expect(adminSpy).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('sparql-update-done-banner')).toBeTruthy();
     });
+  });
+
+  it('auto-enforces SPARQL JSON for Admin SELECT and renders N-Triples CONSTRUCT in ConstructMiniGraph', async () => {
+    seedSparqlStore('admin');
+    const adminSpy = vi
+      .spyOn(api, 'runAdminOntologySparqlApi')
+      .mockResolvedValueOnce({
+        queryType: 'CONSTRUCT',
+        acceptMime: 'application/n-triples',
+        columns: [],
+        rows: [],
+        rawResponse:
+          '<https://developers.sap.com/kg/Concept> <https://developers.sap.com/kg/partOfPortfolio> <https://developers.sap.com/kg/Tutorial> .\n',
+        latencyMs: 15,
+        limitApplied: null,
+        rewrittenQuery: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }',
+      })
+      .mockResolvedValueOnce({
+        queryType: 'SELECT',
+        acceptMime: 'application/sparql-results+json',
+        columns: ['s'],
+        rows: [JSON.stringify(['https://developers.sap.com/kg/Concept'])],
+        rawResponse: null,
+        latencyMs: 11,
+        limitApplied: null,
+        rewrittenQuery: 'SELECT ?s WHERE { ?s rdfs:label "construct" }',
+      });
+
+    render(
+      <SparqlScratchpadDrawer
+        open={true}
+        height={320}
+        onResizeHeight={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('sparql-mode-admin'));
+
+    // 1. Run CONSTRUCT returning N-Triples -> tab says "N-Triples Output" & Mini-Graph parses N-Triples
+    act(() => {
+      useOntologyStore
+        .getState()
+        .requestSparqlQuery('CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } LIMIT 5');
+    });
+    fireEvent.click(screen.getByTestId('sparql-run-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('construct-tab-turtle').textContent).toBe('N-Triples Output');
+    });
+    fireEvent.click(screen.getByTestId('construct-tab-minigraph'));
+    expect(screen.getByTestId('construct-minigraph')).toBeTruthy();
+
+    // 2. Switch to a SELECT query containing "construct" in a literal -> MUST send SPARQL JSON mime!
+    act(() => {
+      useOntologyStore
+        .getState()
+        .requestSparqlQuery('SELECT ?s WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> "construct" }');
+    });
+    fireEvent.click(screen.getByTestId('sparql-run-btn'));
+
+    await waitFor(() => {
+      expect(adminSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(adminSpy.mock.calls[1][0].acceptMime).toBe('application/sparql-results+json');
   });
 
   it('surfaces backend AST-guard or network errors cleanly', async () => {

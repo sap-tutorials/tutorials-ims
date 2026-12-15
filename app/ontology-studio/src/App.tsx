@@ -91,10 +91,10 @@ export default function App() {
     }
   }, [sparqlQueryRequest]);
 
-  // Global Ctrl+Shift+Q / Cmd+Shift+Q shortcut to toggle SPARQL 1.1 Scratchpad
+  // Global Alt+Shift+Q shortcut to toggle SPARQL 1.1 Scratchpad (unreserved across macOS/Windows/Linux)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'q') {
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'q') {
         e.preventDefault();
         setSparqlOpen((prev) => !prev);
       }

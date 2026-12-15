@@ -97,7 +97,7 @@ Both the visual `@xyflow/react` canvas and the Monaco Turtle 1.1 editor project 
 
 ## 7. SPARQL 1.1 Scratchpad & Public AST Guard
 
-The collapsible bottom SPARQL 1.1 Scratchpad (`Ctrl+Shift+Q` / `⌘⇧Q`, or 1-click **Query in SPARQL** on any Class Card or Inspector panel) reuses the lazy-loaded Monaco core with a custom SPARQL 1.1 Monarch grammar and live prefix/class/property autocomplete.
+The collapsible bottom SPARQL 1.1 Scratchpad (`Alt+Shift+Q`, or 1-click **Query in SPARQL** on any Class Card or Inspector panel) reuses the lazy-loaded Monaco core with a custom SPARQL 1.1 Monarch grammar and live prefix/class/property autocomplete.
 
 - **Public Endpoint (`POST /graph/runPublicOntologySparql`):**
   - Every query passes through `packages/ontology/sparql-guard.js` (`sparqljs` AST parser + full recursive AST walker).

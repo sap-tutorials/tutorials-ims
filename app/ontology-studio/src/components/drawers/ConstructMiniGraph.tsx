@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { compactIri, NS } from '@tutorials/ontology/constants.js';
-import { parseTurtleToModel } from '@tutorials/ontology/rdf-model.js';
+import { parseRdfFormat } from '@tutorials/ontology/format-converters.js';
 
 export const MAX_MINI_GRAPH_TRIPLES = 50;
 
 export interface ConstructMiniGraphProps {
   turtle: string;
+  acceptMime?: string;
   prefixes: Record<string, string>;
   focusableIris?: ReadonlySet<string>;
   onSelectIri?: (iri: string) => void;
@@ -37,8 +38,9 @@ function truncateLabel(text: string, maxLen = 28): string {
 }
 
 export function buildMiniGraphLayout(
-  turtle: string,
-  prefixes: Record<string, string>
+  rdfSource: string,
+  prefixes: Record<string, string>,
+  acceptMime = 'text/turtle'
 ): {
   nodes: MiniNode[];
   edges: MiniEdge[];
@@ -46,18 +48,20 @@ export function buildMiniGraphLayout(
   shownTriples: number;
   parseError: string | null;
 } {
-  if (!turtle || !turtle.trim()) {
+  if (!rdfSource || !rdfSource.trim()) {
     return { nodes: [], edges: [], totalTriples: 0, shownTriples: 0, parseError: null };
   }
 
-  const parsed = parseTurtleToModel(turtle);
-  if (parsed.parseError) {
+  let parsed: { store: import('n3').Store; prefixes: Record<string, string> };
+  try {
+    parsed = parseRdfFormat(rdfSource, acceptMime || 'text/turtle');
+  } catch (err) {
     return {
       nodes: [],
       edges: [],
       totalTriples: 0,
       shownTriples: 0,
-      parseError: parsed.parseError.message,
+      parseError: err instanceof Error ? err.message : String(err),
     };
   }
 
@@ -182,16 +186,20 @@ export function buildMiniGraphLayout(
 
 export default function ConstructMiniGraph({
   turtle,
+  acceptMime = 'text/turtle',
   prefixes,
   focusableIris,
   onSelectIri,
 }: ConstructMiniGraphProps) {
-  const graph = useMemo(() => buildMiniGraphLayout(turtle, prefixes), [turtle, prefixes]);
+  const graph = useMemo(
+    () => buildMiniGraphLayout(turtle, prefixes, acceptMime),
+    [turtle, prefixes, acceptMime]
+  );
 
   if (graph.parseError) {
     return (
       <div className="sparql-minigraph-empty" data-testid="construct-minigraph-error">
-        Could not parse CONSTRUCT Turtle into mini-graph: {graph.parseError}
+        Could not parse graph result ({acceptMime}) into mini-graph: {graph.parseError}
       </div>
     );
   }

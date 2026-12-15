@@ -189,13 +189,11 @@ export const SPARQL_LANGUAGE_CONFIG: Monaco.languages.LanguageConfiguration = {
     ['{', '}'],
     ['[', ']'],
     ['(', ')'],
-    ['<', '>'],
   ],
   autoClosingPairs: [
     { open: '{', close: '}' },
     { open: '[', close: ']' },
     { open: '(', close: ')' },
-    { open: '<', close: '>' },
     { open: '"', close: '"' },
     { open: "'", close: "'" },
   ],
@@ -203,7 +201,6 @@ export const SPARQL_LANGUAGE_CONFIG: Monaco.languages.LanguageConfiguration = {
     { open: '{', close: '}' },
     { open: '[', close: ']' },
     { open: '(', close: ')' },
-    { open: '<', close: '>' },
     { open: '"', close: '"' },
   ],
 };
