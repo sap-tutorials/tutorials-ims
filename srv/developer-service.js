@@ -1161,6 +1161,10 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     // ── Joule Memory self-service handlers (issue #3476) ─────────────────────
+    // Write mutations are gated by the platform ChatSettings.memoryEnabled flag
+    // (ships dark -> 503 when false). Read/export/clear-all stay reachable so
+    // users always retain access/export/erasure rights over existing memories
+    // even if an admin flips the kill-switch off later.
 
     this.before('READ', 'DeveloperMemories', async (req) => {
       const dbUser = await resolveDbUserScoped(req, ['ID']);
@@ -1175,9 +1179,10 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('addDeveloperMemory', async (req) => {
+      const runtime = await getMemoryRuntimeConfig();
+      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
       const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
       if (!dbUser) return req.reject(401, 'Unauthenticated');
-      const runtime = await getMemoryRuntimeConfig();
       const res = await reconcileCreateMemory({
         userId: dbUser.ID,
         category: req.data?.category,
@@ -1189,6 +1194,7 @@ export default class DeveloperService extends cds.ApplicationService {
         return {
           status: res.status,
           action: null,
+          undoable: false,
           reasonCode: res.reasonCode ?? res.status,
           userMessage: res.userMessage ?? 'Could not save memory.',
           memory: null,
@@ -1197,6 +1203,7 @@ export default class DeveloperService extends cds.ApplicationService {
       return {
         status: res.status,
         action: res.action,
+        undoable: Boolean(res.undoable),
         reasonCode: res.reason ?? null,
         userMessage: null,
         memory: res.memory,
@@ -1204,6 +1211,8 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('updateDeveloperMemory', async (req) => {
+      const runtime = await getMemoryRuntimeConfig();
+      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
       const dbUser = await resolveDbUserScoped(req, ['ID']);
       if (!dbUser) return req.reject(404, 'Memory not found');
       const res = await reconcileUpdateMemory({
@@ -1218,6 +1227,7 @@ export default class DeveloperService extends cds.ApplicationService {
         return {
           status: res.status,
           action: null,
+          undoable: false,
           reasonCode: res.reasonCode ?? res.status,
           userMessage: res.userMessage ?? 'Could not update memory.',
           memory: null,
@@ -1226,6 +1236,7 @@ export default class DeveloperService extends cds.ApplicationService {
       return {
         status: res.status,
         action: res.action,
+        undoable: Boolean(res.undoable),
         reasonCode: res.reason ?? null,
         userMessage: null,
         memory: res.memory,
@@ -1233,6 +1244,8 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('deleteDeveloperMemory', async (req) => {
+      const runtime = await getMemoryRuntimeConfig();
+      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
       const dbUser = await resolveDbUserScoped(req, ['ID']);
       if (!dbUser) return req.reject(404, 'Memory not found');
       const res = await deleteDeveloperMemoryRecord({
@@ -1245,6 +1258,7 @@ export default class DeveloperService extends cds.ApplicationService {
         return {
           status: res.status,
           action: null,
+          undoable: false,
           reasonCode: res.reasonCode ?? res.status,
           userMessage: res.userMessage ?? 'Could not delete memory.',
           memoryId: req.data?.memoryId ?? null,
@@ -1254,6 +1268,7 @@ export default class DeveloperService extends cds.ApplicationService {
       return {
         status: res.status,
         action: res.action,
+        undoable: Boolean(res.undoable),
         reasonCode: null,
         userMessage: null,
         memoryId: res.memory?.ID ?? req.data?.memoryId,
@@ -1262,12 +1277,15 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('undoDeveloperMemory', async (req) => {
+      const runtime = await getMemoryRuntimeConfig();
+      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
       const dbUser = await resolveDbUserScoped(req, ['ID']);
       if (!dbUser) return req.reject(404, 'Memory not found');
       const res = await undoDeveloperMemoryChange({
         userId: dbUser.ID,
         memoryId: req.data?.memoryId,
         expectedRevision: req.data?.expectedRevision,
+        maxMemories: runtime.maxMemoriesPerUser,
       });
       if (!res.ok) {
         if (res.status === 'not_found') return req.reject(404, 'Memory not found');
@@ -1291,6 +1309,8 @@ export default class DeveloperService extends cds.ApplicationService {
     });
 
     this.on('setDeveloperMemorySettings', async (req) => {
+      const runtime = await getMemoryRuntimeConfig();
+      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
       const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
       if (!dbUser) return req.reject(401, 'Unauthenticated');
       const patch = {};
@@ -1309,7 +1329,7 @@ export default class DeveloperService extends cds.ApplicationService {
       const dbUser = await resolveDbUserScoped(req, ['ID']);
       const format = typeof req.data?.format === 'string' ? req.data.format : 'json';
       if (!['json', 'markdown', 'md'].includes(format.toLowerCase())) {
-        return req.error(400, "format must be 'json' or 'markdown'");
+        return req.reject(400, "format must be 'json' or 'markdown'");
       }
       const profile = await getDeveloperMemoryProfile(dbUser?.ID ?? null);
       return buildMemoriesExport(profile, format);

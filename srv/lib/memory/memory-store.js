@@ -21,7 +21,7 @@ const CATEGORY_ORDER = new Map(MEMORY_CATEGORIES.map((c, idx) => [c, idx]));
  */
 export async function getMemoryRuntimeConfig() {
   try {
-    const { ChatSettings } = cds.entities('com.sap.developers.ims') || {};
+    const { ChatSettings } = cds.entities('com.sap.developers.ims');
     if (!ChatSettings) {
       return {
         memoryEnabled: false,
@@ -188,15 +188,25 @@ export async function getDeveloperMemoryProfile(userId, { category } = {}) {
 export async function clearAllMemoriesForUser(userId) {
   if (!userId) return { deletedCount: 0 };
   const { DeveloperMemories } = cds.entities('com.sap.developers.ims');
-  const existing = await SELECT.from(DeveloperMemories)
-    .columns('ID')
-    .where({ user_ID: userId });
-  const deletedCount = existing.length;
+  const deleted = await DELETE.from(DeveloperMemories).where({ user_ID: userId });
+  const deletedCount = Number(deleted) || 0;
   if (deletedCount > 0) {
-    await DELETE.from(DeveloperMemories).where({ user_ID: userId });
     metrics.counter('joule.memory.cleared_all', { count: deletedCount });
   }
   return { deletedCount };
+}
+
+/**
+ * Permanently purge soft-deleted DeveloperMemories rows whose 1-click Undo
+ * window has elapsed so deleted personal data is not retained indefinitely.
+ */
+export async function purgeExpiredDeletedMemories(retentionHours = 24) {
+  const { DeveloperMemories } = cds.entities('com.sap.developers.ims');
+  if (!DeveloperMemories) return 0;
+  const cutoff = new Date(Date.now() - retentionHours * 60 * 60 * 1000).toISOString();
+  const deleted = await DELETE.from(DeveloperMemories)
+    .where({ status: 'DELETED', deletedAt: { '<': cutoff } });
+  return Number(deleted) || 0;
 }
 
 /**

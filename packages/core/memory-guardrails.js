@@ -36,6 +36,10 @@ export const DUPLICATE_JACCARD_THRESHOLD = 0.85;
 const VALID_CATEGORY_SET = new Set(MEMORY_CATEGORIES);
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+// Strip Unicode Format characters (zero-width space U+200B, ZWJ/ZWNJ, BOM U+FEFF,
+// word joiner U+2060, bidi overrides U+202A–U+202E / U+2066–U+2069, etc.) so
+// invisible characters cannot split prompt-injection or delimiter tokens.
+const FORMAT_CHARS_RE = /\p{Cf}/gu;
 
 // --- Secret / Credential patterns (Hard Block) ---
 const SECRET_RULES = [
@@ -194,14 +198,18 @@ function hasPaymentCardNumber(text) {
 }
 
 /**
- * Normalize whitespace and strip invisible control characters.
+ * Normalize Unicode (NFKC — collapses fullwidth lookalikes like `＜system＞`),
+ * strip ASCII control and Unicode format/zero-width/bidi characters, and
+ * normalize whitespace.
  * @param {unknown} raw
  * @returns {string}
  */
 export function sanitizeMemoryText(raw) {
   if (typeof raw !== 'string') return '';
   return raw
+    .normalize('NFKC')
     .replace(CONTROL_CHARS_RE, '')
+    .replace(FORMAT_CHARS_RE, '')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();

@@ -12,6 +12,7 @@ import {
   saveUserMemorySettings,
   listActiveMemories,
   clearAllMemoriesForUser,
+  purgeExpiredDeletedMemories,
   buildMemoriesExport,
 } from '../../srv/lib/memory/memory-store.js';
 import { _resetKgLinkerCacheForTest } from '../../srv/lib/memory/memory-kg-linker.js';
@@ -51,9 +52,12 @@ describe('memory-reconciler & memory-store (#3476)', () => {
 
     capConceptId = cds.utils.uuid();
     abapConceptId = cds.utils.uuid();
+    const draftConceptId = cds.utils.uuid();
+    const publishedAt = new Date().toISOString();
     await INSERT.into(Concepts).entries([
-      { ID: capConceptId, slug: 'cap', name: 'SAP Cloud Application Programming Model', status: 'ACTIVE' },
-      { ID: abapConceptId, slug: 'abap-cloud', name: 'ABAP Cloud', status: 'ACTIVE' },
+      { ID: capConceptId, slug: 'cap', name: 'SAP Cloud Application Programming Model', status: 'ACTIVE', publishedAt },
+      { ID: abapConceptId, slug: 'abap-cloud', name: 'ABAP Cloud', status: 'ACTIVE', publishedAt },
+      { ID: draftConceptId, slug: 'unpublished-draft-topic', name: 'Unpublished Draft Topic', status: 'ACTIVE', publishedAt: null },
     ]);
     await INSERT.into(ConceptAliases).entries([
       { ID: cds.utils.uuid(), concept_ID: capConceptId, alias: 'CAP', aliasLower: 'cap', source: 'SEED' },
@@ -87,10 +91,21 @@ describe('memory-reconciler & memory-store (#3476)', () => {
     });
     expect(first.ok).toBe(true);
     expect(first.action).toBe('created');
+    expect(first.undoable).toBe(true);
     expect(first.memory.revision).toBe(1);
     expect(first.memory.conceptSlug).toBe('cap');
 
-    // Exact duplicate (reordered words) -> SKIP
+    // Unpublished KG concept must NOT be linked
+    const unpub = await reconcileCreateMemory({
+      userId: userAId,
+      category: 'learning_goals',
+      content: 'Exploring Unpublished Draft Topic this quarter',
+      source: 'manual',
+    });
+    expect(unpub.ok).toBe(true);
+    expect(unpub.memory.conceptSlug).toBeNull();
+
+    // Exact duplicate (reordered words) -> SKIP & undoable=false
     const exactDup = await reconcileCreateMemory({
       userId: userAId,
       category: 'tech_stack',
@@ -100,6 +115,7 @@ describe('memory-reconciler & memory-store (#3476)', () => {
     expect(exactDup.ok).toBe(true);
     expect(exactDup.action).toBe('skipped');
     expect(exactDup.reason).toBe('duplicate');
+    expect(exactDup.undoable).toBe(false);
 
     // SAP Naming Center canonical dedupe: "SAP CPI" vs "SAP Integration Suite"
     const cpi = await reconcileCreateMemory({
@@ -282,5 +298,97 @@ describe('memory-reconciler & memory-store (#3476)', () => {
     expect(cleared.deletedCount).toBe(1);
     expect(await listActiveMemories(userAId)).toHaveLength(0);
     expect(await listActiveMemories(userBId)).toHaveLength(1);
+  });
+
+  it('enforces maxMemories cap on Undo of soft-delete, enforces 24h Undo expiry, clears stale previousContent, and purges expired rows', async () => {
+    const { DeveloperMemories } = cds.entities('com.sap.developers.ims');
+    // Create 2 memories with cap=2
+    const m1 = await reconcileCreateMemory({ userId: userAId, category: 'tech_stack', content: 'Uses CAP v10', maxMemories: 2 });
+    await reconcileCreateMemory({ userId: userAId, category: 'tech_stack', content: 'Uses HANA Cloud', maxMemories: 2 });
+
+    // Edit m1 (sets previousContent), then soft-delete m1 -> clears previousContent
+    const edited = await reconcileUpdateMemory({ userId: userAId, memoryId: m1.memory.ID, content: 'Uses CAP v10 with TypeScript' });
+    expect(edited.undoable).toBe(true);
+    const del = await deleteDeveloperMemoryRecord({ userId: userAId, memoryId: m1.memory.ID, hard: false });
+    expect(del.undoable).toBe(true);
+
+    // Fill slot with a new memory so user is back at cap=2
+    const m3 = await reconcileCreateMemory({ userId: userAId, category: 'learning_goals', content: 'Exploring SAP Build', maxMemories: 2 });
+    expect(m3.ok).toBe(true);
+
+    // Undo of soft-delete at cap=2 MUST fail with limit_reached
+    const overCapUndo = await undoDeveloperMemoryChange({
+      userId: userAId,
+      memoryId: m1.memory.ID,
+      expectedRevision: del.memory.revision,
+      maxMemories: 2,
+    });
+    expect(overCapUndo.ok).toBe(false);
+    expect(overCapUndo.status).toBe('limit_reached');
+
+    // Free a slot, restore m1, and verify a second Undo reports nothing_to_undo (stale previousContent was cleared!)
+    await deleteDeveloperMemoryRecord({ userId: userAId, memoryId: m3.memory.ID, hard: true });
+    const restored = await undoDeveloperMemoryChange({
+      userId: userAId,
+      memoryId: m1.memory.ID,
+      expectedRevision: del.memory.revision,
+      maxMemories: 2,
+    });
+    expect(restored.ok).toBe(true);
+    const secondUndo = await undoDeveloperMemoryChange({
+      userId: userAId,
+      memoryId: m1.memory.ID,
+    });
+    expect(secondUndo.ok).toBe(false);
+    expect(secondUndo.status).toBe('nothing_to_undo');
+
+    // Expired soft-delete (>24h old): Undo rejects with undo_expired, and purgeExpiredDeletedMemories deletes it
+    const del2 = await deleteDeveloperMemoryRecord({ userId: userAId, memoryId: m1.memory.ID, hard: false });
+    const oldTimestamp = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    await UPDATE(DeveloperMemories).where({ ID: m1.memory.ID }).set({ deletedAt: oldTimestamp });
+
+    const expiredUndo = await undoDeveloperMemoryChange({
+      userId: userAId,
+      memoryId: m1.memory.ID,
+      expectedRevision: del2.memory.revision,
+      maxMemories: 2,
+    });
+    expect(expiredUndo.ok).toBe(false);
+    expect(expiredUndo.status).toBe('undo_expired');
+
+    const purged = await purgeExpiredDeletedMemories(24);
+    expect(purged).toBe(1);
+    expect(await SELECT.one.from(DeveloperMemories).where({ ID: m1.memory.ID })).toBeFalsy();
+  });
+
+  it('keeps unchanged edits skipped even when NamingTermMappings change, and handles concurrent duplicate inserts cleanly', async () => {
+    const { DeveloperMemories } = cds.entities('com.sap.developers.ims');
+    const created = await reconcileCreateMemory({
+      userId: userAId,
+      category: 'tech_stack',
+      content: 'Uses SAP Integration Suite',
+    });
+    // Simulate a legacy stored hash from before a NamingTermMappings update
+    await UPDATE(DeveloperMemories).where({ ID: created.memory.ID }).set({ normalizedHash: 'legacy-old-hash-value' });
+
+    const unchanged = await reconcileUpdateMemory({
+      userId: userAId,
+      memoryId: created.memory.ID,
+      category: 'tech_stack',
+      content: 'Uses SAP Integration Suite',
+    });
+    expect(unchanged.ok).toBe(true);
+    expect(unchanged.status).toBe('skipped');
+    expect(unchanged.undoable).toBe(false);
+    expect(unchanged.memory.revision).toBe(1);
+
+    // Concurrent duplicate inserts race: both succeed, one created and one skipped (no 500)
+    const [r1, r2] = await Promise.all([
+      reconcileCreateMemory({ userId: userBId, category: 'response_preferences', content: 'Prefers TypeScript snippets over JS' }),
+      reconcileCreateMemory({ userId: userBId, category: 'response_preferences', content: 'Prefers TypeScript snippets over JS' }),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    expect([r1.action, r2.action].sort()).toEqual(['created', 'skipped']);
   });
 });

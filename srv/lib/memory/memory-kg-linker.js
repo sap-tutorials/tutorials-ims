@@ -32,12 +32,14 @@ async function loadConceptMatchers() {
   if (_state.entries && now < _state.expiresAt) return _state.entries;
 
   try {
-    const { Concepts, ConceptAliases } = cds.entities('com.sap.developers.ims') || {};
+    const { Concepts, ConceptAliases } = cds.entities('com.sap.developers.ims');
     if (!Concepts) return [];
 
+    // Mirror published-concepts-query.js gate (db/knowledge-graph.cds:40):
+    // only link ACTIVE, published concepts that have a live /concepts/<slug>/ page.
     const concepts = await SELECT.from(Concepts)
       .columns('ID', 'slug', 'name')
-      .where({ status: 'ACTIVE' });
+      .where({ status: 'ACTIVE', publishedAt: { '!=': null } });
 
     const byTerm = new Map();
     const byId = new Map();

@@ -250,4 +250,92 @@ describe('DeveloperService Joule Memory API, GDPR cascade & Account Merge (#3476
     expect(mergedProfile.memoryEnabled).toBe(false); // preserved primary setting
     expect(mergedProfile.autoCaptureEnabled).toBe(false);
   });
+
+  it('gates writes with 503 when ChatSettings.memoryEnabled is false, allows paused manual edits, and rejects invalid export format with 400', async () => {
+    const { ChatSettings } = cds.entities('com.sap.developers.ims');
+    const alice = asSapUser('I900007', 'alice-dark@example.test');
+
+    // Disable platform flag -> writes reject with 503, profile reports featureEnabled=false
+    await UPDATE(ChatSettings).set({ memoryEnabled: false });
+    const darkProfile = await sendAs(alice, 'getDeveloperMemoryProfile');
+    expect(darkProfile.featureEnabled).toBe(false);
+
+    await expect(
+      sendAs(alice, 'addDeveloperMemory', { category: 'tech_stack', content: 'Uses CAP' }),
+    ).rejects.toThrow(/disabled/i);
+    await expect(
+      sendAs(alice, 'setDeveloperMemorySettings', { memoryEnabled: false }),
+    ).rejects.toThrow(/disabled/i);
+
+    // Re-enable platform flag; user pauses personal Memory -> manual management still works
+    await UPDATE(ChatSettings).set({ memoryEnabled: true });
+    await sendAs(alice, 'setDeveloperMemorySettings', { memoryEnabled: false });
+    const whilePaused = await sendAs(alice, 'addDeveloperMemory', {
+      category: 'tech_stack',
+      content: 'Uses CAP while paused',
+    });
+    expect(whilePaused.status).toBe('applied');
+    expect(whilePaused.undoable).toBe(true);
+
+    // Invalid export format rejects with 400
+    await expect(
+      sendAs(alice, 'exportDeveloperMemories', { format: 'xml' }),
+    ).rejects.toThrow(/json.*markdown/i);
+  });
+
+  it('transfers secondary-only settings, clamps at maxMemoriesPerUser, and drops soft-deleted rows during account merge', async () => {
+    const { Users, ChatSettings } = cds.entities('com.sap.developers.ims');
+    const primary = asSapUser('I900008', 'primary-cap@example.test');
+    const secondary = asSapUser('I900009', 'secondary-cap@example.test');
+
+    // Primary has 1 memory and NO settings row
+    await sendAs(primary, 'addDeveloperMemory', { category: 'tech_stack', content: 'Primary memory 1' });
+
+    // Secondary has settings row + 2 active + 1 soft-deleted memory
+    await sendAs(secondary, 'setDeveloperMemorySettings', { memoryEnabled: true, autoCaptureEnabled: true });
+    await sendAs(secondary, 'addDeveloperMemory', { category: 'tech_stack', content: 'Secondary memory A' });
+    await sendAs(secondary, 'addDeveloperMemory', { category: 'tech_stack', content: 'Secondary memory B' });
+    const toSoftDel = await sendAs(secondary, 'addDeveloperMemory', { category: 'learning_goals', content: 'Soft deleted memory' });
+    await sendAs(secondary, 'deleteDeveloperMemory', { memoryId: toSoftDel.memory.ID, hard: false });
+
+    // Set cap=2 so only 1 of secondary's 2 active memories can transfer
+    await UPDATE(ChatSettings).set({ maxMemoriesPerUser: 2 });
+
+    const primaryRow = await SELECT.one.from(Users).where({ sapId: primary.id });
+    const secondaryRow = await SELECT.one.from(Users).where({ sapId: secondary.id });
+    const result = await mergeAccounts(primaryRow.uuid, secondaryRow.uuid);
+
+    expect(result.movedCounts.developerMemorySettings).toBe(1); // secondary-only row transferred
+    expect(result.movedCounts.developerMemories).toBe(1);       // clamped at cap=2, deleted dropped
+
+    const merged = await sendAs(primary, 'getDeveloperMemoryProfile');
+    expect(merged.count).toBe(2);
+    expect(merged.autoCaptureEnabled).toBe(true);
+  });
+
+  it('includes DeveloperMemories and DeveloperMemorySettings in GDPR DataPrivacyService.exportDataSubject', async () => {
+    const alice = asSapUser('I900010', 'alice-dpi@example.test');
+    await sendAs(alice, 'addDeveloperMemory', {
+      category: 'response_preferences',
+      content: 'Prefers concise CAP TypeScript examples',
+    });
+    await sendAs(alice, 'setDeveloperMemorySettings', { memoryEnabled: true, autoCaptureEnabled: true });
+
+    const { Users } = cds.entities('com.sap.developers.ims');
+    const aliceRow = await SELECT.one.from(Users).where({ sapId: alice.id });
+
+    const privacySrv = await cds.connect.to('DataPrivacyService');
+    const admin = new cds.User({ id: 'admin-dpi', roles: ['Admin'] });
+    const rawExport = await privacySrv.tx({ user: admin }, (tx) =>
+      tx.send('exportDataSubject', { userId: aliceRow.ID }),
+    );
+    const parsed = typeof rawExport === 'string' ? JSON.parse(rawExport) : rawExport;
+    const sections = Array.isArray(parsed.sections) ? parsed.sections : [];
+    const memSection = sections.find((s) => s.entity === 'com.sap.developers.ims.DeveloperMemories');
+    const setSection = sections.find((s) => s.entity === 'com.sap.developers.ims.DeveloperMemorySettings');
+
+    expect(memSection?.count).toBe(1);
+    expect(memSection?.rows?.[0]?.content).toBe('Prefers concise CAP TypeScript examples');
+    expect(setSection?.count).toBe(1);
+  });
 });

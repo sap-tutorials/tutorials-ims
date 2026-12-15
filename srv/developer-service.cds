@@ -421,6 +421,7 @@ service DeveloperService {
   action addDeveloperMemory(category : String, content : String) returns {
     status      : String;
     action      : String;
+    undoable    : Boolean;
     reasonCode  : String;
     userMessage : String;
     memory      : {
@@ -441,6 +442,7 @@ service DeveloperService {
   action updateDeveloperMemory(memoryId : UUID, category : String, content : String) returns {
     status      : String;
     action      : String;
+    undoable    : Boolean;
     reasonCode  : String;
     userMessage : String;
     memory      : {
@@ -461,6 +463,7 @@ service DeveloperService {
   action deleteDeveloperMemory(memoryId : UUID, hard : Boolean) returns {
     status      : String;
     action      : String;
+    undoable    : Boolean;
     reasonCode  : String;
     userMessage : String;
     memoryId    : UUID;

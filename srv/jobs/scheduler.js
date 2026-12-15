@@ -32,7 +32,7 @@
 // #756 spec: docs/superpowers/specs/2026-06-29-756-admin-cron-trigger.md
 // #958 spec: docs/superpowers/specs/2026-07-04-958-cap10-scheduler-migration-design.md
 
-import { cleanupStepFailures, cleanupUnusedTags, cleanupContentVersions, cleanupPipelineLog, cleanupStuckPublishing, pruneOrphanEmbeddings, pruneAnalyticsHistory, cleanupChangeLog, cleanupMetricSnapshots, cleanupPublishTimings } from './cleanup.js';
+import { cleanupStepFailures, cleanupUnusedTags, cleanupContentVersions, cleanupPipelineLog, cleanupStuckPublishing, pruneOrphanEmbeddings, pruneAnalyticsHistory, cleanupChangeLog, cleanupMetricSnapshots, cleanupPublishTimings, cleanupDeletedMemories } from './cleanup.js';
 import { runMetricsRollup } from './metrics-rollup-job.js';
 import { retryNgds } from './ngds-retry.js';
 import { processAccountMerges } from './account-merge-job.js';
@@ -1183,6 +1183,13 @@ export function registerJobs() {
     ttlMs: 5 * 60_000,
     description: '#805 daily prune of PublishTimings older than 90 days',
     fn: () => cleanupPublishTimings(90),
+  });
+  registerJob({
+    jobName: 'joule-memory-deleted-cleanup',
+    schedule: '29 4 * * *',
+    ttlMs: 5 * 60_000,
+    description: '#3476 daily purge of expired soft-deleted DeveloperMemories (>24h)',
+    fn: () => cleanupDeletedMemories(24),
   });
 
   // #948: on-demand KG extraction drain. Every 2 minutes on odd minutes,

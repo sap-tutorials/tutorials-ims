@@ -28,6 +28,7 @@ const LOG = cds.log('joule-memory');
 const VALID_SOURCE_SET = new Set(MEMORY_SOURCES);
 const NAMING_CACHE_TTL_MS = 5 * 60 * 1000;
 const NAMING_EMPTY_TTL_MS = 5 * 1000;
+export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const _namingCache = (globalThis[Symbol.for('ims.memoryNamingCanonicalizer.state')] ??= {
   rules: null,
@@ -157,6 +158,7 @@ export async function reconcileCreateMemory({ userId, category, content, source 
         status: 'skipped',
         action: 'skipped',
         reason: 'duplicate',
+        undoable: false,
         memory: await hydrateMemoryRow({ ...existing, lastConfirmedAt: now }),
       };
     }
@@ -168,16 +170,18 @@ export async function reconcileCreateMemory({ userId, category, content, source 
         status: 'skipped',
         action: 'skipped',
         reason: 'near_duplicate',
+        undoable: false,
         memory: await hydrateMemoryRow({ ...existing, lastConfirmedAt: now }),
       };
     }
   }
 
   // Enforce per-user ACTIVE storage cap
-  const allActive = await SELECT.from(DeveloperMemories)
-    .columns('ID')
+  const countRow = await SELECT.one.from(DeveloperMemories)
+    .columns('count(*) as cnt')
     .where({ user_ID: userId, status: 'ACTIVE' });
-  if (allActive.length >= maxMemories) {
+  const activeCount = Number(countRow?.cnt ?? countRow?.CNT ?? 0);
+  if (activeCount >= maxMemories) {
     return {
       ok: false,
       status: 'limit_reached',
@@ -189,21 +193,42 @@ export async function reconcileCreateMemory({ userId, category, content, source 
 
   const kgMatch = await linkMemoryToConcept(check.sanitized);
   const id = cds.utils.uuid();
-  await INSERT.into(DeveloperMemories).entries({
-    ID: id,
-    user_ID: userId,
-    category: check.category,
-    content: check.sanitized,
-    normalizedHash,
-    source: safeSource,
-    status: 'ACTIVE',
-    previousContent: null,
-    previousCategory: null,
-    revision: 1,
-    lastConfirmedAt: now,
-    deletedAt: null,
-    concept_ID: kgMatch?.conceptId ?? null,
-  });
+  try {
+    await INSERT.into(DeveloperMemories).entries({
+      ID: id,
+      user_ID: userId,
+      category: check.category,
+      content: check.sanitized,
+      normalizedHash,
+      source: safeSource,
+      status: 'ACTIVE',
+      previousContent: null,
+      previousCategory: null,
+      revision: 1,
+      lastConfirmedAt: now,
+      deletedAt: null,
+      concept_ID: kgMatch?.conceptId ?? null,
+    });
+  } catch (err) {
+    // Concurrent duplicate INSERT race: recover cleanly as a skipped duplicate
+    // instead of surfacing an HTTP 500 unique-constraint violation.
+    if (/unique|duplicate/i.test(String(err?.message ?? '')) || err?.code === 'UNIQUE_CONSTRAINT_VIOLATION') {
+      const winner = await SELECT.one.from(DeveloperMemories)
+        .where({ user_ID: userId, category: check.category, normalizedHash, status: 'ACTIVE' });
+      if (winner) {
+        await UPDATE(DeveloperMemories).where({ ID: winner.ID }).set({ lastConfirmedAt: now });
+        return {
+          ok: true,
+          status: 'skipped',
+          action: 'skipped',
+          reason: 'duplicate',
+          undoable: false,
+          memory: await hydrateMemoryRow({ ...winner, lastConfirmedAt: now }),
+        };
+      }
+    }
+    throw err;
+  }
 
   const created = await SELECT.one.from(DeveloperMemories).where({ ID: id });
   metrics.counter('joule.memory.created', { category: check.category, source: safeSource });
@@ -211,6 +236,7 @@ export async function reconcileCreateMemory({ userId, category, content, source 
     ok: true,
     status: 'applied',
     action: 'created',
+    undoable: true,
     memory: await hydrateMemoryRow(created),
   };
 }
@@ -244,14 +270,22 @@ export async function reconcileUpdateMemory({ userId, memoryId, category, conten
   const normalizedHash = computeMemoryHash(canonical);
   const now = new Date().toISOString();
 
-  if (existing.category === check.category && existing.content === check.sanitized && existing.normalizedHash === normalizedHash) {
-    await UPDATE(DeveloperMemories).where({ ID: existing.ID }).set({ lastConfirmedAt: now });
+  if (existing.category === check.category && existing.content === check.sanitized) {
+    const patch = { lastConfirmedAt: now };
+    if (existing.normalizedHash !== normalizedHash) {
+      const hashConflict = await SELECT.one.from(DeveloperMemories)
+        .columns('ID')
+        .where({ user_ID: userId, category: check.category, normalizedHash, status: 'ACTIVE', ID: { '!=': existing.ID } });
+      if (!hashConflict) patch.normalizedHash = normalizedHash;
+    }
+    await UPDATE(DeveloperMemories).where({ ID: existing.ID }).set(patch);
     return {
       ok: true,
       status: 'skipped',
       action: 'skipped',
       reason: 'unchanged',
-      memory: await hydrateMemoryRow({ ...existing, lastConfirmedAt: now }),
+      undoable: false,
+      memory: await hydrateMemoryRow({ ...existing, ...patch }),
     };
   }
 
@@ -266,6 +300,8 @@ export async function reconcileUpdateMemory({ userId, memoryId, category, conten
         status: 'DELETED',
         deletedAt: now,
         normalizedHash: existing.ID,
+        previousContent: null,
+        previousCategory: null,
         revision: (existing.revision || 1) + 1,
       });
     await UPDATE(DeveloperMemories)
@@ -275,6 +311,7 @@ export async function reconcileUpdateMemory({ userId, memoryId, category, conten
       ok: true,
       status: 'applied',
       action: 'updated',
+      undoable: false,
       mergedIntoId: collision.ID,
       memory: await hydrateMemoryRow({ ...collision, lastConfirmedAt: now }),
     };
@@ -302,15 +339,17 @@ export async function reconcileUpdateMemory({ userId, memoryId, category, conten
     ok: true,
     status: 'applied',
     action: 'updated',
+    undoable: true,
     memory: await hydrateMemoryRow(updated),
   };
 }
 
 /**
  * Delete a single memory owned by `userId`.
- * Default (`hard = false`) soft-deletes to support 1-click inline Undo and
- * swaps `normalizedHash` to `existing.ID` so re-adding the same fact never
- * hits the unique constraint.
+ * Default (`hard = false`) soft-deletes to support 1-click inline Undo (within
+ * UNDO_WINDOW_MS) and swaps `normalizedHash` to `existing.ID` so re-adding the
+ * same fact never hits the unique constraint. Clears `previousContent` so
+ * restoring a deleted row cannot chain into an ancient pre-delete edit.
  */
 export async function deleteDeveloperMemoryRecord({ userId, memoryId, hard = false }) {
   if (!memoryId) {
@@ -331,6 +370,7 @@ export async function deleteDeveloperMemoryRecord({ userId, memoryId, hard = fal
       ok: true,
       status: 'applied',
       action: 'deleted',
+      undoable: false,
       memory: await hydrateMemoryRow({ ...existing, status: 'DELETED' }),
     };
   }
@@ -342,6 +382,8 @@ export async function deleteDeveloperMemoryRecord({ userId, memoryId, hard = fal
       status: 'DELETED',
       deletedAt: now,
       normalizedHash: existing.ID,
+      previousContent: null,
+      previousCategory: null,
       revision: nextRevision,
     });
 
@@ -351,6 +393,7 @@ export async function deleteDeveloperMemoryRecord({ userId, memoryId, hard = fal
     ok: true,
     status: 'applied',
     action: 'deleted',
+    undoable: true,
     memory: await hydrateMemoryRow(deletedRow),
   };
 }
@@ -358,7 +401,7 @@ export async function deleteDeveloperMemoryRecord({ userId, memoryId, hard = fal
 /**
  * Zero-LLM 1-click Undo for a single memory mutation (`create`, `update`, or soft `delete`).
  */
-export async function undoDeveloperMemoryChange({ userId, memoryId, expectedRevision }) {
+export async function undoDeveloperMemoryChange({ userId, memoryId, expectedRevision, maxMemories = 100 }) {
   if (!memoryId) {
     return { ok: false, status: 'not_found', reasonCode: 'not_found', userMessage: 'Memory ID is required.' };
   }
@@ -380,8 +423,33 @@ export async function undoDeveloperMemoryChange({ userId, memoryId, expectedRevi
 
   const now = new Date().toISOString();
 
-  // Case A: Undo a soft DELETE -> restore to ACTIVE
+  // Case A: Undo a soft DELETE -> restore to ACTIVE (within UNDO_WINDOW_MS and maxMemories cap)
   if (row.status === 'DELETED') {
+    if (row.deletedAt) {
+      const deletedMs = Date.parse(row.deletedAt);
+      if (Number.isFinite(deletedMs) && Date.now() - deletedMs > UNDO_WINDOW_MS) {
+        return {
+          ok: false,
+          status: 'undo_expired',
+          reasonCode: 'undo_expired',
+          userMessage: 'The undo window for this deleted memory has expired.',
+        };
+      }
+    }
+    const countRow = await SELECT.one.from(DeveloperMemories)
+      .columns('count(*) as cnt')
+      .where({ user_ID: userId, status: 'ACTIVE' });
+    const activeCount = Number(countRow?.cnt ?? countRow?.CNT ?? 0);
+    if (activeCount >= maxMemories) {
+      return {
+        ok: false,
+        status: 'limit_reached',
+        reasonCode: 'limit_reached',
+        maxMemories,
+        userMessage: `Joule Memory limit reached (${maxMemories} items). Delete an existing memory before restoring this one.`,
+      };
+    }
+
     const canonical = await canonicalizeForHash(row.content);
     const restoredHash = computeMemoryHash(canonical);
     const conflict = await SELECT.one.from(DeveloperMemories)
@@ -400,6 +468,8 @@ export async function undoDeveloperMemoryChange({ userId, memoryId, expectedRevi
         status: 'ACTIVE',
         deletedAt: null,
         normalizedHash: restoredHash,
+        previousContent: null,
+        previousCategory: null,
         revision: (row.revision || 1) + 1,
         lastConfirmedAt: now,
       });
