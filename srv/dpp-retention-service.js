@@ -135,6 +135,28 @@ export const ILM_OBJECTS = {
     cascade: 'delete',
     dataSubjectField: 'user_ID',
   },
+  DeveloperMemorySettings: {
+    entityName: 'com.sap.developers.ims.DeveloperMemorySettings',
+    description: 'User Joule Memory preferences',
+    referenceDates: [
+      { referenceDateName: 'modifiedAt', referenceDateDescription: 'Modified At' },
+      { referenceDateName: 'createdAt', referenceDateDescription: 'Created At' },
+    ],
+    defaultRefDate: 'modifiedAt',
+    cascade: 'delete',
+    dataSubjectField: 'user_ID',
+  },
+  DeveloperMemories: {
+    entityName: 'com.sap.developers.ims.DeveloperMemories',
+    description: 'User Joule Memory profile facts',
+    referenceDates: [
+      { referenceDateName: 'modifiedAt', referenceDateDescription: 'Modified At' },
+      { referenceDateName: 'createdAt', referenceDateDescription: 'Created At' },
+    ],
+    defaultRefDate: 'modifiedAt',
+    cascade: 'delete',
+    dataSubjectField: 'user_ID',
+  },
 };
 
 const I18N_BUNDLE = [

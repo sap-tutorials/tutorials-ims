@@ -21,6 +21,19 @@ import { buildTaskMap, effectiveLegacyId, expandGroupTutorials, buildPathItems, 
 import { annotateUnlocked } from './lib/app-space-segments.js';
 import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
 import { handleRequestAccountMerge, handleConfirmAccountMerge } from './lib/account-merge-request.js';
+import {
+  getMemoryRuntimeConfig,
+  getDeveloperMemoryProfile,
+  saveUserMemorySettings,
+  clearAllMemoriesForUser,
+  buildMemoriesExport,
+} from './lib/memory/memory-store.js';
+import {
+  reconcileCreateMemory,
+  reconcileUpdateMemory,
+  deleteDeveloperMemoryRecord,
+  undoDeveloperMemoryChange,
+} from './lib/memory/memory-reconciler.js';
 
 // Per-user rate limit for resetTutorialProgress — same window as the
 // IP-based feedback limiter below (5/hr) but keyed by sapId via a shared
@@ -1145,6 +1158,161 @@ export default class DeveloperService extends cds.ApplicationService {
       }
       metrics.counter('homepage.events.pref_set');
       return true;
+    });
+
+    // ── Joule Memory self-service handlers (issue #3476) ─────────────────────
+
+    this.before('READ', 'DeveloperMemories', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      // Fail-closed: unprovisioned users receive an empty collection, never another user's rows.
+      req.query.where(dbUser?.ID ? { user_ID: dbUser.ID, status: 'ACTIVE' } : { user_ID: null });
+    });
+
+    this.on('getDeveloperMemoryProfile', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      const category = typeof req.data?.category === 'string' ? req.data.category : undefined;
+      return getDeveloperMemoryProfile(dbUser?.ID ?? null, { category });
+    });
+
+    this.on('addDeveloperMemory', async (req) => {
+      const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
+      if (!dbUser) return req.reject(401, 'Unauthenticated');
+      const runtime = await getMemoryRuntimeConfig();
+      const res = await reconcileCreateMemory({
+        userId: dbUser.ID,
+        category: req.data?.category,
+        content: req.data?.content,
+        source: 'manual',
+        maxMemories: runtime.maxMemoriesPerUser,
+      });
+      if (!res.ok) {
+        return {
+          status: res.status,
+          action: null,
+          reasonCode: res.reasonCode ?? res.status,
+          userMessage: res.userMessage ?? 'Could not save memory.',
+          memory: null,
+        };
+      }
+      return {
+        status: res.status,
+        action: res.action,
+        reasonCode: res.reason ?? null,
+        userMessage: null,
+        memory: res.memory,
+      };
+    });
+
+    this.on('updateDeveloperMemory', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      if (!dbUser) return req.reject(404, 'Memory not found');
+      const res = await reconcileUpdateMemory({
+        userId: dbUser.ID,
+        memoryId: req.data?.memoryId,
+        category: req.data?.category,
+        content: req.data?.content,
+        source: 'manual',
+      });
+      if (!res.ok) {
+        if (res.status === 'not_found') return req.reject(404, 'Memory not found');
+        return {
+          status: res.status,
+          action: null,
+          reasonCode: res.reasonCode ?? res.status,
+          userMessage: res.userMessage ?? 'Could not update memory.',
+          memory: null,
+        };
+      }
+      return {
+        status: res.status,
+        action: res.action,
+        reasonCode: res.reason ?? null,
+        userMessage: null,
+        memory: res.memory,
+      };
+    });
+
+    this.on('deleteDeveloperMemory', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      if (!dbUser) return req.reject(404, 'Memory not found');
+      const res = await deleteDeveloperMemoryRecord({
+        userId: dbUser.ID,
+        memoryId: req.data?.memoryId,
+        hard: Boolean(req.data?.hard),
+      });
+      if (!res.ok) {
+        if (res.status === 'not_found') return req.reject(404, 'Memory not found');
+        return {
+          status: res.status,
+          action: null,
+          reasonCode: res.reasonCode ?? res.status,
+          userMessage: res.userMessage ?? 'Could not delete memory.',
+          memoryId: req.data?.memoryId ?? null,
+          revision: null,
+        };
+      }
+      return {
+        status: res.status,
+        action: res.action,
+        reasonCode: null,
+        userMessage: null,
+        memoryId: res.memory?.ID ?? req.data?.memoryId,
+        revision: res.memory?.revision ?? null,
+      };
+    });
+
+    this.on('undoDeveloperMemory', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      if (!dbUser) return req.reject(404, 'Memory not found');
+      const res = await undoDeveloperMemoryChange({
+        userId: dbUser.ID,
+        memoryId: req.data?.memoryId,
+        expectedRevision: req.data?.expectedRevision,
+      });
+      if (!res.ok) {
+        if (res.status === 'not_found') return req.reject(404, 'Memory not found');
+        return {
+          undone: false,
+          status: res.status,
+          revertedAction: null,
+          reasonCode: res.reasonCode ?? res.status,
+          userMessage: res.userMessage ?? 'Could not undo memory change.',
+          memoryId: req.data?.memoryId ?? null,
+        };
+      }
+      return {
+        undone: true,
+        status: 'undone',
+        revertedAction: res.revertedAction,
+        reasonCode: null,
+        userMessage: null,
+        memoryId: res.memoryId,
+      };
+    });
+
+    this.on('setDeveloperMemorySettings', async (req) => {
+      const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
+      if (!dbUser) return req.reject(401, 'Unauthenticated');
+      const patch = {};
+      if (typeof req.data?.memoryEnabled === 'boolean') patch.memoryEnabled = req.data.memoryEnabled;
+      if (typeof req.data?.autoCaptureEnabled === 'boolean') patch.autoCaptureEnabled = req.data.autoCaptureEnabled;
+      return saveUserMemorySettings(dbUser.ID, patch);
+    });
+
+    this.on('clearAllDeveloperMemories', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      if (!dbUser) return { deletedCount: 0 };
+      return clearAllMemoriesForUser(dbUser.ID);
+    });
+
+    this.on('exportDeveloperMemories', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      const format = typeof req.data?.format === 'string' ? req.data.format : 'json';
+      if (!['json', 'markdown', 'md'].includes(format.toLowerCase())) {
+        return req.error(400, "format must be 'json' or 'markdown'");
+      }
+      const profile = await getDeveloperMemoryProfile(dbUser?.ID ?? null);
+      return buildMemoriesExport(profile, format);
     });
 
     // ── Khoros community link handlers (issue #566) ──────────────────────────

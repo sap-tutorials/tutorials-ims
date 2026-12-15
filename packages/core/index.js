@@ -197,3 +197,17 @@ export {
   listPublishRunsForCaller,
   getPublishRunDetail,
 } from './publish-monitor.js';
+// memory-guardrails.js (#3476 Joule Memory security guardrails & canonical hashing)
+export {
+  MEMORY_CATEGORIES,
+  MEMORY_CATEGORY_LABELS,
+  MEMORY_SOURCES,
+  MIN_MEMORY_LENGTH,
+  MAX_MEMORY_LENGTH,
+  DUPLICATE_JACCARD_THRESHOLD,
+  sanitizeMemoryText,
+  validateMemoryContent,
+  normalizeMemoryTokens,
+  computeMemoryHash,
+  tokenJaccardSimilarity,
+} from './memory-guardrails.js';
