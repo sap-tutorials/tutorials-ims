@@ -3,7 +3,7 @@
 // the `allDay` boolean flows sourceId → normalize → seed → the public feed, and
 // that timed sessions carry allDay=false. Seeds the base capture PLUS the
 // derived all-day fixture so the feed contains both kinds.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,17 +74,33 @@ describe('GET /build/teched — all-day activities', () => {
     expect(allDayTitles).toEqual(['AI Showfloor Expo', 'Developer Garage']);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('?upcoming=true keeps all-day activities (NULL scheduledEnd must not drop them)', async () => {
+    // Freeze Date relative to the fixture's 2026-12-15 timed sessions; toFake: ['Date']
+    // keeps HTTP/IO timers real while making loadTechEdFeed's clock deterministic.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'));
     const { data } = await project.get('/build/teched?upcoming=true');
     // Both all-day activities survive the upcoming filter despite a NULL
     // scheduledEnd (issue #2392 — matches the fetcher dropPast carve-out).
     const allDay = data.sessions.filter((s) => s.allDay);
     expect(allDay.map((s) => s.title).sort()).toEqual(['AI Showfloor Expo', 'Developer Garage']);
-    // timed sessions (fixture dated 2026-12) are still present too
+    // timed sessions (fixture dated 2026-12-15) are still present before event end
     expect(data.sessions.some((s) => s.sessionCode === 'KEY100')).toBe(true);
+
+    // After the timed sessions have ended, timed rows drop out while all-day stays
+    vi.setSystemTime(new Date('2026-12-16T00:00:00.000Z'));
+    const after = await project.get('/build/teched?upcoming=true');
+    expect(after.data.sessions.map((s) => s.title).sort()).toEqual(['AI Showfloor Expo', 'Developer Garage']);
+    expect(after.data.sessions.some((s) => s.sessionCode === 'KEY100')).toBe(false);
   });
 
   it('?upcoming=true + ?venue=BERLIN still keeps the (Berlin) all-day activities', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'));
     const { data } = await project.get('/build/teched?upcoming=true&venue=BERLIN');
     const allDay = data.sessions.filter((s) => s.allDay);
     expect(allDay.map((s) => s.title).sort()).toEqual(['AI Showfloor Expo', 'Developer Garage']);
