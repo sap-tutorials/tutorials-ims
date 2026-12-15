@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { getNextLegacyId } from './legacy-id.js';
 import { principalFingerprints } from './principal-fingerprint.js';
-import { PrincipalPolicyError, verifiedPrincipalFromUser, isSapDefaultPrincipal, observedPrincipalRoles, MANAGED_PRINCIPAL_ROLES, principalMayHoldRole } from './provider-principal.js';
+import { PrincipalPolicyError, verifiedPrincipalFromUser, isSapDefaultPrincipal, observedPrincipalRoles, MANAGED_PRINCIPAL_ROLES, principalMayHoldRole, SAP_ID } from './provider-principal.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 const requestBindings = new WeakMap();
@@ -183,7 +183,7 @@ export async function erasePrincipalAuthority(ownerId, tx, { now = Date.now() } 
   if (!owner) throw new PrincipalPolicyError();
   const bindings = await tx.run(cds.ql.SELECT.from(VerifiedPrincipals).where({ user_ID: ownerId }).forUpdate());
   const markers = [...bindings];
-  if (/^[CIDPS][0-9]{5,12}$/.test(owner.sapId || '')) markers.push(sapOwnerMarker(owner.sapId));
+  if (SAP_ID.test(owner.sapId || '')) markers.push(sapOwnerMarker(owner.sapId));
   for (const binding of markers) {
     const fingerprints = await principalFingerprints(binding);
     await erasureDecision(tx, binding, fingerprints);

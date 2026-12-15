@@ -3,7 +3,8 @@ import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 const require = createRequire(import.meta.url);
-const { createBroker, configuration, allowedRedirect } = require('../../approuter/lib/sap-default-oauth.js');
+const { createBroker, configuration, allowedRedirect, SAP_ID } = require('../../approuter/lib/sap-default-oauth.js');
+import { SAP_ID as CORE_SAP_ID } from '../../packages/core/provider-principal.js';
 const { createCodeStore } = require('../../approuter/lib/github-oidc-code-store.js');
 const base = 'https://dev.example.invalid';
 const verifier = 'a'.repeat(43);
@@ -108,6 +109,8 @@ describe('SAP-default public-client broker', () => {
     ['alternative origin',{origin:'sap.custom'},403],
     ['machine grant',{grant_type:'client_credentials'},403],
     ['malformed SAP ID',{user_uuid:'not-a-sap-id'},403],
+    ['unsupported SAP ID prefix',{user_uuid:'X1234567'},403],
+    ['lowercase C-user SAP ID',{user_uuid:'c1234567'},403],
     ['coerced SAP ID',{user_uuid:['I000001']},403],
     ['missing user ID',{user_id:undefined},403],
     ['malformed user ID',{user_id:123},403],
@@ -128,6 +131,10 @@ describe('SAP-default public-client broker', () => {
     expect(r.statusCode).toBe(status===200?302:status);
     expect(createSecurityContext).toHaveBeenCalled();
     if(status!==200)expect(f.exchangeToken).not.toHaveBeenCalled();
+  });
+  it('keeps approuter SAP_ID regex in sync with @tutorials/core provider-principal', () => {
+    expect(SAP_ID.source).toBe(CORE_SAP_ID.source);
+    expect(SAP_ID.flags).toBe(CORE_SAP_ID.flags);
   });
   it('accepts C-user SAP-default IDs through SDK validation and token exchange',async()=>{
     const identity={origin:'sap.default',user_uuid:'C1234567',user_id:'synthetic-c-user',grant_type:'authorization_code',scope:['openid'],exp:Math.floor(Date.now()/1000)+3600};

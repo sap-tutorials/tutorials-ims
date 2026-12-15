@@ -287,4 +287,4 @@ function createBroker(dependencies = {}) {
   return { publicHandler:(req,res,next)=>route(req,res,next,false), protectedHandler:(req,res,next)=>route(req,res,next,true) }
 }
 const broker = createBroker()
-module.exports = { createBroker, configuration, allowedRedirect, ...broker }
+module.exports = { createBroker, configuration, allowedRedirect, SAP_ID, ...broker }

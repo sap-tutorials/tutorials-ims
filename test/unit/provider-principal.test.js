@@ -38,7 +38,7 @@ describe('verified provider principal', () => {
     const p = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom',
       user_uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' }));
     expect(p.principalId).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-    for (const user_uuid of ['p0009999001', ' P0009999001', 'P0009999001 ', 'shared@example.invalid']) {
+    for (const user_uuid of ['p0009999001', ' P0009999001', 'P0009999001 ', 'c1234567', ' C1234567', 'X1234567', 'shared@example.invalid']) {
       expect(verifiedPrincipalFromUser(xsuaaUser({ user_uuid }))).toBeNull();
     }
   });
