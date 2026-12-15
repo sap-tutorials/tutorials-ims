@@ -206,12 +206,14 @@ describe('durable principal registry', () => {
     expect(actor.is('Admin')).toBe(false);
   });
 
-  it('blocks old SAP tokens even when the erased owner had no registry binding', async () => {
-    const owner = await seedUser({ sapId: 'P0009999001' });
-    const now = Date.now();
-    await db.tx(tx => erasePrincipalAuthority(owner.ID, tx, { now }));
-    await expect(ensurePrincipalUser(xsuaaUser({ iat: Math.floor(now / 1000) - 1 }), { database: db }))
-      .rejects.toMatchObject({ code: 'FRESH_LOGIN_REQUIRED' });
+  it('blocks old SAP tokens even when the erased owner had no registry binding (including C-users)', async () => {
+    for (const user_uuid of ['P0009999001', 'C1234567']) {
+      const owner = await seedUser({ sapId: user_uuid });
+      const now = Date.now();
+      await db.tx(tx => erasePrincipalAuthority(owner.ID, tx, { now }));
+      await expect(ensurePrincipalUser(xsuaaUser({ user_uuid, iat: Math.floor(now / 1000) - 1 }), { database: db }))
+        .rejects.toMatchObject({ code: 'FRESH_LOGIN_REQUIRED' });
+    }
   });
 
   it('rolls back erasure markers and grant removals together', async () => {

@@ -129,6 +129,20 @@ describe('SAP-default public-client broker', () => {
     expect(createSecurityContext).toHaveBeenCalled();
     if(status!==200)expect(f.exchangeToken).not.toHaveBeenCalled();
   });
+  it('accepts C-user SAP-default IDs through SDK validation and token exchange',async()=>{
+    const identity={origin:'sap.default',user_uuid:'C1234567',user_id:'synthetic-c-user',grant_type:'authorization_code',scope:['openid'],exp:Math.floor(Date.now()/1000)+3600};
+    const createSecurityContext=vi.fn(async(_service,{jwt})=>({token:{
+      getPayload:()=>({...identity,...(jwt==='browser-token'?{}:{grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer'})}),
+      issuer:'https://xsuaa.example.invalid/oauth/token',
+      getZoneId:()=>'synthetic-zone',
+    }}));
+    const f=fixture({validateToken:undefined,createSecurityContext});
+    f.env.VCAP_SERVICES=JSON.stringify({xsuaa:[{name:'tutorials-xsuaa',credentials:{url:'https://xsuaa.example.invalid',identityzoneid:'synthetic-zone',clientid:'synthetic-client',clientsecret:'synthetic-test-secret',xsappname:'tutorials'}}]});
+    const flow=await start(f);
+    const r=await invoke(f.broker.protectedHandler,flow.completion,{headers:{cookie:flow.cookie},session:{user:{token:{accessToken:'browser-token'}}}});
+    expect(r.statusCode).toBe(302);
+    expect(createSecurityContext).toHaveBeenCalledTimes(2);
+  });
   it('rejects tampered consent, login and code values',async()=>{
     const f=fixture();const flow=await start(f);
     const tamperedConsent=flow.txn.slice(0,-8)+'tampered';

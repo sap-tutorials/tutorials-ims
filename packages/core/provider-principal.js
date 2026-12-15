@@ -1,8 +1,8 @@
 import { XsuaaToken, IdentityServiceToken } from '@sap/xssec';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// D numbers occur in the migrated SAP-ID data alongside I/P/S numbers.
-const SAP_ID = /^[IDPS][0-9]{5,12}$/;
+// C (contingent/contractor) and D numbers occur in SAP-ID data alongside I/P/S numbers.
+const SAP_ID = /^[CIDPS][0-9]{5,12}$/;
 const HUMAN_GRANTS = new Set([
   'authorization_code', 'refresh_token', 'user_token',
   'urn:ietf:params:oauth:grant-type:jwt-bearer',

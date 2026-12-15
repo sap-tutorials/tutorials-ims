@@ -183,7 +183,7 @@ export async function erasePrincipalAuthority(ownerId, tx, { now = Date.now() } 
   if (!owner) throw new PrincipalPolicyError();
   const bindings = await tx.run(cds.ql.SELECT.from(VerifiedPrincipals).where({ user_ID: ownerId }).forUpdate());
   const markers = [...bindings];
-  if (/^[IDPS][0-9]{5,12}$/.test(owner.sapId || '')) markers.push(sapOwnerMarker(owner.sapId));
+  if (/^[CIDPS][0-9]{5,12}$/.test(owner.sapId || '')) markers.push(sapOwnerMarker(owner.sapId));
   for (const binding of markers) {
     const fingerprints = await principalFingerprints(binding);
     await erasureDecision(tx, binding, fingerprints);
