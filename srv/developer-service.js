@@ -1335,6 +1335,200 @@ export default class DeveloperService extends cds.ApplicationService {
       return buildMemoriesExport(profile, format);
     });
 
+    // Shared MCP write executor used by BOTH `manage_my_memories` (/mcp-pat/api)
+    // and `manageDeveloperMemoryFor` (srv-mcp /mcp-auth/api write-forward).
+    // `clear_all` stays reachable even when `ChatSettings.memoryEnabled === false`
+    // (matches `clearAllDeveloperMemories` data-erasure contract).
+    const doManageDeveloperMemory = async ({ dbUserId, action, category, content, memoryId, source = 'mcp', req, runtime = null }) => {
+      if (action === 'clear_all') {
+        const res = dbUserId ? await clearAllMemoriesForUser(dbUserId) : { deletedCount: 0 };
+        return {
+          status: 'applied',
+          action: 'cleared_all',
+          undoable: false,
+          reasonCode: null,
+          userMessage: null,
+          deletedCount: res.deletedCount,
+          memory: null,
+        };
+      }
+
+      const cfg = runtime ?? await getMemoryRuntimeConfig();
+      if (!cfg.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+
+      if (action === 'create') {
+        const res = await reconcileCreateMemory({
+          userId: dbUserId,
+          category,
+          content,
+          source,
+          maxMemories: cfg.maxMemoriesPerUser,
+        });
+        if (!res.ok) {
+          return {
+            status: res.status,
+            action: null,
+            undoable: false,
+            reasonCode: res.reasonCode ?? res.status,
+            userMessage: res.userMessage ?? 'Could not save memory.',
+            deletedCount: null,
+            memory: null,
+          };
+        }
+        return {
+          status: res.status,
+          action: res.action,
+          undoable: Boolean(res.undoable),
+          reasonCode: res.reason ?? null,
+          userMessage: null,
+          deletedCount: null,
+          memory: res.memory,
+        };
+      }
+
+      if (action === 'update') {
+        if (!dbUserId) return req.reject(404, 'Memory not found');
+        const res = await reconcileUpdateMemory({
+          userId: dbUserId,
+          memoryId,
+          category,
+          content,
+          source,
+        });
+        if (!res.ok) {
+          if (res.status === 'not_found') return req.reject(404, 'Memory not found');
+          return {
+            status: res.status,
+            action: null,
+            undoable: false,
+            reasonCode: res.reasonCode ?? res.status,
+            userMessage: res.userMessage ?? 'Could not update memory.',
+            deletedCount: null,
+            memory: null,
+          };
+        }
+        return {
+          status: res.status,
+          action: res.action,
+          undoable: Boolean(res.undoable),
+          reasonCode: res.reason ?? null,
+          userMessage: null,
+          deletedCount: null,
+          memory: res.memory,
+        };
+      }
+
+      if (action === 'delete') {
+        if (!dbUserId) return req.reject(404, 'Memory not found');
+        const res = await deleteDeveloperMemoryRecord({
+          userId: dbUserId,
+          memoryId,
+          hard: false,
+        });
+        if (!res.ok) {
+          if (res.status === 'not_found') return req.reject(404, 'Memory not found');
+          return {
+            status: res.status,
+            action: null,
+            undoable: false,
+            reasonCode: res.reasonCode ?? res.status,
+            userMessage: res.userMessage ?? 'Could not delete memory.',
+            deletedCount: null,
+            memory: null,
+          };
+        }
+        return {
+          status: res.status,
+          action: res.action,
+          undoable: Boolean(res.undoable),
+          reasonCode: null,
+          userMessage: null,
+          deletedCount: null,
+          memory: res.memory,
+        };
+      }
+
+      return req.reject(400, 'action must be one of: create, update, delete, clear_all');
+    };
+
+    // Expose hook so direct handleManageMyMemories(req) invocations can execute
+    // through the same DeveloperService persistence path.
+    this._executeManageMyMemories = async (req, parsed) => {
+      // Single ChatSettings read per call; clear_all bypasses the kill-switch
+      // so users retain data-erasure rights when memoryEnabled is turned off.
+      let runtime = null;
+      if (parsed.action !== 'clear_all') {
+        runtime = await getMemoryRuntimeConfig();
+        if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      }
+      const dbUser = parsed.action === 'create'
+        ? await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID'])
+        : await resolveDbUserScoped(req, ['ID']);
+      if (parsed.action === 'create' && !dbUser) return req.reject(401, 'Unauthenticated');
+      return doManageDeveloperMemory({
+        dbUserId: dbUser?.ID ?? null,
+        action: parsed.action,
+        category: parsed.category,
+        content: parsed.content,
+        memoryId: parsed.memoryId,
+        source: 'mcp',
+        req,
+        runtime,
+      });
+    };
+
+    // #3476 / #1105 C1 — internal write-forward target for srv-mcp (/mcp-auth/api).
+    // Mirrors completeStepFor / resetTutorialProgressFor.
+    this.on('manageDeveloperMemoryFor', async (req) => {
+      const parsed = mcpDev.validateManageMyMemoriesArgs(req.data);
+      if (!parsed.ok) return req.reject(400, parsed.message);
+
+      let runtime = null;
+      if (parsed.action !== 'clear_all') {
+        runtime = await getMemoryRuntimeConfig();
+        if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      }
+
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actor = await resolveActingPrincipal(req);
+        return doManageDeveloperMemory({
+          dbUserId: actor.owner.ID,
+          action: parsed.action,
+          category: parsed.category,
+          content: parsed.content,
+          memoryId: parsed.memoryId,
+          source: 'mcp',
+          req: actor.request,
+          runtime,
+        });
+      }
+
+      const { actingSapId } = req.data || {};
+      if (!actingSapId || actingSapId === 'anonymous') {
+        return req.reject(400, 'actingSapId is required — must be a real developer SAP ID');
+      }
+
+      let dbUser = await SELECT.one.from(dbUsers).columns('ID').where({ sapId: actingSapId });
+      if (!dbUser && parsed.action === 'create') {
+        const syntheticReq = { tx: req.tx, user: { id: actingSapId, attr: {} } };
+        dbUser = await getOrProvisionDbUser(syntheticReq, { sapId: actingSapId }, ['ID']);
+      }
+      if (parsed.action === 'create' && !dbUser) {
+        return req.reject(401, 'Unauthenticated');
+      }
+
+      return doManageDeveloperMemory({
+        dbUserId: dbUser?.ID ?? null,
+        action: parsed.action,
+        category: parsed.category,
+        content: parsed.content,
+        memoryId: parsed.memoryId,
+        source: 'mcp',
+        req,
+        runtime,
+      });
+    });
+
     // ── Khoros community link handlers (issue #566) ──────────────────────────
 
     const PROFILE_URL = (id) => `https://community.sap.com/t5/user/viewprofilepage/user-id/${id}`;
@@ -1447,6 +1641,8 @@ export default class DeveloperService extends cds.ApplicationService {
     this.on('get_my_tutorial_feedback', mcpDev.handleGetMyTutorialFeedback);
     this.on('check_slug_available',     mcpDev.handleCheckSlugAvailable);
     this.on('search_taxonomy_tags',     mcpDev.handleSearchTaxonomyTags);
+    this.on('get_my_memories',          mcpDev.handleGetMyMemories);
+    this.on('manage_my_memories',       (req) => mcpDev.handleManageMyMemories(req, this._executeManageMyMemories));
 
     await super.init();
   }

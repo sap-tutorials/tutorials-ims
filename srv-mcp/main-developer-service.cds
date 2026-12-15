@@ -26,4 +26,35 @@ service MainDeveloperService @(path: '/api') {
     previousAttemptCompletedAt : DateTime;
     supersededRecordCount      : Integer;
   };
+
+  // #3476 / #1105 C1 — internal write action for Joule Memory mutations.
+  @(requires: 'InternalWrite')
+  action manageDeveloperMemoryFor(
+    actingSapId   : String,
+    actingOwnerId : UUID,
+    actorToken    : LargeString,
+    action        : String,
+    category      : String,
+    content       : String,
+    memoryId      : UUID
+  ) returns {
+    status       : String;
+    action       : String;
+    undoable     : Boolean;
+    reasonCode   : String;
+    userMessage  : String;
+    deletedCount : Integer;
+    memory       : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
 }

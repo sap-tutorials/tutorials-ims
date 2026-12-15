@@ -2693,7 +2693,7 @@ cds.on('served', () => {
       const { messages = [], pageContext = { kind: 'generic' } } = req.body || {};
 
       const isAdmin = !!(user?.is && user.is('Admin'));
-      const { system, tools, effectivePageContext } = await buildChatInvocation({
+      const { system, tools, effectivePageContext, memoryRefMap, userMemoryState } = await buildChatInvocation({
         pageContext, user, settings, isAdmin
       });
 
@@ -2711,7 +2711,10 @@ cds.on('served', () => {
         signal: abortController.signal,
         tools,
         user,
-        pageContext: effectivePageContext
+        pageContext: effectivePageContext,
+        memoryRefMap,
+        settings,
+        userMemoryState
       });
   };
 

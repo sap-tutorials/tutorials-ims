@@ -5,12 +5,54 @@
 
 import cds from '@sap/cds';
 import { resolveDbUser } from '@tutorials/core/resolve-db-user.js';
+import { MEMORY_CATEGORIES } from '@tutorials/core/memory-guardrails.js';
 import { sliceStep, sliceStepMarkdown } from './tutorial-step-slicer.js';
 import { assertEnum, clampLimit } from './mcp-arg-validators.js';
 import * as store from './mcp-progress-store.js';
 import * as metrics from '@tutorials/core/metrics.js';
 
 const LOG = cds.log('mcp-dev');
+export const MANAGE_MEMORY_ACTIONS = ['create', 'update', 'delete', 'clear_all'];
+
+/**
+ * Enforce PAT `write` scope (`pat-write` pseudo-role) on mutating MCP tools.
+ * JWT/OAuth callers (`tokenSource !== 'pat'`) are unaffected.
+ * Returns `true` when allowed; calls `req.reject(403, ...)` and returns `false` when denied.
+ */
+export function assertPatWriteScope(req) {
+  if (req.user?.tokenSource === 'pat' && !req.user.is?.('pat-write')) {
+    req.reject(403, 'this token lacks write scope');
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Validate arguments for `manage_my_memories` uniformly across `/mcp-pat/api`
+ * and `/mcp-auth/api` before any persistence or write-forward call.
+ */
+export function validateManageMyMemoriesArgs(data = {}) {
+  const action = typeof data?.action === 'string' ? data.action.trim().toLowerCase() : '';
+  if (!MANAGE_MEMORY_ACTIONS.includes(action)) {
+    return {
+      ok: false,
+      message: `action must be one of: ${MANAGE_MEMORY_ACTIONS.join(', ')}`,
+    };
+  }
+  if ((action === 'update' || action === 'delete') && (!data?.memoryId || typeof data.memoryId !== 'string' || !data.memoryId.trim())) {
+    return {
+      ok: false,
+      message: `memoryId is required for ${action}`,
+    };
+  }
+  return {
+    ok: true,
+    action,
+    category: typeof data?.category === 'string' ? data.category.trim() : undefined,
+    content: data?.content,
+    memoryId: typeof data?.memoryId === 'string' ? data.memoryId.trim() : undefined,
+  };
+}
 
 /** Fire-and-forget tool invocation counter. Emitted at handler exit. */
 async function withToolMetrics(req, fn) {
@@ -185,11 +227,7 @@ export async function handleGetTutorialStep(req) {
  */
 export async function handleCompleteStep(req) {
   return withToolMetrics(req, async () => {
-    // Scope gate: PAT callers must carry the 'pat-write' pseudo-role.
-    // JWT/OAuth callers (tokenSource !== 'pat') are unaffected.
-    if (req.user?.tokenSource === 'pat' && !req.user.is('pat-write')) {
-      return req.reject(403, 'this token lacks write scope');
-    }
+    if (!assertPatWriteScope(req)) return;
     const { slug, stepNumber } = req.data;
     if (!slug || typeof slug !== 'string') return req.reject(400, 'slug is required');
     if (!Number.isInteger(stepNumber) || stepNumber < 1)
@@ -213,11 +251,7 @@ export async function handleCompleteStep(req) {
  */
 export async function handleResetTutorialProgress(req) {
   return withToolMetrics(req, async () => {
-    // Scope gate: PAT callers must carry the 'pat-write' pseudo-role.
-    // JWT/OAuth callers (tokenSource !== 'pat') are unaffected.
-    if (req.user?.tokenSource === 'pat' && !req.user.is('pat-write')) {
-      return req.reject(403, 'this token lacks write scope');
-    }
+    if (!assertPatWriteScope(req)) return;
     const { slug } = req.data;
     if (!slug || typeof slug !== 'string') return req.reject(400, 'slug is required');
     const srv = (req._?.service) ?? cds.services.DeveloperService;
@@ -285,5 +319,53 @@ export async function handleSearchTaxonomyTags(req) {
     const dbUser = await requireDbUser(req);
     if (dbUser === undefined) return;
     return store.searchTaxonomyTags(query, { limit });
+  });
+}
+
+// ---- Joule Memory (#3476, PR 2) — Authenticated MCP tools ----
+
+export async function handleGetMyMemories(req) {
+  return withToolMetrics(req, async () => {
+    if (!req.user?.id || req.user.id === 'anonymous') {
+      return req.reject(401, 'unauthenticated');
+    }
+    const rawCat = req.data?.category;
+    let category;
+    if (rawCat !== undefined && rawCat !== null && String(rawCat).trim() !== '') {
+      category = String(rawCat).trim();
+      try {
+        assertEnum({ name: 'category', value: category, allowed: MEMORY_CATEGORIES });
+      } catch (e) {
+        return req.reject(400, e.message);
+      }
+    }
+    return store.getMyMemories(req.user, { category });
+  });
+}
+
+/**
+ * Shared guard + validator wrapper for `manage_my_memories`.
+ * Enforces authentication, PAT `write` scope (`assertPatWriteScope`), and
+ * argument validation before invoking the surface-specific `executor`
+ * (direct persistence on `tutorials-srv` / write-forward on `srv-mcp`).
+ */
+export async function handleManageMyMemories(req, executor) {
+  return withToolMetrics(req, async () => {
+    if (!req.user?.id || req.user.id === 'anonymous') {
+      return req.reject(401, 'unauthenticated');
+    }
+    if (!assertPatWriteScope(req)) return;
+    const parsed = validateManageMyMemoriesArgs(req.data);
+    if (!parsed.ok) {
+      return req.reject(400, parsed.message);
+    }
+    if (typeof executor === 'function') {
+      return executor(req, parsed);
+    }
+    const srv = (req._?.service) ?? cds.services.DeveloperService;
+    if (typeof srv?._executeManageMyMemories === 'function') {
+      return srv._executeManageMyMemories(req, parsed);
+    }
+    return req.reject(503, 'memory service temporarily unavailable');
   });
 }

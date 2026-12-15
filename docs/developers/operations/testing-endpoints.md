@@ -171,7 +171,7 @@ When `EXPOSE_CAP_UI=true` is set on the CAP srv app, these are accessible throug
 | URL | Description | Auth |
 |-----|-------------|------|
 | `/api/$metadata` | DeveloperService OData metadata (EDMX) | XSUAA |
-| `/api/` | DeveloperService — progress tracking, user-facing API | XSUAA |
+| `/api/` | DeveloperService — progress tracking, user-facing API, and Joule Memory (#3476): `ChatConfig` (includes public `memoryEnabled` flag), `@readonly DeveloperMemories` (row-scoped), `getDeveloperMemoryProfile(category)`, `addDeveloperMemory(category, content)`, `updateDeveloperMemory(memoryId, category, content)`, `deleteDeveloperMemory(memoryId, hard)`, `undoDeveloperMemory(memoryId, expectedRevision)`, `setDeveloperMemorySettings(memoryEnabled, autoCaptureEnabled)`, `clearAllDeveloperMemories()`, `exportDeveloperMemories(format)`, and internal `manageDeveloperMemoryFor(...)` (`InternalWrite` scope for `srv-mcp` write-forward) | XSUAA (`authenticated-user`; `ChatConfig` anonymous; `manageDeveloperMemoryFor` requires `InternalWrite`) |
 | `/admin/$metadata` | AdminService OData metadata | XSUAA + `Admin` |
 | `/admin/` | AdminService — full CRUD for events, missions, etc. | XSUAA + `Admin` |
 | `/admin/analytics/$metadata` | AnalyticsService OData metadata | XSUAA + `Admin` |
@@ -368,7 +368,7 @@ The CAP backend serves a hosted [Model Context Protocol](https://modelcontextpro
 | `/mcp/search` | SearchService | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term` (SAP Naming Center, #3384) | None (anonymous) |
 | `/mcp/graph` | KnowledgeGraphService | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_learning_path`, `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community` (+ resources + prompts) | None (anonymous) |
 | `/mcp/homepage` | HomepageService | `get_recent_news`, `get_recent_videos`, `get_news_detail` (anonymous); `get_my_recommended_tutorials`, `get_my_recommended_missions` (`authenticated-user`) | Mixed (per tool) |
-| `/mcp/api` | DeveloperService | `get_my_tutorials`, `get_my_missions`, `get_my_events`, `get_my_completed_steps`, `get_tutorial_step`, `complete_step`, `reset_tutorial_progress`; author-scoped (#3373): `get_my_owned_tutorials`, `get_my_tutorial_feedback`, `check_slug_available`, `search_taxonomy_tags` | `authenticated-user` |
+| `/mcp/api` | DeveloperService | `get_my_tutorials`, `get_my_missions`, `get_my_events`, `get_my_completed_steps`, `get_tutorial_step`, `complete_step`, `reset_tutorial_progress`; author-scoped (#3373): `get_my_owned_tutorials`, `get_my_tutorial_feedback`, `check_slug_available`, `search_taxonomy_tags`; Joule Memory (#3476): `get_my_memories`, `manage_my_memories` | `authenticated-user` |
 | `/mcp/admin` | AdminService | `merge_concepts`, `promote_community_to_mission`, `trigger_rebuild`, `publish_content`; batch curation (#3393): `curate_homepage_shelves`, `curate_for_you_candidates`, `curate_missions_and_groups`, `curate_concepts`, `list_homepage_shelves`, `list_for_you_candidates`, `get_mission_or_group_detail` (+ resources + prompts) | `Admin` + per-action scope |
 
 `describe` and `query` are auto-generated on every mount by `@cap-js/mcp`. Each service also serves resources (`tutorial://<slug>`, `mission://<slug>`, `concept://<id>`) and prompts (`prompts/list`) where the compose router is mounted (`/mcp/graph`, `/mcp/admin`).
@@ -392,7 +392,7 @@ Kill switches: `MCP_AUTH_ENABLED=false` → `/mcp-auth/*` + `/mcp-pat/*` return 
 | URL | Method | Description | Auth |
 |-----|--------|-------------|------|
 | `/pats` | GET | `PatService` — list the caller's own PATs (`MyPATs`, row-scoped to `user.email = $user.id`) | XSUAA (`authenticated-user`) |
-| `/pats/mintPAT` | POST | Mint a PAT: `mintPAT(name, scopes, ttlDays)` → `{ ID, token, prefix, expiresAt }`. Plaintext token returned **once**; server stores only a SHA-256 hash. Scopes: `read` (read tools) / `write` (allows `complete_step`, `reset_tutorial_progress`) / `admin` (headless `/admin-pat/*`, `/graphql-pat`, `/mcp-pat/admin`; requires the live Admin role and `PAT_ADMIN_SCOPE_ENABLED`; max TTL 90 days). | XSUAA (`authenticated-user`) |
+| `/pats/mintPAT` | POST | Mint a PAT: `mintPAT(name, scopes, ttlDays)` → `{ ID, token, prefix, expiresAt }`. Plaintext token returned **once**; server stores only a SHA-256 hash. Scopes: `read` (read tools, incl. `get_my_memories`) / `write` (allows `complete_step`, `reset_tutorial_progress`, `manage_my_memories`) / `admin` (headless `/admin-pat/*`, `/graphql-pat`, `/mcp-pat/admin`; requires the live Admin role and `PAT_ADMIN_SCOPE_ENABLED`; max TTL 90 days). | XSUAA (`authenticated-user`) |
 | `/pats/patCapabilities()` | GET | Capability probe for the mint UI: `{ adminScopeAvailable }` | XSUAA (`authenticated-user`) |
 | `/pats/MyPATs(<ID>)/PatService.revokePAT` | POST | Bound action — revoke one of the caller's PATs | XSUAA (`authenticated-user`) |
 
@@ -476,6 +476,17 @@ Hybrid pathBetween Joule tool — translates "I want to learn X" / "what should 
 - **AI-judge fixture** — [test/hybrid/joule-tool-pick-find-path.test.js](../../../test/hybrid/joule-tool-pick-find-path.test.js) — 12-prompt fixture asserting the LLM picks the right tool (findLearningPath vs getRelevantSteps vs checkCode vs no-tool) at ≥90% accuracy. Gated by `HYBRID_AI_TESTS=true`. Regression guard against tool-descriptor changes.
 
 Implementation: [srv/lib/kg/joule-tool-find-path.js](../../../srv/lib/kg/joule-tool-find-path.js) + [srv/lib/kg/concepts-for-user.js](../../../srv/lib/kg/concepts-for-user.js) (user-coverage helper). Architecture details: [docs/developers/architecture/joule.md](../architecture/joule.md).
+
+### `manage_developer_memory`
+
+Individual Developer Profile Memory tool for signed-in learners (issue #3476).
+
+- **Registration gate** — registered when `ChatSettings.memoryEnabled = true`, `!isAdmin`, `pageContext.kind` is not in `['admin', 'devtoberfest', 'advocates', 'puzzle']`, and an authenticated user is present.
+- **Params** — `operations` (array of 1–5 items): `{ action: 'create'|'update'|'delete'|'list', category?, content?, memoryRef?, mode? }`. `mode` (`'explicit'` | `'implicit'`) is **required** on mutating actions (`create`/`update`/`delete`); `'implicit'` is exposed in the schema and accepted server-side only when both `ChatSettings.memoryImplicitCaptureEnabled !== false` and `DeveloperMemorySettings.autoCaptureEnabled === true`.
+- **Paused state** — when `DeveloperMemorySettings.memoryEnabled === false`, all operations (including `list`) return `{ status: 'paused_by_user' }` without disclosing or mutating memories.
+- **SSE protocol** — suppresses the generic `{ type: 'tool' }` chip; emits `{ type: 'memory-event', events }` only for `status === 'applied' && undoable === true` mutations and zero-leak `{ type: 'memory-blocked', items }` on guardrail blocks (both also forwarded as A2A `artifact-update` frames via `srv/lib/a2a/message-adapter.js`).
+
+Implementation: [srv/lib/memory/joule-tool-memory.js](../../../srv/lib/memory/joule-tool-memory.js) + [srv/lib/chat-context.js](../../../srv/lib/chat-context.js) (`memoryLayer`).
 
 ---
 

@@ -48,6 +48,8 @@ import {
   handleGetMyTutorialFeedback,
   handleCheckSlugAvailable,
   handleSearchTaxonomyTags,
+  handleGetMyMemories,
+  handleManageMyMemories,
 } from './lib/mcp-developer-tools.js';
 
 // Workspace-first shim for resolveUserSapId — mirrors srv/lib/resolve-db-user.js.
@@ -96,6 +98,7 @@ export default class McpDeveloperService extends cds.ApplicationService {
     this.on('get_my_tutorial_feedback', handleGetMyTutorialFeedback);
     this.on('check_slug_available',     handleCheckSlugAvailable);
     this.on('search_taxonomy_tags',     handleSearchTaxonomyTags);
+    this.on('get_my_memories',          handleGetMyMemories);
 
     // --- 2 WRITE tools — forward to main tutorials-srv via remote binding ---
 
@@ -157,6 +160,48 @@ export default class McpDeveloperService extends cds.ApplicationService {
       }, req);
     });
 
+    // #3476 — Joule Memory write-forward via MainDeveloperService.manageDeveloperMemoryFor
+    this.on('manage_my_memories', (req) => handleManageMyMemories(req, async (r, parsed) => {
+      // Fail fast with 503 when Joule Memory is disabled platform-wide (main-srv also enforces).
+      // `clear_all` is exempt so developers always retain data-erasure rights.
+      if (parsed.action !== 'clear_all') {
+        const { ChatSettings } = cds.entities('com.sap.developers.ims') ?? {};
+        if (ChatSettings) {
+          const cfg = await SELECT.one.from(ChatSettings).columns('memoryEnabled');
+          if (!cfg?.memoryEnabled) {
+            return r.reject(503, 'Joule Memory is currently disabled.');
+          }
+        }
+      }
+
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actorToken = r.user.authInfo?.token?.jwt;
+        const actingOwnerId = r.user.attr?.dbUserId;
+        if (!actorToken || !actingOwnerId) return r.reject(403, 'Verified actor required.');
+        return forwardWriteToMainSrv('manageDeveloperMemoryFor', {
+          actingOwnerId,
+          actorToken,
+          action: parsed.action,
+          category: parsed.category ?? null,
+          content: parsed.content ?? null,
+          memoryId: parsed.memoryId ?? null,
+        }, r, { serviceLabel: 'memory', passClientErrors: true });
+      }
+
+      const actingSapId = resolveUserSapId(r.user);
+      if (!actingSapId || actingSapId === 'anonymous') {
+        return r.reject(401, 'Unauthenticated — cannot resolve developer SAP ID from MCP token');
+      }
+
+      return forwardWriteToMainSrv('manageDeveloperMemoryFor', {
+        actingSapId,
+        action: parsed.action,
+        category: parsed.category ?? null,
+        content: parsed.content ?? null,
+        memoryId: parsed.memoryId ?? null,
+      }, r, { serviceLabel: 'memory', passClientErrors: true });
+    }));
+
     await super.init();
   }
 }
@@ -185,17 +230,46 @@ export default class McpDeveloperService extends cds.ApplicationService {
  * see the module header. Until that destination is created in the target env, the
  * connect/send throws and this handler returns a graceful 503.
  */
-async function forwardWriteToMainSrv(event, payload, req) {
+/**
+ * Distinguish genuine CAP/OData application-level 400/404 errors (e.g. Memory
+ * not found, invalid argument) from raw HTTP transport/destination-routing 404s
+ * (e.g. HTML or plain-text CF router 404s), which must degrade gracefully to 503.
+ */
+export function isODataApplicationClientError(err) {
+  const status = Number(err?.status ?? err?.statusCode ?? err?.reason?.response?.status ?? err?.code);
+  if (status !== 400 && status !== 404) return false;
+  const resp = err?.reason?.response ?? err?.response;
+  if (resp) {
+    const ct = String(resp.headers?.['content-type'] ?? resp.headers?.['Content-Type'] ?? '').toLowerCase();
+    const body = resp.data ?? resp.body;
+    if (ct && !ct.includes('application/json')) return false;
+    if (typeof body === 'string') return false;
+    return Boolean(body && typeof body === 'object' && body.error && typeof body.error === 'object');
+  }
+  if (typeof err?.message === 'string' && /^\s*</.test(err.message)) return false;
+  return Boolean(err?.status === status || err?.statusCode === status || err?.code === status);
+}
+
+async function forwardWriteToMainSrv(event, payload, req, { serviceLabel = 'progress', passClientErrors = false } = {}) {
   try {
     const mainSrv = await cds.connect.to('MainDeveloperService');
     const result = await mainSrv.send(event, payload);
     return result;
   } catch (err) {
+    if (passClientErrors && isODataApplicationClientError(err)) {
+      const status = Number(err?.status ?? err?.statusCode ?? err?.reason?.response?.status ?? err?.code);
+      const odataMsg =
+        err?.reason?.response?.data?.error?.message ??
+        err?.response?.data?.error?.message ??
+        err?.message ??
+        'Request failed';
+      return req.reject(status, odataMsg);
+    }
     if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
       LOG.warn('[srv-mcp] verified actor forwarding unavailable');
-      return req.reject(503, 'progress service temporarily unavailable');
+      return req.reject(503, `${serviceLabel} service temporarily unavailable`);
     }
     LOG.warn(`[srv-mcp] forward to main-srv failed (${event}):`, err.message ?? err);
-    return req.reject(503, 'progress service temporarily unavailable');
+    return req.reject(503, `${serviceLabel} service temporarily unavailable`);
   }
 }
