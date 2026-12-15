@@ -170,6 +170,84 @@ describe('SHACL ABox Conformance & Governance Badge Parser (#3473 PR 4)', () => 
     expect(summary.conformantCount).toBe(1);
     expect(summary.notProjectedPaths).toEqual(['kg:difficulty']);
   });
+  it('evaluates cumulative parent + child SHACL constraints without shadowing (child datatype-only shape keeps parent minCount/pattern)', () => {
+    const inheritTtl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+kg:LearningResource
+  a owl:Class, sh:NodeShape ;
+  rdfs:label "Learning Resource" ;
+  sh:property [ a sh:PropertyShape ; sh:path kg:slug ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[a-z0-9-]+$" ] .
+
+kg:Tutorial
+  a owl:Class, sh:NodeShape ;
+  rdfs:label "Tutorial" ;
+  rdfs:subClassOf kg:LearningResource ;
+  sh:property [ a sh:PropertyShape ; sh:path kg:slug ; sh:datatype xsd:string ] .
+`;
+    const parsed = parseTurtleToModel(inheritTtl);
+    const classes = extractClasses(parsed.store, parsed.prefixes);
+
+    const summary = evaluateShaclConformance({
+      classIri: 'https://developers.sap.com/kg/Tutorial',
+      classes,
+      items: [
+        {
+          iri: 'https://developers.sap.com/kg/tutorial/BAD_SLUG',
+          slug: 'BAD_SLUG',
+          label: 'Bad Slug Tutorial',
+          altLabels: [],
+          governanceBadge: null,
+        },
+      ],
+    });
+
+    // Parent's sh:pattern "^[a-z0-9-]+$" MUST NOT be shadowed by Tutorial's datatype-only shape!
+    expect(summary.violationInstanceCount).toBe(1);
+    expect(summary.results[0].status).toBe('violation');
+    expect(summary.results[0].checks[0].violations[0]).toContain('sh:pattern');
+  });
+
+  it('does not falsely credit slug-fallback label for rdfs:label or kg:name and reports unverifiable when 0 constraints are projected', () => {
+    const fallbackTtl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+kg:Widget
+  a owl:Class, sh:NodeShape ;
+  rdfs:label "Widget" ;
+  sh:property
+    [ a sh:PropertyShape ; sh:path kg:name ; sh:minCount 1 ] ,
+    [ a sh:PropertyShape ; sh:path rdfs:label ; sh:minCount 1 ] .
+`;
+    const parsed = parseTurtleToModel(fallbackTtl);
+    const classes = extractClasses(parsed.store, parsed.prefixes);
+
+    const summary = evaluateShaclConformance({
+      classIri: 'https://developers.sap.com/kg/Widget',
+      classes,
+      items: [
+        {
+          iri: 'https://developers.sap.com/kg/widget/raw-slug-only',
+          slug: 'raw-slug-only',
+          label: 'raw-slug-only', // equals slug fallback!
+          altLabels: [],
+          governanceBadge: null,
+        },
+      ],
+    });
+
+    expect(summary.fullyVerifiedCount).toBe(0);
+    expect(summary.partialVerifiedCount).toBe(0);
+    expect(summary.unverifiableCount).toBe(1);
+    expect(summary.results[0].status).toBe('unverifiable');
+    expect(summary.notProjectedPaths).toEqual(['kg:name', 'rdfs:label']);
+  });
 });
 
 describe('SampleInstancesDrawer Component (#3473 PR 4)', () => {
@@ -220,20 +298,80 @@ describe('SampleInstancesDrawer Component (#3473 PR 4)', () => {
       expect(screen.getByTestId('sample-instance-sap-btp')).toBeTruthy();
     });
 
-    expect(spy).toHaveBeenCalledWith('core', 'https://developers.sap.com/kg/Concept', 15);
+    expect(spy).toHaveBeenCalledWith(
+      'core',
+      'https://developers.sap.com/kg/Concept',
+      15,
+      expect.any(AbortSignal)
+    );
     expect(screen.getByTestId('sample-source-pill').textContent).toContain('HANA Cloud KGE');
     expect(screen.getByText('SAP Cloud Platform')).toBeTruthy();
     // Admin governance badge rendered ONLY for item with governanceBadge
     expect(screen.getByTestId('governance-badge-sap-btp')).toBeTruthy();
     expect(screen.queryByTestId('governance-badge-cap')).toBeNull();
 
-    // Run on-demand SHACL conformance check
+    // Run on-demand SHACL conformance check — 1 verified + 1 partially checked (not misleadingly "2 / 2 verified")
     fireEvent.click(screen.getByTestId('run-shacl-conformance-btn'));
     expect(screen.getByTestId('shacl-conformance-summary').textContent).toContain(
-      '2 / 2 instances conformant'
+      '1 verified, 1 partially checked'
     );
     expect(screen.getByTestId('conformance-tag-sap-btp').textContent).toContain(
       'Verified Conforming'
+    );
+    expect(screen.getByTestId('conformance-tag-cap').textContent).toContain('Partial');
+  });
+
+  it('displays Not Verifiable banner (never green N/N conformant) when all constraints are unprojected', async () => {
+    const customTtl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+kg:OnlyCustom
+  a owl:Class, sh:NodeShape ;
+  sh:property [ a sh:PropertyShape ; sh:path kg:secretMetric ; sh:minCount 1 ] .
+`;
+    const parsed = parseTurtleToModel(customTtl);
+    useOntologyStore.setState({
+      quadStore: parsed.store,
+      turtleSource: customTtl,
+      prefixes: parsed.prefixes,
+      activeSlug: 'core',
+      classes: extractClasses(parsed.store, parsed.prefixes),
+    });
+
+    vi.spyOn(api, 'fetchPreviewClassInstances').mockResolvedValue({
+      classIri: 'https://developers.sap.com/kg/OnlyCustom',
+      source: 'cds-fallback',
+      totalReturned: 1,
+      items: [
+        {
+          iri: 'https://developers.sap.com/kg/only-custom/item-1',
+          slug: 'item-1',
+          label: 'Item 1',
+          altLabels: [],
+          governanceBadge: null,
+        },
+      ],
+    });
+
+    render(
+      <SampleInstancesDrawer
+        open={true}
+        classIri="https://developers.sap.com/kg/OnlyCustom"
+        onClose={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sample-instance-item-1')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('run-shacl-conformance-btn'));
+    const summaryText = screen.getByTestId('shacl-conformance-summary').textContent || '';
+    expect(summaryText).toContain('Not verifiable from preview payload');
+    expect(summaryText).not.toContain('verified conformant');
+    expect(screen.getByTestId('conformance-tag-item-1').textContent).toBe(
+      'Not Verifiable in Preview'
     );
   });
 

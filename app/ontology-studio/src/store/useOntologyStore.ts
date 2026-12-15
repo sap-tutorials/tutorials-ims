@@ -134,7 +134,7 @@ export interface OntologyStoreState {
     externalValidation?: { parseError: ParseError | null; diagnostics: ValidationResult },
     expectedRev?: number
   ) => void;
-  applyCommand: (command: Record<string, unknown>) => void;
+  applyCommand: (command: Record<string, unknown>) => boolean;
   updatePrefixes: (nextPrefixes: Record<string, string>) => void;
   updateLayoutEntry: (iri: string, entry: LayoutEntry) => void;
   batchUpdateLayout: (
@@ -661,7 +661,7 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
 
   applyCommand: (command) => {
     const state = get();
-    if (state.mode === 'public' || state.isSaving) return;
+    if (state.mode === 'public' || state.isSaving) return false;
     if (state.parseError) {
       set({
         notice: {
@@ -669,12 +669,23 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
           text: `Fix the Turtle syntax error on line ${state.parseError.line} before applying visual edits.`,
         },
       });
-      return;
+      return false;
     }
     const defaultNs = state.workspace?.defaultNamespace || NS.KG;
     const prevClassIris = new Set(state.classes.map((c) => c.iri));
     const clonedStore = new Store(state.quadStore.getQuads(null, null, null, null));
-    applySemanticCommand(clonedStore, state.prefixes, command);
+    try {
+      applySemanticCommand(clonedStore, state.prefixes, command);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({
+        notice: {
+          design: 'Negative',
+          text: `Semantic edit failed: ${msg}`,
+        },
+      });
+      return false;
+    }
     const nextTurtle = serializeTurtle(clonedStore, {
       prefixes: state.prefixes,
       headerComments: state.headerComments,
@@ -735,6 +746,7 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       ...projections,
     });
     persistSandboxIfNeeded(get());
+    return true;
   },
 
   updatePrefixes: (nextPrefixes) => {

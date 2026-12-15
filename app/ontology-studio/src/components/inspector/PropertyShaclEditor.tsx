@@ -10,6 +10,7 @@ import acceptIcon from '@ui5/webcomponents-icons/dist/accept.js';
 import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
 import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
 import {
+  IRI_RE,
   KNOWN_DATATYPES,
   compactIri,
   expandIri,
@@ -60,6 +61,8 @@ export default function PropertyShaclEditor({
 }: PropertyShaclEditorProps) {
   const prefixes = useOntologyStore((s) => s.prefixes);
   const workspace = useOntologyStore((s) => s.workspace);
+  const classes = useOntologyStore((s) => s.classes);
+  const datatypeProperties = useOntologyStore((s) => s.datatypeProperties);
   const applyCommand = useOntologyStore((s) => s.applyCommand);
 
   const defaultPrefix = workspace?.defaultPrefix || 'kg';
@@ -83,8 +86,11 @@ export default function PropertyShaclEditor({
   const [description, setDescription] = useState(
     property?.description || property?.comment || datatypeDef?.comment || ''
   );
+  // Edit mode preserves unconstrained shapes as '' (never silently defaults to xsd:string!)
   const [datatypeIri, setDatatypeIri] = useState(
-    property?.datatype || datatypeDef?.ranges?.[0] || 'http://www.w3.org/2001/XMLSchema#string'
+    mode === 'edit'
+      ? property?.datatype || ''
+      : 'http://www.w3.org/2001/XMLSchema#string'
   );
   const [minCountStr, setMinCountStr] = useState(
     property?.minCount !== null && property?.minCount !== undefined ? String(property.minCount) : ''
@@ -93,9 +99,12 @@ export default function PropertyShaclEditor({
     property?.maxCount !== null && property?.maxCount !== undefined ? String(property.maxCount) : ''
   );
   const [pattern, setPattern] = useState(property?.pattern || '');
+  // Newline-separated sh:in values preserve values containing commas; track dirty flag
+  // so untouched sh:in lists (including typed RDF literals) are never rewritten.
   const [inValuesStr, setInValuesStr] = useState(
-    property?.inValues?.length ? property.inValues.join(', ') : ''
+    property?.inValues?.length ? property.inValues.join('\n') : ''
   );
+  const [inValuesDirty, setInValuesDirty] = useState(false);
   const [orderStr, setOrderStr] = useState(
     property?.order !== null && property?.order !== undefined ? String(property.order) : ''
   );
@@ -129,6 +138,22 @@ export default function PropertyShaclEditor({
 
   const validationError = submitError || patternError || cardinalityError;
 
+  // Count how many classes reference this property (via SHACL shapes or rdfs:domain)
+  const globalUsageCount = useMemo(() => {
+    if (!property) return 0;
+    const clsIris = new Set<string>();
+    for (const c of classes) {
+      if (c.shaclProperties.some((p) => p.path === property.path)) {
+        clsIris.add(c.iri);
+      }
+    }
+    const existing = datatypeDef || datatypeProperties.find((d) => d.iri === property.path);
+    for (const d of existing?.domains || []) {
+      clsIris.add(d);
+    }
+    return clsIris.size;
+  }, [classes, datatypeDef, datatypeProperties, property]);
+
   const resolvePathIri = (): string | null => {
     if (mode === 'edit' && property) return property.path;
     const raw = propNameInput.trim();
@@ -137,12 +162,12 @@ export default function PropertyShaclEditor({
       return null;
     }
     const candidate =
-      raw.includes(':') || raw.startsWith('http://') || raw.startsWith('https://')
+      raw.includes(':') || raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('urn:')
         ? raw
         : `${defaultPrefix}:${raw.replace(/\s+/g, '')}`;
     const expanded = expandIri(candidate, prefixes);
-    if (!expanded || (!expanded.startsWith('http://') && !expanded.startsWith('https://'))) {
-      setSubmitError(`Could not expand "${candidate}". Use a declared prefix or full http(s):// IRI.`);
+    if (!expanded || !IRI_RE.test(expanded)) {
+      setSubmitError(`Could not expand "${candidate}" to a valid IRI. Use a declared prefix or full http(s):// IRI.`);
       return null;
     }
     return expanded;
@@ -159,29 +184,73 @@ export default function PropertyShaclEditor({
     const cleanLabel = label.trim();
     const cleanDesc = description.trim();
     const cleanPattern = pattern.trim();
-    const parsedInValues = inValuesStr
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
 
-    // 1. Upsert owl:DatatypeProperty if creating new or already declared as DatatypeProperty
-    if (mode === 'create' || datatypeDef) {
-      const mergedDomains = datatypeDef
-        ? [...new Set([...datatypeDef.domains, classIri])]
-        : [classIri];
-      applyCommand({
+    // Look up any existing owl:DatatypeProperty by expanded IRI in BOTH create and edit modes
+    // so attaching an existing property to another class never drops its other domains or
+    // overwrites its global rdfs:label, rdfs:comment, or rdfs:range.
+    const existingDef =
+      datatypeProperties.find((dp) => dp.iri === pathIri) ||
+      (mode === 'edit' && datatypeDef?.iri === pathIri ? datatypeDef : undefined);
+
+    if (!existingDef && mode === 'create') {
+      // Brand-new owl:DatatypeProperty: declare it globally with initial metadata
+      const ok = applyCommand({
         type: 'UPSERT_DATATYPE_PROPERTY',
         iri: pathIri,
         label: cleanLabel || compactIri(pathIri, prefixes).split(':').pop() || pathIri,
         comment: cleanDesc,
-        domainIris: mergedDomains,
+        domainIris: [classIri],
         rangeIri: datatypeIri || null,
-        isFunctional: maxParsed.value === 1 ? true : datatypeDef?.isFunctional,
+        isFunctional: maxParsed.value === 1,
       });
+      if (!ok) {
+        setSubmitError(
+          useOntologyStore.getState().notice?.text || 'Could not declare datatype property.'
+        );
+        return;
+      }
+    } else if (existingDef) {
+      // Existing global owl:DatatypeProperty: NEVER overwrite global label/comment/range!
+      // Only merge this class into domainIris if missing, and only toggle isFunctional when
+      // the property is exclusively owned by this single class.
+      const needsDomainMerge = !existingDef.domains.includes(classIri);
+      const isSingleClassOwned =
+        existingDef.domains.length === 0 ||
+        (existingDef.domains.length === 1 && existingDef.domains[0] === classIri);
+
+      let nextFunctional: boolean | undefined;
+      if (isSingleClassOwned) {
+        if (maxParsed.value === 1 && !existingDef.isFunctional) {
+          nextFunctional = true;
+        } else if (maxParsed.value !== 1 && existingDef.isFunctional) {
+          nextFunctional = false;
+        }
+      }
+
+      if (needsDomainMerge || nextFunctional !== undefined) {
+        const patch: Record<string, unknown> = {
+          type: 'UPSERT_DATATYPE_PROPERTY',
+          iri: pathIri,
+        };
+        if (needsDomainMerge) {
+          patch.domainIris = [...new Set([...existingDef.domains, classIri])];
+        }
+        if (nextFunctional !== undefined) {
+          patch.isFunctional = nextFunctional;
+        }
+        const ok = applyCommand(patch);
+        if (!ok) {
+          setSubmitError(
+            useOntologyStore.getState().notice?.text || 'Could not update datatype property.'
+          );
+          return;
+        }
+      }
     }
 
-    // 2. Update attached SHACL sh:PropertyShape on this class
-    applyCommand({
+    // Update attached SHACL sh:PropertyShape on THIS class only.
+    // Omit `inValues` when untouched so existing typed RDF lists are preserved verbatim.
+    const shaclCmd: Record<string, unknown> = {
       type: 'UPDATE_SHACL_CONSTRAINT',
       classIri,
       pathIri,
@@ -191,38 +260,49 @@ export default function PropertyShaclEditor({
       minCount: minParsed.value,
       maxCount: maxParsed.value,
       pattern: cleanPattern || null,
-      inValues: parsedInValues,
       order: orderParsed.value,
-    });
+    };
+    if (inValuesDirty) {
+      shaclCmd.inValues = inValuesStr
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    const shaclOk = applyCommand(shaclCmd);
+    if (!shaclOk) {
+      setSubmitError(
+        useOntologyStore.getState().notice?.text || 'Could not save SHACL property shape.'
+      );
+      return;
+    }
 
     onDone();
   };
 
   const handleRemoveConstraint = () => {
     if (readOnly || !property) return;
-    applyCommand({
+    const ok = applyCommand({
       type: 'UPDATE_SHACL_CONSTRAINT',
       classIri,
       pathIri: property.path,
       remove: true,
     });
-    onDone();
+    if (ok) onDone();
   };
 
   const handleDeleteDatatypeProperty = () => {
     if (readOnly || !property) return;
-    applyCommand({
-      type: 'UPDATE_SHACL_CONSTRAINT',
-      classIri,
-      pathIri: property.path,
-      remove: true,
-    });
-    applyCommand({
+    const ok = applyCommand({
       type: 'DELETE_DATATYPE_PROPERTY',
       iri: property.path,
+      removeShapes: true,
     });
-    onDone();
+    if (ok) onDone();
   };
+
+  const resolvedDatatypeDef =
+    datatypeDef || (property ? datatypeProperties.find((d) => d.iri === property.path) : undefined);
 
   return (
     <div
@@ -230,7 +310,7 @@ export default function PropertyShaclEditor({
       data-testid={mode === 'create' ? 'add-property-form' : `edit-property-form-${property?.pathCurie}`}
     >
       <div className="inspector-prop-editor-title">
-        {mode === 'create' ? 'Add Datatype Property & SHACL Shape' : `Edit ${property?.pathCurie}`}
+        {mode === 'create' ? 'Add Datatype Property & SHACL Shape' : `Edit ${property?.pathCurie} (SHACL Shape)`}
       </div>
 
       {validationError && (
@@ -260,7 +340,7 @@ export default function PropertyShaclEditor({
 
       <div className="inspector-field-grid">
         <div className="inspector-field">
-          <Label>Name / Label (sh:name)</Label>
+          <Label>Shape Name (sh:name)</Label>
           <Input
             value={label}
             placeholder="Human-readable name"
@@ -293,7 +373,7 @@ export default function PropertyShaclEditor({
       </div>
 
       <div className="inspector-field">
-        <Label>Description (sh:description / rdfs:comment)</Label>
+        <Label>Shape Description (sh:description)</Label>
         <TextArea
           rows={2}
           value={description}
@@ -350,13 +430,17 @@ export default function PropertyShaclEditor({
       </div>
 
       <div className="inspector-field">
-        <Label>Allowed Enum Values (sh:in, comma-separated)</Label>
-        <Input
+        <Label>Allowed Enum Values (sh:in, one per line)</Label>
+        <TextArea
+          rows={3}
           value={inValuesStr}
-          placeholder="beginner, intermediate, advanced"
+          placeholder={'beginner\nintermediate\nadvanced'}
           disabled={readOnly}
           aria-label="SHACL allowed values"
-          onInput={(e) => setInValuesStr(e.target.value)}
+          onInput={(e) => {
+            setInValuesStr(e.target.value);
+            setInValuesDirty(true);
+          }}
         />
       </div>
 
@@ -376,7 +460,7 @@ export default function PropertyShaclEditor({
         {mode === 'edit' && property && !readOnly && (
           <Button
             design="Transparent"
-            tooltip="Remove SHACL PropertyShape from this class (keeps owl:DatatypeProperty)"
+            tooltip="Remove SHACL PropertyShape from this class only (keeps global owl:DatatypeProperty)"
             onClick={handleRemoveConstraint}
             data-testid="remove-shacl-constraint-btn"
           >
@@ -385,7 +469,7 @@ export default function PropertyShaclEditor({
         )}
       </div>
 
-      {mode === 'edit' && datatypeDef && !readOnly && (
+      {mode === 'edit' && resolvedDatatypeDef && !readOnly && (
         <div className="inspector-danger-inline">
           {!confirmDeleteProp ? (
             <Button
@@ -394,19 +478,23 @@ export default function PropertyShaclEditor({
               onClick={() => setConfirmDeleteProp(true)}
               data-testid="delete-datatype-prop-btn"
             >
-              Delete Datatype Property
+              Delete Property Globally
             </Button>
           ) : (
             <div className="inspector-confirm-row">
               <span className="inspector-confirm-text">
-                Delete <code>{property?.pathCurie}</code> from ontology?
+                Delete <code>{property?.pathCurie}</code> globally from ontology
+                {globalUsageCount > 1
+                  ? ` (removes SHACL shapes across ${globalUsageCount} classes)`
+                  : ''}
+                ?
               </span>
               <Button
                 design="Negative"
                 onClick={handleDeleteDatatypeProperty}
                 data-testid="confirm-delete-datatype-prop-btn"
               >
-                Confirm Delete
+                Confirm Global Delete
               </Button>
               <Button design="Transparent" onClick={() => setConfirmDeleteProp(false)}>
                 Keep

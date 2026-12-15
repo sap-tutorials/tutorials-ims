@@ -4,6 +4,7 @@ import { CheckBox } from '@ui5/webcomponents-react/CheckBox';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import { Input } from '@ui5/webcomponents-react/Input';
 import { Label } from '@ui5/webcomponents-react/Label';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { Option } from '@ui5/webcomponents-react/Option';
 import { Select } from '@ui5/webcomponents-react/Select';
 import { Tag } from '@ui5/webcomponents-react/Tag';
@@ -19,7 +20,7 @@ import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
 import errorIcon from '@ui5/webcomponents-icons/dist/error.js';
 import alertIcon from '@ui5/webcomponents-icons/dist/alert.js';
 import infoIcon from '@ui5/webcomponents-icons/dist/message-information.js';
-import { compactIri, expandIri } from '@tutorials/ontology/constants.js';
+import { IRI_RE, compactIri, expandIri } from '@tutorials/ontology/constants.js';
 import {
   getInheritedProperties,
   type OntologyClassInfo,
@@ -45,8 +46,8 @@ interface AxiomRowProps {
   readOnly: boolean;
   testIdPrefix: string;
   onSelectTarget: (iri: string) => void;
-  onAdd: (iri: string) => void;
-  onRemove: (iri: string) => void;
+  onAdd: (iri: string) => boolean;
+  onRemove: (iri: string) => boolean;
 }
 
 function AxiomPickerSection({
@@ -63,24 +64,39 @@ function AxiomPickerSection({
 }: AxiomRowProps) {
   const [selectedCandidate, setSelectedCandidate] = useState('');
   const [customIri, setCustomIri] = useState('');
+  const [iriError, setIriError] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedCandidate('');
     setCustomIri('');
+    setIriError(null);
   }, [items.length]);
 
   const handleAdd = () => {
     if (readOnly) return;
+    setIriError(null);
     const raw =
       selectedCandidate === '__custom__'
         ? customIri.trim()
         : selectedCandidate || candidates[0]?.iri || '';
-    if (!raw) return;
+    if (!raw) {
+      setIriError('Select a class or enter a valid CURIE / http(s):// IRI.');
+      return;
+    }
     const expanded = expandIri(raw, prefixes);
-    if (!expanded || items.includes(expanded)) return;
-    onAdd(expanded);
-    setSelectedCandidate('');
-    setCustomIri('');
+    if (!expanded || !IRI_RE.test(expanded)) {
+      setIriError(`Invalid IRI or undeclared prefix: "${raw}".`);
+      return;
+    }
+    if (items.includes(expanded)) {
+      setIriError(`${compactIri(expanded, prefixes)} is already listed.`);
+      return;
+    }
+    const ok = onAdd(expanded);
+    if (ok) {
+      setSelectedCandidate('');
+      setCustomIri('');
+    }
   };
 
   return (
@@ -166,8 +182,17 @@ function AxiomPickerSection({
           placeholder="skos:Concept or https://…"
           aria-label={`Custom ${predicateLabel} IRI`}
           data-testid={`custom-${testIdPrefix}-input`}
-          onInput={(e) => setCustomIri(e.target.value)}
+          onInput={(e) => {
+            setIriError(null);
+            setCustomIri(e.target.value);
+          }}
         />
+      )}
+
+      {iriError && (
+        <MessageStrip design="Negative" hideCloseButton data-testid={`${testIdPrefix}-error`}>
+          {iriError}
+        </MessageStrip>
       )}
     </div>
   );

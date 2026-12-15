@@ -16,7 +16,6 @@ import searchIcon from '@ui5/webcomponents-icons/dist/search.js';
 import shieldIcon from '@ui5/webcomponents-icons/dist/shield.js';
 import validateIcon from '@ui5/webcomponents-icons/dist/validate.js';
 import { compactIri } from '@tutorials/ontology/constants.js';
-import { getInheritedProperties } from '@tutorials/ontology/rdf-model.js';
 import {
   fetchPreviewClassInstances,
   type ClassInstancePreview,
@@ -45,7 +44,6 @@ export default function SampleInstancesDrawer({
   const activeSlug = useOntologyStore((s) => s.activeSlug);
   const classes = useOntologyStore((s) => s.classes);
   const prefixes = useOntologyStore((s) => s.prefixes);
-  const quadStore = useOntologyStore((s) => s.quadStore);
 
   const [limit, setLimit] = useState<number>(15);
   const [searchQuery, setSearchQuery] = useState('');
@@ -56,6 +54,7 @@ export default function SampleInstancesDrawer({
   const [copiedIri, setCopiedIri] = useState<string | null>(null);
 
   const fetchSeqRef = useRef(0);
+  const abortCtrlRef = useRef<AbortController | null>(null);
 
   const classInfo = useMemo(
     () => (classIri ? classes.find((c) => c.iri === classIri) || null : null),
@@ -66,32 +65,47 @@ export default function SampleInstancesDrawer({
 
   const loadInstances = useCallback(async () => {
     if (!open || !classIri) return;
+    abortCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    abortCtrlRef.current = ctrl;
     const seq = ++fetchSeqRef.current;
+
     setLoading(true);
     setErrorMsg(null);
     setConformance(null);
     try {
-      const data = await fetchPreviewClassInstances(activeSlug, classIri, limit);
-      if (seq !== fetchSeqRef.current) return;
+      const data = await fetchPreviewClassInstances(activeSlug, classIri, limit, ctrl.signal);
+      if (seq !== fetchSeqRef.current || ctrl.signal.aborted) return;
       setPreview(data);
     } catch (err) {
-      if (seq !== fetchSeqRef.current) return;
+      if (seq !== fetchSeqRef.current || ctrl.signal.aborted) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setPreview(null);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (seq === fetchSeqRef.current && !ctrl.signal.aborted) {
         setLoading(false);
       }
     }
   }, [open, activeSlug, classIri, limit]);
 
+  // Reset search text ONLY when drawer opens or target class changes (never when limit changes)
+  useEffect(() => {
+    if (open) {
+      setSearchQuery('');
+    }
+  }, [open, classIri]);
+
   useEffect(() => {
     if (open && classIri) {
-      setSearchQuery('');
       void loadInstances();
     } else if (!open) {
+      abortCtrlRef.current?.abort();
       setConformance(null);
     }
+    return () => {
+      abortCtrlRef.current?.abort();
+    };
   }, [open, classIri, loadInstances]);
 
   const filteredItems = useMemo(() => {
@@ -114,12 +128,10 @@ export default function SampleInstancesDrawer({
 
   const handleRunConformance = () => {
     if (!classIri || !preview) return;
-    const { own, inherited } = getInheritedProperties(quadStore, classIri, prefixes);
     const summary = evaluateShaclConformance({
       classIri,
       items: preview.items,
-      ownProperties: own,
-      inheritedProperties: inherited,
+      classes,
     });
     setConformance(summary);
   };
@@ -140,6 +152,66 @@ export default function SampleInstancesDrawer({
     preview?.source === 'hana-kge'
       ? { label: 'HANA Cloud KGE', design: 'Positive' as const, colorScheme: '8' }
       : { label: 'CDS Local Fallback', design: 'Information' as const, colorScheme: '6' };
+
+  const renderConformanceBanner = () => {
+    if (!conformance) return null;
+    if (conformance.totalConstraints === 0) {
+      return (
+        <MessageStrip design="Information" hideCloseButton>
+          No SHACL property constraints (minCount, maxCount, pattern, or sh:in) are declared on{' '}
+          {classCurie} or its superclasses.
+        </MessageStrip>
+      );
+    }
+    if (conformance.violationInstanceCount > 0) {
+      return (
+        <MessageStrip design="Negative" hideCloseButton>
+          <strong>
+            {conformance.violationInstanceCount} of {conformance.totalInstances} instances have
+            SHACL violations
+          </strong>{' '}
+          ({conformance.fullyVerifiedCount} verified, {conformance.partialVerifiedCount} partially
+          checked against {conformance.totalConstraints} effective constraint
+          {conformance.totalConstraints === 1 ? '' : 's'}).
+          {conformance.notProjectedPaths.length > 0 && (
+            <> Not projected in preview: {conformance.notProjectedPaths.join(', ')}.</>
+          )}
+        </MessageStrip>
+      );
+    }
+    if (conformance.unverifiableCount === conformance.totalInstances) {
+      return (
+        <MessageStrip design="Information" hideCloseButton>
+          <strong>Not verifiable from preview payload</strong> — none of the{' '}
+          {conformance.totalConstraints} effective SHACL constraint
+          {conformance.totalConstraints === 1 ? '' : 's'} are projected in lightweight previews (
+          {conformance.notProjectedPaths.join(', ')}).
+        </MessageStrip>
+      );
+    }
+    if (conformance.partialVerifiedCount > 0 || conformance.unverifiableCount > 0) {
+      return (
+        <MessageStrip design="Information" hideCloseButton>
+          <strong>
+            {conformance.fullyVerifiedCount} verified, {conformance.partialVerifiedCount} partially
+            checked
+          </strong>{' '}
+          of {conformance.totalInstances} instances (0 violations on projected properties). Not
+          projected in preview: {conformance.notProjectedPaths.join(', ')}.
+        </MessageStrip>
+      );
+    }
+    return (
+      <MessageStrip design="Positive" hideCloseButton>
+        <strong>
+          {conformance.fullyVerifiedCount} / {conformance.totalInstances} instances verified
+          conformant
+        </strong>{' '}
+        against all {conformance.totalConstraints} effective SHACL constraint
+        {conformance.totalConstraints === 1 ? '' : 's'}.
+      </MessageStrip>
+    );
+  };
 
   return (
     <Dialog
@@ -239,33 +311,7 @@ export default function SampleInstancesDrawer({
         {/* SHACL Conformance Summary Bar */}
         {conformance && (
           <div className="conformance-summary" data-testid="shacl-conformance-summary">
-            {conformance.totalConstraints === 0 ? (
-              <MessageStrip design="Information" hideCloseButton>
-                No SHACL property constraints (minCount, maxCount, pattern, or sh:in) are declared
-                on {classCurie} or its superclasses.
-              </MessageStrip>
-            ) : (
-              <MessageStrip
-                design={conformance.violationInstanceCount > 0 ? 'Negative' : 'Positive'}
-                hideCloseButton
-              >
-                <strong>
-                  {conformance.conformantCount} / {conformance.totalInstances} instances conformant
-                </strong>{' '}
-                against {conformance.totalConstraints} effective SHACL constraint
-                {conformance.totalConstraints === 1 ? '' : 's'}
-                {conformance.violationInstanceCount > 0
-                  ? ` (${conformance.violationInstanceCount} with violations)`
-                  : ''}
-                .
-                {conformance.notProjectedPaths.length > 0 && (
-                  <>
-                    {' '}
-                    Not projected in preview: {conformance.notProjectedPaths.join(', ')}.
-                  </>
-                )}
-              </MessageStrip>
-            )}
+            {renderConformanceBanner()}
           </div>
         )}
 
@@ -300,7 +346,9 @@ export default function SampleInstancesDrawer({
                 ? instConf.checks.flatMap((c) => c.violations)
                 : [];
               const notProjected = instConf
-                ? instConf.checks.filter((c) => c.status === 'not-projected').map((c) => c.pathCurie)
+                ? instConf.checks
+                    .filter((c) => c.status === 'not-projected')
+                    .map((c) => c.pathCurie)
                 : [];
 
               return (
@@ -322,17 +370,21 @@ export default function SampleInstancesDrawer({
                           design={
                             instConf.status === 'violation'
                               ? 'Negative'
-                              : instConf.status === 'partial'
-                                ? 'Information'
-                                : 'Positive'
+                              : instConf.status === 'unverifiable'
+                                ? 'Neutral'
+                                : instConf.status === 'partial'
+                                  ? 'Information'
+                                  : 'Positive'
                           }
                           data-testid={`conformance-tag-${item.slug}`}
                         >
                           {instConf.status === 'violation'
                             ? `Violation (${instConf.violationCount})`
-                            : instConf.status === 'partial'
-                              ? `Conforming (${instConf.checkedCount} verified)`
-                              : 'Verified Conforming'}
+                            : instConf.status === 'unverifiable'
+                              ? 'Not Verifiable in Preview'
+                              : instConf.status === 'partial'
+                                ? `Partial (${instConf.checkedCount} verified, ${instConf.notProjectedCount} unprojected)`
+                                : 'Verified Conforming'}
                         </Tag>
                       )}
                     </div>

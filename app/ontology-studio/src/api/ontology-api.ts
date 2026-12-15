@@ -317,7 +317,8 @@ export async function saveOntologyDiagramApi(params: {
 export async function fetchPreviewClassInstances(
   slug: string,
   classIri: string,
-  limit = 15
+  limit = 15,
+  signal?: AbortSignal
 ): Promise<ClassInstancePreview> {
   const safeSlug = escapeODataString(slug.trim().toLowerCase() || 'core');
   const safeIri = escapeODataString(classIri.trim());
@@ -327,6 +328,7 @@ export async function fetchPreviewClassInstances(
     {
       credentials: 'include',
       headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
     }
   );
   const data = await parseODataJson<unknown>(res, `previewClassInstances(${classIri})`);

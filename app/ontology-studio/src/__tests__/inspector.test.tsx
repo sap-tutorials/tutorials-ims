@@ -277,8 +277,8 @@ describe('Contextual UI5 Inspector (#3473 PR 4)', () => {
     fireEvent.input(minInput, { target: { value: '1' } });
 
     const inInput = screen.getByLabelText('SHACL allowed values') as HTMLElement & { value: string };
-    inInput.value = '16248, 17001';
-    fireEvent.input(inInput, { target: { value: '16248, 17001' } });
+    inInput.value = '16248\n17001';
+    fireEvent.input(inInput, { target: { value: '16248\n17001' } });
 
     fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
 
@@ -299,6 +299,234 @@ describe('Contextual UI5 Inspector (#3473 PR 4)', () => {
     fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
     const afterAdd = useOntologyStore.getState().classes.find((c) => c.curie === 'kg:Concept');
     expect(afterAdd?.properties.some((p) => p.pathCurie === 'kg:productLine')).toBe(true);
+  });
+
+  it('attaching an existing property in Create mode preserves other domains and never overwrites global label/comment/range', () => {
+    seedInspectorStore('sandbox', 'https://developers.sap.com/kg/Tutorial');
+    // Seed a comment on existing kg:namingRequestId (which has domain kg:Concept)
+    useOntologyStore.getState().applyCommand({
+      type: 'UPSERT_DATATYPE_PROPERTY',
+      iri: 'kg:namingRequestId',
+      label: 'Global Naming Request ID',
+      comment: 'Global comment — must survive per-class edits',
+      rangeIri: 'xsd:string',
+    });
+
+    render(
+      <OntologyInspector
+        onOpenSampleInstances={vi.fn()}
+        onOpenHanaMappings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // Attach existing kg:namingRequestId to kg:Tutorial via "+ Add Property"
+    fireEvent.click(screen.getByTestId('inspector-add-property-btn'));
+    const curieInput = screen.getByLabelText('Property CURIE or local name') as HTMLElement & {
+      value: string;
+    };
+    curieInput.value = 'kg:namingRequestId';
+    fireEvent.input(curieInput, { target: { value: 'kg:namingRequestId' } });
+
+    const labelInput = screen.getByLabelText('Property label') as HTMLElement & { value: string };
+    labelInput.value = 'Tutorial-specific shape name';
+    fireEvent.input(labelInput, { target: { value: 'Tutorial-specific shape name' } });
+
+    const descInput = screen.getByLabelText('Property description') as HTMLElement & { value: string };
+    descInput.value = 'Tutorial-specific shape description';
+    fireEvent.input(descInput, { target: { value: 'Tutorial-specific shape description' } });
+
+    fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
+
+    const state = useOntologyStore.getState();
+    const globalProp = state.datatypeProperties.find((d) => d.curie === 'kg:namingRequestId');
+    // Both Concept and Tutorial must be in domains (kg:Concept was NOT dropped!)
+    expect(globalProp?.domains).toContain('https://developers.sap.com/kg/Concept');
+    expect(globalProp?.domains).toContain('https://developers.sap.com/kg/Tutorial');
+    // Global label & comment were NOT overwritten by Tutorial's sh:name / sh:description!
+    expect(globalProp?.label).toBe('Global Naming Request ID');
+    expect(globalProp?.comment).toBe('Global comment — must survive per-class edits');
+
+    // Tutorial's SHACL shape got the shape-local sh:name & sh:description
+    const tut = state.classes.find((c) => c.curie === 'kg:Tutorial');
+    const tutShape = tut?.shaclProperties.find((p) => p.pathCurie === 'kg:namingRequestId');
+    expect(tutShape?.name).toBe('Tutorial-specific shape name');
+    expect(tutShape?.description).toBe('Tutorial-specific shape description');
+  });
+
+  it('preserves unconstrained sh:datatype, preserves untouched typed sh:in, supports commas in sh:in, and clears isFunctional when maxCount changes from 1', () => {
+    const customTtl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+kg:Concept
+  a owl:Class, sh:NodeShape ;
+  rdfs:label "Concept" ;
+  sh:property
+    [ a sh:PropertyShape ; sh:path kg:untypedProp ; sh:minCount 0 ] ,
+    [ a sh:PropertyShape ; sh:path kg:tier ; sh:datatype xsd:integer ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( 1 2 3 ) ] .
+
+kg:tier
+  a owl:DatatypeProperty, owl:FunctionalProperty ;
+  rdfs:label "Tier" ;
+  rdfs:domain kg:Concept ;
+  rdfs:range xsd:integer .
+`;
+    const parsed = parseTurtleToModel(customTtl);
+    useOntologyStore.setState({
+      quadStore: parsed.store,
+      turtleSource: customTtl,
+      prefixes: parsed.prefixes,
+      headerComments: [],
+      mode: 'sandbox',
+      selectedIri: 'https://developers.sap.com/kg/Concept',
+      inspectorOpen: true,
+      classes: extractClasses(parsed.store, parsed.prefixes),
+      objectProperties: extractObjectProperties(parsed.store, parsed.prefixes),
+      datatypeProperties: extractDatatypeProperties(parsed.store, parsed.prefixes),
+      shaclShapes: extractShaclShapes(parsed.store, parsed.prefixes),
+      stats: computeModelStats(parsed.store),
+    });
+
+    render(
+      <OntologyInspector
+        onOpenSampleInstances={vi.fn()}
+        onOpenHanaMappings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // 1. Editing unconstrained kg:untypedProp must NOT inject sh:datatype xsd:string!
+    fireEvent.click(screen.getByTestId('edit-prop-btn-kg:untypedProp'));
+    const minUntyped = screen.getByLabelText('SHACL minCount') as HTMLElement & { value: string };
+    minUntyped.value = '1';
+    fireEvent.input(minUntyped, { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
+
+    let concept = useOntologyStore.getState().classes.find((c) => c.curie === 'kg:Concept');
+    let untypedShape = concept?.shaclProperties.find((p) => p.pathCurie === 'kg:untypedProp');
+    expect(untypedShape?.datatype).toBeNull();
+
+    // 2. Editing kg:tier minCount/maxCount without touching sh:in preserves typed ( 1 2 3 ) AND clears owl:FunctionalProperty when maxCount changes 1 -> 5
+    fireEvent.click(screen.getByTestId('edit-prop-btn-kg:tier'));
+    const maxTier = screen.getByLabelText('SHACL maxCount') as HTMLElement & { value: string };
+    maxTier.value = '5';
+    fireEvent.input(maxTier, { target: { value: '5' } });
+    fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
+
+    const tierDp = useOntologyStore
+      .getState()
+      .datatypeProperties.find((d) => d.curie === 'kg:tier');
+    expect(tierDp?.isFunctional).toBe(false);
+    expect(useOntologyStore.getState().turtleSource).toContain('sh:in ( 1 2 3 )');
+
+    // 3. Editing sh:in with values containing commas preserves commas intact
+    fireEvent.click(screen.getByTestId('edit-prop-btn-kg:untypedProp'));
+    const inArea = screen.getByLabelText('SHACL allowed values') as HTMLElement & { value: string };
+    inArea.value = 'SAP BTP, Cloud Foundry\nSAP HANA, Cloud';
+    fireEvent.input(inArea, { target: { value: 'SAP BTP, Cloud Foundry\nSAP HANA, Cloud' } });
+    fireEvent.click(screen.getByTestId('save-property-shacl-btn'));
+
+    concept = useOntologyStore.getState().classes.find((c) => c.curie === 'kg:Concept');
+    untypedShape = concept?.shaclProperties.find((p) => p.pathCurie === 'kg:untypedProp');
+    expect(untypedShape?.inValues).toEqual(['SAP BTP, Cloud Foundry', 'SAP HANA, Cloud']);
+  });
+
+  it('rejects invalid custom IRIs inline and keeps multi-parent rdfs:subPropertyOf intact in ObjectPropertyInspectorPanel', () => {
+    seedInspectorStore('sandbox', 'https://developers.sap.com/kg/Concept');
+    const { rerender } = render(
+      <OntologyInspector
+        onOpenSampleInstances={vi.fn()}
+        onOpenHanaMappings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // Select Custom IRI for rdfs:subClassOf and enter undeclared prefix — must show inline error, not throw
+    const subSelect = screen.getByTestId('select-subclass');
+    const customOpt = document.createElement('ui5-option');
+    customOpt.dataset.iri = '__custom__';
+    fireEvent(subSelect, new CustomEvent('change', { detail: { selectedOption: customOpt } }));
+
+    const customInput = screen.getByTestId('custom-subclass-input') as HTMLElement & { value: string };
+    customInput.value = 'undeclared:BadClass';
+    fireEvent.input(customInput, { target: { value: 'undeclared:BadClass' } });
+    fireEvent.click(screen.getByTestId('add-subclass-btn'));
+    expect(screen.getByTestId('subclass-error').textContent).toContain('Invalid IRI');
+
+    // Multi-parent rdfs:subPropertyOf on ObjectPropertyInspectorPanel
+    useOntologyStore.getState().applyCommand({
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:parentRelA',
+      label: 'parent A',
+    });
+    useOntologyStore.getState().applyCommand({
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:parentRelB',
+      label: 'parent B',
+    });
+    useOntologyStore.getState().applyCommand({
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:relatedTo',
+      superPropertyIris: ['kg:parentRelA', 'kg:parentRelB'],
+    });
+    useOntologyStore.setState({ selectedIri: 'https://developers.sap.com/kg/relatedTo' });
+    rerender(
+      <OntologyInspector
+        onOpenSampleInstances={vi.fn()}
+        onOpenHanaMappings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // Both parent chips rendered; adding kg:teaches preserves both existing parents!
+    expect(screen.getByTestId('remove-subproperty-kg:parentRelA')).toBeTruthy();
+    expect(screen.getByTestId('remove-subproperty-kg:parentRelB')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('add-subproperty-btn'));
+
+    let rel = useOntologyStore
+      .getState()
+      .objectProperties.find((p) => p.curie === 'kg:relatedTo');
+    expect(rel?.superProperties).toHaveLength(3);
+
+    // Removing one parent keeps the other two intact
+    fireEvent.click(screen.getByTestId('remove-subproperty-kg:parentRelA'));
+    rel = useOntologyStore
+      .getState()
+      .objectProperties.find((p) => p.curie === 'kg:relatedTo');
+    expect(rel?.superProperties).toHaveLength(2);
+    expect(rel?.superProperties).toContain('https://developers.sap.com/kg/parentRelB');
+  });
+
+  it('keeps PropertyShaclEditor open and surfaces error without throwing when applyCommand fails or isSaving is active', () => {
+    seedInspectorStore('sandbox', 'https://developers.sap.com/kg/Concept');
+    render(
+      <OntologyInspector
+        onOpenSampleInstances={vi.fn()}
+        onOpenHanaMappings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    // Open editor while editable
+    fireEvent.click(screen.getByTestId('edit-prop-btn-kg:namingRequestId'));
+    expect(screen.getByTestId('edit-property-form-kg:namingRequestId')).toBeTruthy();
+
+    // Direct applyCommand with unknown type returns false + Negative notice without throwing
+    const ok = useOntologyStore.getState().applyCommand({ type: 'UNKNOWN_CMD' });
+    expect(ok).toBe(false);
+    expect(useOntologyStore.getState().notice?.design).toBe('Negative');
+
+    // Editor remains open when save is blocked by isSaving
+    useOntologyStore.setState({ isSaving: true });
+    expect(useOntologyStore.getState().applyCommand({
+      type: 'UPDATE_ANNOTATIONS',
+      iri: 'kg:Concept',
+      label: 'Blocked',
+    })).toBe(false);
+    expect(screen.getByTestId('edit-property-form-kg:namingRequestId')).toBeTruthy();
   });
 
   it('switches to Object Property Inspector from connected relations and clears boolean OWL traits', () => {

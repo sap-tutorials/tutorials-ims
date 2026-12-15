@@ -26,6 +26,7 @@ export default function App() {
   const setInspectorOpen = useOntologyStore((s) => s.setInspectorOpen);
   const toggleInspector = useOntologyStore((s) => s.toggleInspector);
   const selectedIri = useOntologyStore((s) => s.selectedIri);
+  const activeSlug = useOntologyStore((s) => s.activeSlug);
   const classes = useOntologyStore((s) => s.classes);
 
   const [prefixDialogOpen, setPrefixDialogOpen] = useState(false);
@@ -54,18 +55,35 @@ export default function App() {
   }, []);
 
   const handleOpenHanaMappings = useCallback(
-    (classIri: string | null) => {
+    (classIri?: string | null) => {
       const resolvedClassIri =
-        classIri !== undefined
-          ? classIri
-          : selectedIri && classes.some((c) => c.iri === selectedIri)
+        classIri === undefined
+          ? selectedIri && classes.some((c) => c.iri === selectedIri)
             ? selectedIri
-            : null;
+            : null
+          : classIri;
       setHanaMappingsClassIri(resolvedClassIri);
       setHanaMappingsOpen(true);
     },
     [selectedIri, classes]
   );
+
+  // Close/reset drawer targets cleanly on workspace switch
+  useEffect(() => {
+    setSampleInstancesClassIri(null);
+    setHanaMappingsOpen(false);
+    setHanaMappingsClassIri(null);
+  }, [activeSlug]);
+
+  // Clear stale drawer target IRIs if the targeted class is deleted
+  useEffect(() => {
+    if (sampleInstancesClassIri && !classes.some((c) => c.iri === sampleInstancesClassIri)) {
+      setSampleInstancesClassIri(null);
+    }
+    if (hanaMappingsClassIri && !classes.some((c) => c.iri === hanaMappingsClassIri)) {
+      setHanaMappingsClassIri(null);
+    }
+  }, [classes, sampleInstancesClassIri, hanaMappingsClassIri]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

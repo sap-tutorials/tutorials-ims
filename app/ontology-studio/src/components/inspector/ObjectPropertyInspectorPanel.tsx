@@ -4,6 +4,7 @@ import { CheckBox } from '@ui5/webcomponents-react/CheckBox';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import { Input } from '@ui5/webcomponents-react/Input';
 import { Label } from '@ui5/webcomponents-react/Label';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { Option } from '@ui5/webcomponents-react/Option';
 import { Select } from '@ui5/webcomponents-react/Select';
 import { Tag } from '@ui5/webcomponents-react/Tag';
@@ -16,7 +17,7 @@ import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
 import errorIcon from '@ui5/webcomponents-icons/dist/error.js';
 import alertIcon from '@ui5/webcomponents-icons/dist/alert.js';
 import infoIcon from '@ui5/webcomponents-icons/dist/message-information.js';
-import { compactIri, expandIri } from '@tutorials/ontology/constants.js';
+import { IRI_RE, compactIri, expandIri } from '@tutorials/ontology/constants.js';
 import type { ObjectPropertyInfo } from '@tutorials/ontology/rdf-model.js';
 import { useOntologyStore } from '../../store/useOntologyStore';
 import { findSubjectLine } from '../../editor/turtle-language';
@@ -43,20 +44,33 @@ export default function ObjectPropertyInspectorPanel({
   const [comment, setComment] = useState(prop.comment);
   const [domainToAdd, setDomainToAdd] = useState('');
   const [rangeToAdd, setRangeToAdd] = useState('');
+  const [superPropToAdd, setSuperPropToAdd] = useState('');
   const [customDomain, setCustomDomain] = useState('');
   const [customRange, setCustomRange] = useState('');
+  const [customSuperProp, setCustomSuperProp] = useState('');
+  const [domainError, setDomainError] = useState<string | null>(null);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [superPropError, setSuperPropError] = useState<string | null>(null);
   const [copiedIri, setCopiedIri] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // Only reset draft inputs when switching to a different ObjectProperty IRI
+  // (never wipe user drafts on unrelated trait toggle re-renders!)
   useEffect(() => {
     setLabel(prop.label);
     setComment(prop.comment);
     setDomainToAdd('');
     setRangeToAdd('');
+    setSuperPropToAdd('');
     setCustomDomain('');
     setCustomRange('');
+    setCustomSuperProp('');
+    setDomainError(null);
+    setRangeError(null);
+    setSuperPropError(null);
     setConfirmDelete(false);
-  }, [prop.iri, prop.label, prop.comment]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prop.iri]);
 
   const availableDomainClasses = useMemo(
     () => classes.filter((c) => !prop.domains.includes(c.iri)),
@@ -71,6 +85,11 @@ export default function ObjectPropertyInspectorPanel({
   const otherObjectProperties = useMemo(
     () => objectProperties.filter((p) => p.iri !== prop.iri),
     [objectProperties, prop.iri]
+  );
+
+  const availableSuperProperties = useMemo(
+    () => otherObjectProperties.filter((p) => !prop.superProperties.includes(p.iri)),
+    [otherObjectProperties, prop.superProperties]
   );
 
   const propDiagnostics = useMemo(
@@ -122,17 +141,33 @@ export default function ObjectPropertyInspectorPanel({
 
   const handleAddDomain = () => {
     if (readOnly) return;
-    const raw = domainToAdd === '__custom__' ? customDomain.trim() : domainToAdd || availableDomainClasses[0]?.iri || '';
-    if (!raw) return;
+    setDomainError(null);
+    const raw =
+      domainToAdd === '__custom__'
+        ? customDomain.trim()
+        : domainToAdd || availableDomainClasses[0]?.iri || '';
+    if (!raw) {
+      setDomainError('Select a class or enter a valid CURIE / http(s):// IRI.');
+      return;
+    }
     const expanded = expandIri(raw, prefixes);
-    if (!expanded || prop.domains.includes(expanded)) return;
-    applyCommand({
+    if (!expanded || !IRI_RE.test(expanded)) {
+      setDomainError(`Invalid domain IRI or undeclared prefix: "${raw}".`);
+      return;
+    }
+    if (prop.domains.includes(expanded)) {
+      setDomainError(`${compactIri(expanded, prefixes)} is already in rdfs:domain.`);
+      return;
+    }
+    const ok = applyCommand({
       type: 'UPSERT_OBJECT_PROPERTY',
       iri: prop.iri,
       domainIris: [...prop.domains, expanded],
     });
-    setDomainToAdd('');
-    setCustomDomain('');
+    if (ok) {
+      setDomainToAdd('');
+      setCustomDomain('');
+    }
   };
 
   const handleRemoveDomain = (domainIri: string) => {
@@ -146,17 +181,33 @@ export default function ObjectPropertyInspectorPanel({
 
   const handleAddRange = () => {
     if (readOnly) return;
-    const raw = rangeToAdd === '__custom__' ? customRange.trim() : rangeToAdd || availableRangeClasses[0]?.iri || '';
-    if (!raw) return;
+    setRangeError(null);
+    const raw =
+      rangeToAdd === '__custom__'
+        ? customRange.trim()
+        : rangeToAdd || availableRangeClasses[0]?.iri || '';
+    if (!raw) {
+      setRangeError('Select a class or enter a valid CURIE / http(s):// IRI.');
+      return;
+    }
     const expanded = expandIri(raw, prefixes);
-    if (!expanded || prop.ranges.includes(expanded)) return;
-    applyCommand({
+    if (!expanded || !IRI_RE.test(expanded)) {
+      setRangeError(`Invalid range IRI or undeclared prefix: "${raw}".`);
+      return;
+    }
+    if (prop.ranges.includes(expanded)) {
+      setRangeError(`${compactIri(expanded, prefixes)} is already in rdfs:range.`);
+      return;
+    }
+    const ok = applyCommand({
       type: 'UPSERT_OBJECT_PROPERTY',
       iri: prop.iri,
       rangeIris: [...prop.ranges, expanded],
     });
-    setRangeToAdd('');
-    setCustomRange('');
+    if (ok) {
+      setRangeToAdd('');
+      setCustomRange('');
+    }
   };
 
   const handleRemoveRange = (rangeIri: string) => {
@@ -168,12 +219,47 @@ export default function ObjectPropertyInspectorPanel({
     });
   };
 
-  const handleSuperPropertyChange = (nextSuperIri: string) => {
+  const handleAddSuperProperty = () => {
+    if (readOnly) return;
+    setSuperPropError(null);
+    const raw =
+      superPropToAdd === '__custom__'
+        ? customSuperProp.trim()
+        : superPropToAdd || availableSuperProperties[0]?.iri || '';
+    if (!raw) {
+      setSuperPropError('Select a super-property or enter a valid CURIE / http(s):// IRI.');
+      return;
+    }
+    const expanded = expandIri(raw, prefixes);
+    if (!expanded || !IRI_RE.test(expanded)) {
+      setSuperPropError(`Invalid super-property IRI or undeclared prefix: "${raw}".`);
+      return;
+    }
+    if (expanded === prop.iri) {
+      setSuperPropError('A property cannot be rdfs:subPropertyOf itself.');
+      return;
+    }
+    if (prop.superProperties.includes(expanded)) {
+      setSuperPropError(`${compactIri(expanded, prefixes)} is already a super-property.`);
+      return;
+    }
+    const ok = applyCommand({
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: prop.iri,
+      superPropertyIris: [...prop.superProperties, expanded],
+    });
+    if (ok) {
+      setSuperPropToAdd('');
+      setCustomSuperProp('');
+    }
+  };
+
+  const handleRemoveSuperProperty = (supIri: string) => {
     if (readOnly) return;
     applyCommand({
       type: 'UPSERT_OBJECT_PROPERTY',
       iri: prop.iri,
-      superPropertyIri: nextSuperIri || null,
+      superPropertyIris: prop.superProperties.filter((s) => s !== supIri),
     });
   };
 
@@ -188,14 +274,12 @@ export default function ObjectPropertyInspectorPanel({
 
   const handleDelete = () => {
     if (readOnly) return;
-    applyCommand({
+    const ok = applyCommand({
       type: 'DELETE_OBJECT_PROPERTY',
       iri: prop.iri,
     });
-    setConfirmDelete(false);
+    if (ok) setConfirmDelete(false);
   };
-
-  const currentSuperProp = prop.superProperties[0] || '';
 
   return (
     <div className="inspector-body" data-testid="object-property-inspector">
@@ -379,13 +463,18 @@ export default function ObjectPropertyInspectorPanel({
             <Select
               aria-label="Add domain class"
               className="inspector-picker-select"
-              onChange={(e) => setDomainToAdd(e.detail.selectedOption?.dataset.iri || '')}
+              onChange={(e) => {
+                setDomainError(null);
+                setDomainToAdd(e.detail.selectedOption?.dataset.iri || '');
+              }}
             >
               {availableDomainClasses.map((c) => (
                 <Option
                   key={c.iri}
                   data-iri={c.iri}
-                  selected={domainToAdd ? c.iri === domainToAdd : c.iri === availableDomainClasses[0]?.iri}
+                  selected={
+                    domainToAdd ? c.iri === domainToAdd : c.iri === availableDomainClasses[0]?.iri
+                  }
                 >
                   {c.curie} — {c.label}
                 </Option>
@@ -410,8 +499,16 @@ export default function ObjectPropertyInspectorPanel({
             value={customDomain}
             placeholder="kg:CustomClass or https://…"
             aria-label="Custom domain IRI"
-            onInput={(e) => setCustomDomain(e.target.value)}
+            onInput={(e) => {
+              setDomainError(null);
+              setCustomDomain(e.target.value);
+            }}
           />
+        )}
+        {domainError && (
+          <MessageStrip design="Negative" hideCloseButton>
+            {domainError}
+          </MessageStrip>
         )}
       </section>
 
@@ -454,13 +551,18 @@ export default function ObjectPropertyInspectorPanel({
             <Select
               aria-label="Add range class"
               className="inspector-picker-select"
-              onChange={(e) => setRangeToAdd(e.detail.selectedOption?.dataset.iri || '')}
+              onChange={(e) => {
+                setRangeError(null);
+                setRangeToAdd(e.detail.selectedOption?.dataset.iri || '');
+              }}
             >
               {availableRangeClasses.map((c) => (
                 <Option
                   key={c.iri}
                   data-iri={c.iri}
-                  selected={rangeToAdd ? c.iri === rangeToAdd : c.iri === availableRangeClasses[0]?.iri}
+                  selected={
+                    rangeToAdd ? c.iri === rangeToAdd : c.iri === availableRangeClasses[0]?.iri
+                  }
                 >
                   {c.curie} — {c.label}
                 </Option>
@@ -485,34 +587,117 @@ export default function ObjectPropertyInspectorPanel({
             value={customRange}
             placeholder="kg:CustomClass or https://…"
             aria-label="Custom range IRI"
-            onInput={(e) => setCustomRange(e.target.value)}
+            onInput={(e) => {
+              setRangeError(null);
+              setCustomRange(e.target.value);
+            }}
           />
+        )}
+        {rangeError && (
+          <MessageStrip design="Negative" hideCloseButton>
+            {rangeError}
+          </MessageStrip>
         )}
       </section>
 
-      {/* Hierarchy & Inverse */}
+      {/* Hierarchy & Inverse (multi-parent rdfs:subPropertyOf preserved!) */}
       <section className="inspector-section" aria-label="Property Hierarchy and Inverse">
         <div className="inspector-section-header">
           <span>Hierarchy &amp; Inverse</span>
         </div>
-        <div className="inspector-field">
-          <Label>rdfs:subPropertyOf</Label>
-          <Select
-            aria-label="Super-property (rdfs:subPropertyOf)"
-            disabled={readOnly}
-            onChange={(e) =>
-              handleSuperPropertyChange(e.detail.selectedOption?.dataset.iri || '')
-            }
-          >
-            <Option data-iri="" selected={!currentSuperProp}>
-              (None)
-            </Option>
-            {otherObjectProperties.map((p) => (
-              <Option key={p.iri} data-iri={p.iri} selected={p.iri === currentSuperProp}>
-                {p.curie} — {p.label}
-              </Option>
-            ))}
-          </Select>
+
+        <div className="inspector-axiom-group" data-testid="subproperty-group">
+          <div className="inspector-axiom-header">
+            <span className="inspector-axiom-title">Super-properties</span>
+            <code className="inspector-axiom-pred">rdfs:subPropertyOf</code>
+          </div>
+          <div className="inspector-chip-list">
+            {prop.superProperties.length === 0 ? (
+              <span className="inspector-muted">None</span>
+            ) : (
+              prop.superProperties.map((sup) => {
+                const supCurie = compactIri(sup, prefixes);
+                return (
+                  <span key={sup} className="inspector-axiom-chip">
+                    <button
+                      type="button"
+                      className="inspector-chip-link"
+                      title={`Inspect ${sup}`}
+                      onClick={() => setSelectedIri(sup)}
+                    >
+                      {supCurie}
+                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="inspector-chip-remove"
+                        aria-label={`Remove rdfs:subPropertyOf ${supCurie}`}
+                        data-testid={`remove-subproperty-${supCurie}`}
+                        onClick={() => handleRemoveSuperProperty(sup)}
+                      >
+                        <Icon name={declineIcon} />
+                      </button>
+                    )}
+                  </span>
+                );
+              })
+            )}
+          </div>
+          {!readOnly && (
+            <div className="inspector-picker-row">
+              <Select
+                aria-label="Add super-property (rdfs:subPropertyOf)"
+                className="inspector-picker-select"
+                data-testid="select-subproperty"
+                onChange={(e) => {
+                  setSuperPropError(null);
+                  setSuperPropToAdd(e.detail.selectedOption?.dataset.iri || '');
+                }}
+              >
+                {availableSuperProperties.map((p) => (
+                  <Option
+                    key={p.iri}
+                    data-iri={p.iri}
+                    selected={
+                      superPropToAdd
+                        ? p.iri === superPropToAdd
+                        : p.iri === availableSuperProperties[0]?.iri
+                    }
+                  >
+                    {p.curie} — {p.label}
+                  </Option>
+                ))}
+                <Option data-iri="__custom__" selected={superPropToAdd === '__custom__'}>
+                  Custom IRI / CURIE…
+                </Option>
+              </Select>
+              <Button
+                design="Default"
+                icon={addIcon}
+                aria-label="Add super-property"
+                data-testid="add-subproperty-btn"
+                onClick={handleAddSuperProperty}
+              >
+                Add
+              </Button>
+            </div>
+          )}
+          {!readOnly && superPropToAdd === '__custom__' && (
+            <Input
+              value={customSuperProp}
+              placeholder="skos:broader or https://…"
+              aria-label="Custom super-property IRI"
+              onInput={(e) => {
+                setSuperPropError(null);
+                setCustomSuperProp(e.target.value);
+              }}
+            />
+          )}
+          {superPropError && (
+            <MessageStrip design="Negative" hideCloseButton>
+              {superPropError}
+            </MessageStrip>
+          )}
         </div>
 
         <div className="inspector-field">

@@ -347,6 +347,127 @@ describe('@tutorials/ontology — inheritance BFS & semantic commands', () => {
     expect(dp?.superProperties).toEqual([]);
     expect(dp?.isFunctional).toBe(false);
   });
+
+  it('preserves multi-parent rdfs:subPropertyOf, CREATE_OBJECT_PROPERTY backwards-compat, union-domain clear, and delete cleanup', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+
+    // 1. Multi-parent rdfs:subPropertyOf via superPropertyIris + additive single superPropertyIri
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:multiParentRel',
+      label: 'multi parent rel',
+      domainIris: ['kg:Concept', 'kg:Tutorial'],
+      rangeIris: ['kg:Concept'],
+      superPropertyIris: ['kg:relatedTo', 'kg:requires'],
+    });
+    let prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:multiParentRel');
+    expect(prop?.superProperties).toEqual([`${NS.KG}relatedTo`, `${NS.KG}requires`]);
+
+    // CREATE_OBJECT_PROPERTY additive backwards-compat: truthy flag (1), empty label doesn't wipe existing,
+    // single superPropertyIri adds without wiping existing parents
+    applySemanticCommand(store, prefixes, {
+      type: 'CREATE_OBJECT_PROPERTY',
+      iri: 'kg:multiParentRel',
+      label: '',
+      isSymmetric: 1,
+      superPropertyIri: 'kg:teaches',
+    });
+    prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:multiParentRel');
+    expect(prop?.label).toBe('multi parent rel');
+    expect(prop?.isSymmetric).toBe(true);
+    expect(prop?.superProperties).toEqual([
+      `${NS.KG}relatedTo`,
+      `${NS.KG}requires`,
+      `${NS.KG}teaches`,
+    ]);
+
+    // 2. Union-domain round-trip through clear and replace leaves zero dangling owl:unionOf blank nodes
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:multiParentRel',
+      domainIris: [],
+    });
+    prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:multiParentRel');
+    expect(prop?.domains).toEqual([]);
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:multiParentRel',
+      domainIris: ['kg:Mission', 'kg:Group'],
+    });
+    prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:multiParentRel');
+    expect(prop?.domains).toEqual([`${NS.KG}Mission`, `${NS.KG}Group`]);
+
+    // 3. DELETE_OBJECT_PROPERTY cleans up incoming owl:inverseOf & rdfs:subPropertyOf references
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:childOfMulti',
+      label: 'child of multi',
+      superPropertyIris: ['kg:multiParentRel'],
+      inverseOfIri: 'kg:multiParentRel',
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'DELETE_OBJECT_PROPERTY',
+      iri: 'kg:multiParentRel',
+    });
+    const childProp = extractObjectProperties(store, prefixes).find(
+      (p) => p.curie === 'kg:childOfMulti'
+    );
+    expect(childProp?.superProperties).toEqual([]);
+    expect(childProp?.inverseOf).toBeNull();
+
+    // 4. DELETE_DATATYPE_PROPERTY with removeShapes: true removes sh:PropertyShape blank nodes across ALL classes
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_DATATYPE_PROPERTY',
+      iri: 'kg:sharedTag',
+      label: 'Shared Tag',
+      domainIris: ['kg:Concept', 'kg:Tutorial'],
+      rangeIri: 'xsd:string',
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri: 'kg:Concept',
+      pathIri: 'kg:sharedTag',
+      datatypeIri: 'xsd:string',
+      minCount: 0,
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri: 'kg:Tutorial',
+      pathIri: 'kg:sharedTag',
+      datatypeIri: 'xsd:string',
+      minCount: 0,
+    });
+    applySemanticCommand(store, prefixes, {
+      type: 'DELETE_DATATYPE_PROPERTY',
+      iri: 'kg:sharedTag',
+      removeShapes: true,
+    });
+    const shapes = extractShaclShapes(store, prefixes);
+    expect(
+      shapes.some((s) => s.properties.some((p) => p.path === `${NS.KG}sharedTag`))
+    ).toBe(false);
+  });
+
+  it('preserves typed sh:in RDF literals for xsd:integer and xsd:boolean datatypes', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    applySemanticCommand(store, prefixes, {
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri: 'kg:Tutorial',
+      pathIri: 'kg:tierNumber',
+      datatypeIri: 'xsd:integer',
+      inValues: ['1', '2', '3'],
+    });
+    const ttl = serializeTurtle(store, { prefixes });
+    // Typed integer literals serialize cleanly without string quotes
+    expect(ttl).toContain('sh:in ( 1 2 3 )');
+    const reparsed = parseTurtleToModel(ttl);
+    expect(reparsed.parseError).toBeNull();
+    const tutShape = extractShaclShapes(reparsed.store, reparsed.prefixes).find(
+      (s) => s.curie === 'kg:Tutorial'
+    );
+    const tierProp = tutShape?.properties.find((p) => p.pathCurie === 'kg:tierNumber');
+    expect(tierProp?.inValues).toEqual(['1', '2', '3']);
+  });
 });
 
 describe('@tutorials/ontology — format converters (.ttl, .nt, .jsonld, .owl)', () => {
