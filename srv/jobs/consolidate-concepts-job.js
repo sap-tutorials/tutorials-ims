@@ -29,6 +29,7 @@ import { graphRebuild } from '../lib/kg-graph-rebuild.js';
 import { mergeConceptPair } from '../lib/kg-merge-pair.js';
 import { loadConceptsWithEmbeddings } from '../lib/kg-concept-loader.js';
 import { resolveKnowledgeGraphSettings } from '../lib/runtime-config/kg-settings.js';
+import { linkConceptsToNaming as defaultLinkConceptsToNaming } from '../lib/naming/link-concepts-to-naming.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 const DEFAULT_MERGE_THRESHOLD = 0.92;
@@ -165,21 +166,42 @@ export async function runConsolidateConcepts(deps = {}, _logId) {
   }
 
   // --------------------------------------------------------------------
+  // Phase 3.5 — Refresh Naming Center ↔ Concept links & aliases (#3480)
+  // Best-effort: enriches newly minted/merged Concepts with canonical
+  // names, draft descriptions, and Naming Center aliases before rebuild.
+  // --------------------------------------------------------------------
+  let namingLink = {
+    linkedCount: 0,
+    newlyLinkedCount: 0,
+    namesAlignedCount: 0,
+    descriptionsSeeded: 0,
+    aliasesInserted: 0,
+  };
+  const linkFn = deps.linkConceptsToNaming ?? defaultLinkConceptsToNaming;
+  try {
+    namingLink = (await linkFn({ db, commit: true })) || namingLink;
+  } catch (err) {
+    log.warn(
+      `consolidate-concepts: linkConceptsToNaming failed (non-fatal): ${err?.message ?? String(err)}`,
+    );
+  }
+  const namingChanged = (namingLink.newlyLinkedCount ?? 0) > 0
+    || (namingLink.namesAlignedCount ?? 0) > 0
+    || (namingLink.aliasesInserted ?? 0) > 0;
+
+  // --------------------------------------------------------------------
   // Phase 4 — full graph rebuild so the SPARQL projection mirrors the
   // freshly canonicalised CDS state.
   //
-  // OPTIMIZATION: when nothing changed (no merges performed AND no edges
-  // auto-VETOed), skip graphRebuild entirely. The SPARQL projection of
-  // the (unchanged) CDS state would produce the same triples and the
-  // same graphVersion semantics; PR 5's read-cache invalidates on
-  // graphVersion change, so a no-op weekly tick that does NOT bump the
-  // version is correct (steady-state cached reads remain valid).
+  // OPTIMIZATION: when nothing changed (no merges performed, no edges
+  // auto-VETOed, and no Naming Center links/aliases mutated), skip
+  // graphRebuild entirely so steady-state cached reads remain valid.
   //
   // We still report a coherent summary by reading the current
   // GraphMetadata singleton.
   // --------------------------------------------------------------------
   let rebuildResult;
-  if (mergesPerformed === 0 && weakestEdges.length === 0) {
+  if (mergesPerformed === 0 && weakestEdges.length === 0 && !namingChanged) {
     log.info('consolidate-concepts: no changes; graph rebuild skipped');
     const { GraphMetadata } = cds.entities(NAMESPACE);
     const current = await SELECT.one
@@ -203,6 +225,8 @@ export async function runConsolidateConcepts(deps = {}, _logId) {
     edgesDeleted,
     cyclesDetected: cycles.length,
     edgesVetoed: weakestEdges.length,
+    namingLinked: namingLink.newlyLinkedCount ?? 0,
+    namingAliasesInserted: namingLink.aliasesInserted ?? 0,
     graphVersion: rebuildResult.graphVersion,
     tripleCount: rebuildResult.tripleCount,
     durationMs: rebuildResult.durationMs,

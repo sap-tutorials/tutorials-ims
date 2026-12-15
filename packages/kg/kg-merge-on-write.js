@@ -49,20 +49,44 @@ function isHana(db) {
   return db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
 }
 
+function toConceptSlug(text) {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
 /**
  * Load every ACTIVE concept's metadata + embedding via raw SQL on HANA,
  * CDS QL on SQLite. Mirrors the LOB-locator workaround used elsewhere
  * (srv/lib/embedding-query.js, srv/lib/content-store.js).
  *
+ * Also loads best-effort `aliasToConcept` (ConceptAliases + linked
+ * NamingEntries/NamingTermMappings) and `namingCanonicalByTerm` (unlinked
+ * HIGH-confidence Naming Center renames/incorrect terms/abbreviations) so
+ * `resolveConceptCandidates` canonicalizes legacy/unofficial names before
+ * cosine matching or minting (#3480).
+ *
  * @param {import('@sap/cds/apis/services').Service} db
- * @returns {Promise<{bySlug: Map<string, {ID: string, slug: string, name: string}>, embeddings: Map<string, Float32Array>}>}
+ * @returns {Promise<{
+ *   bySlug: Map<string, {ID: string, slug: string, name: string}>,
+ *   embeddings: Map<string, Float32Array>,
+ *   retiredBySlug: Map<string, {ID: string, slug: string, name: string}>,
+ *   aliasToConcept: Map<string, {ID: string, slug: string, name: string}>,
+ *   namingCanonicalByTerm: Map<string, {entryId: string, slug: string, canonicalName: string}>,
+ * }>}
  */
 export async function loadConceptRegistry(db) {
   const bySlug = new Map();
+  const byId = new Map();
   const embeddings = new Map();
   const retiredBySlug = new Map();
+  const aliasToConcept = new Map();
+  const namingCanonicalByTerm = new Map();
 
-  const { Concepts } = cds.entities(NAMESPACE);
+  const { Concepts, ConceptAliases, NamingEntries, NamingTermMappings } = cds.entities(NAMESPACE);
 
   // Metadata pass (CDS QL is safe — no LOB). Pull status so we can split
   // ACTIVE (dedup target + embed registry) from RETIRED (reactivation target).
@@ -71,12 +95,126 @@ export async function loadConceptRegistry(db) {
     .where({ status: { in: ['ACTIVE', 'RETIRED'] } });
   for (const r of metaRows) {
     if (!r.slug) continue;
+    const rec = { ID: r.ID, slug: r.slug, name: r.name ?? '' };
     if (r.status === 'RETIRED') {
-      retiredBySlug.set(r.slug, { ID: r.ID, slug: r.slug, name: r.name ?? '' });
+      retiredBySlug.set(r.slug, rec);
     } else {
-      bySlug.set(r.slug, { ID: r.ID, slug: r.slug, name: r.name ?? '' });
+      bySlug.set(r.slug, rec);
+      byId.set(r.ID, rec);
     }
   }
+
+  // Best-effort alias + Naming Center canonicalization tables (#3480).
+  // Scalar columns only — never selects embedding or NCLOB columns.
+  // Guardrails:
+  //   - Ignore unreviewed `source = 'LLM'` ConceptAliases so noisy LLM aliases
+  //     cannot force deterministic merges without cosine verification.
+  //   - Require >= 3 chars for abbreviations/alias keys (rejects ambiguous 2-char
+  //     tokens like "ai" or "ui").
+  //   - For unlinked NamingEntries, only register developer-relevant entries
+  //     (`isInLocalBundle = true`) or explicit HIGH-confidence rename/incorrect
+  //     mappings (>= 4 chars) so non-developer consulting services never rewrite
+  //     unrelated concepts.
+  const registerAlias = (rawKey, concept, minLen = 3) => {
+    const k = String(rawKey || '').trim().toLowerCase();
+    if (!k || k.length < minLen) return;
+    if (!aliasToConcept.has(k)) aliasToConcept.set(k, concept);
+    const kSlug = toConceptSlug(k);
+    if (kSlug && kSlug.length >= minLen && !aliasToConcept.has(kSlug)) {
+      aliasToConcept.set(kSlug, concept);
+    }
+  };
+
+  const registerNamingCanonical = (rawKey, entry, minLen = 4) => {
+    const k = String(rawKey || '').trim().toLowerCase();
+    if (!k || k.length < minLen) return;
+    if (!namingCanonicalByTerm.has(k)) namingCanonicalByTerm.set(k, entry);
+    const kSlug = toConceptSlug(k);
+    if (kSlug && kSlug.length >= minLen && !namingCanonicalByTerm.has(kSlug)) {
+      namingCanonicalByTerm.set(kSlug, entry);
+    }
+  };
+
+  try {
+    if (ConceptAliases) {
+      const aliasRows = await db.run(
+        SELECT.from(ConceptAliases).columns('concept_ID', 'aliasLower', 'source'),
+      );
+      for (const a of aliasRows || []) {
+        if (String(a.source || '').toUpperCase() === 'LLM') continue;
+        const concept = byId.get(a.concept_ID);
+        if (concept && a.aliasLower) registerAlias(a.aliasLower, concept, 3);
+      }
+    }
+  } catch { /* ConceptAliases optional in minimal test DBs */ }
+
+  try {
+    if (NamingEntries) {
+      const namingRows = await db.run(
+        SELECT.from(NamingEntries)
+          .columns('ID', 'slug', 'canonicalName', 'approvedAbbreviation', 'concept_ID', 'status', 'isInLocalBundle'),
+      );
+      const namingById = new Map();
+      for (const n of namingRows || []) {
+        if (n.status && n.status !== 'Approved') continue;
+        if (!n.ID || !n.canonicalName) continue;
+        const entryInfo = {
+          entryId: n.ID,
+          slug: toConceptSlug(n.canonicalName) || n.slug,
+          canonicalName: n.canonicalName,
+          conceptId: n.concept_ID || null,
+          isInLocalBundle: Boolean(n.isInLocalBundle),
+        };
+        namingById.set(n.ID, entryInfo);
+
+        const linkedConcept = n.concept_ID ? byId.get(n.concept_ID) : null;
+        if (linkedConcept) {
+          registerAlias(n.canonicalName, linkedConcept, 3);
+          if (n.slug) registerAlias(n.slug, linkedConcept, 3);
+          if (n.approvedAbbreviation) {
+            for (const part of String(n.approvedAbbreviation).split(';')) {
+              registerAlias(part, linkedConcept, 3);
+            }
+          }
+        } else if (entryInfo.isInLocalBundle) {
+          registerNamingCanonical(n.canonicalName, entryInfo, 4);
+          if (n.approvedAbbreviation) {
+            for (const part of String(n.approvedAbbreviation).split(';')) {
+              const trimmed = part.trim();
+              if (trimmed.length >= 3) registerNamingCanonical(trimmed, entryInfo, 3);
+            }
+          }
+        }
+      }
+
+      if (NamingTermMappings && namingById.size > 0) {
+        const mappingRows = await db.run(
+          SELECT.from(NamingTermMappings)
+            .columns('entry_ID', 'termLower', 'kind')
+            .where({
+              confidence: 'HIGH',
+              kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM', 'APPROVED_ABBR', 'CANONICAL_NAME'] },
+            }),
+        );
+        for (const m of mappingRows || []) {
+          const entryInfo = namingById.get(m.entry_ID);
+          if (!entryInfo || !m.termLower) continue;
+          const linkedConcept = entryInfo.conceptId ? byId.get(entryInfo.conceptId) : null;
+          if (linkedConcept) {
+            registerAlias(m.termLower, linkedConcept, 3);
+          } else if (
+            entryInfo.isInLocalBundle
+            || m.kind === 'DEPRECATED_NAME'
+            || m.kind === 'TRANCHE_RENAME'
+            || m.kind === 'INCORRECT_TERM'
+          ) {
+            const minLen = m.kind === 'APPROVED_ABBR' ? 3 : 4;
+            registerNamingCanonical(m.termLower, entryInfo, minLen);
+          }
+        }
+      }
+    }
+  } catch { /* NamingEntries optional in minimal test DBs */ }
 
   // Embedding pass.
   if (isHana(db)) {
@@ -102,7 +240,7 @@ export async function loadConceptRegistry(db) {
     }
   }
 
-  return { bySlug, embeddings, retiredBySlug };
+  return { bySlug, embeddings, retiredBySlug, aliasToConcept, namingCanonicalByTerm };
 }
 
 /**
@@ -197,8 +335,58 @@ export async function resolveConceptCandidates({
       continue;
     }
 
+    // 1b. Alias / linked Naming Center match (#3480) → resolve to existing
+    //     ACTIVE canonical concept without embedding or minting a duplicate.
+    const nameLower = c.name ? String(c.name).trim().toLowerCase() : '';
+    const slugLower = String(c.slug).trim().toLowerCase();
+    const aliasHit = registry.aliasToConcept?.get(nameLower)
+      || registry.aliasToConcept?.get(slugLower);
+    if (aliasHit) {
+      counters.merged++;
+      log?.info?.(
+        `resolveConceptCandidates: resolved "${c.slug}" via alias/naming to "${aliasHit.slug}" (${aliasHit.ID})`,
+      );
+      resolved.push({
+        slug: c.slug,
+        conceptId: aliasHit.ID,
+        action: 'merged',
+        confidence: c.confidence,
+      });
+      continue;
+    }
+
+    // 1c. Unlinked Naming Center canonicalization (#3480) → if candidate uses a
+    //     deprecated/incorrect SAP product name or abbreviation, rewrite its
+    //     effective slug/name to the official brand-approved canonicalName.
+    let effectiveSlug = c.slug;
+    let effectiveName = c.name;
+    let namingEntryId = null;
+    const namingHit = registry.namingCanonicalByTerm?.get(nameLower)
+      || registry.namingCanonicalByTerm?.get(slugLower);
+    if (namingHit) {
+      effectiveSlug = namingHit.slug || c.slug;
+      effectiveName = namingHit.canonicalName || c.name;
+      namingEntryId = namingHit.entryId || null;
+
+      // Re-check exact ACTIVE registry under the canonical slug.
+      const canonicalExisting = registry.bySlug.get(effectiveSlug);
+      if (canonicalExisting) {
+        counters.merged++;
+        log?.info?.(
+          `resolveConceptCandidates: canonicalized "${c.slug}" -> "${effectiveSlug}" (${canonicalExisting.ID})`,
+        );
+        resolved.push({
+          slug: c.slug,
+          conceptId: canonicalExisting.ID,
+          action: 'merged',
+          confidence: c.confidence,
+        });
+        continue;
+      }
+    }
+
     // 2. Already pending from earlier in this call → reuse the pending ID.
-    const alreadyPending = newSlugToPendingId.get(c.slug);
+    const alreadyPending = newSlugToPendingId.get(c.slug) || newSlugToPendingId.get(effectiveSlug);
     if (alreadyPending) {
       resolved.push({
         slug: c.slug,
@@ -212,10 +400,10 @@ export async function resolveConceptCandidates({
     // 2b. Retired slug re-proposed (#1115). Resolve to the retired concept's
     // ID with action 'reactivated'; the caller flips it back to ACTIVE in-tx.
     // Skipping the embed/mint avoids a UNIQUE(slug) violation on INSERT.
-    const retired = registry.retiredBySlug?.get(c.slug);
+    const retired = registry.retiredBySlug?.get(c.slug) || registry.retiredBySlug?.get(effectiveSlug);
     if (retired) {
       counters.reactivated++;
-      log?.info?.(`resolveConceptCandidates: reactivating retired "${c.slug}" (${retired.ID})`);
+      log?.info?.(`resolveConceptCandidates: reactivating retired "${retired.slug}" (${retired.ID})`);
       resolved.push({
         slug: c.slug,
         conceptId: retired.ID,
@@ -225,20 +413,20 @@ export async function resolveConceptCandidates({
       continue;
     }
 
-    // 3. Novel slug. Embed `name` (consistent with the tutorial cron — see
+    // 3. Novel slug. Embed `effectiveName` (consistent with the tutorial cron — see
     //    header comment for why) and probe for a near-dup.
-    if (!c.name) {
+    if (!effectiveName) {
       counters.skippedNoEmbed++;
       log?.warn?.(`resolveConceptCandidates: candidate slug "${c.slug}" has no name; cannot embed`);
       continue;
     }
     let candidateVec;
     try {
-      const [vec] = await embed([c.name], embeddingModel);
+      const [vec] = await embed([effectiveName], embeddingModel);
       candidateVec = vec;
     } catch (err) {
       counters.skippedNoEmbed++;
-      log?.warn?.(`resolveConceptCandidates: embed failed for "${c.slug}": ${err.message}`);
+      log?.warn?.(`resolveConceptCandidates: embed failed for "${effectiveSlug}": ${err.message}`);
       continue;
     }
     if (!candidateVec) {
@@ -250,7 +438,7 @@ export async function resolveConceptCandidates({
     if (match.conceptId && match.sim > mergeThreshold) {
       counters.merged++;
       log?.info?.(
-        `resolveConceptCandidates: merged "${c.slug}" into ${match.conceptId} (sim=${match.sim.toFixed(3)})`,
+        `resolveConceptCandidates: merged "${effectiveSlug}" into ${match.conceptId} (sim=${match.sim.toFixed(3)})`,
       );
       resolved.push({
         slug: c.slug,
@@ -270,8 +458,9 @@ export async function resolveConceptCandidates({
     );
     pendingMints.push({
       ID: newId,
-      slug: c.slug,
-      name: c.name,
+      slug: effectiveSlug,
+      name: effectiveName,
+      ...(namingEntryId ? { namingEntryId } : {}),
       embeddingBuf,
       // embeddingVec lets callers warm their in-memory registry post-tx
       // without re-decoding the Buffer. Required by extract-concepts-job's
@@ -279,6 +468,7 @@ export async function resolveConceptCandidates({
       embeddingVec: candidateVec,
     });
     newSlugToPendingId.set(c.slug, newId);
+    newSlugToPendingId.set(effectiveSlug, newId);
     counters.minted++;
     resolved.push({
       slug: c.slug,
@@ -364,6 +554,20 @@ export async function insertMintedConcept({ db, tx, entry }) {
     // slug-canonical: pre-canonicalized
     SELECT.from(Concepts).columns('ID', 'status').where({ slug: entry.slug }),
   );
+  const linkNamingEntryIfProvided = async (conceptId) => {
+    if (!entry.namingEntryId) return;
+    try {
+      const { NamingEntries } = cds.entities(NAMESPACE);
+      if (NamingEntries) {
+        await runner.run(
+          UPDATE(NamingEntries)
+            .set({ concept_ID: conceptId })
+            .where({ ID: entry.namingEntryId, concept_ID: null }),
+        );
+      }
+    } catch { /* best-effort linkage */ }
+  };
+
   if (existing.length > 0) {
     // Deterministic pick if the table already carries duplicates: prefer an
     // ACTIVE row, else a RETIRED one; break ties on ID so re-runs converge on
@@ -374,7 +578,9 @@ export async function insertMintedConcept({ db, tx, entry }) {
     const active = existing.filter((r) => statusOf(r) === 'ACTIVE').sort(byId);
     if (active.length > 0) {
       // Already ACTIVE — reuse it, never insert a second ACTIVE row.
-      return { ID: idOf(active[0]), action: 'reused' };
+      const activeId = idOf(active[0]);
+      await linkNamingEntryIfProvided(activeId);
+      return { ID: activeId, action: 'reused' };
     }
     const retired = existing.filter((r) => statusOf(r) === 'RETIRED').sort(byId);
     if (retired.length > 0) {
@@ -386,6 +592,7 @@ export async function insertMintedConcept({ db, tx, entry }) {
           .set({ status: 'ACTIVE', lastSeenAt: entry.lastSeenAt })
           .where({ ID: reuseId }),
       );
+      await linkNamingEntryIfProvided(reuseId);
       return { ID: reuseId, action: 'reactivated' };
     }
     // Only MERGED/VETOED rows exist for this slug: those are intentional
@@ -418,5 +625,6 @@ export async function insertMintedConcept({ db, tx, entry }) {
     // directly alongside the CQL INSERT.
     await runner.run(INSERT.into(Concepts).entries({ ...row, embeddingVec: vecLiteral }));
   }
+  await linkNamingEntryIfProvided(entry.ID);
   return { ID: entry.ID, action: 'minted' };
 }

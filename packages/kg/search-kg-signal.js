@@ -25,7 +25,15 @@
 
 import { embed as embedInputs } from '@tutorials/core/embedding-client.js';
 import { topConceptsByCosine } from './concept-embedding-query.js';
-import { fetchEdges, fetchConceptsByIds, fetchLinks, fetchCommunityFingerprints, fetchCommunityMembers } from './_search-fetches.js';
+import {
+  fetchEdges,
+  fetchConceptsByIds,
+  fetchLinks,
+  fetchCommunityFingerprints,
+  fetchCommunityMembers,
+  resolveNamingConceptSeeds,
+  mergeConceptSeeds,
+} from './_search-fetches.js';
 import * as metrics from '@tutorials/core/metrics.js';
 import cds from '@sap/cds';
 
@@ -266,8 +274,10 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
   const timedOut = () => Date.now() >= deadline;
 
   try {
-    // ---- 1. Embed the query.
-    let queryVector;
+    // ---- 1. Embed the query (with deterministic Naming/Alias fallback if
+    //         embedding fails so known SAP product names/acronyms still resolve).
+    let queryVector = null;
+    let embedFailed = false;
     try {
       const clientToUse = embedClient || _testEmbedClient;
       if (clientToUse) {
@@ -286,21 +296,36 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
       }
       LOG.warn('search-kg-signal embed failed', err.message);
       metrics.counter('search.kg.error');
-      // Do NOT cache non-timeout embed failures — transient errors deserve retry.
-      const empty = makeEmpty('embed_failed');
-      empty.latencyMs = Date.now() - t0;
-      metrics.observe('search.kg.rerank.ms', empty.latencyMs);
-      return empty;
+      embedFailed = true;
     }
     if (timedOut()) return _finalizeTimeout({ key, t0 });
 
-    // ---- 2. Top-N cosine over Concepts.embedding (publish gate inside helper).
-    const seeds = await raceDeadline(
-      topConceptsByCosine({ db, queryVector, limit: MAX_SEED_CONCEPTS }),
+    // ---- 2. Top-N cosine over Concepts.embedding + deterministic Naming/Alias
+    //         concept seeds (#3480), run sequentially on the db handle so
+    //         in-memory SQLite pools never open a second blank database.
+    let cosineSeeds = [];
+    if (!embedFailed && queryVector) {
+      const cosineRes = await raceDeadline(
+        topConceptsByCosine({ db, queryVector, limit: MAX_SEED_CONCEPTS }),
+        deadline,
+      );
+      if (cosineRes === DEADLINE) return _finalizeTimeout({ key, t0 });
+      cosineSeeds = cosineRes || [];
+    }
+    const namingSeeds = await raceDeadline(
+      resolveNamingConceptSeeds(db, phrase, MAX_SEED_CONCEPTS),
       deadline,
     );
-    if (seeds === DEADLINE) return _finalizeTimeout({ key, t0 });
+    if (namingSeeds === DEADLINE) return _finalizeTimeout({ key, t0 });
+    const seeds = mergeConceptSeeds(cosineSeeds, namingSeeds, MAX_SEED_CONCEPTS);
     if (!seeds || seeds.length === 0) {
+      if (embedFailed) {
+        // Do NOT cache non-timeout embed failures — transient errors deserve retry.
+        const empty = makeEmpty('embed_failed');
+        empty.latencyMs = Date.now() - t0;
+        metrics.observe('search.kg.rerank.ms', empty.latencyMs);
+        return empty;
+      }
       const empty = makeEmpty('kg_empty');
       empty.latencyMs = Date.now() - t0;
       cachePut(key, empty, CACHE_TTL_EMPTY_MS);
@@ -317,16 +342,14 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
     const boosted = new Map(seeds.map((s) => [s.id, { ...s }]));
     const neighbourIds = new Set();
     for (const e of edges) {
-      // Don't re-boost a seed that happens to be another seed's target.
-      if (boosted.has(e.target_id) && seedById.has(e.target_id)) continue;
       const src = seedById.get(e.source_id);
       if (!src) continue;
       const boost = WALK_BOOST * src.score * (Number(e.confidence) || 0);
-      neighbourIds.add(e.target_id);
       const existing = boosted.get(e.target_id);
       if (existing) {
         existing.score = Math.max(existing.score, boost);
       } else {
+        neighbourIds.add(e.target_id);
         boosted.set(e.target_id, { id: e.target_id, score: boost });
       }
     }
