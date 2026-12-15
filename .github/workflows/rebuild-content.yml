@@ -482,11 +482,9 @@ jobs:
       # Safe to skip install on hit: neither package.json has install/prepare/
       # postinstall lifecycle scripts, so nothing outside node_modules is
       # produced at install time.
-      - name: Publish Monitor — init & setup
+      - name: Publish Monitor — init metadata
         continue-on-error: true
         env:
-          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
-          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           RAW_CHANNEL: ${{ steps.env.outputs.target }}
           RAW_MODE: ${{ steps.mode-override.outputs.effective_mode || steps.mode.outputs.effective_mode }}
           RAW_SLUG: ${{ inputs.slug || steps.mode.outputs.dispatch_slug }}
@@ -518,7 +516,18 @@ jobs:
             ];
             fs.appendFileSync(process.env.GITHUB_ENV, lines.join("\n") + "\n");
           '
+
+      # Separate step so GITHUB_ENV variables written above (PM_CHANNEL,
+      # PM_SLUGS, PM_PR_NUMBER, PM_ACTOR, etc.) are loaded in process.env.
+      - name: Publish Monitor — setup phase
+        continue-on-error: true
+        env:
+          PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          TARGET_CHANNEL: ${{ steps.env.outputs.target }}
+        run: |
           node scripts/report-publish-monitor.cjs \
+            --channel "${TARGET_CHANNEL:-prod}" \
             --phase setup --status RUNNING --progress 10 \
             --label "Setting up build environment" \
             --log "Content rebuild started"

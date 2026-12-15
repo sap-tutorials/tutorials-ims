@@ -341,11 +341,24 @@ export async function recordPublishMonitorEvent(payload) {
     };
   }
 
-  // Preserve the established channel on an existing run so secondary reporters
-  // (e.g. publish-content.ts without PM_CHANNEL) can never flip a DEV run to PROD.
-  const channel = existing?.channel
-    ? existing.channel
-    : normalizeChannel(payload.channel);
+  // Preserve an established non-prod channel on an existing run so secondary reporters
+  // (e.g. publish-content.ts without PM_CHANNEL) can never flip a QA/DEV run to PROD.
+  // However, if the initial event omitted `channel` (defaulting to 'prod') and a later
+  // phase explicitly declares 'qa' or 'dev', allow correcting the defaulted 'prod' row.
+  const rawIncomingChannel = String(payload.channel ?? '').trim().toLowerCase();
+  const explicitIncomingChannel = VALID_CHANNELS.has(rawIncomingChannel) ? rawIncomingChannel : null;
+  let channel;
+  if (!existing?.channel) {
+    channel = explicitIncomingChannel || normalizeChannel(payload.channel);
+  } else if (
+    existing.channel === 'prod' &&
+    explicitIncomingChannel &&
+    explicitIncomingChannel !== 'prod'
+  ) {
+    channel = explicitIncomingChannel;
+  } else {
+    channel = existing.channel;
+  }
   const mode = payload.mode ? normalizeMode(payload.mode) : (existing?.mode || 'full');
   const nextStatus = incomingStatus || (existing?.status || 'RUNNING');
 

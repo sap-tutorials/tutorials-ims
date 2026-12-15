@@ -152,13 +152,18 @@ function buildPayload(args, env) {
   const prNum = Number(args['pr-number'] || env.PM_PR_NUMBER);
   const progress = args.progress !== undefined && args.progress !== '' ? Number(args.progress) : undefined;
   const runNum = Number(env.GITHUB_RUN_NUMBER);
-  const channel = (args.channel || env.PM_CHANNEL || '').trim().toLowerCase() || undefined;
+  const workflowName = args.workflow || env.PM_WORKFLOW || env.GITHUB_WORKFLOW || undefined;
+  const explicitChannel = (args.channel || env.PM_CHANNEL || env.CHANNEL || '').trim().toLowerCase();
+  const inferredChannel = !explicitChannel && workflowName && /(?:^|[-_/\s(])qa(?:$|[-_/\s.)])/i.test(workflowName)
+    ? 'qa'
+    : '';
+  const channel = explicitChannel || inferredChannel || undefined;
 
   const payload = {
     githubRunId: runId,
     githubRunNumber: Number.isFinite(runNum) && runNum > 0 ? runNum : undefined,
     githubRunUrl: `${serverUrl}/${repo}/actions/runs/${rawRunId}`,
-    workflowName: args.workflow || env.PM_WORKFLOW || env.GITHUB_WORKFLOW || undefined,
+    workflowName,
     channel,
     mode: args.mode || env.PM_MODE || undefined,
     triggerEvent: args['trigger-event'] || env.PM_TRIGGER_EVENT || env.GITHUB_EVENT_NAME || undefined,
