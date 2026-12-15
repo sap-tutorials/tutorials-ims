@@ -309,7 +309,15 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     expect(del).toEqual({ deleted: true });
   });
 
-  it('upsertTableMapping & deleteTableMapping enforce non-PII entity allowlist', async () => {
+  it('upsertTableMapping & deleteTableMapping enforce non-PII entity allowlist, support updates, and block anonymous callers', async () => {
+    await expect(
+      asAnon().send('upsertTableMapping', {
+        slug: 'core',
+        subjectClassIri: 'https://developers.sap.com/kg/Concept',
+        cdsEntityName: 'com.sap.developers.ims.Concepts',
+      })
+    ).rejects.toThrow();
+
     await expect(
       asAdmin().send('upsertTableMapping', {
         slug: 'core',
@@ -317,6 +325,15 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
         cdsEntityName: 'com.sap.developers.ims.Users',
       })
     ).rejects.toThrow(/not in the non-PII mapping allowlist/i);
+
+    await expect(
+      asAdmin().send('upsertTableMapping', {
+        slug: 'core',
+        subjectClassIri: 'https://developers.sap.com/kg/Concept',
+        mappingKind: 'INVALID_KIND',
+        cdsEntityName: 'com.sap.developers.ims.Concepts',
+      })
+    ).rejects.toThrow(/Invalid mappingKind/i);
 
     const created = await asAdmin().send('upsertTableMapping', {
       slug: 'core',
@@ -326,8 +343,40 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
       cdsEntityName: 'com.sap.developers.ims.ConceptEdges',
       keyColumn: 'SOURCE_ID',
       valueColumn: 'TARGET_ID',
+      notes: 'Initial edge mapping',
     });
     expect(created.ID).toBeTruthy();
+    expect(created.hanaTableName).toBe('COM_SAP_DEVELOPERS_IMS_CONCEPTEDGES');
+
+    // Update existing mapping by mappingId
+    const updated = await asAdmin().send('upsertTableMapping', {
+      slug: 'core',
+      mappingId: created.ID,
+      subjectClassIri: 'https://developers.sap.com/kg/Concept',
+      predicateIri: 'https://developers.sap.com/kg/relatedTo',
+      mappingKind: 'JOIN_EDGE',
+      cdsEntityName: 'com.sap.developers.ims.ConceptEdges',
+      keyColumn: 'SOURCE_ID',
+      valueColumn: 'TARGET_ID',
+      notes: 'Updated edge mapping',
+    });
+    expect(updated.ID).toBe(created.ID);
+    expect(updated.notes).toBe('Updated edge mapping');
+
+    // Unknown mappingId returns 404
+    await expect(
+      asAdmin().send('upsertTableMapping', {
+        slug: 'core',
+        mappingId: '00000000-0000-0000-0000-000000000099',
+        subjectClassIri: 'https://developers.sap.com/kg/Concept',
+        cdsEntityName: 'com.sap.developers.ims.ConceptEdges',
+      })
+    ).rejects.toThrow(/Table mapping not found/i);
+
+    // Anonymous cannot delete
+    await expect(
+      asAnon().send('deleteTableMapping', { mappingId: created.ID })
+    ).rejects.toThrow();
 
     const del = await asAdmin().send('deleteTableMapping', { mappingId: created.ID });
     expect(del).toEqual({ deleted: true });

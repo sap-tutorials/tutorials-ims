@@ -7,6 +7,9 @@ import StudioShellBar from './components/StudioShellBar';
 import OntologyCanvas, { type OntologyCanvasExportHandle } from './components/OntologyCanvas';
 import PrefixManagerDialog from './components/PrefixManagerDialog';
 import SaveRevisionDialog from './components/SaveRevisionDialog';
+import OntologyInspector from './components/inspector/OntologyInspector';
+import SampleInstancesDrawer from './components/drawers/SampleInstancesDrawer';
+import HanaMappingDrawer from './components/drawers/HanaMappingDrawer';
 import { useOntologyStore } from './store/useOntologyStore';
 import type { CanvasExportFormat } from './lib/canvas-export';
 
@@ -19,9 +22,17 @@ export default function App() {
   const loadError = useOntologyStore((s) => s.loadError);
   const notice = useOntologyStore((s) => s.notice);
   const clearNotice = useOntologyStore((s) => s.clearNotice);
+  const inspectorOpen = useOntologyStore((s) => s.inspectorOpen);
+  const setInspectorOpen = useOntologyStore((s) => s.setInspectorOpen);
+  const toggleInspector = useOntologyStore((s) => s.toggleInspector);
+  const selectedIri = useOntologyStore((s) => s.selectedIri);
+  const classes = useOntologyStore((s) => s.classes);
 
   const [prefixDialogOpen, setPrefixDialogOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [sampleInstancesClassIri, setSampleInstancesClassIri] = useState<string | null>(null);
+  const [hanaMappingsOpen, setHanaMappingsOpen] = useState(false);
+  const [hanaMappingsClassIri, setHanaMappingsClassIri] = useState<string | null>(null);
   const [splitPercent, setSplitPercent] = useState(56);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasExportRef = useRef<OntologyCanvasExportHandle | null>(null);
@@ -37,6 +48,24 @@ export default function App() {
   const handleExportCanvasImage = useCallback((format: CanvasExportFormat) => {
     void canvasExportRef.current?.exportImage(format);
   }, []);
+
+  const handleOpenSampleInstances = useCallback((classIri: string) => {
+    setSampleInstancesClassIri(classIri);
+  }, []);
+
+  const handleOpenHanaMappings = useCallback(
+    (classIri: string | null) => {
+      const resolvedClassIri =
+        classIri !== undefined
+          ? classIri
+          : selectedIri && classes.some((c) => c.iri === selectedIri)
+            ? selectedIri
+            : null;
+      setHanaMappingsClassIri(resolvedClassIri);
+      setHanaMappingsOpen(true);
+    },
+    [selectedIri, classes]
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -69,6 +98,12 @@ export default function App() {
         onOpenPrefixManager={() => setPrefixDialogOpen(true)}
         onOpenSaveDialog={() => setSaveDialogOpen(true)}
         onExportCanvasImage={handleExportCanvasImage}
+        onToggleInspector={toggleInspector}
+        onOpenHanaMappings={() =>
+          handleOpenHanaMappings(
+            selectedIri && classes.some((c) => c.iri === selectedIri) ? selectedIri : null
+          )
+        }
       />
 
       {notice && (
@@ -89,43 +124,53 @@ export default function App() {
           </Button>
         </main>
       ) : (
-        <main className="studio-workspace" ref={splitContainerRef}>
+        <main className="studio-workspace">
           {isLoading && (
             <div className="studio-loading-overlay">
               <BusyIndicator active size="L" text="Loading Knowledge Graph ontology…" />
             </div>
           )}
 
-          <div className="split-left" style={{ width: `${splitPercent}%` }}>
-            <OntologyCanvas onRegisterExportHandle={handleRegisterExportHandle} />
+          <div className="studio-split-area" ref={splitContainerRef}>
+            <div className="split-left" style={{ width: `${splitPercent}%` }}>
+              <OntologyCanvas onRegisterExportHandle={handleRegisterExportHandle} />
+            </div>
+
+            <div
+              className="split-divider"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize Visual Canvas and Turtle Editor panes"
+              tabIndex={0}
+              onPointerDown={() => {
+                draggingRef.current = true;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') setSplitPercent((p) => Math.max(24, p - 4));
+                if (e.key === 'ArrowRight') setSplitPercent((p) => Math.min(78, p + 4));
+              }}
+            />
+
+            <div className="split-right" style={{ width: `${100 - splitPercent}%` }}>
+              <Suspense
+                fallback={
+                  <div className="monaco-loading">
+                    <Text>Loading Turtle 1.1 Editor…</Text>
+                  </div>
+                }
+              >
+                <TurtleEditor />
+              </Suspense>
+            </div>
           </div>
 
-          <div
-            className="split-divider"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize Visual Canvas and Turtle Editor panes"
-            tabIndex={0}
-            onPointerDown={() => {
-              draggingRef.current = true;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') setSplitPercent((p) => Math.max(24, p - 4));
-              if (e.key === 'ArrowRight') setSplitPercent((p) => Math.min(78, p + 4));
-            }}
-          />
-
-          <div className="split-right" style={{ width: `${100 - splitPercent}%` }}>
-            <Suspense
-              fallback={
-                <div className="monaco-loading">
-                  <Text>Loading Turtle 1.1 Editor…</Text>
-                </div>
-              }
-            >
-              <TurtleEditor />
-            </Suspense>
-          </div>
+          {inspectorOpen && (
+            <OntologyInspector
+              onOpenSampleInstances={handleOpenSampleInstances}
+              onOpenHanaMappings={handleOpenHanaMappings}
+              onClose={() => setInspectorOpen(false)}
+            />
+          )}
         </main>
       )}
 
@@ -137,6 +182,18 @@ export default function App() {
       <SaveRevisionDialog
         open={saveDialogOpen}
         onClose={() => setSaveDialogOpen(false)}
+      />
+
+      <SampleInstancesDrawer
+        open={Boolean(sampleInstancesClassIri)}
+        classIri={sampleInstancesClassIri}
+        onClose={() => setSampleInstancesClassIri(null)}
+      />
+
+      <HanaMappingDrawer
+        open={hanaMappingsOpen}
+        classIri={hanaMappingsClassIri}
+        onClose={() => setHanaMappingsOpen(false)}
       />
     </div>
   );

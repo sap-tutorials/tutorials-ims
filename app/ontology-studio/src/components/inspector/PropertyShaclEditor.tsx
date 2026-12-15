@@ -1,0 +1,420 @@
+import { useMemo, useState } from 'react';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { Input } from '@ui5/webcomponents-react/Input';
+import { Label } from '@ui5/webcomponents-react/Label';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
+import { Option } from '@ui5/webcomponents-react/Option';
+import { Select } from '@ui5/webcomponents-react/Select';
+import { TextArea } from '@ui5/webcomponents-react/TextArea';
+import acceptIcon from '@ui5/webcomponents-icons/dist/accept.js';
+import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
+import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
+import {
+  KNOWN_DATATYPES,
+  compactIri,
+  expandIri,
+} from '@tutorials/ontology/constants.js';
+import type {
+  ClassPropertyInfo,
+  DatatypePropertyInfo,
+} from '@tutorials/ontology/rdf-model.js';
+import { useOntologyStore } from '../../store/useOntologyStore';
+
+export interface PropertyShaclEditorProps {
+  classIri: string;
+  mode: 'create' | 'edit';
+  property?: ClassPropertyInfo;
+  datatypeDef?: DatatypePropertyInfo;
+  readOnly: boolean;
+  onDone: () => void;
+}
+
+export function validateRegexPattern(pattern: string): string | null {
+  if (!pattern) return null;
+  try {
+    // eslint-disable-next-line no-new
+    new RegExp(pattern);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : 'Invalid regular expression';
+  }
+}
+
+export function parseOptionalInt(raw: string): { value: number | null; error: string | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: null };
+  if (!/^-?\d+$/.test(trimmed)) {
+    return { value: null, error: `"${trimmed}" must be an integer` };
+  }
+  const num = Number.parseInt(trimmed, 10);
+  return { value: num, error: null };
+}
+
+export default function PropertyShaclEditor({
+  classIri,
+  mode,
+  property,
+  datatypeDef,
+  readOnly,
+  onDone,
+}: PropertyShaclEditorProps) {
+  const prefixes = useOntologyStore((s) => s.prefixes);
+  const workspace = useOntologyStore((s) => s.workspace);
+  const applyCommand = useOntologyStore((s) => s.applyCommand);
+
+  const defaultPrefix = workspace?.defaultPrefix || 'kg';
+
+  const datatypeOptions = useMemo(() => {
+    const list = [...KNOWN_DATATYPES].map((iri) => ({
+      iri,
+      curie: compactIri(iri, prefixes),
+    }));
+    if (property?.datatype && !KNOWN_DATATYPES.has(property.datatype)) {
+      list.unshift({
+        iri: property.datatype,
+        curie: compactIri(property.datatype, prefixes),
+      });
+    }
+    return list;
+  }, [prefixes, property?.datatype]);
+
+  const [propNameInput, setPropNameInput] = useState(property?.pathCurie || '');
+  const [label, setLabel] = useState(property?.name || property?.label || datatypeDef?.label || '');
+  const [description, setDescription] = useState(
+    property?.description || property?.comment || datatypeDef?.comment || ''
+  );
+  const [datatypeIri, setDatatypeIri] = useState(
+    property?.datatype || datatypeDef?.ranges?.[0] || 'http://www.w3.org/2001/XMLSchema#string'
+  );
+  const [minCountStr, setMinCountStr] = useState(
+    property?.minCount !== null && property?.minCount !== undefined ? String(property.minCount) : ''
+  );
+  const [maxCountStr, setMaxCountStr] = useState(
+    property?.maxCount !== null && property?.maxCount !== undefined ? String(property.maxCount) : ''
+  );
+  const [pattern, setPattern] = useState(property?.pattern || '');
+  const [inValuesStr, setInValuesStr] = useState(
+    property?.inValues?.length ? property.inValues.join(', ') : ''
+  );
+  const [orderStr, setOrderStr] = useState(
+    property?.order !== null && property?.order !== undefined ? String(property.order) : ''
+  );
+  const [confirmDeleteProp, setConfirmDeleteProp] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const patternError = useMemo(() => validateRegexPattern(pattern.trim()), [pattern]);
+  const minParsed = useMemo(() => parseOptionalInt(minCountStr), [minCountStr]);
+  const maxParsed = useMemo(() => parseOptionalInt(maxCountStr), [maxCountStr]);
+  const orderParsed = useMemo(() => parseOptionalInt(orderStr), [orderStr]);
+
+  const cardinalityError = useMemo(() => {
+    if (minParsed.error) return `sh:minCount — ${minParsed.error}`;
+    if (maxParsed.error) return `sh:maxCount — ${maxParsed.error}`;
+    if (orderParsed.error) return `sh:order — ${orderParsed.error}`;
+    if (minParsed.value !== null && minParsed.value < 0) {
+      return 'sh:minCount cannot be negative.';
+    }
+    if (maxParsed.value !== null && maxParsed.value < 0) {
+      return 'sh:maxCount cannot be negative.';
+    }
+    if (
+      minParsed.value !== null &&
+      maxParsed.value !== null &&
+      maxParsed.value < minParsed.value
+    ) {
+      return `sh:maxCount (${maxParsed.value}) cannot be less than sh:minCount (${minParsed.value}).`;
+    }
+    return null;
+  }, [minParsed, maxParsed, orderParsed]);
+
+  const validationError = submitError || patternError || cardinalityError;
+
+  const resolvePathIri = (): string | null => {
+    if (mode === 'edit' && property) return property.path;
+    const raw = propNameInput.trim();
+    if (!raw) {
+      setSubmitError(`Enter a property CURIE or local name (e.g. ${defaultPrefix}:difficulty).`);
+      return null;
+    }
+    const candidate =
+      raw.includes(':') || raw.startsWith('http://') || raw.startsWith('https://')
+        ? raw
+        : `${defaultPrefix}:${raw.replace(/\s+/g, '')}`;
+    const expanded = expandIri(candidate, prefixes);
+    if (!expanded || (!expanded.startsWith('http://') && !expanded.startsWith('https://'))) {
+      setSubmitError(`Could not expand "${candidate}". Use a declared prefix or full http(s):// IRI.`);
+      return null;
+    }
+    return expanded;
+  };
+
+  const handleSave = () => {
+    if (readOnly) return;
+    setSubmitError(null);
+    if (patternError || cardinalityError) return;
+
+    const pathIri = resolvePathIri();
+    if (!pathIri) return;
+
+    const cleanLabel = label.trim();
+    const cleanDesc = description.trim();
+    const cleanPattern = pattern.trim();
+    const parsedInValues = inValuesStr
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    // 1. Upsert owl:DatatypeProperty if creating new or already declared as DatatypeProperty
+    if (mode === 'create' || datatypeDef) {
+      const mergedDomains = datatypeDef
+        ? [...new Set([...datatypeDef.domains, classIri])]
+        : [classIri];
+      applyCommand({
+        type: 'UPSERT_DATATYPE_PROPERTY',
+        iri: pathIri,
+        label: cleanLabel || compactIri(pathIri, prefixes).split(':').pop() || pathIri,
+        comment: cleanDesc,
+        domainIris: mergedDomains,
+        rangeIri: datatypeIri || null,
+        isFunctional: maxParsed.value === 1 ? true : datatypeDef?.isFunctional,
+      });
+    }
+
+    // 2. Update attached SHACL sh:PropertyShape on this class
+    applyCommand({
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri,
+      pathIri,
+      name: cleanLabel || null,
+      description: cleanDesc || null,
+      datatypeIri: datatypeIri || null,
+      minCount: minParsed.value,
+      maxCount: maxParsed.value,
+      pattern: cleanPattern || null,
+      inValues: parsedInValues,
+      order: orderParsed.value,
+    });
+
+    onDone();
+  };
+
+  const handleRemoveConstraint = () => {
+    if (readOnly || !property) return;
+    applyCommand({
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri,
+      pathIri: property.path,
+      remove: true,
+    });
+    onDone();
+  };
+
+  const handleDeleteDatatypeProperty = () => {
+    if (readOnly || !property) return;
+    applyCommand({
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri,
+      pathIri: property.path,
+      remove: true,
+    });
+    applyCommand({
+      type: 'DELETE_DATATYPE_PROPERTY',
+      iri: property.path,
+    });
+    onDone();
+  };
+
+  return (
+    <div
+      className="inspector-prop-editor"
+      data-testid={mode === 'create' ? 'add-property-form' : `edit-property-form-${property?.pathCurie}`}
+    >
+      <div className="inspector-prop-editor-title">
+        {mode === 'create' ? 'Add Datatype Property & SHACL Shape' : `Edit ${property?.pathCurie}`}
+      </div>
+
+      {validationError && (
+        <MessageStrip design="Negative" hideCloseButton>
+          {validationError}
+        </MessageStrip>
+      )}
+
+      {mode === 'create' && (
+        <div className="inspector-field">
+          <Label for="prop-curie-input" required>
+            Property CURIE / Local Name
+          </Label>
+          <Input
+            id="prop-curie-input"
+            value={propNameInput}
+            placeholder={`${defaultPrefix}:difficulty`}
+            disabled={readOnly}
+            aria-label="Property CURIE or local name"
+            onInput={(e) => {
+              setSubmitError(null);
+              setPropNameInput(e.target.value);
+            }}
+          />
+        </div>
+      )}
+
+      <div className="inspector-field-grid">
+        <div className="inspector-field">
+          <Label>Name / Label (sh:name)</Label>
+          <Input
+            value={label}
+            placeholder="Human-readable name"
+            disabled={readOnly}
+            aria-label="Property label"
+            onInput={(e) => setLabel(e.target.value)}
+          />
+        </div>
+
+        <div className="inspector-field">
+          <Label>Datatype (sh:datatype)</Label>
+          <Select
+            aria-label="SHACL Datatype"
+            disabled={readOnly}
+            onChange={(e) => {
+              const iri = e.detail.selectedOption?.dataset.iri || '';
+              setDatatypeIri(iri);
+            }}
+          >
+            <Option data-iri="" selected={!datatypeIri}>
+              (None / Unconstrained)
+            </Option>
+            {datatypeOptions.map((dt) => (
+              <Option key={dt.iri} data-iri={dt.iri} selected={dt.iri === datatypeIri}>
+                {dt.curie}
+              </Option>
+            ))}
+          </Select>
+        </div>
+      </div>
+
+      <div className="inspector-field">
+        <Label>Description (sh:description / rdfs:comment)</Label>
+        <TextArea
+          rows={2}
+          value={description}
+          placeholder="Explain semantics, allowed values, or projection source…"
+          disabled={readOnly}
+          aria-label="Property description"
+          onInput={(e) => setDescription(e.target.value)}
+        />
+      </div>
+
+      <div className="inspector-field-grid-3">
+        <div className="inspector-field">
+          <Label>minCount</Label>
+          <Input
+            value={minCountStr}
+            placeholder="0"
+            disabled={readOnly}
+            aria-label="SHACL minCount"
+            onInput={(e) => setMinCountStr(e.target.value)}
+          />
+        </div>
+        <div className="inspector-field">
+          <Label>maxCount</Label>
+          <Input
+            value={maxCountStr}
+            placeholder="*"
+            disabled={readOnly}
+            aria-label="SHACL maxCount"
+            onInput={(e) => setMaxCountStr(e.target.value)}
+          />
+        </div>
+        <div className="inspector-field">
+          <Label>sh:order</Label>
+          <Input
+            value={orderStr}
+            placeholder="10"
+            disabled={readOnly}
+            aria-label="SHACL order"
+            onInput={(e) => setOrderStr(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="inspector-field">
+        <Label>Regex Pattern (sh:pattern)</Label>
+        <Input
+          value={pattern}
+          placeholder="^[0-9]+(#[0-9]+)?$"
+          disabled={readOnly}
+          valueState={patternError ? 'Negative' : 'None'}
+          aria-label="SHACL pattern regex"
+          onInput={(e) => setPattern(e.target.value)}
+        />
+      </div>
+
+      <div className="inspector-field">
+        <Label>Allowed Enum Values (sh:in, comma-separated)</Label>
+        <Input
+          value={inValuesStr}
+          placeholder="beginner, intermediate, advanced"
+          disabled={readOnly}
+          aria-label="SHACL allowed values"
+          onInput={(e) => setInValuesStr(e.target.value)}
+        />
+      </div>
+
+      <div className="inspector-prop-editor-actions">
+        <Button
+          design="Emphasized"
+          icon={acceptIcon}
+          disabled={readOnly || Boolean(patternError || cardinalityError)}
+          onClick={handleSave}
+          data-testid="save-property-shacl-btn"
+        >
+          {mode === 'create' ? 'Add Property' : 'Save Constraint'}
+        </Button>
+        <Button design="Transparent" icon={declineIcon} onClick={onDone}>
+          Cancel
+        </Button>
+        {mode === 'edit' && property && !readOnly && (
+          <Button
+            design="Transparent"
+            tooltip="Remove SHACL PropertyShape from this class (keeps owl:DatatypeProperty)"
+            onClick={handleRemoveConstraint}
+            data-testid="remove-shacl-constraint-btn"
+          >
+            Remove Shape
+          </Button>
+        )}
+      </div>
+
+      {mode === 'edit' && datatypeDef && !readOnly && (
+        <div className="inspector-danger-inline">
+          {!confirmDeleteProp ? (
+            <Button
+              design="Negative"
+              icon={deleteIcon}
+              onClick={() => setConfirmDeleteProp(true)}
+              data-testid="delete-datatype-prop-btn"
+            >
+              Delete Datatype Property
+            </Button>
+          ) : (
+            <div className="inspector-confirm-row">
+              <span className="inspector-confirm-text">
+                Delete <code>{property?.pathCurie}</code> from ontology?
+              </span>
+              <Button
+                design="Negative"
+                onClick={handleDeleteDatatypeProperty}
+                data-testid="confirm-delete-datatype-prop-btn"
+              >
+                Confirm Delete
+              </Button>
+              <Button design="Transparent" onClick={() => setConfirmDeleteProp(false)}>
+                Keep
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

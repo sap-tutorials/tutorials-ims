@@ -36,11 +36,14 @@ import {
   fetchOntologyBundle,
   saveOntologyRevisionApi,
   saveOntologyDiagramApi,
+  upsertTableMappingApi,
+  deleteTableMappingApi,
   type OntologySessionInfo,
   type OntologyWorkspaceSummary,
   type OntologyDiagramDto,
   type OntologyTableMappingDto,
   type OntologyBundle,
+  type UpsertTableMappingParams,
 } from '../api/ontology-api';
 import {
   loadSandboxRecord,
@@ -87,6 +90,7 @@ export interface OntologyStoreState {
   mode: OntologyStudioMode;
   activeLensKey: string;
   selectedIri: string | null;
+  inspectorOpen: boolean;
   layoutAlgorithm: LayoutAlgorithm;
   expandedIris: string[];
   layoutDirty: boolean;
@@ -122,6 +126,8 @@ export interface OntologyStoreState {
   selectWorkspace: (slug: string) => Promise<void>;
   selectLens: (lensKey: string) => void;
   setSelectedIri: (iri: string | null) => void;
+  setInspectorOpen: (open: boolean) => void;
+  toggleInspector: () => void;
   setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
   applyCodeEdit: (
     nextTurtle: string,
@@ -147,6 +153,10 @@ export interface OntologyStoreState {
   forkToSandbox: () => Promise<void>;
   exitSandbox: () => Promise<void>;
   saveAdminRevision: (commitMessage: string) => Promise<boolean>;
+  upsertTableMapping: (
+    params: Omit<UpsertTableMappingParams, 'slug'>
+  ) => Promise<OntologyTableMappingDto | null>;
+  deleteTableMapping: (mappingId: string) => Promise<boolean>;
   importRdf: (rawContent: string, fromFormat: RdfFormat) => Promise<void>;
   exportRdf: (toFormat: RdfFormat) => string;
   requestRevealLine: (line: number, column?: number) => void;
@@ -322,6 +332,7 @@ function createInitialState() {
     mode: 'public' as OntologyStudioMode,
     activeLensKey: 'full',
     selectedIri: null as string | null,
+    inspectorOpen: false,
     layoutAlgorithm: 'elk-layered' as LayoutAlgorithm,
     expandedIris: [] as string[],
     layoutDirty: false,
@@ -548,7 +559,15 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
     persistSandboxIfNeeded(get());
   },
 
-  setSelectedIri: (iri) => set({ selectedIri: iri }),
+  setSelectedIri: (iri) =>
+    set((state) => ({
+      selectedIri: iri,
+      inspectorOpen: iri ? true : state.inspectorOpen,
+    })),
+
+  setInspectorOpen: (open) => set({ inspectorOpen: open }),
+
+  toggleInspector: () => set((state) => ({ inspectorOpen: !state.inspectorOpen })),
 
   setLayoutAlgorithm: (algorithm) => set({ layoutAlgorithm: algorithm }),
 
@@ -695,11 +714,19 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       }
     }
 
+    const nextSelectedIri =
+      state.selectedIri &&
+      (projections.classes.some((c) => c.iri === state.selectedIri) ||
+        projections.objectProperties.some((p) => p.iri === state.selectedIri))
+        ? state.selectedIri
+        : null;
+
     set({
       quadStore: clonedStore,
       turtleSource: nextTurtle,
       layoutMap: nextLayoutMap,
       expandedIris: nextExpanded,
+      selectedIri: nextSelectedIri,
       parseError: null,
       diagnostics,
       rev: state.rev + 1,
@@ -1007,6 +1034,7 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
     }
     set({
       selectedIri: iri,
+      inspectorOpen: true,
       focusIriRequest: {
         iri,
         nonce: Date.now() + Math.random(),
@@ -1257,6 +1285,89 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
         notice: {
           design: 'Negative',
           text: `Failed to save revision: ${message}`,
+        },
+      });
+      return false;
+    }
+  },
+
+  upsertTableMapping: async (params) => {
+    const state = get();
+    if (state.mode !== 'admin' || !state.session.canEditOntology) {
+      set({
+        notice: {
+          design: 'Negative',
+          text: 'Admin Live Editor role (KnowledgeGraph.Admin) is required to edit HANA table mappings.',
+        },
+      });
+      return null;
+    }
+    const targetSlug = state.activeSlug;
+    try {
+      const saved = await upsertTableMappingApi({
+        slug: targetSlug,
+        ...params,
+      });
+      const latest = get();
+      if (latest.activeSlug !== targetSlug) return saved;
+      const exists = latest.tableMappings.some((m) => m.ID === saved.ID);
+      const nextMappings = exists
+        ? latest.tableMappings.map((m) => (m.ID === saved.ID ? saved : m))
+        : [...latest.tableMappings, saved];
+      nextMappings.sort((a, b) => {
+        const cmp = a.subjectClassIri.localeCompare(b.subjectClassIri);
+        return cmp !== 0 ? cmp : a.mappingKind.localeCompare(b.mappingKind);
+      });
+      set({
+        tableMappings: nextMappings,
+        notice: {
+          design: 'Positive',
+          text: `${exists ? 'Updated' : 'Created'} HANA mapping for ${saved.cdsEntityName} (${saved.mappingKind}).`,
+        },
+      });
+      return saved;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({
+        notice: {
+          design: 'Negative',
+          text: `Failed to save HANA mapping: ${message}`,
+        },
+      });
+      return null;
+    }
+  },
+
+  deleteTableMapping: async (mappingId: string) => {
+    const state = get();
+    if (state.mode !== 'admin' || !state.session.canEditOntology) {
+      set({
+        notice: {
+          design: 'Negative',
+          text: 'Admin Live Editor role (KnowledgeGraph.Admin) is required to delete HANA table mappings.',
+        },
+      });
+      return false;
+    }
+    const targetSlug = state.activeSlug;
+    try {
+      await deleteTableMappingApi(mappingId);
+      const latest = get();
+      if (latest.activeSlug !== targetSlug) return true;
+      set({
+        tableMappings: latest.tableMappings.filter((m) => m.ID !== mappingId),
+        notice: {
+          design: 'Positive',
+          text: 'Deleted HANA table mapping.',
+        },
+      });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({
+        notice: {
+          design: 'Negative',
+          text: `Failed to delete HANA mapping: ${message}`,
         },
       });
       return false;

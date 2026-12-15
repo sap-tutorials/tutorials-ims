@@ -22,6 +22,8 @@ import darkModeIcon from '@ui5/webcomponents-icons/dist/dark-mode.js';
 import homeIcon from '@ui5/webcomponents-icons/dist/home.js';
 import logIcon from '@ui5/webcomponents-icons/dist/log.js';
 import pictureIcon from '@ui5/webcomponents-icons/dist/picture.js';
+import inspectIcon from '@ui5/webcomponents-icons/dist/inspect.js';
+import databaseIcon from '@ui5/webcomponents-icons/dist/database.js';
 import { normalizeFormat, type RdfFormat } from '@tutorials/ontology/format-converters.js';
 import { useOntologyStore } from '../store/useOntologyStore';
 import { useHorizonTheme } from '../lib/theme';
@@ -33,6 +35,8 @@ export interface StudioShellBarProps {
   onOpenPrefixManager: () => void;
   onOpenSaveDialog: () => void;
   onExportCanvasImage?: (format: CanvasExportFormat) => void;
+  onToggleInspector?: () => void;
+  onOpenHanaMappings?: () => void;
 }
 
 const FORMAT_META: Record<RdfFormat, { ext: string; mime: string; label: string }> = {
@@ -67,6 +71,8 @@ export default function StudioShellBar({
   onOpenPrefixManager,
   onOpenSaveDialog,
   onExportCanvasImage,
+  onToggleInspector,
+  onOpenHanaMappings,
 }: StudioShellBarProps) {
   const { themeMode, isDark, cycleThemeMode } = useHorizonTheme();
 
@@ -78,6 +84,8 @@ export default function StudioShellBar({
   const diagrams = useOntologyStore((s) => s.diagrams);
   const activeLensKey = useOntologyStore((s) => s.activeLensKey);
   const prefixes = useOntologyStore((s) => s.prefixes);
+  const tableMappings = useOntologyStore((s) => s.tableMappings);
+  const inspectorOpen = useOntologyStore((s) => s.inspectorOpen);
   const isDirty = useOntologyStore((s) => s.isDirty);
   const isSaving = useOntologyStore((s) => s.isSaving);
   const parseError = useOntologyStore((s) => s.parseError);
@@ -288,6 +296,28 @@ export default function StudioShellBar({
           >
             Prefixes ({Object.keys(prefixes).length})
           </Button>
+
+          {onOpenHanaMappings && (
+            <Button
+              design="Default"
+              icon={databaseIcon}
+              onClick={onOpenHanaMappings}
+              data-testid="toolbar-hana-mappings-btn"
+            >
+              HANA Mappings ({tableMappings.length})
+            </Button>
+          )}
+
+          {onToggleInspector && (
+            <Button
+              design={inspectorOpen ? 'Emphasized' : 'Default'}
+              icon={inspectIcon}
+              onClick={onToggleInspector}
+              data-testid="toolbar-inspector-toggle-btn"
+            >
+              Inspector
+            </Button>
+          )}
 
           <Button
             id="ontology-io-menu-btn"

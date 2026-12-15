@@ -256,6 +256,97 @@ describe('@tutorials/ontology — inheritance BFS & semantic commands', () => {
     expect(remDjRev.mutated).toBe(true);
     expect(store.size).toBe(beforeSize);
   });
+
+  it('UPSERT_OBJECT_PROPERTY updates domains/ranges, clears boolean OWL traits, and clears inverseOf/subPropertyOf', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+
+    // Create with all boolean traits, inverseOf, and superProperty
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:linkedConcept',
+      label: 'linked concept',
+      comment: 'Initial comment',
+      domainIris: ['kg:Concept', 'kg:Tutorial'],
+      rangeIris: ['kg:Concept'],
+      superPropertyIri: 'kg:relatedTo',
+      inverseOfIri: 'kg:teaches',
+      isSymmetric: true,
+      isTransitive: true,
+      isFunctional: true,
+    });
+
+    let prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:linkedConcept');
+    expect(prop?.isSymmetric).toBe(true);
+    expect(prop?.isTransitive).toBe(true);
+    expect(prop?.isFunctional).toBe(true);
+    expect(prop?.inverseOf).toBe(`${NS.KG}teaches`);
+    expect(prop?.superProperties).toEqual([`${NS.KG}relatedTo`]);
+    expect(prop?.domains).toEqual([`${NS.KG}Concept`, `${NS.KG}Tutorial`]);
+
+    // Now explicitly clear boolean flags, inverseOf, and superProperty via UPSERT_OBJECT_PROPERTY
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_OBJECT_PROPERTY',
+      iri: 'kg:linkedConcept',
+      label: 'linked concept updated',
+      comment: '',
+      domainIris: ['kg:Concept'],
+      rangeIris: ['kg:Mission'],
+      superPropertyIri: null,
+      inverseOfIri: null,
+      isSymmetric: false,
+      isTransitive: false,
+      isFunctional: false,
+    });
+
+    prop = extractObjectProperties(store, prefixes).find((p) => p.curie === 'kg:linkedConcept');
+    expect(prop?.label).toBe('linked concept updated');
+    expect(prop?.comment).toBe('');
+    expect(prop?.isSymmetric).toBe(false);
+    expect(prop?.isTransitive).toBe(false);
+    expect(prop?.isFunctional).toBe(false);
+    expect(prop?.inverseOf).toBeNull();
+    expect(prop?.superProperties).toEqual([]);
+    expect(prop?.domains).toEqual([`${NS.KG}Concept`]);
+    expect(prop?.ranges).toEqual([`${NS.KG}Mission`]);
+
+    // Serializer round-trip remains idempotent
+    const ttl = serializeTurtle(store, { prefixes });
+    const reParsed = parseTurtleToModel(ttl);
+    expect(reParsed.parseError).toBeNull();
+    expect(serializeTurtle(reParsed.store, { prefixes: reParsed.prefixes })).toBe(ttl);
+  });
+
+  it('UPSERT_DATATYPE_PROPERTY clears rangeIri and superPropertyIri when set to null', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_DATATYPE_PROPERTY',
+      iri: 'kg:customCode',
+      label: 'Custom Code',
+      domainIris: ['kg:Concept'],
+      rangeIri: 'xsd:string',
+      superPropertyIri: 'kg:slug',
+      isFunctional: true,
+    });
+
+    let dp = extractDatatypeProperties(store, prefixes).find((p) => p.curie === 'kg:customCode');
+    expect(dp?.ranges).toEqual([`${NS.XSD}string`]);
+    expect(dp?.superProperties).toEqual([`${NS.KG}slug`]);
+    expect(dp?.isFunctional).toBe(true);
+
+    applySemanticCommand(store, prefixes, {
+      type: 'UPSERT_DATATYPE_PROPERTY',
+      iri: 'kg:customCode',
+      rangeIri: null,
+      superPropertyIri: null,
+      isFunctional: false,
+    });
+
+    dp = extractDatatypeProperties(store, prefixes).find((p) => p.curie === 'kg:customCode');
+    expect(dp?.ranges).toEqual([]);
+    expect(dp?.superProperties).toEqual([]);
+    expect(dp?.isFunctional).toBe(false);
+  });
 });
 
 describe('@tutorials/ontology — format converters (.ttl, .nt, .jsonld, .owl)', () => {

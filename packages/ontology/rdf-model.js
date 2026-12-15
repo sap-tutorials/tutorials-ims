@@ -557,6 +557,20 @@ function setLiteral(store, subjectNode, predicateIri, value, datatypeIri = null)
 }
 
 /**
+ * Toggle an `rdf:type` characteristic flag (`owl:SymmetricProperty`,
+ * `owl:TransitiveProperty`, `owl:FunctionalProperty`) on `subjectNode`.
+ */
+function setRdfTypeFlag(store, subjectNode, typeIri, enabled) {
+  if (enabled === true) {
+    store.addQuad(quad(subjectNode, namedNode(RDF_TYPE), namedNode(typeIri)));
+  } else if (enabled === false) {
+    for (const q of store.getQuads(subjectNode, namedNode(RDF_TYPE), namedNode(typeIri), null)) {
+      store.removeQuad(q);
+    }
+  }
+}
+
+/**
  * Write `rdfs:domain` or `rdfs:range` — uses a single IRI when length === 1,
  * or an `owl:Class` + `owl:unionOf` blank node when length > 1.
  */
@@ -719,23 +733,48 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       return { store, prefixes, mutated: removed };
     }
 
-    case 'CREATE_OBJECT_PROPERTY': {
+    case 'CREATE_OBJECT_PROPERTY':
+    case 'UPSERT_OBJECT_PROPERTY': {
       const iri = resolve(command.iri);
-      if (!iri) throw new TypeError('CREATE_OBJECT_PROPERTY requires iri');
+      if (!iri) throw new TypeError(`${type} requires iri`);
       const subj = namedNode(iri);
       store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_OBJ_PROP)));
-      if (command.isSymmetric) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_SYM_PROP)));
-      if (command.isTransitive) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_TRANS_PROP)));
-      if (command.isFunctional) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP)));
-      if (command.label) setLiteral(store, subj, RDFS_LABEL, command.label);
+      setRdfTypeFlag(store, subj, OWL_SYM_PROP, command.isSymmetric);
+      setRdfTypeFlag(store, subj, OWL_TRANS_PROP, command.isTransitive);
+      setRdfTypeFlag(store, subj, OWL_FUNC_PROP, command.isFunctional);
+      if (command.label !== undefined) setLiteral(store, subj, RDFS_LABEL, command.label);
       if (command.comment !== undefined) setLiteral(store, subj, RDFS_COMMENT, command.comment);
-      if (command.domainIris) setDomainOrRange(store, subj, RDFS_DOMAIN, command.domainIris.map(resolve));
-      if (command.rangeIris) setDomainOrRange(store, subj, RDFS_RANGE, command.rangeIris.map(resolve));
-      if (command.superPropertyIri) {
-        store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+      if (command.domainIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_DOMAIN, (command.domainIris || []).map(resolve));
       }
-      if (command.inverseOfIri) {
-        store.addQuad(quad(subj, namedNode(OWL_INVERSE_OF), namedNode(resolve(command.inverseOfIri))));
+      if (command.rangeIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_RANGE, (command.rangeIris || []).map(resolve));
+      }
+      if (command.superPropertyIris !== undefined) {
+        for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+          store.removeQuad(q);
+        }
+        for (const rawSup of command.superPropertyIris || []) {
+          const sup = resolve(rawSup);
+          if (sup) store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(sup)));
+        }
+      } else if (command.superPropertyIri !== undefined) {
+        if (type === 'UPSERT_OBJECT_PROPERTY' || !command.superPropertyIri) {
+          for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+            store.removeQuad(q);
+          }
+        }
+        if (command.superPropertyIri) {
+          store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+        }
+      }
+      if (command.inverseOfIri !== undefined) {
+        for (const q of store.getQuads(subj, namedNode(OWL_INVERSE_OF), null, null)) {
+          store.removeQuad(q);
+        }
+        if (command.inverseOfIri) {
+          store.addQuad(quad(subj, namedNode(OWL_INVERSE_OF), namedNode(resolve(command.inverseOfIri))));
+        }
       }
       return { store, prefixes, mutated: true };
     }
@@ -757,19 +796,22 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       if (!iri) throw new TypeError('UPSERT_DATATYPE_PROPERTY requires iri');
       const subj = namedNode(iri);
       store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_DATA_PROP)));
-      if (command.isFunctional === true) {
-        store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP)));
-      } else if (command.isFunctional === false) {
-        for (const q of store.getQuads(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP), null)) {
-          store.removeQuad(q);
-        }
-      }
+      setRdfTypeFlag(store, subj, OWL_FUNC_PROP, command.isFunctional);
       if (command.label !== undefined) setLiteral(store, subj, RDFS_LABEL, command.label);
       if (command.comment !== undefined) setLiteral(store, subj, RDFS_COMMENT, command.comment);
-      if (command.domainIris) setDomainOrRange(store, subj, RDFS_DOMAIN, command.domainIris.map(resolve));
-      if (command.rangeIri) setDomainOrRange(store, subj, RDFS_RANGE, [resolve(command.rangeIri)]);
-      if (command.superPropertyIri) {
-        store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+      if (command.domainIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_DOMAIN, (command.domainIris || []).map(resolve));
+      }
+      if (command.rangeIri !== undefined) {
+        setDomainOrRange(store, subj, RDFS_RANGE, command.rangeIri ? [resolve(command.rangeIri)] : []);
+      }
+      if (command.superPropertyIri !== undefined) {
+        for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+          store.removeQuad(q);
+        }
+        if (command.superPropertyIri) {
+          store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+        }
       }
       return { store, prefixes, mutated: true };
     }
