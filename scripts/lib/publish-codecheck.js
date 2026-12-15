@@ -21,8 +21,16 @@ export function collectCodeCheckSpecs(cacheDir) {
       parsed = JSON.parse(readFileSync(path.join(cacheDir, file), 'utf8'));
     } catch { continue; }
     if (!parsed || !parsed.slug || !Array.isArray(parsed.specs)) continue;
+    const fileStageRev =
+      typeof parsed.stageRev === 'string' && parsed.stageRev.trim()
+        ? parsed.stageRev.trim().toLowerCase()
+        : undefined;
     for (const spec of parsed.specs) {
-      out.push({ slug: parsed.slug, ...spec });
+      out.push(
+        fileStageRev
+          ? { slug: parsed.slug, ...spec, stageRev: spec.stageRev ?? fileStageRev }
+          : { slug: parsed.slug, ...spec },
+      );
     }
   }
   return out;

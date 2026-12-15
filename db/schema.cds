@@ -11,6 +11,8 @@ using from './ktt';
 using from './credential-rotation';
 using from './sage-releases';
 using from './naming';
+using from './knowledge-graph-ontology';
+using from './developer-memory';
 
 // Sequence-backed business ID for backward compatibility with legacy integer IDs
 aspect LegacyKeyed {
@@ -955,6 +957,13 @@ entity ChatSettings : cuid, managed {
   // snapshot, with no AI Core call and no DB read. Admin kill-switch via
   // /admin-ui/#joule.
   whatsNewEnabled   : Boolean default true;
+
+  // Joule Memory (#3476) — individual developer profile memory.
+  // Ships dark (default false); enable in /admin-ui/#joule on DEV first.
+  memoryEnabled                : Boolean default false;
+  memoryImplicitCaptureEnabled : Boolean default true;
+  maxMemoriesPerUser           : Integer default 100 @assert.range: [10, 250];
+  memoryTokenBudget            : Integer default 800 @assert.range: [200, 2000];
 }
 
 // Phase 2-A foundation (#463). Mirrors the ChatSettings singleton pattern.

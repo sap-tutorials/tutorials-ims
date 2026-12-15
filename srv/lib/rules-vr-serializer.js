@@ -13,6 +13,11 @@ try {
 
 export const {
   STORED_IN_IMS_SENTINEL,
+  extractStageRev,
+  stripStageRev,
+  stampStageRev,
+  generateStageRev,
+  canPromoteStagedSet,
   computeQuestionFingerprint,
   verifyAndResolveSentinelAnswers,
   sanitizeRulesVr,

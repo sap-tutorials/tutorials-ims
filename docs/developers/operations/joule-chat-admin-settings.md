@@ -19,6 +19,16 @@ Model fields are validated server-side against the SAP AI Core catalog plus live
 | Embedding Model (`embeddingModel`) | AI Core model used for both indexing and query embeddings. | `text-embedding-3-small` |
 | Top K Steps (`embeddingTopK`) | Max number of step matches the tool returns per query. | `4` |
 | Minimum Similarity Score (`embeddingMinScore`) | Cosine similarity floor; below this, matches are dropped. | `0.7` |
+| Enable Joule Memory (`memoryEnabled`) | Master switch for individual developer profile memory across Joule chat, `/me/#joule-memory`, and authenticated MCP tools (`get_my_memories`, `manage_my_memories`). | `false` (ships dark; enable on DEV first) |
+| Allow opt-in automatic capture from chat (`memoryImplicitCaptureEnabled`) | Platform kill-switch for background/implicit capture. Even when on, implicit capture remains off per user until they explicitly opt in. | `true` |
+| Max active memories per developer (`maxMemoriesPerUser`) | Per-user cap on active atomic memories (`10`–`250`, max 240 chars each). UI warns at 90%. | `100` |
+| Per-turn prompt token budget (`memoryTokenBudget`) | Max estimated tokens (`200`–`2000`, ~4 chars/token) injected inside `<developer_profile_data>` per chat turn. | `800` |
+
+## Joule Memory rollout and kill-switch (#3476)
+
+- **Default OFF:** `ChatSettings.memoryEnabled` defaults to `false`. Toggle **Enable Joule Memory** on in `/admin-ui/#joule` and save — no redeploy or restart is required.
+- **Disabling platform-wide:** Turning **Enable Joule Memory** off immediately stops prompt injection, unregisters the `manage_developer_memory` chat tool, and rejects new write/settings calls with `503`. Existing users retain full read, JSON/Markdown export, and **Clear All** data-erasure rights on `/me/#joule-memory` and via MCP (`get_my_memories`, `manage_my_memories(action='clear_all')`).
+- **Implicit-capture kill-switch:** Turning **Allow opt-in automatic capture from chat** (`memoryImplicitCaptureEnabled`) off disables background/implicit capture platform-wide while keeping explicit *"Joule, remember..."* / *"Forget..."* commands active.
 
 ## First-time seeding
 

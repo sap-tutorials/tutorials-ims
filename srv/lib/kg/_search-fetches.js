@@ -10,3 +10,6 @@ export const fetchTutorialsByIds = mod.fetchTutorialsByIds;
 export const fetchCommunityFingerprints = mod.fetchCommunityFingerprints;
 export const fetchCommunityMembers = mod.fetchCommunityMembers;
 export const fetchExternalContentLinks = mod.fetchExternalContentLinks;
+export const extractNamingLookupKeys = mod.extractNamingLookupKeys;
+export const resolveNamingConceptSeeds = mod.resolveNamingConceptSeeds;
+export const mergeConceptSeeds = mod.mergeConceptSeeds;

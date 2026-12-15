@@ -251,6 +251,10 @@ function classifySingleFile(file) {
   if (file.startsWith('app/explore/')) return { scopes: ['explore'] };
   if (file.startsWith('app/channel-atlas/')) return { scopes: ['channel-atlas'] };
   if (file.startsWith('app/analytics-explorer/')) return { scopes: ['analytics'] };
+  if (file === 'app/ontology-studio/src/lib/sparql-presets.ts') {
+    return { scopes: ['cap'], ontologyStudio: true };
+  }
+  if (file.startsWith('app/ontology-studio/')) return { scopes: [], ontologyStudio: true };
 
   // Skills & parity tests
   if (file.startsWith('skills/') || file.startsWith('.claude/skills/')) {
@@ -340,36 +344,47 @@ function classifyChangedFiles(files, options = {}) {
 
   if (forceFull) {
     reasons.push('forced full suite');
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
   if (event === 'push') {
     reasons.push(`push event (${headBranch || 'branch'}) runs full suite`);
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
   if (baseBranch === 'main' && headBranch === 'DEV') {
     reasons.push('DEV -> main promotion PR runs full suite');
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
   if (labels.some((l) => String(l).trim().toLowerCase() === 'run-full-tests')) {
     reasons.push('PR label run-full-tests present');
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
   if (!Array.isArray(files)) {
     reasons.push('changed-file list unavailable — failing safe to full suite');
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
 
   const scopes = makeEmptyScopes();
+  let ontologyStudio = false;
   let runFull = false;
 
   for (const raw of files) {
     const file = normalizePath(raw).trim();
     if (!file) continue;
+    if (
+      file.startsWith('app/ontology-studio/') ||
+      file.startsWith('packages/ontology/') ||
+      file === 'hugo/assets/js/csrf-fetch.ts'
+    ) {
+      ontologyStudio = true;
+    }
     const res = classifySingleFile(file);
     if (res.full) {
       runFull = true;
       reasons.push(res.reason);
       break;
+    }
+    if (res.ontologyStudio) {
+      ontologyStudio = true;
     }
     for (const s of res.scopes) {
       scopes[s] = true;
@@ -377,17 +392,18 @@ function classifyChangedFiles(files, options = {}) {
   }
 
   if (runFull) {
-    return { scopes: makeAllScopes(), runFull: true, reasons };
+    return { scopes: makeAllScopes(), ontologyStudio: true, runFull: true, reasons };
   }
 
   const active = ALL_SCOPES.filter((s) => scopes[s]);
-  if (active.length === 0) {
+  if (active.length === 0 && !ontologyStudio) {
     reasons.push('only docs/metadata/non-unit paths changed — skipping unit suites');
   } else {
-    reasons.push(`scoped to: ${active.join(', ')}`);
+    const allActive = ontologyStudio ? [...active, 'ontology-studio'] : active;
+    reasons.push(`scoped to: ${allActive.join(', ')}`);
   }
 
-  return { scopes, runFull: false, reasons };
+  return { scopes, ontologyStudio, runFull: false, reasons };
 }
 
 function getGitChangedFiles(base, head) {
@@ -475,6 +491,7 @@ function main() {
     for (const scope of ALL_SCOPES) {
       lines.push(`${toOutputKey(scope)}=${result.scopes[scope]}`);
     }
+    lines.push(`ontology_studio=${Boolean(result.ontologyStudio)}`);
     lines.push(`summary=${summary.replace(/[\r\n]+/g, ' ')}`);
     fs.appendFileSync(opts.githubOutput, lines.join('\n') + '\n', 'utf8');
   }

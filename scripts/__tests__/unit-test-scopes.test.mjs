@@ -224,6 +224,16 @@ describe('classifyChangedFiles', () => {
       runFull: false,
       active: ['analytics'],
     });
+    const ontologyRes = classifyChangedFiles(['app/ontology-studio/src/App.tsx']);
+    expect(ontologyRes.runFull).toBe(false);
+    expect(ontologyRes.ontologyStudio).toBe(true);
+    expect(ALL_SCOPES.filter((s) => ontologyRes.scopes[s])).toEqual([]);
+    const ontologyPresetsRes = classifyChangedFiles(['app/ontology-studio/src/lib/sparql-presets.ts']);
+    expect(ontologyPresetsRes.runFull).toBe(false);
+    expect(ontologyPresetsRes.ontologyStudio).toBe(true);
+    expect(ALL_SCOPES.filter((s) => ontologyPresetsRes.scopes[s])).toEqual(['cap']);
+    const pkgOntologyRes = classifyChangedFiles(['packages/ontology/validator.js']);
+    expect(pkgOntologyRes.ontologyStudio).toBe(true);
     expect(activeScopes(['skills/sap-tutorial-author/SKILL.md'])).toEqual({
       runFull: false,
       active: ['skills'],

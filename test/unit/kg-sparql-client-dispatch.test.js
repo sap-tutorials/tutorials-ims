@@ -12,6 +12,7 @@ import {
   kgGraphInsert,
   kgQuery,
   kgAdminRunSparql,
+  kgOntologySparql,
 } from '../../srv/lib/kg-sparql-client.js';
 
 function makeDb(returnRow = { RESPONSE: 'ok', HEADERS: '' }) {
@@ -186,6 +187,27 @@ describe('kgAdminRunSparql dispatch', () => {
     const result = await kgAdminRunSparql({ db, sparql: 'SELECT ?x WHERE {}', isUpdate: false });
     expect(result.response).toBe('admin-ok');
     expect(typeof result.latencyMs).toBe('number');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// kgOntologySparql dispatch (#3473)
+// ---------------------------------------------------------------------------
+
+describe('kgOntologySparql dispatch', () => {
+  it('calls db.run with KG_ONTOLOGY_SPARQL DO block and forwards acceptMime + flag', async () => {
+    const db = makeDb({ RESPONSE: '@prefix kg: <https://developers.sap.com/kg/> .', HEADERS: '' });
+    const res = await kgOntologySparql({
+      db,
+      sparql: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } LIMIT 5',
+      acceptMime: 'text/turtle',
+      isUpdate: false,
+    });
+    expect(db.run).toHaveBeenCalledTimes(1);
+    const [sql, args] = db.run.mock.calls[0];
+    expect(sql).toContain('CALL KG_ONTOLOGY_SPARQL');
+    expect(args).toEqual(['CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } LIMIT 5', 'text/turtle', 'N']);
+    expect(res.response).toContain('@prefix kg:');
   });
 });
 

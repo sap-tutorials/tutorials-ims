@@ -196,6 +196,14 @@ function onTextInput(qid: string, event: Event) {
   answers.value[qid] = ce.detail?.value ?? (event.target as { value?: string } | null)?.value ?? '';
 }
 
+function isQaChannelPath(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.location?.pathname === 'string' &&
+    window.location.pathname.startsWith('/tutorials-qa/')
+  );
+}
+
 /**
  * POST one AI-graded answer to /api/validate-answer.
  * Maps non-2xx + network failures to discrete verdict shapes the caller
@@ -213,12 +221,15 @@ async function gradeAi(slug: string, stepNumber: number, questionId: string, sub
   if (props.isPreview) {
     return { verdict: 'disabled' as const };
   }
+  const qaPayload = isQaChannelPath()
+    ? { tutorialSlug: slug, stepNumber, questionId, submittedAnswer, channel: 'qa' }
+    : { tutorialSlug: slug, stepNumber, questionId, submittedAnswer };
   try {
     const res = await csrfFetch('/api/validate-answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ tutorialSlug: slug, stepNumber, questionId, submittedAnswer }),
+      body: JSON.stringify(qaPayload),
       signal
     });
     if (res.status === 503) return { verdict: 'disabled' as const };
@@ -260,12 +271,21 @@ async function gradeServerRule(
     payloadAnswers[q.id] = answers.value[q.id] ?? (q.choiceMode === 'multiple' ? [] : '');
   }
   try {
-    const res = await fetch('/content/validate-rule', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ tutorialSlug: slug, stepNumber, answers: payloadAnswers }),
-      signal,
-    });
+    const qaMode = isQaChannelPath();
+    const res = qaMode
+      ? await csrfFetch('/author/validate-rule-qa', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ tutorialSlug: slug, stepNumber, answers: payloadAnswers }),
+          signal,
+        })
+      : await fetch('/content/validate-rule', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ tutorialSlug: slug, stepNumber, answers: payloadAnswers }),
+          signal,
+        });
     if (res.status === 429) return { ok: false, errorReason: 'rate_limited' };
     if (!res.ok) return { ok: false, errorReason: 'http_' + res.status };
     const data = await res.json();

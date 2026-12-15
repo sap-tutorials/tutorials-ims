@@ -965,6 +965,21 @@ export default class AdminService extends cds.ApplicationService {
           }
         }
       }
+
+      // #3476: Validate Joule Memory numeric bounds (maxMemoriesPerUser: 10..250,
+      // memoryTokenBudget: 200..2000).
+      if ('maxMemoriesPerUser' in req.data && req.data.maxMemoriesPerUser != null) {
+        const cap = Number(req.data.maxMemoriesPerUser);
+        if (!Number.isInteger(cap) || cap < 10 || cap > 250) {
+          return req.reject(400, 'maxMemoriesPerUser must be an integer between 10 and 250.');
+        }
+      }
+      if ('memoryTokenBudget' in req.data && req.data.memoryTokenBudget != null) {
+        const budget = Number(req.data.memoryTokenBudget);
+        if (!Number.isInteger(budget) || budget < 200 || budget > 2000) {
+          return req.reject(400, 'memoryTokenBudget must be an integer between 200 and 2000.');
+        }
+      }
     });
 
     // DevtoberfestConfig is multi-row + draft-enabled (spec 2026-06-24).
@@ -3602,8 +3617,31 @@ export default class AdminService extends cds.ApplicationService {
         force: force === true,
       });
 
+      let conceptLinkSummary = null;
       if (dryRun !== true) {
         invalidateNamingBundleCache();
+        try {
+          conceptLinkSummary = await linkConceptsToNaming({ db, commit: true });
+        } catch (linkErr) {
+          LOG.warn('importNamingWorkbook: auto linkConceptsToNaming failed (non-fatal):', linkErr?.message || linkErr);
+        }
+      }
+
+      const combinedSummary = conceptLinkSummary
+        ? { conceptLink: conceptLinkSummary, ...(res.summary || {}) }
+        : (res.summary || {});
+      let summaryJson = JSON.stringify(combinedSummary);
+      if (summaryJson.length > 5000) {
+        // Keep valid JSON within the 5000-char column limit, always preserving conceptLink.
+        summaryJson = JSON.stringify({
+          ...(conceptLinkSummary ? { conceptLink: conceptLinkSummary } : {}),
+          totalRows: res.totalRows,
+          insertedCount: res.insertedCount,
+          updatedCount: res.updatedCount,
+          unchangedCount: res.unchangedCount,
+          mappingsCount: res.mappingsCount,
+          truncated: true,
+        });
       }
 
       return {
@@ -3615,14 +3653,21 @@ export default class AdminService extends cds.ApplicationService {
         unchangedCount: res.unchangedCount,
         mappingsCount: res.mappingsCount,
         dryRun: res.dryRun,
-        summaryJson: JSON.stringify(res.summary).slice(0, 5000),
+        summaryJson,
       };
     });
 
     this.on('linkNamingToConcepts', async (req) => {
       const { dryRun = false } = req.data || {};
       const db = await cds.connect.to('db');
-      return linkConceptsToNaming({ db, commit: dryRun !== true });
+      const result = await linkConceptsToNaming({ db, commit: dryRun !== true });
+      return {
+        conceptsChecked: result.conceptsChecked,
+        linkedCount: result.linkedCount,
+        descriptionsSeeded: result.descriptionsSeeded,
+        aliasesInserted: result.aliasesInserted,
+        dryRun: result.dryRun,
+      };
     });
 
     this.on('seedNamingEmbeddings', async (req) => {

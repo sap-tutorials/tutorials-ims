@@ -60,6 +60,18 @@ const REGEX_RULE_TYPES = new Set(['regex', 'regex-begins-with'])
 // preserves the existing HANA answer instead of overwriting it.
 export const STORED_IN_IMS_SENTINEL = '@stored-in-ims'
 
+const STAGE_REV_LINE_RE = /^#\s*@ims-stage:\s*([a-f0-9]{8,64})\s*$/im
+
+/**
+ * [#3483] Extract the `# @ims-stage: <rev>` stage revision token from `rules.vr`,
+ * or `undefined` when absent.
+ */
+export function extractRulesVrStageRev(content: string): string | undefined {
+  if (typeof content !== 'string' || !content) return undefined
+  const m = content.match(STAGE_REV_LINE_RE)
+  return m && m[1] ? m[1].trim().toLowerCase() : undefined
+}
+
 export function parseRulesVr(content: string): Map<number, ValidationQuestion[]> {
   return parseRulesVrEnriched(content).map
 }
@@ -108,6 +120,9 @@ export function parseRulesVrEnriched(content: string): {
   // or challengeDirective is set.
   challengeSteps: Map<number, AutoAuthorTypes>
   challengeDirective?: ChallengeGlobalDirective
+  // [#3483] Stage revision token (`# @ims-stage: <rev>`) stamped when a PR or
+  // SAGE stages quiz answers, binding promotion strictly to the merged commit.
+  stageRev?: string
 } {
   const result = new Map<number, ValidationQuestion[]>()
   const ruleTypeByStepAndId = new Map<string, string>()
@@ -308,6 +323,8 @@ export function parseRulesVrEnriched(content: string): {
     } as any]) // sentinel fields not on ValidationQuestion's exported type
   }
 
+  const stageRev = extractRulesVrStageRev(content)
+
   return {
     map: result,
     ruleTypeByStepAndId,
@@ -317,6 +334,7 @@ export function parseRulesVrEnriched(content: string): {
     gradingContext,
     challengeSteps,
     challengeDirective,
+    stageRev,
   }
 }
 

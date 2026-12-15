@@ -221,6 +221,14 @@ const ALLOWLIST_ONLY_ON_SRV: Record<string, string> = {
   'GET /content/validation-rule-hashes':
     'Validation-rules sidecar hash feed (#2464). Public-read companion to contributor-hashes ' +
     'above; srv-only for the same reason — srv-qa has no ValidationRules entity or reader.',
+  'GET /content/staged-rules-vr-slugs':
+    'Staged single-repo rules.vr slug feed (#3483) — CONTENT_API_KEY protected. Used by ' +
+    'publish-content.ts on prod to ensure answer-only PR merges promote StagedRulesVrAnswers ' +
+    'instead of short-circuiting under #672. srv-only: srv-qa has no StagedRulesVrAnswers entity.',
+  'DELETE /content/staged-rules-vr/:slug':
+    'Staged single-repo rules.vr discard endpoint (#3483) — CONTENT_API_KEY protected. Called by ' +
+    'tutorial-pr.yml when an unmerged PR is closed so abandoned staged answers do not linger. ' +
+    'srv-only: srv-qa has no StagedRulesVrAnswers entity.',
   'GET /content/authors/:login':
     'CAP-served /authors/{login}/ pages (#1659 Phase C) — a public prod content surface that ' +
     'aggregates across published tutorials, not tutorial-draft author preview. Same rationale ' +

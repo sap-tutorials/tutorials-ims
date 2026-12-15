@@ -13,13 +13,22 @@
 
 import cds from '@sap/cds'
 import { hashValidationRules } from './sidecar-hash.js'
-import { verifyAndResolveSentinelAnswers } from './rules-vr-serializer.js'
+import {
+  verifyAndResolveSentinelAnswers,
+  canPromoteStagedSet,
+} from './rules-vr-serializer.js'
 import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
   loadStagedItemsForSlugs,
+  loadStageMeta,
+  loadStageMetaForSlugs,
+  upsertStageMeta,
+  listStagedSlugRevs,
   replaceStagedItems,
   deleteStagedItems,
+  cleanupStageMetaIfEmpty,
+  deleteAllStagedForSlugs,
 } from './staged-rules-vr-answers.js'
 
 const NS = 'com.sap.developers.ims'
@@ -67,22 +76,56 @@ function ruleEntries(tutorialId, rules, existingAnswerByKey = null) {
  * @param {Array}  rules – array of rule objects from the sidecar JSON
  */
 export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) {
-  const { stageIfMissing = false, dryRun = false } = opts
+  const { stageIfMissing = false, stageOnly = false, dryRun = false, stageRev = null } = opts
   const { Tutorials, TutorialValidationRules } = cds.entities(NS)
   const lcSlug = String(slug || '').toLowerCase()
   const incomingList = Array.isArray(rules) ? rules : []
   const nonAiIncoming = incomingList.filter((r) => !r?.aiGrading)
   const tut = await db.run(SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }))
-  if (!tut) {
-    if (!stageIfMissing) {
-      return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
-    }
-    // [#3420 / #3422] Stage validation rules keyed by slug, verifying fingerprints for any @stored-in-ims sentinels.
-    const stagedExisting = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
-    const stagedStoredRows = stagedExisting
-      .map((item) => item.payload)
-      .filter((p) => p && !p.aiGrading)
-    const check = verifyAndResolveSentinelAnswers(nonAiIncoming, stagedStoredRows)
+  if (!tut && !stageIfMissing && !stageOnly) {
+    return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
+  }
+
+  const [existingRows, stagedRows, stageMeta] = await Promise.all([
+    tut
+      ? db.run(
+          SELECT.from(TutorialValidationRules)
+            .columns(
+              'stepNumber',
+              'questionId',
+              'ruleType',
+              'questionText',
+              'options',
+              'correctAnswer',
+              'aiGrading',
+            )
+            .where({ tutorial_ID: tut.ID })
+        )
+      : Promise.resolve([]),
+    loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+    loadStageMeta(db, lcSlug),
+  ])
+
+  const liveNonAi = existingRows.filter((r) => !r.aiGrading)
+  const stagedNonAi = stagedRows
+    .map((s) => s.payload)
+    .filter((p) => p && !p.aiGrading)
+  const hasStagedSet =
+    stagedRows.length > 0 ||
+    Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATION_RULE])
+  const storedStageRev =
+    stageMeta?.stageRev ||
+    stagedRows.find((s) => typeof s.payload?.stageRev === 'string')?.payload?.stageRev ||
+    null
+
+  // [#3420 / #3483] Stage-only (or unpublished slug with stageIfMissing):
+  // write exclusively to StagedRulesVrAnswers - never mutate live Production rows.
+  if (stageOnly || !tut) {
+    // Staged snapshot REPLACES live rows as the primary baseline (preventing false
+    // orderChanged/movedFrom when a PR deletes a question), with live rows as fallback.
+    const primaryRows = hasStagedSet ? stagedNonAi : liveNonAi
+    const fallbackRows = hasStagedSet ? liveNonAi : []
+    const check = verifyAndResolveSentinelAnswers(nonAiIncoming, primaryRows, fallbackRows)
     if (!check.ok) {
       return {
         ok: false,
@@ -106,16 +149,24 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
         orderChangeSummary: check.orderChangeSummary,
       }
     }
+    const cleanStageRev =
+      typeof stageRev === 'string' && stageRev.trim() ? stageRev.trim().toLowerCase() : null
     const stagedEntries = ruleEntries(null, incomingList, check.resolvedAnswerByKey).map((e) => {
       const { tutorial_ID: _unused, ...payload } = e
       return {
         itemKey: `${e.stepNumber}:${e.questionId}`,
         stepNumber: e.stepNumber,
-        payload,
+        payload: cleanStageRev ? { ...payload, stageRev: cleanStageRev } : payload,
       }
     })
     await cds.tx(async (tx) => {
       await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE, stagedEntries)
+      if (cleanStageRev || stageOnly) {
+        await upsertStageMeta(tx, lcSlug, {
+          stageRev: cleanStageRev,
+          stagedKinds: { [STAGED_ARTIFACT_KINDS.VALIDATION_RULE]: true },
+        })
+      }
     })
     return {
       ok: true,
@@ -128,38 +179,21 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
     }
   }
 
-  // [#1729 / #3420 / #3422] Load existing + staged deterministic rules to verify
-  // question fingerprints on @stored-in-ims sentinels and detect [VALIDATE_N] order drift.
-  const [existingRows, stagedRows] = await Promise.all([
-    db.run(
-      SELECT.from(TutorialValidationRules)
-        .columns(
-          'stepNumber',
-          'questionId',
-          'ruleType',
-          'questionText',
-          'options',
-          'correctAnswer',
-          'aiGrading',
-        )
-        .where({ tutorial_ID: tut.ID })
-    ),
-    loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
-  ])
+  // [#3483] Production publish: promote StagedRulesVrAnswers ONLY when the merged
+  // `main` sidecar carries the matching stageRev token (or on first publish of a
+  // legacy #3420 brand-new slug with no live rows). Unrelated Production publishes
+  // while a PR is open ignore AND preserve StagedRulesVrAnswers!
+  const shouldPromoteStaged =
+    hasStagedSet &&
+    canPromoteStagedSet({
+      incomingStageRev: stageRev,
+      stagedRev: storedStageRev,
+      hasLiveRows: existingRows.length > 0,
+    })
 
-  const combinedByKey = new Map()
-  for (const s of stagedRows) {
-    if (s.payload && !s.payload.aiGrading) {
-      combinedByKey.set(s.itemKey, s.payload)
-    }
-  }
-  for (const row of existingRows) {
-    if (!row.aiGrading) {
-      combinedByKey.set(`${row.stepNumber}:${row.questionId}`, row)
-    }
-  }
-
-  const check = verifyAndResolveSentinelAnswers(nonAiIncoming, [...combinedByKey.values()])
+  const primaryRows = shouldPromoteStaged ? stagedNonAi : liveNonAi
+  const fallbackRows = shouldPromoteStaged ? liveNonAi : []
+  const check = verifyAndResolveSentinelAnswers(nonAiIncoming, primaryRows, fallbackRows)
   if (!check.ok) {
     return {
       ok: false,
@@ -190,9 +224,12 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
   await cds.tx(async (tx) => {
     await tx.run(DELETE.from(TutorialValidationRules).where({ tutorial_ID: tut.ID }))
     if (entries.length) await tx.run(INSERT.into(TutorialValidationRules).entries(entries))
-    await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
+    if (shouldPromoteStaged) {
+      await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
+      await cleanupStageMetaIfEmpty(tx, lcSlug)
+    }
   })
-  return stageIfMissing
+  return stageIfMissing || stageOnly
     ? {
         ok: true,
         staged: false,
@@ -220,9 +257,14 @@ export async function replaceValidationRulesBulk(db, items) {
   if (list.length === 0) return { ok: true, replaced: 0, notFound: [] }
 
   const bySlug = new Map()
+  const stageRevBySlug = new Map()
   for (const it of list) {
     if (!it || !it.slug) continue
-    bySlug.set(String(it.slug).toLowerCase(), it.rules || [])
+    const lc = String(it.slug).toLowerCase()
+    bySlug.set(lc, it.rules || [])
+    if (typeof it.stageRev === 'string' && it.stageRev.trim()) {
+      stageRevBySlug.set(lc, it.stageRev.trim().toLowerCase())
+    }
   }
   const slugs = [...bySlug.keys()]
 
@@ -237,35 +279,18 @@ export async function replaceValidationRulesBulk(db, items) {
   const foundIds = [...idBySlug.values()]
   if (foundIds.length === 0) return { ok: true, replaced: 0, notFound }
 
-  // [#1729 / #3420 / #3422] Preserve existing correctAnswer (from TutorialValidationRules or
-  // StagedRulesVrAnswers) ONLY when the normalized question+options fingerprint matches.
-  // Slugs failing fingerprint verification are skipped (existing rows preserved) and reported
-  // in `mismatched` rather than silently binding an answer to the wrong question.
-  const storedRowsByTutId = new Map()
+  // [#1729 / #3420 / #3422 / #3483] Load live + staged rows.
+  // Staged rows are ONLY promoted when the merged `main` sidecar carries the matching
+  // stageRev token (or on first publish of a legacy #3420 brand-new slug). Unrelated
+  // Production publishes while a PR is open keep live rows AND preserve StagedRulesVrAnswers.
+  const liveRowsByTutId = new Map()
+  const allLiveCountByTutId = new Map()
   const needsExistingIds = []
   const needsStagedSlugs = []
   for (const [slug, id] of idBySlug) {
-    if ((bySlug.get(slug) || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
+    if ((bySlug.get(slug) || []).some((r) => isStoredSentinel(r?.correctAnswer)) || stageRevBySlug.has(slug)) {
       needsExistingIds.push(id)
       needsStagedSlugs.push(slug)
-    }
-  }
-  if (needsStagedSlugs.length > 0) {
-    const stagedBySlug = await loadStagedItemsForSlugs(
-      db,
-      needsStagedSlugs,
-      STAGED_ARTIFACT_KINDS.VALIDATION_RULE
-    )
-    for (const [slug, stagedList] of stagedBySlug) {
-      const tutId = idBySlug.get(slug)
-      if (!tutId) continue
-      if (!storedRowsByTutId.has(tutId)) storedRowsByTutId.set(tutId, new Map())
-      const m = storedRowsByTutId.get(tutId)
-      for (const s of stagedList) {
-        if (s.payload && !s.payload.aiGrading) {
-          m.set(s.itemKey, s.payload)
-        }
-      }
     }
   }
   for (let i = 0; i < needsExistingIds.length; i += DELETE_IN_CHUNK) {
@@ -285,26 +310,56 @@ export async function replaceValidationRulesBulk(db, items) {
         .where({ tutorial_ID: { in: chunk } })
     )
     for (const row of existingRows) {
+      allLiveCountByTutId.set(row.tutorial_ID, (allLiveCountByTutId.get(row.tutorial_ID) || 0) + 1)
       if (row.aiGrading) continue
-      if (!storedRowsByTutId.has(row.tutorial_ID)) storedRowsByTutId.set(row.tutorial_ID, new Map())
-      storedRowsByTutId.get(row.tutorial_ID).set(`${row.stepNumber}:${row.questionId}`, row)
+      if (!liveRowsByTutId.has(row.tutorial_ID)) liveRowsByTutId.set(row.tutorial_ID, [])
+      liveRowsByTutId.get(row.tutorial_ID).push(row)
     }
   }
+  const [stagedBySlug, stageMetaBySlug] =
+    needsStagedSlugs.length > 0
+      ? await Promise.all([
+          loadStagedItemsForSlugs(db, needsStagedSlugs, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+          loadStageMetaForSlugs(db, needsStagedSlugs),
+        ])
+      : [new Map(), new Map()]
 
   const allEntries = []
   const validIds = []
-  const validSlugs = []
+  const promotedSlugs = []
   const mismatched = []
   for (const [slug, id] of idBySlug) {
     const slugRules = bySlug.get(slug) || []
+    const stagedList = stagedBySlug.get(slug) || []
+    const stageMeta = stageMetaBySlug.get(slug) || null
+    const hasStagedSet =
+      stagedList.length > 0 ||
+      Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATION_RULE])
+    const storedStageRev =
+      stageMeta?.stageRev ||
+      stagedList.find((s) => typeof s.payload?.stageRev === 'string')?.payload?.stageRev ||
+      null
+    const hasLiveRows = (allLiveCountByTutId.get(id) || 0) > 0
+    const shouldPromote =
+      hasStagedSet &&
+      canPromoteStagedSet({
+        incomingStageRev: stageRevBySlug.get(slug) || null,
+        stagedRev: storedStageRev,
+        hasLiveRows,
+      })
+
     let resolvedMap = null
     if (slugRules.some((r) => isStoredSentinel(r?.correctAnswer))) {
-      const storedRows = storedRowsByTutId.has(id)
-        ? [...storedRowsByTutId.get(id).values()]
-        : []
+      const liveRows = liveRowsByTutId.get(id) || []
+      const stagedNonAi = stagedList
+        .map((s) => s.payload)
+        .filter((p) => p && !p.aiGrading)
+      const primaryRows = shouldPromote ? stagedNonAi : liveRows
+      const fallbackRows = shouldPromote ? liveRows : []
       const check = verifyAndResolveSentinelAnswers(
         slugRules.filter((r) => !r?.aiGrading),
-        storedRows,
+        primaryRows,
+        fallbackRows,
       )
       if (!check.ok) {
         mismatched.push({ slug, mismatches: check.mismatches })
@@ -313,7 +368,7 @@ export async function replaceValidationRulesBulk(db, items) {
       resolvedMap = check.resolvedAnswerByKey
     }
     validIds.push(id)
-    validSlugs.push(slug)
+    if (shouldPromote) promotedSlugs.push(slug)
     for (const e of ruleEntries(id, slugRules, resolvedMap)) allEntries.push(e)
   }
 
@@ -327,7 +382,10 @@ export async function replaceValidationRulesBulk(db, items) {
         const batch = allEntries.slice(i, i + INSERT_CHUNK)
         if (batch.length) await tx.run(INSERT.into(TutorialValidationRules).entries(batch))
       }
-      await deleteStagedItems(tx, validSlugs, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
+      if (promotedSlugs.length > 0) {
+        await deleteStagedItems(tx, promotedSlugs, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
+        await cleanupStageMetaIfEmpty(tx, promotedSlugs)
+      }
     })
   }
 
@@ -381,7 +439,9 @@ export async function publishValidationRules(req, res) {
     const db = await cds.connect.to('db')
     const result = await replaceValidationRulesForSlug(db, slug, rules, {
       stageIfMissing: Boolean(req.body?.stageIfMissing),
+      stageOnly: Boolean(req.body?.stageOnly),
       dryRun: Boolean(req.body?.dryRun),
+      stageRev: typeof req.body?.stageRev === 'string' ? req.body.stageRev : null,
     })
     if (!result.ok) return res.status(result.status || 404).json(result)
     return res.json(result)
@@ -434,5 +494,42 @@ export async function validationRuleHashesHandler(_req, res) {
   } catch {
     res.set('Cache-Control', 'no-cache')
     return res.json({})
+  }
+}
+
+/**
+ * [#3483] List slugs with pending `StagedRulesVrAnswers` rows.
+ * Bearer-protected (`CONTENT_API_KEY`) and used by `scripts/publish-content.ts`
+ * so answer-only PRs (whose HTML/source hashes match Production) still promote
+ * staged answers instead of short-circuiting under #672.
+ */
+export async function stagedRulesVrSlugsHandler(_req, res) {
+  try {
+    const db = await cds.connect.to('db')
+    const { slugs, stageRevs } = await listStagedSlugRevs(db)
+    res.set('Cache-Control', 'no-cache')
+    return res.json({ slugs, stageRevs })
+  } catch (e) {
+    return res.status(500).json({ error: 'internal', detail: e?.message })
+  }
+}
+
+/**
+ * [#3483] Discard all pending `StagedRulesVrAnswers` rows for a slug.
+ * Called by `tutorial-pr.yml` when a PR is closed without merging so abandoned
+ * draft answers do not linger in staging.
+ */
+export async function discardStagedRulesVrHandler(req, res) {
+  try {
+    const rawSlug = req.params?.slug
+    if (typeof rawSlug !== 'string' || !rawSlug.trim()) {
+      return res.status(400).json({ error: 'bad_request', detail: 'expected :slug param' })
+    }
+    const lcSlug = rawSlug.trim().toLowerCase()
+    const db = await cds.connect.to('db')
+    await deleteAllStagedForSlugs(db, lcSlug)
+    return res.json({ ok: true, slug: lcSlug })
+  } catch (e) {
+    return res.status(500).json({ error: 'internal', detail: e?.message })
   }
 }

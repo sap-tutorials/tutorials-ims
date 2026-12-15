@@ -53,7 +53,7 @@ service DeveloperService {
   @odata.singleton
   @(requires: 'any')
   @readonly
-  entity ChatConfig as projection on ims.ChatSettings { ID, enabled, bannerText, branchingEnabled };
+  entity ChatConfig as projection on ims.ChatSettings { ID, enabled, bannerText, branchingEnabled, memoryEnabled };
 
   // Frontend endpoints (slug-based, used by tutorials-ims UI)
   @(requires: 'authenticated-user')
@@ -385,5 +385,149 @@ service DeveloperService {
   action confirmAccountMerge(token : String) returns {
     status     : String;
     movedCounts : String;
+  };
+
+  // #3476 — Joule Memory (Individual Developer Profile Memory).
+  // Row-scoped via before('READ') using resolveDbUserScoped(req, ['ID']) —
+  // fail-closed (`user_ID: null`) for unprovisioned users.
+  @(requires: 'authenticated-user')
+  @readonly entity DeveloperMemories as projection on ims.DeveloperMemories {
+    ID, user, category, content, source, status, revision, lastConfirmedAt, createdAt, modifiedAt, concept
+  };
+
+  @(requires: 'authenticated-user')
+  function getDeveloperMemoryProfile(category : String) returns {
+    featureEnabled           : Boolean;
+    implicitCaptureAvailable : Boolean;
+    memoryEnabled            : Boolean;
+    autoCaptureEnabled       : Boolean;
+    maxMemories              : Integer;
+    count                    : Integer;
+    items                    : array of {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
+
+  @(requires: 'authenticated-user')
+  action addDeveloperMemory(category : String, content : String) returns {
+    status      : String;
+    action      : String;
+    undoable    : Boolean;
+    reasonCode  : String;
+    userMessage : String;
+    memory      : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
+
+  @(requires: 'authenticated-user')
+  action updateDeveloperMemory(memoryId : UUID, category : String, content : String) returns {
+    status      : String;
+    action      : String;
+    undoable    : Boolean;
+    reasonCode  : String;
+    userMessage : String;
+    memory      : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
+  };
+
+  @(requires: 'authenticated-user')
+  action deleteDeveloperMemory(memoryId : UUID, hard : Boolean) returns {
+    status      : String;
+    action      : String;
+    undoable    : Boolean;
+    reasonCode  : String;
+    userMessage : String;
+    memoryId    : UUID;
+    revision    : Integer;
+  };
+
+  @(requires: 'authenticated-user')
+  action undoDeveloperMemory(memoryId : UUID, expectedRevision : Integer) returns {
+    undone         : Boolean;
+    status         : String;
+    revertedAction : String;
+    reasonCode     : String;
+    userMessage    : String;
+    memoryId       : UUID;
+  };
+
+  @(requires: 'authenticated-user')
+  action setDeveloperMemorySettings(memoryEnabled : Boolean, autoCaptureEnabled : Boolean) returns {
+    memoryEnabled      : Boolean;
+    autoCaptureEnabled : Boolean;
+  };
+
+  @(requires: 'authenticated-user')
+  action clearAllDeveloperMemories() returns {
+    deletedCount : Integer;
+  };
+
+  @(requires: 'authenticated-user')
+  function exportDeveloperMemories(format : String) returns {
+    filename : String;
+    mimeType : String;
+    content  : LargeString;
+  };
+
+  // #3476 — internal service-to-service write path for srv-mcp (/mcp-auth/api).
+  // Mirrors completeStepFor / resetTutorialProgressFor (#1105 C1): gated by the
+  // InternalWrite scope (CC-only, never a browser user).
+  @(requires: 'InternalWrite')
+  action manageDeveloperMemoryFor(
+    actingSapId   : String,
+    actingOwnerId : UUID,
+    actorToken    : LargeString,
+    action        : String,
+    category      : String,
+    content       : String,
+    memoryId      : UUID
+  ) returns {
+    status       : String;
+    action       : String;
+    undoable     : Boolean;
+    reasonCode   : String;
+    userMessage  : String;
+    deletedCount : Integer;
+    memory       : {
+      ID              : UUID;
+      category        : String;
+      content         : String;
+      source          : String;
+      revision        : Integer;
+      lastConfirmedAt : Timestamp;
+      createdAt       : Timestamp;
+      modifiedAt      : Timestamp;
+      conceptSlug     : String;
+      conceptName     : String;
+    };
   };
 }

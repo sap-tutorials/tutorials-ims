@@ -1,0 +1,61 @@
+-- KG_ONTOLOGY_SPARQL.hdbprocedure
+-- ============================================================
+-- WHY DEFINER
+--   HANA Cloud KGE enforces exact-user per-graph ACLs. Declaring
+--   SQL SECURITY DEFINER executes SYS_SPARQL_EXECUTE as the HDI
+--   container object-owner (#OO) across every binding and deploy.
+--
+-- WHY A SEPARATE PROCEDURE FROM KG_ADMIN_RUNSPARQL
+--   KG_ADMIN_RUNSPARQL hardcodes 'Accept: application/sparql-results+json',
+--   which breaks CONSTRUCT and DESCRIBE queries (which return RDF graphs in
+--   Turtle / N-Triples / RDF/XML / JSON-LD). KG_ONTOLOGY_SPARQL validates
+--   `accept_mime` against an explicit MIME allowlist and forwards it to
+--   SYS_SPARQL_EXECUTE.
+--
+-- ERROR CODES
+--   10018: KG_EMPTY_SPARQL            — sparql parameter is null or empty
+--   10019: KG_INVALID_IS_UPDATE_FLAG  — is_update is not 'Y' or 'N'
+--   10020: KG_UNSUPPORTED_ACCEPT_MIME — accept_mime not in allowlist
+--
+-- QA NOTE
+--   db-qa/src/procedures/KG_ONTOLOGY_SPARQL.hdbprocedure contains a stub
+--   with the identical signature raising KG_NOT_AVAILABLE_ON_QA (10002).
+--
+-- Issue: #3473
+-- ============================================================
+
+PROCEDURE KG_ONTOLOGY_SPARQL (
+  IN sparql NCLOB,
+  IN accept_mime NVARCHAR(120),
+  IN is_update NVARCHAR(1),
+  OUT response NCLOB,
+  OUT headers NVARCHAR(5000)
+)
+LANGUAGE SQLSCRIPT
+SQL SECURITY DEFINER
+AS
+BEGIN
+  DECLARE KG_EMPTY_SPARQL CONDITION FOR SQL_ERROR_CODE 10018;
+  DECLARE KG_INVALID_IS_UPDATE_FLAG CONDITION FOR SQL_ERROR_CODE 10019;
+  DECLARE KG_UNSUPPORTED_ACCEPT_MIME CONDITION FOR SQL_ERROR_CODE 10020;
+
+  IF :sparql IS NULL OR LENGTH(:sparql) = 0 THEN
+    SIGNAL KG_EMPTY_SPARQL;
+  END IF;
+
+  IF :is_update IS NULL OR :is_update NOT IN ('Y', 'N') THEN
+    SIGNAL KG_INVALID_IS_UPDATE_FLAG;
+  END IF;
+
+  IF :accept_mime IS NULL OR :accept_mime NOT IN (
+    'application/sparql-results+json',
+    'text/turtle',
+    'application/n-triples',
+    'application/rdf+xml',
+    'application/ld+json'
+  ) THEN
+    SIGNAL KG_UNSUPPORTED_ACCEPT_MIME;
+  END IF;
+
+  CALL SYS_SPARQL_EXECUTE(:sparql, 'Accept: ' || :accept_mime, response, headers);
+END;

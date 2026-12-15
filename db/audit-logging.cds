@@ -189,3 +189,21 @@ annotate ims.SessionFavorites with @PersonalData: {
 } {
   user @PersonalData.FieldSemantics: 'DataSubjectID';
 };
+
+// #3476 — Joule Memory settings and saved developer facts are user-owned
+// personal data; cascade-delete on GDPR/DPI user erasure.
+annotate ims.DeveloperMemorySettings with @PersonalData: {
+  EntitySemantics: 'DataSubjectDetails',
+  cascade        : 'delete'
+} {
+  user @PersonalData.FieldSemantics: 'DataSubjectID';
+};
+
+annotate ims.DeveloperMemories with @PersonalData: {
+  EntitySemantics: 'DataSubjectDetails',
+  cascade        : 'delete'
+} {
+  user            @PersonalData.FieldSemantics: 'DataSubjectID';
+  content         @PersonalData.IsPotentiallyPersonal;
+  previousContent @PersonalData.IsPotentiallyPersonal;
+};

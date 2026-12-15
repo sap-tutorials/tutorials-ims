@@ -1,0 +1,23 @@
+-- KG_ONTOLOGY_SPARQL.hdbprocedure  (QA channel — stub)
+-- ============================================================
+-- QA-channel stub for db/src/procedures/KG_ONTOLOGY_SPARQL.hdbprocedure.
+-- Identical parameter signature; intentionally raises KG_NOT_AVAILABLE_ON_QA
+-- so QA runtimes never silently diverge from prod.
+--
+-- Issue: #3473
+-- ============================================================
+
+PROCEDURE KG_ONTOLOGY_SPARQL (
+  IN sparql NCLOB,
+  IN accept_mime NVARCHAR(120),
+  IN is_update NVARCHAR(1),
+  OUT response NCLOB,
+  OUT headers NVARCHAR(5000)
+)
+LANGUAGE SQLSCRIPT
+SQL SECURITY DEFINER
+AS
+BEGIN
+  DECLARE KG_NOT_AVAILABLE_ON_QA CONDITION FOR SQL_ERROR_CODE 10002;
+  SIGNAL KG_NOT_AVAILABLE_ON_QA;
+END;

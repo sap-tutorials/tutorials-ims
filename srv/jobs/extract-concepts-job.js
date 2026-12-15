@@ -121,8 +121,12 @@ export async function runExtractConcepts(deps = {}) {
     // (lines marked "post-tx" near the bottom of the loop) when new concepts
     // are minted, so that subsequent tutorials in the same page see them
     // without re-issuing the registry SELECTs.
-    const { bySlug: registryBySlug, embeddings: registryEmbeddings, retiredBySlug: registryRetiredBySlug } =
-      await loadConceptRegistry(db);
+    const conceptRegistry = await loadConceptRegistry(db);
+    const {
+      bySlug: registryBySlug,
+      embeddings: registryEmbeddings,
+      retiredBySlug: registryRetiredBySlug,
+    } = conceptRegistry;
     // The legacy `registry` array (used as the LLM prompt's `existingConcepts`
     // hint) is rebuilt from the Map. Same shape as before.
     const registry = [...registryBySlug.values()].map((c) => ({
@@ -201,7 +205,7 @@ export async function runExtractConcepts(deps = {}) {
         // is used by srv/jobs/fetch-learning-journeys-job.js.
         const candidateResolution = await resolveConceptCandidates({
           candidates: extraction.teaches,
-          registry: { bySlug: registryBySlug, embeddings: registryEmbeddings, retiredBySlug: registryRetiredBySlug },
+          registry: conceptRegistry,
           embed,
           embeddingModel,
           mergeThreshold: MERGE_THRESHOLD,
@@ -276,6 +280,7 @@ export async function runExtractConcepts(deps = {}) {
                 ID: pc.ID,
                 slug: pc.slug,
                 name: pc.name,
+                namingEntryId: pc.namingEntryId,
                 description: '',
                 embeddingBuf: pc.embeddingBuf,
                 embeddingVec: pc.embeddingVec,

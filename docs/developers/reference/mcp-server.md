@@ -850,6 +850,39 @@ Delegates to the existing `completeStep` action — the same audit trail fires f
 
 ---
 
+### 22. `get_my_memories` (Joule Memory, #3476)
+
+**Purpose.** Returns the signed-in developer's Joule Memory profile, including platform/user settings (`featureEnabled`, `implicitCaptureAvailable`, `memoryEnabled`, `autoCaptureEnabled`), capacity (`count`, `maxMemories`), and active atomic memory items ordered deterministically by `(category, createdAt, ID)` with optional KG Concept links (`conceptSlug`, `conceptName`). Remains readable even when `ChatSettings.memoryEnabled` is turned off (`featureEnabled: false`) so developers retain access to their stored profile.
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'` (PAT `read` scope or OAuth/JWT). Runs locally on both `tutorials-srv` and `srv-mcp`.
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `category` | `String` | no | Optional filter: `tech_stack` \| `environment_tooling` \| `response_preferences` \| `learning_goals`. Invalid values reject with `400`. |
+
+**Return shape.** `{ featureEnabled, implicitCaptureAvailable, memoryEnabled, autoCaptureEnabled, maxMemories, count, items: [{ ID, category, content, source, revision, lastConfirmedAt, createdAt, modifiedAt, conceptSlug, conceptName }] }`.
+
+---
+
+### 23. `manage_my_memories` (Joule Memory, #3476)
+
+**Purpose.** Creates, updates, soft-deletes, or clears the signed-in developer's Joule Memory items (`source = 'mcp'`). Every write runs through enterprise secret/PII/prompt-injection guardrails (`packages/core/memory-guardrails.js`) and Jaccard/canonical-hash conflict deduplication (`srv/lib/memory/memory-reconciler.js`).
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`; PAT callers MUST carry `write` scope (`pat-write`, else `403`). On `/mcp-auth/api` (`srv-mcp`), writes forward to `tutorials-srv` via `MainDeveloperService.manageDeveloperMemoryFor` (`@(requires: 'InternalWrite')`, matching `#1105 C1`).
+
+**Platform kill-switch.** Returns `503` for `create`, `update`, and `delete` when `ChatSettings.memoryEnabled` is `false`. `clear_all` remains permitted even when `memoryEnabled` is `false` so developers always retain data-erasure rights.
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `action` | `String` | yes | One of `create` \| `update` \| `delete` \| `clear_all`. |
+| `category` | `String` | create | One of `tech_stack` \| `environment_tooling` \| `response_preferences` \| `learning_goals` (required for `create`; optional for `update`). |
+| `content` | `String` | create | Concise 3rd-person plain-text fact (3–240 chars; no secrets, PII, URLs, or markup tags). Required for `create`; optional for `update`. |
+| `memoryId` | `UUID` | update / delete | Existing memory UUID owned by the signed-in developer (`404` if not found or owned by another user). |
+
+**Return shape.** `{ status, action, undoable, reasonCode, userMessage, deletedCount, memory }`.
+
+---
+
 ---
 
 ## Phase 3 KG deep-dive tools (anonymous, `/mcp/graph`)

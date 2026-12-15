@@ -91,12 +91,30 @@ async function defaultExtractOne({ tutorial, callModel, registryArray }) {
  */
 const ONDEMAND_LINK_MIN_CONFIDENCE = 0.7;
 
-async function defaultPersistExtraction({ db, tutorial, extraction, registryBySlug, registryEmbeddings, registryRetiredBySlug, embed, embeddingModel, mergeThreshold }) {
+async function defaultPersistExtraction({
+  db,
+  tutorial,
+  extraction,
+  registryBySlug,
+  registryEmbeddings,
+  registryRetiredBySlug,
+  registryAliasToConcept,
+  registryNamingCanonicalByTerm,
+  embed,
+  embeddingModel,
+  mergeThreshold,
+}) {
   const { Concepts, TutorialConceptLinks } = cds.entities(NS);
 
   const candidateResolution = await resolveConceptCandidates({
     candidates: extraction.teaches ?? [],
-    registry: { bySlug: registryBySlug, embeddings: registryEmbeddings, retiredBySlug: registryRetiredBySlug },
+    registry: {
+      bySlug: registryBySlug,
+      embeddings: registryEmbeddings,
+      retiredBySlug: registryRetiredBySlug,
+      aliasToConcept: registryAliasToConcept,
+      namingCanonicalByTerm: registryNamingCanonicalByTerm,
+    },
     embed,
     embeddingModel,
     mergeThreshold,
@@ -198,7 +216,13 @@ export async function runOnDemandDrain(deps = {}) {
   // Load concept registry once per drain tick (same pattern as extract-concepts-job).
   // registryBySlug + registryEmbeddings are for resolveConceptCandidates (Map/Map).
   // registryArray is the flat array for extractConceptsFromTutorial prompt hint.
-  const { bySlug: registryBySlug, embeddings: registryEmbeddings, retiredBySlug: registryRetiredBySlug } = await loadConceptRegistry(db);
+  const {
+    bySlug: registryBySlug,
+    embeddings: registryEmbeddings,
+    retiredBySlug: registryRetiredBySlug,
+    aliasToConcept: registryAliasToConcept,
+    namingCanonicalByTerm: registryNamingCanonicalByTerm,
+  } = await loadConceptRegistry(db);
   const registryArray = [...registryBySlug.values()].map(c => ({
     ID: c.ID,
     slug: c.slug,
@@ -254,6 +278,8 @@ export async function runOnDemandDrain(deps = {}) {
           registryBySlug,
           registryEmbeddings,
           registryRetiredBySlug,
+          registryAliasToConcept,
+          registryNamingCanonicalByTerm,
           embed: embedFn,
           embeddingModel,
           mergeThreshold: MERGE_THRESHOLD,

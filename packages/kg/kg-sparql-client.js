@@ -106,6 +106,21 @@ const DO_KG_ADMIN_RUNSPARQL = `DO (IN s NCLOB => ?, IN f NVARCHAR(1) => ?) BEGIN
   SELECT :response AS response, :headers AS headers FROM DUMMY;
 END`;
 
+const DO_KG_ONTOLOGY_SPARQL = `DO (IN s NCLOB => ?, IN m NVARCHAR(120) => ?, IN f NVARCHAR(1) => ?) BEGIN
+  DECLARE response NCLOB;
+  DECLARE headers NVARCHAR(5000);
+  CALL KG_ONTOLOGY_SPARQL(:s, :m, :f, response, headers);
+  SELECT :response AS response, :headers AS headers FROM DUMMY;
+END`;
+
+export const ALLOWED_ONTOLOGY_ACCEPT_MIMES = Object.freeze(new Set([
+  'application/sparql-results+json',
+  'text/turtle',
+  'application/n-triples',
+  'application/rdf+xml',
+  'application/ld+json',
+]));
+
 // ---------------------------------------------------------------------------
 // Query param shapes
 // ---------------------------------------------------------------------------
@@ -408,12 +423,49 @@ export async function kgAdminRunSparql({ db, sparql, isUpdate, timeoutMs } = {})
   });
 }
 
+/**
+ * Execute a SPARQL query or update via the KG_ONTOLOGY_SPARQL DEFINER proc
+ * with an allowlisted `Accept` MIME type (enabling CONSTRUCT/DESCRIBE Turtle,
+ * N-Triples, RDF/XML, and JSON-LD responses in addition to SELECT JSON).
+ *
+ * @param {object} opts
+ * @param {object}  opts.db          — CAP db service
+ * @param {string}  opts.sparql      — SPARQL body (non-empty, max 16MB)
+ * @param {string}  [opts.acceptMime='application/sparql-results+json'] — Allowlisted Accept MIME
+ * @param {boolean} [opts.isUpdate=false] — true for UPDATE/INSERT/DELETE/CLEAR
+ * @param {number}  [opts.timeoutMs] — override the default 30s timeout
+ * @returns {Promise<{response:string, headers:string, latencyMs:number}>}
+ */
+export async function kgOntologySparql({
+  db,
+  sparql,
+  acceptMime = 'application/sparql-results+json',
+  isUpdate = false,
+  timeoutMs,
+} = {}) {
+  validateNclob('sparql', sparql);
+  if (typeof isUpdate !== 'boolean') {
+    throw new TypeError(`isUpdate must be a boolean (got ${typeof isUpdate})`);
+  }
+  if (typeof acceptMime !== 'string' || !ALLOWED_ONTOLOGY_ACCEPT_MIMES.has(acceptMime)) {
+    throw new TypeError(
+      `acceptMime must be one of: ${[...ALLOWED_ONTOLOGY_ACCEPT_MIMES].join(', ')} (got ${String(acceptMime)})`
+    );
+  }
+  const flag = isUpdate ? 'Y' : 'N';
+  return callProcedure(db, DO_KG_ONTOLOGY_SPARQL, [sparql, acceptMime, flag], {
+    timeoutMs,
+    sparqlForLog: sparql,
+  });
+}
+
 // Test-only exports. Not part of the public API.
 // IRI_RE and QUERY_PARAM_SHAPES are exported for validator unit tests.
 // coerceRow and DEFAULT_TIMEOUT_MS are retained for shape-coercion tests.
 export const __TESTING__ = {
   IRI_RE,
   QUERY_PARAM_SHAPES,
+  ALLOWED_ONTOLOGY_ACCEPT_MIMES,
   DEFAULT_TIMEOUT_MS,
   coerceRow,
 };

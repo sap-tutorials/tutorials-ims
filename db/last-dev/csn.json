@@ -4040,6 +4040,34 @@
             "val": true
           },
           "@cds.persistence.name": "WHATSNEWENABLED"
+        },
+        "memoryEnabled": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "MEMORYENABLED"
+        },
+        "memoryImplicitCaptureEnabled": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": true
+          },
+          "@cds.persistence.name": "MEMORYIMPLICITCAPTUREENABLED"
+        },
+        "maxMemoriesPerUser": {
+          "type": "cds.Integer",
+          "default": {
+            "val": 100
+          },
+          "@cds.persistence.name": "MAXMEMORIESPERUSER"
+        },
+        "memoryTokenBudget": {
+          "type": "cds.Integer",
+          "default": {
+            "val": 800
+          },
+          "@cds.persistence.name": "MEMORYTOKENBUDGET"
         }
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_CHATSETTINGS"

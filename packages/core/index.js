@@ -123,9 +123,30 @@ export {
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } from './naming-queries.js';
-// rules-vr-ops.js (#1729 / #3421 / #3422 single-repo rules.vr hydration & save for srv + srv-sage)
+// staged-rules-vr-answers.js (#3420 / #3483 QA-isolated staging for single-repo rules.vr answers)
+export {
+  STAGED_ARTIFACT_KINDS,
+  loadStagedItems,
+  loadStagedItemsForSlugs,
+  loadStageMeta,
+  loadStageMetaForSlugs,
+  upsertStageMeta,
+  listStagedSlugs,
+  listStagedSlugRevs,
+  replaceStagedItems,
+  upsertStagedItem,
+  deleteStagedItems,
+  cleanupStageMetaIfEmpty,
+  deleteAllStagedForSlugs,
+} from './staged-rules-vr-answers.js';
+// rules-vr-ops.js (#1729 / #3421 / #3422 / #3483 single-repo rules.vr hydration & save for srv + srv-sage)
 export {
   STORED_IN_IMS_SENTINEL,
+  extractStageRev,
+  stripStageRev,
+  stampStageRev,
+  generateStageRev,
+  canPromoteStagedSet,
   computeQuestionFingerprint,
   verifyAndResolveSentinelAnswers,
   sanitizeRulesVr,
@@ -176,3 +197,17 @@ export {
   listPublishRunsForCaller,
   getPublishRunDetail,
 } from './publish-monitor.js';
+// memory-guardrails.js (#3476 Joule Memory security guardrails & canonical hashing)
+export {
+  MEMORY_CATEGORIES,
+  MEMORY_CATEGORY_LABELS,
+  MEMORY_SOURCES,
+  MIN_MEMORY_LENGTH,
+  MAX_MEMORY_LENGTH,
+  DUPLICATE_JACCARD_THRESHOLD,
+  sanitizeMemoryText,
+  validateMemoryContent,
+  normalizeMemoryTokens,
+  computeMemoryHash,
+  tokenJaccardSimilarity,
+} from './memory-guardrails.js';

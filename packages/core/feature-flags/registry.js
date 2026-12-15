@@ -241,6 +241,20 @@ export const FEATURE_FLAGS = [
     description: 'getWhatsNew Joule tool + learner-path What\'s New guidance (chat-context.js). Default ON.',
     howToChange: adminTile('joule', '#joule'),
   },
+  {
+    key: 'ChatSettings.memoryEnabled', label: 'Joule Memory master switch', category: 'Chat / AI',
+    kind: 'db-setting', entity: 'ChatSettings', column: 'memoryEnabled', resolver: 'chat',
+    valueType: 'boolean', default: false, issue: '#3476', status: 'dev-only',
+    description: 'Master switch for individual developer profile memory across Joule chat, /me/#joule-memory, and authenticated MCP tools. Ships dark (default OFF); enable on DEV first.',
+    howToChange: adminTile('joule', '#joule'),
+  },
+  {
+    key: 'ChatSettings.memoryImplicitCaptureEnabled', label: 'Joule Memory implicit capture', category: 'Chat / AI',
+    kind: 'db-setting', entity: 'ChatSettings', column: 'memoryImplicitCaptureEnabled', resolver: 'chat',
+    valueType: 'boolean', default: true, issue: '#3476', status: 'dev-only',
+    description: 'Platform kill-switch for background/implicit memory capture from chat. Default ON (still strictly per-user opt-in via DeveloperMemorySettings.autoCaptureEnabled).',
+    howToChange: adminTile('joule', '#joule'),
+  },
   // ---- A2A (Agent-to-Agent) ----
   {
     key: 'ChatSettings.a2aEnabled', label: 'A2A agent endpoint', category: 'A2A',

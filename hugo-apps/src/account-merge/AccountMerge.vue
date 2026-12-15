@@ -181,9 +181,11 @@ async function onConfirm() {
           petSubmissions:       'pet submissions',
           envTabs:              'environment tabs',
           sessionFavorites:     'session favorites',
-          userMetaData:         'profile settings',
-          learningPrefs:        'learning preferences',
-          taskRecordsDeduped:   'duplicate completions removed',
+          userMetaData:             'profile settings',
+          learningPrefs:            'learning preferences',
+          developerMemorySettings:  'Joule memory settings',
+          developerMemories:        'Joule memories',
+          taskRecordsDeduped:       'duplicate completions removed',
         };
         const parts: string[] = [];
         for (const [key, label] of Object.entries(LABELS)) {

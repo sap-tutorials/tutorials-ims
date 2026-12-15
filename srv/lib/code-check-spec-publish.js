@@ -5,11 +5,15 @@
 // payload are NOT deleted (matches RepoCatalog behavior).
 
 import cds from '@sap/cds';
+import { canPromoteStagedSet } from './rules-vr-serializer.js';
 import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
+  loadStageMeta,
+  upsertStageMeta,
   upsertStagedItem,
   deleteStagedItems,
+  cleanupStageMetaIfEmpty,
 } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('code-check-publish');
@@ -37,6 +41,11 @@ export async function codeCheckSpecPublishHandler(req, res) {
 
   const { Tutorials, CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
   const stageIfMissing = Boolean(body.stageIfMissing);
+  const stageOnly = Boolean(body.stageOnly);
+  const bodyStageRev =
+    typeof body.stageRev === 'string' && body.stageRev.trim()
+      ? body.stageRev.trim().toLowerCase()
+      : null;
 
   const skipped = [];
   let upserted = 0;
@@ -45,24 +54,40 @@ export async function codeCheckSpecPublishHandler(req, res) {
   try {
     for (const s of body.specs) {
       const slug = s.slug.toLowerCase();
+      const specStageRev =
+        typeof s.stageRev === 'string' && s.stageRev.trim()
+          ? s.stageRev.trim().toLowerCase()
+          : bodyStageRev;
 
       // SELECT.one returns the row directly (not an array) or undefined.
       // slug-canonical: pre-canonicalized
       const tut = await SELECT.one.from(Tutorials).where({ slug });
-      if (!tut) {
-        if (!stageIfMissing) {
-          skipped.push(slug);
-          continue;
-        }
-        // [#3420 / #3421] Stage CodeCheck spec by slug until first /content/publish creates Tutorials row.
+      if (!tut && !stageIfMissing && !stageOnly) {
+        skipped.push(slug);
+        continue;
+      }
+
+      if (stageOnly || !tut) {
+        // [#3420 / #3421 / #3483] Stage CodeCheck spec by slug without mutating
+        // live Production CodeCheckSpecs until merge + Production publish.
         let stagedRef = s.referenceSolution || null;
         if (isStoredSentinel(stagedRef)) {
           const prevStaged = await loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC);
           const match = prevStaged.find((it) => it.itemKey === String(s.stepNumber));
-          stagedRef =
-            match?.payload?.referenceSolution && !isStoredSentinel(match.payload.referenceSolution)
-              ? match.payload.referenceSolution
-              : null;
+          if (match?.payload?.referenceSolution && !isStoredSentinel(match.payload.referenceSolution)) {
+            stagedRef = match.payload.referenceSolution;
+          } else if (tut) {
+            const liveRow = await SELECT.one.from(CodeCheckSpecs).where({
+              tutorial_ID: tut.ID,
+              stepNumber: s.stepNumber,
+            });
+            stagedRef =
+              liveRow?.referenceSolution && !isStoredSentinel(liveRow.referenceSolution)
+                ? liveRow.referenceSolution
+                : null;
+          } else {
+            stagedRef = null;
+          }
         }
         await upsertStagedItem(
           cds.db,
@@ -71,6 +96,7 @@ export async function codeCheckSpecPublishHandler(req, res) {
           String(s.stepNumber),
           s.stepNumber,
           {
+            ...(specStageRev ? { stageRev: specStageRev } : {}),
             stepNumber: s.stepNumber,
             goal: s.goal,
             language: s.language || null,
@@ -80,29 +106,54 @@ export async function codeCheckSpecPublishHandler(req, res) {
             referenceSolution: stagedRef,
           },
         );
+        if (specStageRev || stageOnly) {
+          await upsertStageMeta(cds.db, slug, {
+            stageRev: specStageRev,
+            stagedKinds: { [STAGED_ARTIFACT_KINDS.CODECHECK_SPEC]: true },
+          });
+        }
         staged++;
         continue;
       }
 
-      const existing = await SELECT.one.from(CodeCheckSpecs).where({
-        tutorial_ID: tut.ID, stepNumber: s.stepNumber
-      });
+      const [existing, stagedItems, stageMeta] = await Promise.all([
+        SELECT.one.from(CodeCheckSpecs).where({
+          tutorial_ID: tut.ID,
+          stepNumber: s.stepNumber,
+        }),
+        loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC),
+        loadStageMeta(cds.db, slug),
+      ]);
+      const stagedMatch = stagedItems.find((it) => it.itemKey === String(s.stepNumber));
+      const storedStageRev =
+        stageMeta?.stageRev ||
+        stagedMatch?.payload?.stageRev ||
+        stagedItems.find((it) => typeof it.payload?.stageRev === 'string')?.payload?.stageRev ||
+        null;
+      const shouldPromoteStaged =
+        Boolean(stagedMatch) &&
+        canPromoteStagedSet({
+          incomingStageRev: specStageRev,
+          stagedRev: storedStageRev,
+          hasLiveRows: Boolean(existing),
+        });
 
-      // [#3421 / #3420] When sanitized single-repo rules.vr carries `@stored-in-ims` under
-      // ###ReferenceSolution, preserve the existing server-stored solution (or promote a
-      // staged solution on first publish) and never store the literal sentinel string.
+      // [#3421 / #3420 / #3483] When sanitized single-repo rules.vr carries `@stored-in-ims` under
+      // ###ReferenceSolution, promote a staged PR solution ONLY when stageRev matches (or on first
+      // publish of a brand-new slug). Unrelated Production publishes while a PR is open keep the
+      // live solution AND preserve StagedRulesVrAnswers!
       let resolvedRef;
       if (isStoredSentinel(s.referenceSolution)) {
-        if (existing && existing.referenceSolution && !isStoredSentinel(existing.referenceSolution)) {
+        if (
+          shouldPromoteStaged &&
+          stagedMatch?.payload?.referenceSolution &&
+          !isStoredSentinel(stagedMatch.payload.referenceSolution)
+        ) {
+          resolvedRef = stagedMatch.payload.referenceSolution;
+        } else if (existing && existing.referenceSolution && !isStoredSentinel(existing.referenceSolution)) {
           resolvedRef = existing.referenceSolution;
         } else {
-          const stagedItems = await loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC);
-          const stagedMatch = stagedItems.find((it) => it.itemKey === String(s.stepNumber));
-          resolvedRef =
-            stagedMatch?.payload?.referenceSolution &&
-            !isStoredSentinel(stagedMatch.payload.referenceSolution)
-              ? stagedMatch.payload.referenceSolution
-              : null;
+          resolvedRef = null;
         }
       } else {
         resolvedRef = s.referenceSolution || null;
@@ -131,7 +182,10 @@ export async function codeCheckSpecPublishHandler(req, res) {
           ...fields
         });
       }
-      await deleteStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC, String(s.stepNumber));
+      if (shouldPromoteStaged) {
+        await deleteStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC, String(s.stepNumber));
+        await cleanupStageMetaIfEmpty(cds.db, slug);
+      }
       upserted++;
     }
   } catch (err) {
@@ -141,6 +195,6 @@ export async function codeCheckSpecPublishHandler(req, res) {
 
   LOG.info('code-check-spec-publish', { upserted, staged, skipped: skipped.length });
   return res.status(200).json(
-    stageIfMissing ? { upserted, staged, skipped } : { upserted, skipped },
+    stageIfMissing || stageOnly ? { upserted, staged, skipped } : { upserted, skipped },
   );
 }

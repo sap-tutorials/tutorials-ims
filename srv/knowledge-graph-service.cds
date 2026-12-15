@@ -47,6 +47,7 @@ using { com.sap.developers.ims as ims } from '../db/knowledge-graph';
 // which is why the PR's CI was green. Mirrors how admin-service.cds wires in
 // knowledge-graph-communities / knowledge-graph-ondemand.
 using from '../db/knowledge-graph-merge-preview';
+using from '../db/knowledge-graph-ontology';
 
 @requires : 'any'
 // #1105 fix: object-form @protocol so ONLY OData inherits `/graph`. The inline
@@ -408,6 +409,231 @@ service KnowledgeGraphService {
   // review before publishing via the isPublished=false filter.
   @requires : 'KnowledgeGraph.Admin'
   action publishAllConcepts() returns { publishedCount : Integer };
+
+  // ─── Ontology Viewer & Editor Studio (#3473) ──────────────────────────
+  type OntologySessionInfo {
+    authenticated   : Boolean;
+    canEditOntology : Boolean;
+    userId          : String;
+  }
+
+  type OntologyWorkspaceSummary {
+    ID               : UUID;
+    slug             : String;
+    title            : String;
+    description      : String;
+    ontologyIri      : String;
+    tboxGraphIri     : String;
+    aboxGraphIri     : String;
+    defaultPrefix    : String;
+    defaultNamespace : String;
+    prefixesJson     : String;
+    isSystemSeeded   : Boolean;
+    isPublic         : Boolean;
+    currentRevision  : Integer;
+    classCount       : Integer;
+    propertyCount    : Integer;
+    tripleCount      : Integer;
+    validationErrors : Integer;
+    modifiedAt       : Timestamp;
+  }
+
+  type OntologyDiagramDto {
+    ID              : UUID;
+    lensKey         : String;
+    name            : String;
+    description     : String;
+    sortOrder       : Integer;
+    isDefault       : Boolean;
+    layoutAlgorithm : String;
+    positionsJson   : LargeString;
+    viewportJson    : String;
+  }
+
+  type OntologyTableMappingDto {
+    ID               : UUID;
+    subjectClassIri  : String;
+    predicateIri     : String;
+    mappingKind      : String;
+    cdsEntityName    : String;
+    hanaTableName    : String;
+    keyColumn        : String;
+    valueColumn      : String;
+    uriTemplate      : String;
+    projectionModule : String;
+    notes            : String;
+  }
+
+  type OntologyBundle {
+    workspace      : OntologyWorkspaceSummary;
+    revisionNumber : Integer;
+    turtleSource   : LargeString;
+    commitMessage  : String;
+    contentHash    : String;
+    diagrams       : array of OntologyDiagramDto;
+    tableMappings  : array of OntologyTableMappingDto;
+  }
+
+  type ClassInstanceItem {
+    iri             : String;
+    slug            : String;
+    label           : String;
+    altLabels       : array of String;
+    governanceBadge : String;
+  }
+
+  type ClassInstancePreview {
+    classIri      : String;
+    source        : String;
+    totalReturned : Integer;
+    items         : array of ClassInstanceItem;
+  }
+
+  type OntologySparqlResponse {
+    queryType      : String;
+    acceptMime     : String;
+    columns        : array of String;
+    rows           : array of String;
+    rawResponse    : LargeString;
+    latencyMs      : Integer;
+    limitApplied   : Integer;
+    rewrittenQuery : LargeString;
+  }
+
+  type OntologyRevisionSummary {
+    ID             : UUID;
+    revisionNumber : Integer;
+    commitMessage  : String;
+    contentHash    : String;
+    tripleCount    : Integer;
+    createdAt      : Timestamp;
+    createdBy      : String;
+  }
+
+  type OntologyRevisionDetail {
+    ID             : UUID;
+    revisionNumber : Integer;
+    turtleSource   : LargeString;
+    commitMessage  : String;
+    contentHash    : String;
+    tripleCount    : Integer;
+    createdAt      : Timestamp;
+    createdBy      : String;
+  }
+
+  type OntologySaveResult {
+    slug             : String;
+    revisionNumber   : Integer;
+    contentHash      : String;
+    turtleSource     : LargeString;
+    classCount       : Integer;
+    propertyCount    : Integer;
+    tripleCount      : Integer;
+    validationErrors : Integer;
+    syncedToKge      : Boolean;
+  }
+
+  type HanaColumnInfo {
+    name  : String;
+    type  : String;
+    isKey : Boolean;
+  }
+
+  type HanaMappingTarget {
+    cdsEntityName : String;
+    hanaTableName : String;
+    columns       : array of HanaColumnInfo;
+  }
+
+  // Public Ontology Viewer endpoints (inherit service @requires: 'any')
+  function ontologySession() returns OntologySessionInfo;
+  function listOntologies() returns array of OntologyWorkspaceSummary;
+  function getOntologyBundle(slug : String) returns OntologyBundle;
+  function previewClassInstances(slug : String, classIri : String, limit : Integer) returns ClassInstancePreview;
+  action   runPublicOntologySparql(slug : String, query : String) returns OntologySparqlResponse;
+
+  // Admin Ontology Studio endpoints (require KnowledgeGraph.Admin or Admin)
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  function listOntologyRevisions(slug : String, limit : Integer) returns array of OntologyRevisionSummary;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  function getOntologyRevision(slug : String, revisionNumber : Integer) returns OntologyRevisionDetail;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action saveOntologyRevision(
+    slug             : String,
+    turtleSource     : LargeString,
+    commitMessage    : String,
+    prefixesJson     : String,
+    expectedRevision : Integer
+  ) returns OntologySaveResult;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action rollbackOntologyRevision(
+    slug           : String,
+    revisionNumber : Integer
+  ) returns OntologySaveResult;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action runAdminOntologySparql(
+    slug       : String,
+    query      : LargeString,
+    acceptMime : String
+  ) returns OntologySparqlResponse;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action createOntologyWorkspace(
+    slug          : String,
+    title         : String,
+    description   : String,
+    isPublic      : Boolean,
+    cloneFromSlug : String
+  ) returns OntologyWorkspaceSummary;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action deleteOntologyWorkspace(slug : String) returns {
+    deleted : Boolean;
+    slug    : String;
+  };
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action saveOntologyDiagram(
+    slug            : String,
+    diagramId       : UUID,
+    lensKey         : String,
+    name            : String,
+    description     : String,
+    sortOrder       : Integer,
+    isDefault       : Boolean,
+    layoutAlgorithm : String,
+    positionsJson   : LargeString,
+    viewportJson    : String
+  ) returns OntologyDiagramDto;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action deleteOntologyDiagram(diagramId : UUID) returns { deleted : Boolean };
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action upsertTableMapping(
+    slug             : String,
+    mappingId        : UUID,
+    subjectClassIri  : String,
+    predicateIri     : String,
+    mappingKind      : String,
+    cdsEntityName    : String,
+    hanaTableName    : String,
+    keyColumn        : String,
+    valueColumn      : String,
+    uriTemplate      : String,
+    projectionModule : String,
+    notes            : String
+  ) returns OntologyTableMappingDto;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  action deleteTableMapping(mappingId : UUID) returns { deleted : Boolean };
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  function introspectHanaMappingTargets() returns array of HanaMappingTarget;
 }
 
 // publishConcept / unpublishConcept are BOUND actions on Concepts so Fiori

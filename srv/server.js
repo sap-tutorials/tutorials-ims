@@ -92,8 +92,17 @@ import { assertSpecPublishHandler } from './lib/assert-spec-publish.js';
 import { publishValidateAnswerSpecs } from './lib/validate-answer-spec-publish.js';
 import { publishChallengeAnswers } from './lib/challenge-answer-publish.js';
 import { publishContributors, publishContributorsBulk, contributorHashesHandler } from './lib/contributors-publish.js';
-import { publishValidationRules, publishValidationRulesBulk, validationRuleHashesHandler } from './lib/validation-rules-publish.js';
-import { checkValidationRuleHandler } from './lib/check-validation-rule-handler.js';
+import {
+  publishValidationRules,
+  publishValidationRulesBulk,
+  validationRuleHashesHandler,
+  stagedRulesVrSlugsHandler,
+  discardStagedRulesVrHandler,
+} from './lib/validation-rules-publish.js';
+import {
+  checkValidationRuleHandler,
+  checkValidationRuleQaHandler,
+} from './lib/check-validation-rule-handler.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { resolveTenantSettings } from './lib/runtime-config/tenant-settings.js';
 import { makeValidateAnswerHandler } from './lib/validate-answer-handler.js';
@@ -1185,6 +1194,20 @@ cds.on('bootstrap', (app) => {
     publishValidationRulesBulk
   );
 
+  // [#3483] Staged single-repo rules.vr management (CONTENT_API_KEY protected):
+  //   - GET  /content/staged-rules-vr-slugs  — lets publish-content.ts promote
+  //     staged answers even when HTML/source hashes didn't change (#672).
+  //   - DELETE /content/staged-rules-vr/:slug — lets tutorial-pr.yml discard
+  //     abandoned staged answers when a PR is closed without merging.
+  app.get('/content/staged-rules-vr-slugs',
+    contentAuthMiddleware,
+    stagedRulesVrSlugsHandler
+  );
+  app.delete('/content/staged-rules-vr/:slug',
+    contentAuthMiddleware,
+    discardStagedRulesVrHandler
+  );
+
   // [#1729] Anonymous deterministic quiz validator for non-AI questions
   // (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`).
   // Covered by approuter's anonymous `^/content/(.*)$` route so learners
@@ -1928,6 +1951,18 @@ cds.on('bootstrap', (app) => {
     (req, res, next) => Promise.resolve(validateAnswerHandler(req, res)).catch(next)
   );
 
+  // [#3483] Author-authenticated deterministic quiz validator for QA preview
+  // (`/tutorials-qa/*`). Prefers `StagedRulesVrAnswers` over live Production
+  // `TutorialValidationRules` so authors can verify PR quiz edits on QA while
+  // Production learners continue grading against untouched live rows. Covered
+  // by approuter's `^/author/(.*)$` route (xsuaa + sap.default + Tutorial.Author)
+  // and reserved BEFORE CAP mounts AuthorService at /author.
+  app.post('/author/validate-rule-qa',
+    express.json({ limit: '64kb' }),
+    _apiContextMw, _apiAuthMw,
+    (req, res, next) => Promise.resolve(checkValidationRuleQaHandler(req, res)).catch(next)
+  );
+
   // Challenge-widget freeText AI grader (#2441). Same auth + rate-limit shape
   // as /api/validate-answer, which it mirrors; gated on the flag.challengeWidget
   // ImsConfig kill switch inside the dispatch (fail-open). defaultCallModel is
@@ -2325,6 +2360,24 @@ cds.on('served', async () => {
     }
   }
 
+  // Seed the canonical developers.sap.com Knowledge Graph Ontology (#3473).
+  // Cold-start fixture rule: inserts only when OntologyWorkspaces has no row
+  // for slug = 'core'; never overwrites admin revisions/diagrams. Non-fatal.
+  if (!globalThis.__portalOntologySeeded) {
+    globalThis.__portalOntologySeeded = true;
+    try {
+      const { seedPortalOntology } = await import('./lib/ontology/seed-portal-ontology.js');
+      const result = await seedPortalOntology(cds.db);
+      if (result.seeded) {
+        console.log(
+          `[portal-ontology] seeded canonical core ontology (${result.stats?.classCount ?? 0} classes, ${result.stats?.tripleCount ?? 0} triples)`
+        );
+      }
+    } catch (err) {
+      console.warn('[portal-ontology] seed failed (non-fatal):', err.message);
+    }
+  }
+
   // Seed baseline Category.seedDescription texts (tunes the embedding-based
   // category classifier). Idempotent + non-destructive: fills only rows whose
   // seedDescription is empty, never overwrites admin edits. Kept out of CSV so
@@ -2428,6 +2481,7 @@ cds.on('served', async () => {
       givenName: user.attr?.given_name || user.attr?.givenName || '',
       familyName: user.attr?.family_name || user.attr?.familyName || '',
       isAdmin: user.is?.('Admin') === true,
+      isKgAdmin: user.is?.('KnowledgeGraph.Admin') === true,
       isAuthor: user.is?.('Tutorial.Author') === true,
       environment,
       // #2615: expose the originating IdP so the client can point "Manage my
@@ -2639,7 +2693,7 @@ cds.on('served', () => {
       const { messages = [], pageContext = { kind: 'generic' } } = req.body || {};
 
       const isAdmin = !!(user?.is && user.is('Admin'));
-      const { system, tools, effectivePageContext } = await buildChatInvocation({
+      const { system, tools, effectivePageContext, memoryRefMap, userMemoryState } = await buildChatInvocation({
         pageContext, user, settings, isAdmin
       });
 
@@ -2657,7 +2711,10 @@ cds.on('served', () => {
         signal: abortController.signal,
         tools,
         user,
-        pageContext: effectivePageContext
+        pageContext: effectivePageContext,
+        memoryRefMap,
+        settings,
+        userMemoryState
       });
   };
 
