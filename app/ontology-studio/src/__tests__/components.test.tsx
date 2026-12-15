@@ -1,12 +1,74 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import CanvasPlaceholder from '../components/CanvasPlaceholder';
 import PrefixManagerDialog from '../components/PrefixManagerDialog';
 import StudioShellBar from '../components/StudioShellBar';
+import TurtleEditor from '../components/TurtleEditor';
 import { useOntologyStore } from '../store/useOntologyStore';
-import { parseTurtleToModel } from '@tutorials/ontology/rdf-model.js';
-import { extractClasses, extractObjectProperties, extractDatatypeProperties, computeModelStats } from '@tutorials/ontology/rdf-model.js';
+import {
+  parseTurtleToModel,
+  extractClasses,
+  extractObjectProperties,
+  extractDatatypeProperties,
+  computeModelStats,
+} from '@tutorials/ontology/rdf-model.js';
 import { validateOntology } from '@tutorials/ontology/validator.js';
+
+// Mock Monaco editor & worker so TurtleEditor can mount and run sync tests in happy-dom
+let mockModelValue = '';
+let mockChangeListener: (() => void) | null = null;
+const mockSetModelMarkers = vi.fn();
+const mockExecuteEdits = vi.fn();
+const mockUpdateOptions = vi.fn();
+
+vi.mock('monaco-editor/esm/vs/editor/editor.worker?worker', () => ({
+  default: class MockWorker {
+    terminate() {}
+  },
+}));
+
+vi.mock('monaco-editor/esm/vs/editor/edcore.main.js', () => ({
+  MarkerSeverity: { Error: 8, Warning: 4, Info: 2 },
+  languages: {
+    CompletionItemKind: { Module: 1, Class: 2, Reference: 3, Property: 4, Keyword: 5, Snippet: 6 },
+    CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+    register: vi.fn(),
+    setMonarchTokensProvider: vi.fn(),
+    setLanguageConfiguration: vi.fn(),
+    registerCompletionItemProvider: vi.fn(() => ({ dispose: vi.fn() })),
+  },
+  editor: {
+    defineTheme: vi.fn(),
+    setTheme: vi.fn(),
+    setModelMarkers: (...args: unknown[]) => mockSetModelMarkers(...args),
+    create: vi.fn((_el: HTMLElement, opts: { value: string }) => {
+      mockModelValue = opts.value;
+      const model = {
+        getValue: () => mockModelValue,
+        setValue: (v: string) => {
+          mockModelValue = v;
+        },
+        getLineCount: () => mockModelValue.split('\n').length,
+        getLineLength: (line: number) => (mockModelValue.split('\n')[line - 1] || '').length,
+        getLineContent: (line: number) => mockModelValue.split('\n')[line - 1] || '',
+      };
+      return {
+        getModel: () => model,
+        onDidChangeModelContent: (cb: () => void) => {
+          mockChangeListener = cb;
+          return { dispose: vi.fn() };
+        },
+        executeEdits: (...args: unknown[]) => mockExecuteEdits(...args),
+        updateOptions: (...args: unknown[]) => mockUpdateOptions(...args),
+        revealLineInCenter: vi.fn(),
+        setPosition: vi.fn(),
+        focus: vi.fn(),
+        layout: vi.fn(),
+        dispose: vi.fn(),
+      };
+    }),
+  },
+}));
 
 const TEST_TURTLE = `@prefix kg: <https://developers.sap.com/kg/> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -38,6 +100,8 @@ function seedStore(mode: 'public' | 'sandbox' | 'admin' = 'public') {
     prefixes: parsed.prefixes,
     headerComments: parsed.headerComments,
     mode,
+    rev: 1,
+    lastOrigin: 'load',
     activeSlug: 'core',
     activeLensKey: 'full',
     revisionNumber: 3,
@@ -86,6 +150,8 @@ function seedStore(mode: 'public' | 'sandbox' | 'admin' = 'public') {
 
 describe('Ontology Studio Horizon Components (#3473 PR 2)', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    mockChangeListener = null;
     useOntologyStore.getState().resetForTests();
     seedStore('public');
   });
@@ -96,12 +162,10 @@ describe('Ontology Studio Horizon Components (#3473 PR 2)', () => {
     expect(screen.getByText('kg:Concept')).toBeTruthy();
     expect(screen.getByText('kg:Tutorial')).toBeTruthy();
 
-    // Switch lens via lens chip
     fireEvent.click(screen.getByRole('tab', { name: 'naming-portfolio' }));
     expect(useOntologyStore.getState().activeLensKey).toBe('naming-portfolio');
     expect(screen.getByText('Classes in Lens (1 of 2)')).toBeTruthy();
 
-    // Clicking a class requests Monaco line reveal
     fireEvent.click(screen.getByText('kg:Concept'));
     expect(useOntologyStore.getState().revealLineRequest?.line).toBe(7);
   });
@@ -126,5 +190,35 @@ describe('Ontology Studio Horizon Components (#3473 PR 2)', () => {
     render(<PrefixManagerDialog open={true} onClose={vi.fn()} />);
     expect(screen.getByText('Add Prefix')).toBeTruthy();
     expect(screen.getByText('Apply in Local Sandbox')).toBeTruthy();
+  });
+
+  it('TurtleEditor cancels a pending debounced code edit when a UI/workspace update arrives', async () => {
+    seedStore('admin');
+    render(<TurtleEditor />);
+
+    await waitFor(() => {
+      expect(mockChangeListener).not.toBeNull();
+    });
+
+    // User types into Monaco — starts 250ms debounce timer
+    mockModelValue = TEST_TURTLE + '\nkg:StaleTypedClass a owl:Class .\n';
+    act(() => {
+      mockChangeListener?.();
+    });
+
+    // Before 250ms elapses, a UI command mutates the store (advancing rev)
+    act(() => {
+      useOntologyStore.getState().applyCommand({
+        type: 'CREATE_CLASS',
+        iri: 'kg:UiCreatedClass',
+        label: 'UI Created',
+      });
+    });
+
+    // Wait past the 250ms debounce window — stale typed text must NOT overwrite UI edit!
+    await new Promise((r) => setTimeout(r, 320));
+    const curies = useOntologyStore.getState().classes.map((c) => c.curie);
+    expect(curies).toContain('kg:UiCreatedClass');
+    expect(curies).not.toContain('kg:StaleTypedClass');
   });
 });

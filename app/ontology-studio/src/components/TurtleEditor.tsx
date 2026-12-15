@@ -67,13 +67,15 @@ export default function TurtleEditor() {
   const rev = useOntologyStore((s) => s.rev);
   const lastOrigin = useOntologyStore((s) => s.lastOrigin);
   const mode = useOntologyStore((s) => s.mode);
+  const isSaving = useOntologyStore((s) => s.isSaving);
+  const activeSlug = useOntologyStore((s) => s.activeSlug);
   const diagnostics = useOntologyStore((s) => s.diagnostics);
   const parseError = useOntologyStore((s) => s.parseError);
   const revealLineRequest = useOntologyStore((s) => s.revealLineRequest);
   const forkToSandbox = useOntologyStore((s) => s.forkToSandbox);
   const requestRevealLine = useOntologyStore((s) => s.requestRevealLine);
 
-  const isReadOnly = mode === 'public';
+  const isReadOnly = mode === 'public' || isSaving;
 
   // Mount lazy-loaded Monaco editor
   useEffect(() => {
@@ -146,17 +148,27 @@ export default function TurtleEditor() {
         const currentModel = editor.getModel();
         if (!currentModel) return;
         const nextValue = currentModel.getValue();
+        const baseRev = useOntologyStore.getState().rev;
 
         if (debounceTimerRef.current !== null) {
           window.clearTimeout(debounceTimerRef.current);
         }
 
         debounceTimerRef.current = window.setTimeout(async () => {
+          debounceTimerRef.current = null;
           const seq = ++validationSeqRef.current;
           const storeState = useOntologyStore.getState();
+          // Abort if a workspace switch, import, or UI edit advanced rev while debouncing
+          if (storeState.rev !== baseRev) return;
+
           const defaultNs = storeState.workspace?.defaultNamespace;
-          const result = await ontologyValidationClient.validate(nextValue, defaultNs);
+          const result = await ontologyValidationClient.validate(
+            nextValue,
+            defaultNs,
+            storeState.prefixes
+          );
           if (disposed || seq !== validationSeqRef.current) return;
+          if (useOntologyStore.getState().rev !== baseRev) return;
 
           const activeModel = editor.getModel();
           if (activeModel) {
@@ -166,7 +178,7 @@ export default function TurtleEditor() {
               toMonacoMarkers(monaco, activeModel, result.diagnostics)
             );
           }
-          useOntologyStore.getState().applyCodeEdit(nextValue, result);
+          useOntologyStore.getState().applyCodeEdit(nextValue, result, baseRev);
         }, CODE_DEBOUNCE_MS);
       });
 
@@ -211,6 +223,15 @@ export default function TurtleEditor() {
     if (!editor || !monaco) return;
     if (lastOrigin === 'code') return;
 
+    // Cancel any pending debounced code edit / in-flight worker validation from
+    // before this workspace swap, import, or UI mutation so stale editor text
+    // can never overwrite the new store state.
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    validationSeqRef.current++;
+
     const model = editor.getModel();
     if (!model) return;
 
@@ -249,7 +270,7 @@ export default function TurtleEditor() {
       MARKER_OWNER,
       toMonacoMarkers(monaco, model, diagnostics)
     );
-  }, [rev, lastOrigin, turtleSource, diagnostics, editorReady]);
+  }, [rev, lastOrigin, activeSlug, turtleSource, diagnostics, editorReady]);
 
   // Reveal line requests from Canvas Placeholder or Diagnostics drawer
   useEffect(() => {

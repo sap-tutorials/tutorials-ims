@@ -20,9 +20,12 @@ import paletteIcon from '@ui5/webcomponents-icons/dist/palette.js';
 import lightModeIcon from '@ui5/webcomponents-icons/dist/light-mode.js';
 import darkModeIcon from '@ui5/webcomponents-icons/dist/dark-mode.js';
 import homeIcon from '@ui5/webcomponents-icons/dist/home.js';
+import logIcon from '@ui5/webcomponents-icons/dist/log.js';
 import { normalizeFormat, type RdfFormat } from '@tutorials/ontology/format-converters.js';
 import { useOntologyStore } from '../store/useOntologyStore';
 import { useHorizonTheme } from '../lib/theme';
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB safety cap before main-thread parse
 
 export interface StudioShellBarProps {
   onOpenPrefixManager: () => void;
@@ -64,6 +67,7 @@ export default function StudioShellBar({
   const { themeMode, isDark, cycleThemeMode } = useHorizonTheme();
 
   const mode = useOntologyStore((s) => s.mode);
+  const session = useOntologyStore((s) => s.session);
   const workspaces = useOntologyStore((s) => s.workspaces);
   const activeSlug = useOntologyStore((s) => s.activeSlug);
   const revisionNumber = useOntologyStore((s) => s.revisionNumber);
@@ -86,9 +90,16 @@ export default function StudioShellBar({
 
   const handleWorkspaceChange: SelectPropTypes['onChange'] = (e) => {
     const slug = e.detail.selectedOption?.dataset.slug;
-    if (slug && slug !== activeSlug) {
-      void selectWorkspace(slug);
+    if (!slug || slug === activeSlug) return;
+    if (
+      mode === 'admin' &&
+      isDirty &&
+      !window.confirm('You have unsaved Admin edits. Discard them and switch workspace?')
+    ) {
+      e.preventDefault();
+      return;
     }
+    void selectWorkspace(slug);
   };
 
   const handleLensChange: SelectPropTypes['onChange'] = (e) => {
@@ -115,9 +126,14 @@ export default function StudioShellBar({
   const handleFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
     const fmt = pendingImportFormatRef.current || detectFormatFromFilename(file.name);
     try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        throw new Error(
+          `File exceeds maximum size of ${Math.round(MAX_IMPORT_BYTES / (1024 * 1024))} MB`
+        );
+      }
+      const text = await file.text();
       await importRdf(text, fmt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -176,6 +192,18 @@ export default function StudioShellBar({
             window.location.href = '/';
           }}
         />
+        {!session.authenticated && (
+          <ShellBarItem
+            icon={logIcon}
+            text="Admin Sign In"
+            onClick={() => {
+              const target = encodeURIComponent(
+                `${window.location.pathname}${window.location.search}`
+              );
+              window.location.href = `/login?returnTo=${target}`;
+            }}
+          />
+        )}
         <ShellBarItem
           icon={themeIcon}
           text={themeTooltip}
@@ -188,6 +216,7 @@ export default function StudioShellBar({
           <label className="toolbar-field">
             <span className="toolbar-label">Workspace</span>
             <Select
+              key={`${activeSlug}-${workspaces.length}`}
               aria-label="Ontology Workspace"
               className="toolbar-select"
               onChange={handleWorkspaceChange}

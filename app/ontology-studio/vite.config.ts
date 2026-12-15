@@ -6,8 +6,12 @@ export default defineConfig({
   base: '/ontology-ui/',
   plugins: [react()],
   resolve: {
+    dedupe: ['n3'],
     alias: {
       '@tutorials/ontology': fileURLToPath(new URL('../../packages/ontology', import.meta.url)),
+      // Force packages/ontology/*.js and app/ontology-studio/src/* onto the exact
+      // same single n3 copy so the rdf chunk never bundles two copies of n3.
+      n3: fileURLToPath(new URL('./node_modules/n3', import.meta.url)),
     },
   },
   worker: {

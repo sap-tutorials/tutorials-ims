@@ -785,12 +785,25 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const denied = assertAdmin(req);
     if (denied) return denied;
 
-    const { slug, turtleSource, commitMessage, prefixesJson } = req.data || {};
+    const { slug, turtleSource, commitMessage, prefixesJson, expectedRevision } = req.data || {};
     if (typeof turtleSource !== 'string' || !turtleSource.trim()) {
       return req.reject(400, 'turtleSource is required');
     }
     const ws = await findWorkspaceOrReject(req, slug, { requirePublicIfAnon: false });
     if (!ws || !ws.ID) return;
+
+    if (expectedRevision !== undefined && expectedRevision !== null) {
+      const parsedExpected = Number(expectedRevision);
+      if (!Number.isInteger(parsedExpected) || parsedExpected < 0) {
+        return req.reject(400, 'expectedRevision must be a non-negative integer');
+      }
+      if (parsedExpected !== (ws.currentRevision || 0)) {
+        return req.reject(
+          409,
+          `Revision conflict on ontology '${ws.slug}': expected revision ${parsedExpected}, but server is at revision ${ws.currentRevision || 0}. Reload and retry.`
+        );
+      }
+    }
 
     const parsed = parseTurtleToModel(turtleSource);
     if (parsed.parseError) {

@@ -10,6 +10,7 @@ export interface ValidateWorkerRequest {
   id: number;
   turtleSource: string;
   defaultNamespace?: string;
+  fallbackPrefixes?: Record<string, string>;
 }
 
 export interface ValidateWorkerResponse {
@@ -21,7 +22,7 @@ export interface ValidateWorkerResponse {
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 workerScope.onmessage = (event: MessageEvent<ValidateWorkerRequest>) => {
-  const { id, turtleSource, defaultNamespace } = event.data;
+  const { id, turtleSource, defaultNamespace, fallbackPrefixes } = event.data;
   const parsed = parseTurtleToModel(turtleSource);
   if (parsed.parseError) {
     const isPrefixErr = /undefined prefix|unknown prefix/i.test(parsed.parseError.message);
@@ -51,9 +52,14 @@ workerScope.onmessage = (event: MessageEvent<ValidateWorkerRequest>) => {
     return;
   }
 
+  const effectivePrefixes =
+    Object.keys(parsed.prefixes).length > 0
+      ? parsed.prefixes
+      : fallbackPrefixes || parsed.prefixes;
+
   const diagnostics = validateOntology({
     store: parsed.store,
-    prefixes: parsed.prefixes,
+    prefixes: effectivePrefixes,
     turtleSource,
     defaultNamespace,
   });

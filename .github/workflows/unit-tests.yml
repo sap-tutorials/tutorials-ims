@@ -44,6 +44,7 @@ jobs:
       analytics: ${{ steps.classify.outputs.analytics }}
       explore: ${{ steps.classify.outputs.explore }}
       channel_atlas: ${{ steps.classify.outputs.channel_atlas }}
+      ontology_studio: ${{ steps.classify.outputs.ontology_studio }}
       skills: ${{ steps.classify.outputs.skills }}
       summary: ${{ steps.classify.outputs.summary }}
     steps:
@@ -206,6 +207,22 @@ jobs:
       - name: Run channel-atlas unit tests
         run: npx vitest run --project unit-channel-atlas
 
+  unit-ontology-studio:
+    needs: changes
+    if: needs.changes.outputs.ontology_studio == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-unit-deps
+        with:
+          node-auth-token: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          nested-prefix: app/ontology-studio
+      - name: Run ontology-studio unit tests & TypeScript build
+        run: npm --prefix app/ontology-studio test && npm --prefix app/ontology-studio run build
+
   unit-skills:
     needs: changes
     if: needs.changes.outputs.skills == 'true'
@@ -234,6 +251,7 @@ jobs:
       - unit-analytics
       - unit-explore
       - unit-channel-atlas
+      - unit-ontology-studio
       - unit-skills
     if: always()
     runs-on: ubuntu-latest
@@ -256,6 +274,7 @@ jobs:
               "unit-analytics",
               "unit-explore",
               "unit-channel-atlas",
+              "unit-ontology-studio",
               "unit-skills",
             ];
             const lines = [

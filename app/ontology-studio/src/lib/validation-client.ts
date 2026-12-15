@@ -10,7 +10,11 @@ export interface ValidationClientResult {
   diagnostics: ValidationResult;
 }
 
-function validateSync(turtleSource: string, defaultNamespace?: string): ValidationClientResult {
+function validateSync(
+  turtleSource: string,
+  defaultNamespace?: string,
+  fallbackPrefixes?: Record<string, string>
+): ValidationClientResult {
   const parsed = parseTurtleToModel(turtleSource);
   if (parsed.parseError) {
     const isPrefixErr = /undefined prefix|unknown prefix/i.test(parsed.parseError.message);
@@ -35,25 +39,42 @@ function validateSync(turtleSource: string, defaultNamespace?: string): Validati
       },
     };
   }
+  const effectivePrefixes =
+    Object.keys(parsed.prefixes).length > 0
+      ? parsed.prefixes
+      : fallbackPrefixes || parsed.prefixes;
   return {
     parseError: null,
     diagnostics: validateOntology({
       store: parsed.store,
-      prefixes: parsed.prefixes,
+      prefixes: effectivePrefixes,
       turtleSource,
       defaultNamespace,
     }),
   };
 }
 
+interface PendingEntry {
+  turtleSource: string;
+  defaultNamespace?: string;
+  fallbackPrefixes?: Record<string, string>;
+  resolve: (res: ValidationClientResult) => void;
+}
+
 class OntologyValidationClient {
   private worker: Worker | null = null;
   private workerFailed = false;
   private seq = 0;
-  private pending = new Map<
-    number,
-    { resolve: (res: ValidationClientResult) => void; reject: (err: unknown) => void }
-  >();
+  private pending = new Map<number, PendingEntry>();
+
+  private flushPendingWithSyncFallback(): void {
+    for (const [, entry] of this.pending) {
+      entry.resolve(
+        validateSync(entry.turtleSource, entry.defaultNamespace, entry.fallbackPrefixes)
+      );
+    }
+    this.pending.clear();
+  }
 
   private ensureWorker(): Worker | null {
     if (this.workerFailed || typeof Worker === 'undefined') return null;
@@ -75,10 +96,7 @@ class OntologyValidationClient {
         this.workerFailed = true;
         this.worker?.terminate();
         this.worker = null;
-        for (const [, entry] of this.pending) {
-          entry.reject(new Error('Validation worker failed'));
-        }
-        this.pending.clear();
+        this.flushPendingWithSyncFallback();
       };
       this.worker = worker;
       return worker;
@@ -88,20 +106,39 @@ class OntologyValidationClient {
     }
   }
 
-  async validate(turtleSource: string, defaultNamespace?: string): Promise<ValidationClientResult> {
+  async validate(
+    turtleSource: string,
+    defaultNamespace?: string,
+    fallbackPrefixes?: Record<string, string>
+  ): Promise<ValidationClientResult> {
     const worker = this.ensureWorker();
     if (!worker) {
-      return validateSync(turtleSource, defaultNamespace);
+      return validateSync(turtleSource, defaultNamespace, fallbackPrefixes);
     }
 
     const id = ++this.seq;
     return new Promise<ValidationClientResult>((resolve) => {
       this.pending.set(id, {
+        turtleSource,
+        defaultNamespace,
+        fallbackPrefixes,
         resolve,
-        reject: () => resolve(validateSync(turtleSource, defaultNamespace)),
       });
-      const req: ValidateWorkerRequest = { id, turtleSource, defaultNamespace };
-      worker.postMessage(req);
+      const req: ValidateWorkerRequest = {
+        id,
+        turtleSource,
+        defaultNamespace,
+        fallbackPrefixes,
+      };
+      try {
+        worker.postMessage(req);
+      } catch {
+        this.pending.delete(id);
+        this.workerFailed = true;
+        this.worker?.terminate();
+        this.worker = null;
+        resolve(validateSync(turtleSource, defaultNamespace, fallbackPrefixes));
+      }
     });
   }
 
@@ -110,7 +147,7 @@ class OntologyValidationClient {
       this.worker.terminate();
       this.worker = null;
     }
-    this.pending.clear();
+    this.flushPendingWithSyncFallback();
   }
 }
 
