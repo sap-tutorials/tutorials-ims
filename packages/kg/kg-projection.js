@@ -322,6 +322,7 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
   }
 
   // Section 4 - Tutorials: partOf (mission), taggedWith, aboutProduct
+  const productSlugs = new Set();
   for (const t of tutorials) {
     for (const missionSlug of t.missions || []) {
       buffer.push(triple(iriTutorial(t.slug), iriPredicate('partOf'), iriMission(missionSlug)));
@@ -335,6 +336,7 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
       const m = /^software-product>(.+)$/.exec(tagSlug);
       if (m) {
         const productSlug = m[1];
+        productSlugs.add(productSlug);
         buffer.push(triple(iriTutorial(t.slug), iriPredicate('aboutProduct'), iriProduct(productSlug)));
         if (buffer.length >= batchSize) { yield buffer; buffer = []; }
       }
@@ -493,6 +495,27 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
     for (const t of buildTechEdSessionTriples({
       sessions: teSessionRows, links: teSessionLinks,
       tracks: teTrackRows, speakers: teSpeakerRows,
+    })) {
+      buffer.push(t);
+      if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    }
+  }
+
+  // Section 17 — #3480 Scoped Naming Center enrichment on linked ACTIVE
+  // Concepts: public-safe metadata literals, :altLabel aliases, filtered
+  // Concept↔Concept :partOfPortfolio edges (excluding generic umbrella buckets),
+  // and software-product> tag ↔ Concept :canonicalConcept bridges.
+  // Optional input: omitted in pre-#3480 fixtures so existing tests stay unchanged.
+  if (fixtures && fixtures.conceptNaming) {
+    const {
+      aliases: conceptAliases = [],
+      entries: namingEntries = [],
+    } = fixtures.conceptNaming;
+    for (const t of buildConceptNamingTriples({
+      activeConcepts,
+      conceptAliases,
+      namingEntries,
+      productSlugs: [...productSlugs],
     })) {
       buffer.push(t);
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
@@ -1150,6 +1173,218 @@ export function buildTechEdSessionTriples({ sessions = [], links = [], tracks = 
   return triples;
 }
 
+// ---------------------------------------------------------------------------
+// #3480 — Scoped Naming Center enrichment on linked ACTIVE Concepts
+// ---------------------------------------------------------------------------
+
+export const IMS_ALT_LABEL = `${KG}altLabel`;
+export const IMS_PART_OF_PORTFOLIO = `${KG}partOfPortfolio`;
+export const IMS_CANONICAL_CONCEPT = `${KG}canonicalConcept`;
+
+/**
+ * Generic Naming Center `relationships` umbrella buckets that are excluded
+ * from Concept↔Concept `:partOfPortfolio` edge projection so mega-hubs
+ * (2,000+ consulting services, "special names", etc.) cannot distort graph
+ * traversal or neighborhood relevance (#3480).
+ */
+export const PORTFOLIO_UMBRELLA_DENYLIST = Object.freeze(new Set([
+  'sap services and support',
+  'sap technology',
+  'special names',
+  'cloud solutions from sap',
+  'sap solution extensions',
+  'sap rapid deployment solutions',
+  'business networks',
+  'non product',
+]));
+
+function toSlugKey(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function parseJsonStringArray(val) {
+  if (Array.isArray(val)) return val.map((x) => String(x || '').trim()).filter(Boolean);
+  let str = val;
+  if (Buffer.isBuffer(val)) str = val.toString('utf8');
+  else if (val instanceof Uint8Array) str = Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+  if (typeof str === 'string' && str.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) return parsed.map((x) => String(x || '').trim()).filter(Boolean);
+    } catch { /* ignore malformed JSON */ }
+  }
+  return [];
+}
+
+/**
+ * Emit strictly public-safe Naming Center RDF triples scoped to `ACTIVE`
+ * Concepts (#3480):
+ *   1. `:altLabel` literals from `ConceptAliases`, `approvedAbbreviation`, and `formerlyKnownAs`
+ *   2. Public metadata literals on linked Concepts (`:namingRequestId`, `:nameType`,
+ *      `:productCategory`, `:approvedAbbreviation`) — NEVER author-only fields
+ *   3. Filtered `:partOfPortfolio` Concept→Concept edges when both endpoints are
+ *      linked ACTIVE Concepts and the token is not in `PORTFOLIO_UMBRELLA_DENYLIST`
+ *   4. `:canonicalConcept` bridges from `software-product><slug>` product IRIs
+ *      to their canonical ACTIVE Concept IRI
+ *
+ * @param {object} args
+ * @param {Set<string>|Array<{slug:string, status?:string}>} args.activeConcepts
+ * @param {Array<{concept_slug:string, alias:string}>} [args.conceptAliases]
+ * @param {Array<{concept_slug:string, requestId?:string, slug?:string, canonicalName?:string,
+ *   nameType?:string, productCategory?:string, approvedAbbreviation?:string,
+ *   formerlyKnownAs?:string[]|string, relationships?:string[]|string}>} [args.namingEntries]
+ * @param {string[]} [args.productSlugs]
+ * @returns {string[]} N-Triples lines
+ */
+export function buildConceptNamingTriples({
+  activeConcepts,
+  conceptAliases = [],
+  namingEntries = [],
+  productSlugs = [],
+} = {}) {
+  const activeSet = activeConcepts instanceof Set
+    ? activeConcepts
+    : new Set(
+        (activeConcepts || [])
+          .filter((c) => (typeof c === 'string' ? c : c && (!c.status || c.status === 'ACTIVE') && c.slug))
+          .map((c) => (typeof c === 'string' ? c : c.slug))
+      );
+
+  if (activeSet.size === 0) return [];
+
+  const triples = [];
+  const emittedAltByConcept = new Map();
+  const emitAltLabel = (conceptSlug, rawLabel) => {
+    const label = String(rawLabel || '').trim();
+    if (!label) return;
+    const lower = label.toLowerCase();
+    let seen = emittedAltByConcept.get(conceptSlug);
+    if (!seen) {
+      seen = new Set();
+      emittedAltByConcept.set(conceptSlug, seen);
+    }
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    triples.push(literalTriple(iriConcept(conceptSlug), iri(IMS_ALT_LABEL), label));
+  };
+
+  // Lookup maps for portfolio edges and software-product> tag bridges.
+  const linkedByNameOrAbbr = new Map(); // lowercase canonicalName/abbr -> conceptSlug
+  const conceptSlugByProductKey = new Map(); // kebab slug -> conceptSlug
+  for (const slug of activeSet) {
+    const key = toSlugKey(slug);
+    if (key) conceptSlugByProductKey.set(key, slug);
+  }
+
+  // 1) ConceptAliases -> :altLabel + product-bridge lookup
+  for (const a of conceptAliases || []) {
+    if (!a || !a.concept_slug || !activeSet.has(a.concept_slug)) continue;
+    emitAltLabel(a.concept_slug, a.alias);
+    const k = toSlugKey(a.alias);
+    if (k && !conceptSlugByProductKey.has(k)) {
+      conceptSlugByProductKey.set(k, a.concept_slug);
+    }
+  }
+
+  // 2) Linked NamingEntries -> public-safe literals + :altLabel + lookup maps
+  const activeLinkedEntries = [];
+  for (const n of namingEntries || []) {
+    if (!n || !n.concept_slug || !activeSet.has(n.concept_slug)) continue;
+    activeLinkedEntries.push(n);
+
+    const subj = iriConcept(n.concept_slug);
+    if (n.requestId) {
+      triples.push(literalTriple(subj, iriPredicate('namingRequestId'), String(n.requestId)));
+    }
+    if (n.nameType) {
+      triples.push(literalTriple(subj, iriPredicate('nameType'), String(n.nameType)));
+    }
+    if (n.productCategory) {
+      triples.push(literalTriple(subj, iriPredicate('productCategory'), String(n.productCategory)));
+    }
+
+    if (n.canonicalName) {
+      const cnLower = String(n.canonicalName).trim().toLowerCase();
+      if (cnLower && !linkedByNameOrAbbr.has(cnLower)) {
+        linkedByNameOrAbbr.set(cnLower, n.concept_slug);
+      }
+      const cnSlug = toSlugKey(n.canonicalName);
+      if (cnSlug && !conceptSlugByProductKey.has(cnSlug)) {
+        conceptSlugByProductKey.set(cnSlug, n.concept_slug);
+      }
+    }
+    if (n.slug) {
+      const nSlug = toSlugKey(n.slug);
+      if (nSlug && !conceptSlugByProductKey.has(nSlug)) {
+        conceptSlugByProductKey.set(nSlug, n.concept_slug);
+      }
+    }
+
+    if (n.approvedAbbreviation) {
+      for (const rawPart of String(n.approvedAbbreviation).split(';')) {
+        const abbr = rawPart.trim();
+        if (!abbr) continue;
+        triples.push(literalTriple(subj, iriPredicate('approvedAbbreviation'), abbr));
+        emitAltLabel(n.concept_slug, abbr);
+        const abbrLower = abbr.toLowerCase();
+        if (abbrLower.length >= 2 && !linkedByNameOrAbbr.has(abbrLower)) {
+          linkedByNameOrAbbr.set(abbrLower, n.concept_slug);
+        }
+        const abbrSlug = toSlugKey(abbr);
+        if (abbrSlug && abbrSlug.length >= 2 && !conceptSlugByProductKey.has(abbrSlug)) {
+          conceptSlugByProductKey.set(abbrSlug, n.concept_slug);
+        }
+      }
+    }
+
+    for (const oldName of parseJsonStringArray(n.formerlyKnownAs)) {
+      emitAltLabel(n.concept_slug, oldName);
+      const oldSlug = toSlugKey(oldName);
+      if (oldSlug && !conceptSlugByProductKey.has(oldSlug)) {
+        conceptSlugByProductKey.set(oldSlug, n.concept_slug);
+      }
+    }
+  }
+
+  // 3) Filtered Concept↔Concept :partOfPortfolio edges
+  const emittedPortfolioEdges = new Set();
+  for (const n of activeLinkedEntries) {
+    for (const rel of parseJsonStringArray(n.relationships)) {
+      const relLower = rel.toLowerCase();
+      if (!relLower || PORTFOLIO_UMBRELLA_DENYLIST.has(relLower)) continue;
+      const targetConceptSlug = linkedByNameOrAbbr.get(relLower);
+      if (!targetConceptSlug || targetConceptSlug === n.concept_slug) continue;
+      if (!activeSet.has(targetConceptSlug)) continue;
+      const edgeKey = `${n.concept_slug}->${targetConceptSlug}`;
+      if (emittedPortfolioEdges.has(edgeKey)) continue;
+      emittedPortfolioEdges.add(edgeKey);
+      triples.push(
+        triple(iriConcept(n.concept_slug), iri(IMS_PART_OF_PORTFOLIO), iriConcept(targetConceptSlug))
+      );
+    }
+  }
+
+  // 4) software-product> product IRIs -> canonical ACTIVE Concept bridge
+  const emittedProductBridges = new Set();
+  for (const rawProd of productSlugs || []) {
+    if (!rawProd) continue;
+    const prodKey = toSlugKey(rawProd);
+    if (!prodKey || emittedProductBridges.has(rawProd)) continue;
+    const targetConceptSlug = conceptSlugByProductKey.get(prodKey);
+    if (!targetConceptSlug || !activeSet.has(targetConceptSlug)) continue;
+    emittedProductBridges.add(rawProd);
+    triples.push(
+      triple(iriProduct(rawProd), iri(IMS_CANONICAL_CONCEPT), iriConcept(targetConceptSlug))
+    );
+  }
+
+  return triples;
+}
+
 /**
  * Production projection. Loads CDS state into a fixture-shaped snapshot
  * and delegates to `projectFromFixtures`.
@@ -1759,6 +1994,79 @@ async function loadFixtures(db) {
     );
   }
 
+  // #3480: Scoped Naming Center + ConceptAliases fixtures for linked ACTIVE
+  // Concepts. Strictly public-safe columns only (never usageGuidance,
+  // incorrectTermsRaw, brandUrl, or embedding). HANA NCLOB columns
+  // (`formerlyKnownAs`, `relationships`) are read via TO_NVARCHAR(SUBSTRING(...))
+  // so LOB locators never expire during projection.
+  let conceptNaming = null;
+  try {
+    const { ConceptAliases, NamingEntries } = cds.entities('com.sap.developers.ims');
+    const isHanaDb = db?.kind === 'hana' || db?.options?.kind === 'hana' || db?.constructor?.name === 'HANAService';
+
+    const aliasRows = ConceptAliases
+      ? (await db.run(SELECT.from(ConceptAliases).columns('concept_ID', 'alias'))) || []
+      : [];
+    const aliases = [];
+    for (const a of aliasRows) {
+      const concept_slug = conceptById.get(a.concept_ID);
+      if (concept_slug && a.alias) aliases.push({ concept_slug, alias: a.alias });
+    }
+
+    let rawNamingRows = [];
+    if (NamingEntries) {
+      if (isHanaDb) {
+        rawNamingRows = (await db.run(
+          `SELECT "REQUESTID" AS "requestId", "SLUG" AS "slug",
+                  "CANONICALNAME" AS "canonicalName", "NAMETYPE" AS "nameType",
+                  "PRODUCTCATEGORY" AS "productCategory",
+                  "APPROVEDABBREVIATION" AS "approvedAbbreviation",
+                  TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000)) AS "formerlyKnownAs",
+                  TO_NVARCHAR(SUBSTRING("RELATIONSHIPS", 1, 4000)) AS "relationships",
+                  "CONCEPT_ID" AS "concept_ID"
+           FROM "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES"
+           WHERE "CONCEPT_ID" IS NOT NULL AND ("STATUS" IS NULL OR "STATUS" = 'Approved')`,
+        )) || [];
+      } else {
+        rawNamingRows = (await db.run(
+          SELECT.from(NamingEntries)
+            .columns(
+              'requestId', 'slug', 'canonicalName', 'nameType',
+              'productCategory', 'approvedAbbreviation',
+              'formerlyKnownAs', 'relationships', 'concept_ID',
+            )
+            .where`concept_ID is not null and (status is null or status = 'Approved')`,
+        )) || [];
+      }
+    }
+
+    const entries = [];
+    for (const n of rawNamingRows) {
+      const concept_slug = conceptById.get(n.concept_ID);
+      if (!concept_slug) continue;
+      entries.push({
+        concept_slug,
+        requestId: n.requestId ?? null,
+        slug: n.slug ?? null,
+        canonicalName: n.canonicalName ?? null,
+        nameType: n.nameType ?? null,
+        productCategory: n.productCategory ?? null,
+        approvedAbbreviation: n.approvedAbbreviation ?? null,
+        formerlyKnownAs: parseJsonStringArray(n.formerlyKnownAs),
+        relationships: parseJsonStringArray(n.relationships),
+      });
+    }
+
+    if (aliases.length > 0 || entries.length > 0) {
+      conceptNaming = { aliases, entries };
+    }
+  } catch (err) {
+    const log = cds.log('kg-projection');
+    log.warn(
+      `kg-projection: ConceptAliases/NamingEntries load failed; conceptNaming triples will be empty. err=${err && err.message ? err.message : String(err)}`
+    );
+  }
+
   return {
     concepts: concepts.map((c) => ({
       slug: c.slug, name: c.name, description: c.description, status: c.status,
@@ -1778,5 +2086,6 @@ async function loadFixtures(db) {
     communityEvents,
     devtoberfestSessions,
     techedSessions,
+    ...(conceptNaming ? { conceptNaming } : {}),
   };
 }

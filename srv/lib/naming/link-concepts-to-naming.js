@@ -66,6 +66,8 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
     return {
       conceptsChecked: 0,
       linkedCount: 0,
+      newlyLinkedCount: 0,
+      namesAlignedCount: 0,
       descriptionsSeeded: 0,
       aliasesInserted: 0,
       dryRun: !commit,
@@ -128,6 +130,8 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
   }
 
   let linkedCount = 0;
+  let newlyLinkedCount = 0;
+  let namesAlignedCount = 0;
   let descriptionsSeeded = 0;
   let aliasesInserted = 0;
   const touchedConceptIds = new Set();
@@ -146,10 +150,13 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
     linkedCount++;
 
     // 1) Link NamingEntries.concept_ID -> concept.ID
-    if (commit && matchedNaming.concept_ID !== concept.ID) {
-      await db.run(
-        UPDATE(NamingEntries).set({ concept_ID: concept.ID }).where({ ID: matchedNaming.ID }),
-      );
+    if (matchedNaming.concept_ID !== concept.ID) {
+      newlyLinkedCount++;
+      if (commit) {
+        await db.run(
+          UPDATE(NamingEntries).set({ concept_ID: concept.ID }).where({ ID: matchedNaming.ID }),
+        );
+      }
     }
 
     // 2) Enrich blank concept description & align casing when exact name/slug match
@@ -160,6 +167,7 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
       && concept.name !== matchedNaming.canonicalName
     ) {
       conceptPatch.name = matchedNaming.canonicalName.slice(0, 120);
+      namesAlignedCount++;
     }
     if (!concept.description && matchedNaming.definition) {
       conceptPatch.description = matchedNaming.definition.slice(0, 5000);
@@ -228,6 +236,8 @@ export async function linkConceptsToNaming({ db, commit = false } = {}) {
   return {
     conceptsChecked: concepts.length,
     linkedCount,
+    newlyLinkedCount,
+    namesAlignedCount,
     descriptionsSeeded,
     aliasesInserted,
     dryRun: !commit,

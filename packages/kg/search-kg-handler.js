@@ -13,7 +13,13 @@
 
 import cds from '@sap/cds'
 import { topConceptsByCosine } from './concept-embedding-query.js'
-import { fetchEdges, fetchConceptsByIds, fetchLinks } from './_search-fetches.js'
+import {
+  fetchEdges,
+  fetchConceptsByIds,
+  fetchLinks,
+  resolveNamingConceptSeeds,
+  mergeConceptSeeds,
+} from './_search-fetches.js'
 
 const LOG = cds.log('search-kg-handler')
 
@@ -62,7 +68,10 @@ export async function searchKgHandler({ db, embedClient, args, telemetry, timeou
     }
     if (timedOut()) return { concepts: [], tutorials: [] }
 
-    const seeds = await topConceptsByCosine({ db, queryVector, limit: maxConcepts })
+    const cosineSeeds = await topConceptsByCosine({ db, queryVector, limit: maxConcepts })
+    if (timedOut()) return { concepts: [], tutorials: [] }
+    const namingSeeds = await resolveNamingConceptSeeds(db, rawQuery, maxConcepts)
+    const seeds = mergeConceptSeeds(cosineSeeds, namingSeeds, maxConcepts)
     if (timedOut()) return { concepts: [], tutorials: [] }
     if (seeds.length === 0) return { concepts: [], tutorials: [] }
 
@@ -73,14 +82,16 @@ export async function searchKgHandler({ db, embedClient, args, telemetry, timeou
     const boosted = new Map(seeds.map(s => [s.id, { ...s }]))
     const neighbourIds = new Set()
     for (const e of edges) {
-      if (boosted.has(e.target_id) && seedById.has(e.target_id)) continue
       const src = seedById.get(e.source_id)
       if (!src) continue
       const boost = WALK_BOOST * src.score * (Number(e.confidence) || 0)
-      neighbourIds.add(e.target_id)
       const existing = boosted.get(e.target_id)
-      if (existing) existing.score = Math.max(existing.score, boost)
-      else boosted.set(e.target_id, { id: e.target_id, score: boost })
+      if (existing) {
+        existing.score = Math.max(existing.score, boost)
+      } else {
+        neighbourIds.add(e.target_id)
+        boosted.set(e.target_id, { id: e.target_id, score: boost })
+      }
     }
 
     if (neighbourIds.size > 0) {

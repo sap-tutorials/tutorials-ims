@@ -25,7 +25,15 @@
 
 import { embed as embedInputs } from '@tutorials/core/embedding-client.js';
 import { topConceptsByCosine } from './concept-embedding-query.js';
-import { fetchEdges, fetchConceptsByIds, fetchLinks, fetchCommunityFingerprints, fetchCommunityMembers } from './_search-fetches.js';
+import {
+  fetchEdges,
+  fetchConceptsByIds,
+  fetchLinks,
+  fetchCommunityFingerprints,
+  fetchCommunityMembers,
+  resolveNamingConceptSeeds,
+  mergeConceptSeeds,
+} from './_search-fetches.js';
 import * as metrics from '@tutorials/core/metrics.js';
 import cds from '@sap/cds';
 
@@ -294,12 +302,20 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
     }
     if (timedOut()) return _finalizeTimeout({ key, t0 });
 
-    // ---- 2. Top-N cosine over Concepts.embedding (publish gate inside helper).
-    const seeds = await raceDeadline(
+    // ---- 2. Top-N cosine over Concepts.embedding + deterministic Naming/Alias
+    //         concept seeds (#3480), run sequentially on the db handle so
+    //         in-memory SQLite pools never open a second blank database.
+    const cosineSeeds = await raceDeadline(
       topConceptsByCosine({ db, queryVector, limit: MAX_SEED_CONCEPTS }),
       deadline,
     );
-    if (seeds === DEADLINE) return _finalizeTimeout({ key, t0 });
+    if (cosineSeeds === DEADLINE) return _finalizeTimeout({ key, t0 });
+    const namingSeeds = await raceDeadline(
+      resolveNamingConceptSeeds(db, phrase, MAX_SEED_CONCEPTS),
+      deadline,
+    );
+    if (namingSeeds === DEADLINE) return _finalizeTimeout({ key, t0 });
+    const seeds = mergeConceptSeeds(cosineSeeds, namingSeeds, MAX_SEED_CONCEPTS);
     if (!seeds || seeds.length === 0) {
       const empty = makeEmpty('kg_empty');
       empty.latencyMs = Date.now() - t0;
@@ -317,16 +333,14 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
     const boosted = new Map(seeds.map((s) => [s.id, { ...s }]));
     const neighbourIds = new Set();
     for (const e of edges) {
-      // Don't re-boost a seed that happens to be another seed's target.
-      if (boosted.has(e.target_id) && seedById.has(e.target_id)) continue;
       const src = seedById.get(e.source_id);
       if (!src) continue;
       const boost = WALK_BOOST * src.score * (Number(e.confidence) || 0);
-      neighbourIds.add(e.target_id);
       const existing = boosted.get(e.target_id);
       if (existing) {
         existing.score = Math.max(existing.score, boost);
       } else {
+        neighbourIds.add(e.target_id);
         boosted.set(e.target_id, { id: e.target_id, score: boost });
       }
     }
