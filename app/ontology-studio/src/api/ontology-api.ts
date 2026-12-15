@@ -244,3 +244,28 @@ export async function saveOntologyRevisionApi(params: {
   const data = await parseODataJson<unknown>(res, 'saveOntologyRevision');
   return unwrapOData<OntologySaveResult>(data);
 }
+
+export async function saveOntologyDiagramApi(params: {
+  slug: string;
+  diagramId?: string;
+  lensKey: string;
+  name: string;
+  description?: string;
+  sortOrder?: number;
+  isDefault?: boolean;
+  layoutAlgorithm: string;
+  positionsJson: string;
+  viewportJson: string;
+}): Promise<OntologyDiagramDto> {
+  const res = await csrfFetch('/graph/saveOntologyDiagram', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseODataJson<unknown>(res, 'saveOntologyDiagram');
+  return unwrapOData<OntologyDiagramDto>(data);
+}

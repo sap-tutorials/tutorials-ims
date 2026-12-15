@@ -21,15 +21,18 @@ import lightModeIcon from '@ui5/webcomponents-icons/dist/light-mode.js';
 import darkModeIcon from '@ui5/webcomponents-icons/dist/dark-mode.js';
 import homeIcon from '@ui5/webcomponents-icons/dist/home.js';
 import logIcon from '@ui5/webcomponents-icons/dist/log.js';
+import pictureIcon from '@ui5/webcomponents-icons/dist/picture.js';
 import { normalizeFormat, type RdfFormat } from '@tutorials/ontology/format-converters.js';
 import { useOntologyStore } from '../store/useOntologyStore';
 import { useHorizonTheme } from '../lib/theme';
+import type { CanvasExportFormat } from '../lib/canvas-export';
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB safety cap before main-thread parse
 
 export interface StudioShellBarProps {
   onOpenPrefixManager: () => void;
   onOpenSaveDialog: () => void;
+  onExportCanvasImage?: (format: CanvasExportFormat) => void;
 }
 
 const FORMAT_META: Record<RdfFormat, { ext: string; mime: string; label: string }> = {
@@ -63,6 +66,7 @@ export function detectFormatFromFilename(filename: string): RdfFormat {
 export default function StudioShellBar({
   onOpenPrefixManager,
   onOpenSaveDialog,
+  onExportCanvasImage,
 }: StudioShellBarProps) {
   const { themeMode, isDark, cycleThemeMode } = useHorizonTheme();
 
@@ -150,7 +154,9 @@ export default function StudioShellBar({
     const action = e.detail.item.dataset.action;
     setIoMenuOpen(false);
     if (!action) return;
-    if (action.startsWith('export:')) {
+    if (action.startsWith('export-img:')) {
+      onExportCanvasImage?.(action.slice('export-img:'.length) as CanvasExportFormat);
+    } else if (action.startsWith('export:')) {
       handleExport(action.slice('export:'.length) as RdfFormat);
     } else if (action === 'import:auto') {
       handleTriggerImport(null);
@@ -318,6 +324,21 @@ export default function StudioShellBar({
               icon={downloadIcon}
               data-action="export:nt"
             />
+            {onExportCanvasImage && (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  text="Export Diagram SVG (.svg)"
+                  icon={pictureIcon}
+                  data-action="export-img:svg"
+                />
+                <MenuItem
+                  text="Export Diagram PNG @2x (.png)"
+                  icon={pictureIcon}
+                  data-action="export-img:png"
+                />
+              </>
+            )}
             <MenuSeparator />
             <MenuItem
               text="Import RDF File (.ttl, .owl, .jsonld, .nt)…"

@@ -639,6 +639,86 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       return { store, prefixes, mutated: true };
     }
 
+    case 'ADD_EQUIVALENT_CLASS': {
+      const cls = resolve(command.classIri);
+      const eq = resolve(command.equivalentClassIri);
+      if (!cls || !eq) {
+        throw new TypeError('ADD_EQUIVALENT_CLASS requires classIri and equivalentClassIri');
+      }
+      const clsNode = namedNode(cls);
+      const eqNode = namedNode(eq);
+      const predNode = namedNode(OWL_EQUIV_CLASS);
+      const alreadyExists =
+        store.getQuads(clsNode, predNode, eqNode, null).length > 0 ||
+        store.getQuads(eqNode, predNode, clsNode, null).length > 0;
+      if (alreadyExists) {
+        return { store, prefixes, mutated: false };
+      }
+      store.addQuad(quad(clsNode, predNode, eqNode));
+      return { store, prefixes, mutated: true };
+    }
+
+    case 'REMOVE_EQUIVALENT_CLASS': {
+      const cls = resolve(command.classIri);
+      const eq = resolve(command.equivalentClassIri);
+      if (!cls || !eq) {
+        throw new TypeError('REMOVE_EQUIVALENT_CLASS requires classIri and equivalentClassIri');
+      }
+      const clsNode = namedNode(cls);
+      const eqNode = namedNode(eq);
+      const predNode = namedNode(OWL_EQUIV_CLASS);
+      let removed = false;
+      for (const q of store.getQuads(clsNode, predNode, eqNode, null)) {
+        store.removeQuad(q);
+        removed = true;
+      }
+      for (const q of store.getQuads(eqNode, predNode, clsNode, null)) {
+        store.removeQuad(q);
+        removed = true;
+      }
+      return { store, prefixes, mutated: removed };
+    }
+
+    case 'ADD_DISJOINT_CLASS': {
+      const cls = resolve(command.classIri);
+      const dj = resolve(command.disjointClassIri);
+      if (!cls || !dj) {
+        throw new TypeError('ADD_DISJOINT_CLASS requires classIri and disjointClassIri');
+      }
+      const clsNode = namedNode(cls);
+      const djNode = namedNode(dj);
+      const predNode = namedNode(OWL_DISJOINT);
+      const alreadyExists =
+        store.getQuads(clsNode, predNode, djNode, null).length > 0 ||
+        store.getQuads(djNode, predNode, clsNode, null).length > 0;
+      if (alreadyExists) {
+        return { store, prefixes, mutated: false };
+      }
+      store.addQuad(quad(clsNode, predNode, djNode));
+      return { store, prefixes, mutated: true };
+    }
+
+    case 'REMOVE_DISJOINT_CLASS': {
+      const cls = resolve(command.classIri);
+      const dj = resolve(command.disjointClassIri);
+      if (!cls || !dj) {
+        throw new TypeError('REMOVE_DISJOINT_CLASS requires classIri and disjointClassIri');
+      }
+      const clsNode = namedNode(cls);
+      const djNode = namedNode(dj);
+      const predNode = namedNode(OWL_DISJOINT);
+      let removed = false;
+      for (const q of store.getQuads(clsNode, predNode, djNode, null)) {
+        store.removeQuad(q);
+        removed = true;
+      }
+      for (const q of store.getQuads(djNode, predNode, clsNode, null)) {
+        store.removeQuad(q);
+        removed = true;
+      }
+      return { store, prefixes, mutated: removed };
+    }
+
     case 'CREATE_OBJECT_PROPERTY': {
       const iri = resolve(command.iri);
       if (!iri) throw new TypeError('CREATE_OBJECT_PROPERTY requires iri');

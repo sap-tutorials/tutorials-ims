@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import CanvasPlaceholder from '../components/CanvasPlaceholder';
+import OntologyCanvas from '../components/OntologyCanvas';
 import PrefixManagerDialog from '../components/PrefixManagerDialog';
 import StudioShellBar from '../components/StudioShellBar';
 import TurtleEditor from '../components/TurtleEditor';
@@ -156,18 +156,13 @@ describe('Ontology Studio Horizon Components (#3473 PR 2)', () => {
     seedStore('public');
   });
 
-  it('CanvasPlaceholder displays parsed KPIs, lenses, and filters classes by active lens', () => {
-    render(<CanvasPlaceholder />);
-    expect(screen.getByText('Classes in Lens (2 of 2)')).toBeTruthy();
-    expect(screen.getByText('kg:Concept')).toBeTruthy();
-    expect(screen.getByText('kg:Tutorial')).toBeTruthy();
+  it('OntologyCanvas displays class count, curated lenses, and switches active lens', () => {
+    render(<OntologyCanvas />);
+    expect(screen.getByText('2 / 2 Classes')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'naming-portfolio' }));
     expect(useOntologyStore.getState().activeLensKey).toBe('naming-portfolio');
-    expect(screen.getByText('Classes in Lens (1 of 2)')).toBeTruthy();
-
-    fireEvent.click(screen.getByText('kg:Concept'));
-    expect(useOntologyStore.getState().revealLineRequest?.line).toBe(7);
+    expect(screen.getByText('1 / 2 Classes')).toBeTruthy();
   });
 
   it('StudioShellBar displays mode indicator and appropriate action button per mode', () => {

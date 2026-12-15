@@ -1,13 +1,14 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { BusyIndicator } from '@ui5/webcomponents-react/BusyIndicator';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { Text } from '@ui5/webcomponents-react/Text';
 import StudioShellBar from './components/StudioShellBar';
-import CanvasPlaceholder from './components/CanvasPlaceholder';
+import OntologyCanvas, { type OntologyCanvasExportHandle } from './components/OntologyCanvas';
 import PrefixManagerDialog from './components/PrefixManagerDialog';
 import SaveRevisionDialog from './components/SaveRevisionDialog';
 import { useOntologyStore } from './store/useOntologyStore';
+import type { CanvasExportFormat } from './lib/canvas-export';
 
 // Lazy-load Monaco Turtle editor into its dedicated `monaco` chunk
 const TurtleEditor = lazy(() => import('./components/TurtleEditor'));
@@ -21,9 +22,21 @@ export default function App() {
 
   const [prefixDialogOpen, setPrefixDialogOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const [splitPercent, setSplitPercent] = useState(52);
+  const [splitPercent, setSplitPercent] = useState(56);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasExportRef = useRef<OntologyCanvasExportHandle | null>(null);
   const draggingRef = useRef(false);
+
+  const handleRegisterExportHandle = useCallback(
+    (handle: OntologyCanvasExportHandle | null) => {
+      canvasExportRef.current = handle;
+    },
+    []
+  );
+
+  const handleExportCanvasImage = useCallback((format: CanvasExportFormat) => {
+    void canvasExportRef.current?.exportImage(format);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -55,6 +68,7 @@ export default function App() {
       <StudioShellBar
         onOpenPrefixManager={() => setPrefixDialogOpen(true)}
         onOpenSaveDialog={() => setSaveDialogOpen(true)}
+        onExportCanvasImage={handleExportCanvasImage}
       />
 
       {notice && (
@@ -83,7 +97,7 @@ export default function App() {
           )}
 
           <div className="split-left" style={{ width: `${splitPercent}%` }}>
-            <CanvasPlaceholder />
+            <OntologyCanvas onRegisterExportHandle={handleRegisterExportHandle} />
           </div>
 
           <div

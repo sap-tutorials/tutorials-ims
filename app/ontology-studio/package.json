@@ -16,6 +16,10 @@
     "@ui5/webcomponents-fiori": "~2.29.0",
     "@ui5/webcomponents-icons": "~2.29.0",
     "@ui5/webcomponents-react": "2.29.1",
+    "@xyflow/react": "^12.12.1",
+    "d3-force": "^3.0.1",
+    "elkjs": "^0.12.2",
+    "html-to-image": "^1.11.13",
     "monaco-editor": "0.52.2",
     "n3": "^2.13.12",
     "react": "^19.2.0",
@@ -25,6 +29,7 @@
   "devDependencies": {
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.3.3",
+    "@types/d3-force": "^3.0.10",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^4.7.0",

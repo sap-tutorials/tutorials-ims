@@ -35,6 +35,7 @@ import {
   fetchOntologyWorkspaces,
   fetchOntologyBundle,
   saveOntologyRevisionApi,
+  saveOntologyDiagramApi,
   type OntologySessionInfo,
   type OntologyWorkspaceSummary,
   type OntologyDiagramDto,
@@ -47,6 +48,15 @@ import {
   deleteSandboxRecord,
   type LayoutEntry,
 } from '../lib/sandbox-db';
+import {
+  computeOneHopNeighbors,
+  computeTransitiveSubclasses,
+  computeVisibleClassIris,
+  hasFiniteCoordinates,
+  placeNewClassesNearNeighbors,
+  resolveActiveDiagram,
+} from '../lib/graph-projection';
+import type { LayoutAlgorithm } from '../lib/layout-client';
 
 export type OntologyStudioMode = 'public' | 'sandbox' | 'admin';
 export type MutationOrigin = 'load' | 'ui' | 'code' | 'sandbox' | 'import' | null;
@@ -76,6 +86,11 @@ export interface OntologyStoreState {
   diagnostics: ValidationResult;
   mode: OntologyStudioMode;
   activeLensKey: string;
+  selectedIri: string | null;
+  layoutAlgorithm: LayoutAlgorithm;
+  expandedIris: string[];
+  layoutDirty: boolean;
+  isSavingLayout: boolean;
 
   // Derived semantic projections (recomputed on valid store updates)
   classes: OntologyClassInfo[];
@@ -100,11 +115,14 @@ export interface OntologyStoreState {
   sandboxUpdatedAt: string | null;
   notice: StudioNotice | null;
   revealLineRequest: { line: number; column: number; nonce: number } | null;
+  focusIriRequest: { iri: string; nonce: number } | null;
 
   // Actions
   bootstrap: (initialSlug?: string) => Promise<void>;
   selectWorkspace: (slug: string) => Promise<void>;
   selectLens: (lensKey: string) => void;
+  setSelectedIri: (iri: string | null) => void;
+  setLayoutAlgorithm: (algorithm: LayoutAlgorithm) => void;
   applyCodeEdit: (
     nextTurtle: string,
     externalValidation?: { parseError: ParseError | null; diagnostics: ValidationResult },
@@ -113,6 +131,19 @@ export interface OntologyStoreState {
   applyCommand: (command: Record<string, unknown>) => void;
   updatePrefixes: (nextPrefixes: Record<string, string>) => void;
   updateLayoutEntry: (iri: string, entry: LayoutEntry) => void;
+  batchUpdateLayout: (
+    updates: Record<string, LayoutEntry>,
+    opts?: { markDirty?: boolean }
+  ) => void;
+  toggleNodePin: (iri: string, fallbackPos?: { x: number; y: number }) => void;
+  toggleNodeCollapsed: (iri: string, fallbackPos?: { x: number; y: number }) => void;
+  toggleNodeShowInherited: (iri: string, fallbackPos?: { x: number; y: number }) => void;
+  expandNeighbors: (classIri: string) => number;
+  expandSubclasses: (classIri: string) => number;
+  revealIrisInView: (iris: string[]) => void;
+  resetLensFilter: () => void;
+  requestFocusIri: (iri: string) => void;
+  saveDiagramLayout: (viewport?: { x: number; y: number; zoom: number }) => Promise<boolean>;
   forkToSandbox: () => Promise<void>;
   exitSandbox: () => Promise<void>;
   saveAdminRevision: (commitMessage: string) => Promise<boolean>;
@@ -159,6 +190,54 @@ export function parseLensViewport(diagram: OntologyDiagramDto | undefined): Lens
 
 function parseDiagramPositions(diagram: OntologyDiagramDto | undefined): Record<string, LayoutEntry> {
   return safeJsonParse<Record<string, LayoutEntry>>(diagram?.positionsJson, {});
+}
+
+const MAX_SAFE_VIEWPORT_JSON_LEN = 1950;
+
+/**
+ * Remove stale IRIs from `layoutMap` and `expandedIris` when classes are deleted
+ * or renamed via Turtle code edits / DELETE_CLASS commands (#3473 PR 3).
+ */
+export function pruneLayoutAndExpanded(
+  layoutMap: Record<string, LayoutEntry>,
+  expandedIris: string[],
+  classes: OntologyClassInfo[]
+): { layoutMap: Record<string, LayoutEntry>; expandedIris: string[] } {
+  const validIris = new Set(classes.map((c) => c.iri));
+  const nextLayout: Record<string, LayoutEntry> = {};
+  for (const [iri, entry] of Object.entries(layoutMap)) {
+    if (validIris.has(iri)) {
+      nextLayout[iri] = entry;
+    }
+  }
+  const nextExpanded = expandedIris.filter((iri) => validIris.has(iri));
+  return { layoutMap: nextLayout, expandedIris: nextExpanded };
+}
+
+/**
+ * Serialize `viewportJson` safely within CAP's 2000-char String limit (`1950` cap).
+ * If merging extra `visibleIris` exceeds the cap, trims trailing additions cleanly.
+ */
+export function serializeSafeViewportJson(viewport: LensViewport): string {
+  const candidate: LensViewport = { ...viewport };
+  let serialized = JSON.stringify(candidate);
+  if (serialized.length <= MAX_SAFE_VIEWPORT_JSON_LEN) {
+    return serialized;
+  }
+  if (Array.isArray(candidate.visibleIris)) {
+    const trimmed = [...candidate.visibleIris];
+    while (trimmed.length > 0) {
+      trimmed.pop();
+      serialized = JSON.stringify({ ...candidate, visibleIris: trimmed });
+      if (serialized.length <= MAX_SAFE_VIEWPORT_JSON_LEN) {
+        return serialized;
+      }
+    }
+    const withoutVisible: LensViewport = { ...candidate };
+    delete withoutVisible.visibleIris;
+    return JSON.stringify(withoutVisible);
+  }
+  return serialized.slice(0, MAX_SAFE_VIEWPORT_JSON_LEN);
 }
 
 /**
@@ -225,6 +304,10 @@ function projectModel(
   };
 }
 
+function normalizeLayoutAlgorithm(raw: string | null | undefined): LayoutAlgorithm {
+  return raw === 'd3-force' ? 'd3-force' : 'elk-layered';
+}
+
 function createInitialState() {
   return {
     quadStore: new Store(),
@@ -238,6 +321,11 @@ function createInitialState() {
     diagnostics: EMPTY_DIAGNOSTICS,
     mode: 'public' as OntologyStudioMode,
     activeLensKey: 'full',
+    selectedIri: null as string | null,
+    layoutAlgorithm: 'elk-layered' as LayoutAlgorithm,
+    expandedIris: [] as string[],
+    layoutDirty: false,
+    isSavingLayout: false,
     classes: [] as OntologyClassInfo[],
     objectProperties: [] as ObjectPropertyInfo[],
     datatypeProperties: [] as DatatypePropertyInfo[],
@@ -258,6 +346,7 @@ function createInitialState() {
     sandboxUpdatedAt: null as string | null,
     notice: null as StudioNotice | null,
     revealLineRequest: null as { line: number; column: number; nonce: number } | null,
+    focusIriRequest: null as { iri: string; nonce: number } | null,
   };
 }
 
@@ -344,6 +433,16 @@ async function hydrateFromBundle(
     diagnostics,
     mode,
     activeLensKey,
+    selectedIri: null,
+    layoutAlgorithm: normalizeLayoutAlgorithm(activeDiagram?.layoutAlgorithm),
+    expandedIris: Array.isArray(existingSandbox?.expandedIris)
+      ? existingSandbox.expandedIris.filter((iri) =>
+          projections.classes.some((c) => c.iri === iri)
+        )
+      : [],
+    layoutDirty: false,
+    isSavingLayout: false,
+    focusIriRequest: null,
     ...projections,
     activeSlug: bundle.workspace.slug,
     workspace: bundle.workspace,
@@ -368,6 +467,7 @@ function persistSandboxIfNeeded(state: OntologyStoreState) {
     prefixes: state.prefixes,
     activeLensKey: state.activeLensKey,
     layoutMap: state.layoutMap,
+    expandedIris: state.expandedIris,
     baseRevisionNumber: state.revisionNumber,
     updatedAt: now,
   });
@@ -419,14 +519,38 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
 
   selectLens: (lensKey: string) => {
     const state = get();
-    const diagram = state.diagrams.find((d) => d.lensKey === lensKey);
-    const nextLayout =
-      Object.keys(parseDiagramPositions(diagram)).length > 0
-        ? parseDiagramPositions(diagram)
-        : state.layoutMap;
-    set({ activeLensKey: lensKey, layoutMap: nextLayout });
+    const diagram = resolveActiveDiagram(state.diagrams, lensKey);
+    const savedPositions = parseDiagramPositions(diagram);
+    const hasSavedPositions = Object.keys(savedPositions).length > 0;
+
+    // Prefer the target lens's own saved positionsJson; only retain pinned
+    // coordinates from the previous lens for IRIs not positioned in this lens.
+    const nextLayout: Record<string, LayoutEntry> = hasSavedPositions
+      ? { ...savedPositions }
+      : { ...state.layoutMap };
+    if (hasSavedPositions) {
+      for (const [iri, entry] of Object.entries(state.layoutMap)) {
+        if (entry?.pinned && !(iri in savedPositions)) {
+          nextLayout[iri] = { ...entry };
+        }
+      }
+    }
+
+    set({
+      activeLensKey: lensKey,
+      layoutMap: nextLayout,
+      layoutAlgorithm: diagram
+        ? normalizeLayoutAlgorithm(diagram.layoutAlgorithm)
+        : state.layoutAlgorithm,
+      expandedIris: [],
+      layoutDirty: false,
+    });
     persistSandboxIfNeeded(get());
   },
+
+  setSelectedIri: (iri) => set({ selectedIri: iri }),
+
+  setLayoutAlgorithm: (algorithm) => set({ layoutAlgorithm: algorithm }),
 
   applyCodeEdit: (nextTurtle, externalValidation, expectedRev) => {
     const state = get();
@@ -469,12 +593,43 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       });
     const projections = projectModel(parsed.store, nextPrefixes, defaultNs);
 
-    // Preserve every existing { x, y, pinned } coordinate in layoutMap!
+    // Coordinate stability (#3473 §7.2): preserve ALL existing layoutMap entries verbatim,
+    // prune deleted/renamed class IRIs, and place ONLY newly added classes near neighbors.
+    const prevClassIris = new Set(state.classes.map((c) => c.iri));
+    const newlyCreatedIris = projections.classes
+      .map((c) => c.iri)
+      .filter((iri) => !prevClassIris.has(iri));
+    const pruned = pruneLayoutAndExpanded(
+      state.layoutMap,
+      state.expandedIris,
+      projections.classes
+    );
+    const { layoutMap: nextLayoutMap } = placeNewClassesNearNeighbors(
+      pruned.layoutMap,
+      projections.classes,
+      projections.objectProperties
+    );
+
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const currentVisible = computeVisibleClassIris(
+      projections.classes,
+      activeDiagram,
+      pruned.expandedIris
+    );
+    const nextExpanded = [...pruned.expandedIris];
+    for (const iri of newlyCreatedIris) {
+      if (!currentVisible.has(iri) && !nextExpanded.includes(iri)) {
+        nextExpanded.push(iri);
+      }
+    }
+
     set({
       quadStore: parsed.store,
       turtleSource: nextTurtle,
       prefixes: nextPrefixes,
       headerComments: parsed.headerComments,
+      layoutMap: nextLayoutMap,
+      expandedIris: nextExpanded,
       parseError: null,
       diagnostics,
       rev: state.rev + 1,
@@ -498,6 +653,7 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       return;
     }
     const defaultNs = state.workspace?.defaultNamespace || NS.KG;
+    const prevClassIris = new Set(state.classes.map((c) => c.iri));
     const clonedStore = new Store(state.quadStore.getQuads(null, null, null, null));
     applySemanticCommand(clonedStore, state.prefixes, command);
     const nextTurtle = serializeTurtle(clonedStore, {
@@ -512,9 +668,38 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
     });
     const projections = projectModel(clonedStore, state.prefixes, defaultNs);
 
+    const newlyCreatedIris = projections.classes
+      .map((c) => c.iri)
+      .filter((iri) => !prevClassIris.has(iri));
+    const pruned = pruneLayoutAndExpanded(
+      state.layoutMap,
+      state.expandedIris,
+      projections.classes
+    );
+    const { layoutMap: nextLayoutMap } = placeNewClassesNearNeighbors(
+      pruned.layoutMap,
+      projections.classes,
+      projections.objectProperties
+    );
+
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const currentVisible = computeVisibleClassIris(
+      projections.classes,
+      activeDiagram,
+      pruned.expandedIris
+    );
+    const nextExpanded = [...pruned.expandedIris];
+    for (const iri of newlyCreatedIris) {
+      if (!currentVisible.has(iri) && !nextExpanded.includes(iri)) {
+        nextExpanded.push(iri);
+      }
+    }
+
     set({
       quadStore: clonedStore,
       turtleSource: nextTurtle,
+      layoutMap: nextLayoutMap,
+      expandedIris: nextExpanded,
       parseError: null,
       diagnostics,
       rev: state.rev + 1,
@@ -635,8 +820,300 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
         ...state.layoutMap,
         [iri]: entry,
       },
+      layoutDirty: state.mode === 'public' ? false : true,
     });
     persistSandboxIfNeeded(get());
+  },
+
+  batchUpdateLayout: (updates, opts) => {
+    const state = get();
+    const nextLayout: Record<string, LayoutEntry> = { ...state.layoutMap };
+    for (const [iri, entry] of Object.entries(updates)) {
+      nextLayout[iri] = {
+        ...state.layoutMap[iri],
+        ...entry,
+      };
+    }
+    const nextDirty =
+      state.mode === 'public'
+        ? false
+        : opts?.markDirty === false
+          ? state.layoutDirty
+          : true;
+    set({
+      layoutMap: nextLayout,
+      layoutDirty: nextDirty,
+    });
+    persistSandboxIfNeeded(get());
+  },
+
+  toggleNodePin: (iri, fallbackPos) => {
+    const state = get();
+    const existing = state.layoutMap[iri];
+    const coords = hasFiniteCoordinates(existing)
+      ? { x: existing.x, y: existing.y }
+      : fallbackPos && Number.isFinite(fallbackPos.x) && Number.isFinite(fallbackPos.y)
+        ? { x: Math.round(fallbackPos.x), y: Math.round(fallbackPos.y) }
+        : {};
+    set({
+      layoutMap: {
+        ...state.layoutMap,
+        [iri]: { ...existing, ...coords, pinned: !existing?.pinned },
+      },
+      layoutDirty: state.mode === 'public' ? false : true,
+    });
+    persistSandboxIfNeeded(get());
+  },
+
+  toggleNodeCollapsed: (iri, fallbackPos) => {
+    const state = get();
+    const existing = state.layoutMap[iri];
+    const coords = hasFiniteCoordinates(existing)
+      ? { x: existing.x, y: existing.y }
+      : fallbackPos && Number.isFinite(fallbackPos.x) && Number.isFinite(fallbackPos.y)
+        ? { x: Math.round(fallbackPos.x), y: Math.round(fallbackPos.y) }
+        : {};
+    set({
+      layoutMap: {
+        ...state.layoutMap,
+        [iri]: { ...existing, ...coords, collapsed: !existing?.collapsed },
+      },
+      layoutDirty: state.mode === 'public' ? false : true,
+    });
+    persistSandboxIfNeeded(get());
+  },
+
+  toggleNodeShowInherited: (iri, fallbackPos) => {
+    const state = get();
+    const existing = state.layoutMap[iri];
+    const coords = hasFiniteCoordinates(existing)
+      ? { x: existing.x, y: existing.y }
+      : fallbackPos && Number.isFinite(fallbackPos.x) && Number.isFinite(fallbackPos.y)
+        ? { x: Math.round(fallbackPos.x), y: Math.round(fallbackPos.y) }
+        : {};
+    set({
+      layoutMap: {
+        ...state.layoutMap,
+        [iri]: { ...existing, ...coords, showInherited: !existing?.showInherited },
+      },
+      layoutDirty: state.mode === 'public' ? false : true,
+    });
+    persistSandboxIfNeeded(get());
+  },
+
+  expandNeighbors: (classIri) => {
+    const state = get();
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const currentVisible = computeVisibleClassIris(
+      state.classes,
+      activeDiagram,
+      state.expandedIris
+    );
+    const neighbors = computeOneHopNeighbors(classIri, state.classes, state.objectProperties);
+    const toAdd = neighbors.filter((iri) => !currentVisible.has(iri));
+    if (toAdd.length === 0) return 0;
+
+    const nextExpanded = [...new Set([...state.expandedIris, ...toAdd])];
+    const { layoutMap: nextLayoutMap } = placeNewClassesNearNeighbors(
+      state.layoutMap,
+      state.classes.filter((c) => currentVisible.has(c.iri) || toAdd.includes(c.iri)),
+      state.objectProperties
+    );
+    set({
+      expandedIris: nextExpanded,
+      layoutMap: nextLayoutMap,
+      notice: {
+        design: 'Information',
+        text: `Expanded ${toAdd.length} connected neighbor ${toAdd.length === 1 ? 'class' : 'classes'} into view.`,
+      },
+    });
+    persistSandboxIfNeeded(get());
+    return toAdd.length;
+  },
+
+  expandSubclasses: (classIri) => {
+    const state = get();
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const currentVisible = computeVisibleClassIris(
+      state.classes,
+      activeDiagram,
+      state.expandedIris
+    );
+    const subclasses = computeTransitiveSubclasses(classIri, state.classes);
+    const toAdd = subclasses.filter((iri) => !currentVisible.has(iri));
+    if (toAdd.length === 0) return 0;
+
+    const nextExpanded = [...new Set([...state.expandedIris, ...toAdd])];
+    const { layoutMap: nextLayoutMap } = placeNewClassesNearNeighbors(
+      state.layoutMap,
+      state.classes.filter((c) => currentVisible.has(c.iri) || toAdd.includes(c.iri)),
+      state.objectProperties
+    );
+    set({
+      expandedIris: nextExpanded,
+      layoutMap: nextLayoutMap,
+      notice: {
+        design: 'Information',
+        text: `Expanded ${toAdd.length} subclass${toAdd.length === 1 ? '' : 'es'} into view.`,
+      },
+    });
+    persistSandboxIfNeeded(get());
+    return toAdd.length;
+  },
+
+  revealIrisInView: (iris) => {
+    const state = get();
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const currentVisible = computeVisibleClassIris(
+      state.classes,
+      activeDiagram,
+      state.expandedIris
+    );
+    const toAdd = iris.filter((iri) => !currentVisible.has(iri));
+    if (toAdd.length === 0) return;
+
+    const nextExpanded = [...new Set([...state.expandedIris, ...toAdd])];
+    const { layoutMap: nextLayoutMap } = placeNewClassesNearNeighbors(
+      state.layoutMap,
+      state.classes.filter((c) => currentVisible.has(c.iri) || toAdd.includes(c.iri)),
+      state.objectProperties
+    );
+    set({ expandedIris: nextExpanded, layoutMap: nextLayoutMap });
+    persistSandboxIfNeeded(get());
+  },
+
+  resetLensFilter: () => {
+    set({
+      expandedIris: [],
+      notice: {
+        design: 'Information',
+        text: 'Restored default lens class filter.',
+      },
+    });
+    persistSandboxIfNeeded(get());
+  },
+
+  requestFocusIri: (iri) => {
+    const state = get();
+    // Auto-reveal class (or domain/range of object property) if hidden by active lens
+    const isClass = state.classes.some((c) => c.iri === iri);
+    if (isClass) {
+      state.revealIrisInView([iri]);
+    } else {
+      const prop = state.objectProperties.find((p) => p.iri === iri);
+      if (prop) {
+        state.revealIrisInView([...prop.domains, ...prop.ranges]);
+      }
+    }
+    set({
+      selectedIri: iri,
+      focusIriRequest: {
+        iri,
+        nonce: Date.now() + Math.random(),
+      },
+    });
+  },
+
+  saveDiagramLayout: async (viewport) => {
+    const state = get();
+    if (state.mode === 'public') {
+      set({
+        notice: {
+          design: 'Information',
+          text: 'Fork to Local Sandbox (or sign in as Admin) to persist diagram layouts.',
+        },
+      });
+      return false;
+    }
+
+    const pruned = pruneLayoutAndExpanded(state.layoutMap, state.expandedIris, state.classes);
+
+    if (state.mode === 'sandbox') {
+      const now = new Date().toISOString();
+      await saveSandboxRecord({
+        slug: state.activeSlug,
+        turtleSource: state.turtleSource,
+        prefixes: state.prefixes,
+        activeLensKey: state.activeLensKey,
+        layoutMap: pruned.layoutMap,
+        expandedIris: pruned.expandedIris,
+        baseRevisionNumber: state.revisionNumber,
+        updatedAt: now,
+      });
+      set({
+        layoutMap: pruned.layoutMap,
+        expandedIris: pruned.expandedIris,
+        layoutDirty: false,
+        sandboxUpdatedAt: now,
+        notice: {
+          design: 'Positive',
+          text: `Saved "${state.activeLensKey}" diagram layout to Local Sandbox (IndexedDB).`,
+        },
+      });
+      return true;
+    }
+
+    // Admin mode: persist to CAP OntologyDiagrams via POST /graph/saveOntologyDiagram
+    const activeDiagram = resolveActiveDiagram(state.diagrams, state.activeLensKey);
+    const existingVp = parseLensViewport(activeDiagram);
+    const mergedViewport: LensViewport = {
+      ...existingVp,
+      ...(viewport
+        ? {
+            x: Math.round(viewport.x),
+            y: Math.round(viewport.y),
+            zoom: Number(viewport.zoom.toFixed(3)),
+          }
+        : {}),
+    };
+
+    // Preserve newly revealed/created IRIs on non-'full' lenses within CAP's 2000-char cap
+    if (state.activeLensKey !== 'full' && pruned.expandedIris.length > 0) {
+      const baseVisible = Array.isArray(existingVp.visibleIris) ? existingVp.visibleIris : [];
+      mergedViewport.visibleIris = [...new Set([...baseVisible, ...pruned.expandedIris])];
+    }
+
+    set({ isSavingLayout: true, layoutMap: pruned.layoutMap, expandedIris: pruned.expandedIris });
+    try {
+      const saved = await saveOntologyDiagramApi({
+        slug: state.activeSlug,
+        diagramId: activeDiagram?.ID,
+        lensKey: state.activeLensKey,
+        name: activeDiagram?.name || state.activeLensKey,
+        description: activeDiagram?.description || '',
+        sortOrder: activeDiagram?.sortOrder ?? 50,
+        isDefault: Boolean(activeDiagram?.isDefault),
+        layoutAlgorithm: state.layoutAlgorithm,
+        positionsJson: JSON.stringify(pruned.layoutMap),
+        viewportJson: serializeSafeViewportJson(mergedViewport),
+      });
+
+      const latest = get();
+      const nextDiagrams = latest.diagrams.some((d) => d.lensKey === saved.lensKey)
+        ? latest.diagrams.map((d) => (d.lensKey === saved.lensKey ? saved : d))
+        : [...latest.diagrams, saved];
+
+      set({
+        diagrams: nextDiagrams,
+        layoutDirty: false,
+        isSavingLayout: false,
+        notice: {
+          design: 'Positive',
+          text: `Saved layout for "${saved.name}" (${Object.keys(pruned.layoutMap).length} positioned nodes).`,
+        },
+      });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({
+        isSavingLayout: false,
+        notice: {
+          design: 'Negative',
+          text: `Failed to save diagram layout: ${message}`,
+        },
+      });
+      return false;
+    }
   },
 
   forkToSandbox: async () => {
@@ -648,6 +1125,7 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       prefixes: state.prefixes,
       activeLensKey: state.activeLensKey,
       layoutMap: state.layoutMap,
+      expandedIris: state.expandedIris,
       baseRevisionNumber: state.revisionNumber,
       updatedAt: now,
     });
