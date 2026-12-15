@@ -1,12 +1,13 @@
 // packages/core/staged-rules-vr-answers.js
 //
-// Issue #3420 & #3483 — Staging helpers for single-repo `rules.vr` secret answers
+// Issue #3420 & #3483 - Staging helpers for single-repo `rules.vr` secret answers
 // pushed from a PR branch or SAGE before Production merge/publish.
 //
 // Keyed by canonical lowercase `slug` + `artifactKind` + `itemKey`.
 // Kept isolated from live Production grading tables (`TutorialValidationRules`,
 // `ValidateAnswerSpecs`, `CodeCheckSpecs`, `TutorialGradingContext`) until
-// Production `/content/publish` promotes and deletes them atomically.
+// Production `/content/publish` sees the matching `# @ims-stage: <rev>` token
+// on `main` and promotes + deletes them atomically.
 //
 // Shared by BOTH `srv/` and the isolated `srv-sage/` (via `@tutorials/core` /
 // `core.bundle.mjs`).
@@ -22,7 +23,10 @@ export const STAGED_ARTIFACT_KINDS = Object.freeze({
   VALIDATE_ANSWER_SPEC: 'VALIDATE_ANSWER_SPEC',
   CODECHECK_SPEC: 'CODECHECK_SPEC',
   GRADING_CONTEXT: 'GRADING_CONTEXT',
+  STAGE_META: 'STAGE_META',
 });
+
+const STAGE_META_KEY = 'meta';
 
 function getStagedEntity() {
   try {
@@ -116,19 +120,119 @@ export async function loadStagedItemsForSlugs(runner, slugs, artifactKind) {
 }
 
 /**
+ * Load the stage revision metadata (`{ stageRev, stagedKinds }`) for one slug (#3483).
+ * Returns null if no STAGE_META row exists.
+ */
+export async function loadStageMeta(runner, slug) {
+  const rows = await loadStagedItems(runner, slug, STAGED_ARTIFACT_KINDS.STAGE_META);
+  const metaRow = rows.find((r) => r.itemKey === STAGE_META_KEY) || rows[0];
+  if (!metaRow?.payload) return null;
+  return {
+    stageRev: typeof metaRow.payload.stageRev === 'string' ? metaRow.payload.stageRev : null,
+    stagedKinds:
+      metaRow.payload.stagedKinds && typeof metaRow.payload.stagedKinds === 'object'
+        ? metaRow.payload.stagedKinds
+        : {},
+  };
+}
+
+/**
+ * Load stage revision metadata for multiple slugs (`Map<slug, { stageRev, stagedKinds }>`).
+ */
+export async function loadStageMetaForSlugs(runner, slugs) {
+  const bySlug = await loadStagedItemsForSlugs(runner, slugs, STAGED_ARTIFACT_KINDS.STAGE_META);
+  const out = new Map();
+  for (const [slug, rows] of bySlug) {
+    const metaRow = rows.find((r) => r.itemKey === STAGE_META_KEY) || rows[0];
+    if (metaRow?.payload) {
+      out.set(slug, {
+        stageRev: typeof metaRow.payload.stageRev === 'string' ? metaRow.payload.stageRev : null,
+        stagedKinds:
+          metaRow.payload.stagedKinds && typeof metaRow.payload.stagedKinds === 'object'
+            ? metaRow.payload.stagedKinds
+            : {},
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Record/update stage revision metadata for a slug (#3483).
+ * When `stageRev` matches the existing meta row (e.g. multiple sequential endpoint
+ * calls in one PR sync run), `stagedKinds` is merged; when `stageRev` changes (or
+ * `replaceKinds` is true), `stagedKinds` is replaced cleanly.
+ */
+export async function upsertStageMeta(
+  runner,
+  slug,
+  { stageRev = null, stagedKinds = {}, replaceKinds = false } = {},
+) {
+  const cleanRev =
+    typeof stageRev === 'string' && stageRev.trim() ? stageRev.trim().toLowerCase() : null;
+  let mergedKinds = { ...stagedKinds };
+  if (!replaceKinds) {
+    const prev = await loadStageMeta(runner, slug);
+    if (prev && (!cleanRev || !prev.stageRev || prev.stageRev === cleanRev)) {
+      mergedKinds = { ...prev.stagedKinds, ...stagedKinds };
+    }
+  }
+  await upsertStagedItem(
+    runner,
+    slug,
+    STAGED_ARTIFACT_KINDS.STAGE_META,
+    STAGE_META_KEY,
+    null,
+    {
+      stageRev: cleanRev,
+      stagedKinds: mergedKinds,
+    },
+  );
+}
+
+/**
  * Return sorted unique lowercase slugs currently holding any staged rows (#3483).
  * Fails open to `[]` if `StagedRulesVrAnswers` is absent in a restricted model.
  */
 export async function listStagedSlugs(runner) {
+  const { slugs } = await listStagedSlugRevs(runner);
+  return slugs;
+}
+
+/**
+ * Return `{ slugs, stageRevs }` for all slugs currently holding staged rows (#3483).
+ * `stageRevs[slug]` is the staged revision token (`string | null`) so
+ * `scripts/publish-content.ts` only promotes slugs whose merged `main` sidecar
+ * carries the exact matching `# @ims-stage: <rev>` token (never open PRs).
+ */
+export async function listStagedSlugRevs(runner) {
   const StagedRulesVrAnswers = getStagedEntity();
-  if (!StagedRulesVrAnswers) return [];
+  if (!StagedRulesVrAnswers) return { slugs: [], stageRevs: {} };
   const { SELECT } = cds.ql;
-  const rows = await runQuery(runner, SELECT.from(StagedRulesVrAnswers).columns('slug'));
+  const rows = await runQuery(
+    runner,
+    SELECT.from(StagedRulesVrAnswers).columns('slug', 'artifactKind', 'itemKey', 'payloadJson'),
+  );
   const slugs = new Set();
+  const stageRevs = {};
   for (const r of rows || []) {
-    if (r?.slug) slugs.add(String(r.slug).trim().toLowerCase());
+    if (!r?.slug) continue;
+    const lc = String(r.slug).trim().toLowerCase();
+    slugs.add(lc);
+    if (!(lc in stageRevs)) stageRevs[lc] = null;
+    if (r.artifactKind === STAGED_ARTIFACT_KINDS.STAGE_META) {
+      const p = parsePayload(r.payloadJson);
+      if (typeof p?.stageRev === 'string' && p.stageRev.trim()) {
+        stageRevs[lc] = p.stageRev.trim().toLowerCase();
+      }
+    } else if (!stageRevs[lc]) {
+      const p = parsePayload(r.payloadJson);
+      if (typeof p?.stageRev === 'string' && p.stageRev.trim()) {
+        stageRevs[lc] = p.stageRev.trim().toLowerCase();
+      }
+    }
   }
-  return [...slugs].sort();
+  return { slugs: [...slugs].sort(), stageRevs };
 }
 
 /**
@@ -224,6 +328,46 @@ export async function deleteStagedItems(runner, slugs, artifactKind, itemKey = n
         ? { slug: { in: chunk }, artifactKind, itemKey: String(itemKey).slice(0, 120) }
         : { slug: { in: chunk }, artifactKind };
     await runQuery(runner, DELETE.from(StagedRulesVrAnswers).where(whereClause));
+  }
+}
+
+/**
+ * Remove `STAGE_META` rows for any slug that no longer has any non-meta staged rows (#3483).
+ */
+export async function cleanupStageMetaIfEmpty(runner, slugs) {
+  const StagedRulesVrAnswers = getStagedEntity();
+  if (!StagedRulesVrAnswers) return;
+  const list = Array.isArray(slugs) ? slugs : [slugs];
+  const cleanSlugs = [
+    ...new Set(list.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)),
+  ];
+  if (cleanSlugs.length === 0) return;
+
+  const { SELECT, DELETE } = cds.ql;
+  for (let i = 0; i < cleanSlugs.length; i += DELETE_IN_CHUNK) {
+    const chunk = cleanSlugs.slice(i, i + DELETE_IN_CHUNK);
+    const remaining = await runQuery(
+      runner,
+      SELECT.from(StagedRulesVrAnswers)
+        .columns('slug', 'artifactKind')
+        .where({ slug: { in: chunk } }),
+    );
+    const slugsWithArtifacts = new Set();
+    for (const r of remaining || []) {
+      if (r.artifactKind && r.artifactKind !== STAGED_ARTIFACT_KINDS.STAGE_META) {
+        slugsWithArtifacts.add(r.slug);
+      }
+    }
+    const emptyMetaSlugs = chunk.filter((s) => !slugsWithArtifacts.has(s));
+    if (emptyMetaSlugs.length > 0) {
+      await runQuery(
+        runner,
+        DELETE.from(StagedRulesVrAnswers).where({
+          slug: { in: emptyMetaSlugs },
+          artifactKind: STAGED_ARTIFACT_KINDS.STAGE_META,
+        }),
+      );
+    }
   }
 }
 

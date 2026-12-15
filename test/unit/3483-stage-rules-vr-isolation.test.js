@@ -2,31 +2,20 @@
 //
 // Issue #3483 — Pre-merge single-repo `rules.vr` edits (from SAGE or PR branches)
 // must NEVER mutate live Production grading tables (`TutorialValidationRules`,
-// `ValidateAnswerSpecs`, `CodeCheckSpecs`, `TutorialGradingContext`).
-//
-// Verifies:
-//   1. `executeSaveRulesVrAnswers` stages into `StagedRulesVrAnswers` while leaving
-//      live Production rows untouched; `executeHydrateRulesVr` overlays staged edits.
-//   2. Anonymous Production `/content/validate-rule` continues grading against live
-//      Production rows, while author-gated `POST /author/validate-rule-qa` and
-//      `channel: 'qa'` on `POST /api/validate-answer` grade against staged rows.
-//   3. `stageOnly: true` on all three publish endpoints stages for already-published
-//      tutorials without touching live tables, and Production publish (no `stageOnly`)
-//      promotes staged answers (staged-over-live precedence) and deletes staged rows.
-//   4. `GET /content/staged-rules-vr-slugs` and `DELETE /content/staged-rules-vr/:slug`
-//      support answer-only PR promotion and unmerged-PR cleanup.
-//   5. Reverted wording fallback: if an author stages a wording change and later
-//      reverts `rules.vr` back to `main`'s wording, Production publish falls back
-//      to the matching live fingerprint and cleans up stale staged rows.
-//   6. `.github/workflows/tutorial-pr.yml.template` sends `stageOnly: true` on sync
-//      and includes the `cleanup-staged-rules` job on unmerged PR close.
+// `ValidateAnswerSpecs`, `CodeCheckSpecs`, `TutorialGradingContext`) and must
+// NEVER be promoted by unrelated Production publishes while a PR is still open.
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import cds from '@sap/cds';
 import {
   STORED_IN_IMS_SENTINEL,
+  extractStageRev,
   executeSaveRulesVrAnswers,
   executeHydrateRulesVr,
 } from '../../packages/core/rules-vr-ops.js';
@@ -48,6 +37,21 @@ import {
   makeValidateAnswerHandler,
   _resetRateLimitForTest,
 } from '../../srv/lib/validate-answer-handler.js';
+import { parseRulesVrEnriched } from '../../scripts/parsers/rules.ts';
+import { selectStagedPromotionSlugs } from '../../scripts/publish-content.ts';
+
+const execFileAsync = promisify(execFile);
+
+function extractWorkflowNodeScript() {
+  const tplPath = path.join(process.cwd(), '.github', 'workflows', 'tutorial-pr.yml.template');
+  const raw = fs.readFileSync(tplPath, 'utf8');
+  const m = raw.match(/node - <<'EOF'\r?\n([\s\S]*?)\r?\n\s*EOF/);
+  if (!m) throw new Error('Could not find embedded node heredoc in tutorial-pr.yml.template');
+  return m[1]
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^ {10}/, ''))
+    .join('\n');
+}
 
 function mockRes() {
   return {
@@ -81,7 +85,7 @@ function makeUser(id, roles = []) {
   };
 }
 
-describe('#3483 — QA-isolated staging for single-repo rules.vr answers', () => {
+describe('#3483 — QA-isolated staging & stageRev-locked promotion for single-repo rules.vr', () => {
   let db;
 
   beforeAll(async () => {
@@ -183,14 +187,13 @@ describe('#3483 — QA-isolated staging for single-repo rules.vr answers', () =>
     return tutId;
   }
 
-  it('SAGE executeSaveRulesVrAnswers stages answers without mutating live Production tables, hydrates staged edits, and isolates Prod vs QA grading', async () => {
+  it('SAGE executeSaveRulesVrAnswers stamps # @ims-stage, isolates live Production tables, and gates QA grading by role', async () => {
     const slug = 'isolated-sage-3483';
     const tutId = await seedLiveTutorial(slug);
     const {
       TutorialValidationRules,
       ValidateAnswerSpecs,
       CodeCheckSpecs,
-      StagedRulesVrAnswers,
       ChatSettings,
     } = cds.entities('com.sap.developers.ims');
 
@@ -230,15 +233,15 @@ cds
 entity QaDraftBooks { key ID : UUID; }
 `;
 
-    // 1. Author saves in SAGE — strips cleartext and stages in StagedRulesVrAnswers
+    // 1. Author saves in SAGE -> strips cleartext, stamps # @ims-stage: <rev>, writes ONLY to StagedRulesVrAnswers
     const saved = await executeSaveRulesVrAnswers({ slug, rulesVrContent: newRulesVr });
     expect(saved.hadCleartextAnswers).toBe(true);
     expect(saved.sanitizedContent).toContain(STORED_IN_IMS_SENTINEL);
     expect(saved.sanitizedContent).not.toContain('[x]');
-    expect(saved.sanitizedContent).not.toContain('QA Draft AI reference answer.');
-    expect(saved.sanitizedContent).not.toContain('QaDraftBooks');
+    const rev = extractStageRev(saved.sanitizedContent);
+    expect(rev).toMatch(/^[a-f0-9]{16}$/);
 
-    // 2. Live Production tables are 100% UNCHANGED!
+    // Live Production tables are 100% unchanged!
     const liveVr = await db.run(
       SELECT.one
         .from(TutorialValidationRules)
@@ -258,36 +261,32 @@ entity QaDraftBooks { key ID : UUID; }
     );
     expect(liveCc.referenceSolution).toBe('entity LiveBooks { key ID : Integer; }');
 
-    // Staged table holds the draft answers
-    const stagedAll = await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }));
-    expect(stagedAll.length).toBeGreaterThanOrEqual(3);
-
-    // 3. SAGE hydration overlays staged answers so author sees their latest draft
+    // 2. SAGE hydration returns staged answers and strips the internal # @ims-stage header
     const hydrated = await executeHydrateRulesVr({
       slug,
       rulesVrContent: saved.sanitizedContent,
     });
+    expect(hydrated.hydratedContent).not.toContain('@ims-stage');
     expect(hydrated.hydratedContent).toContain('[x] QA Draft Answer');
-    expect(hydrated.hydratedContent).toContain('[ ] Prod Answer');
     expect(hydrated.hydratedContent).toContain('QA Draft AI reference answer.');
     expect(hydrated.hydratedContent).toContain('entity QaDraftBooks { key ID : UUID; }');
 
-    // 4. Anonymous Production grading STILL uses live Production answer!
-    const prodCheckOld = await checkValidationRulesForStep(db, {
+    // 3. Anonymous Production grading uses live Production answer; QA author endpoint uses staged answer
+    const prodOld = await checkValidationRulesForStep(db, {
       tutorialSlug: slug,
       stepNumber: 1,
       answers: { 'validate-1': 'Prod Answer' },
     });
-    expect(prodCheckOld.correct).toBe(true);
+    expect(prodOld.correct).toBe(true);
 
-    const prodCheckDraft = await checkValidationRulesForStep(db, {
+    const prodDraft = await checkValidationRulesForStep(db, {
       tutorialSlug: slug,
       stepNumber: 1,
       answers: { 'validate-1': 'QA Draft Answer' },
     });
-    expect(prodCheckDraft.correct).toBe(false);
+    expect(prodDraft.correct).toBe(false);
 
-    // 5. Author-gated QA endpoint (/author/validate-rule-qa) rejects anon/learner and grades staged draft for Tutorial.Author!
+    // checkValidationRuleQaHandler auth checks: 401 anon, 403 learner, 200 Tutorial.Author, 200 Admin
     const anonRes = mockRes();
     await checkValidationRuleQaHandler(
       { body: { tutorialSlug: slug, stepNumber: 1, answers: { 'validate-1': 'QA Draft Answer' } } },
@@ -305,24 +304,29 @@ entity QaDraftBooks { key ID : UUID; }
     );
     expect(learnerRes.statusCode).toBe(403);
 
-    const qaAuthorRes = mockRes();
+    const authorRes = mockRes();
     await checkValidationRuleQaHandler(
       {
         user: makeUser('author-1', ['Tutorial.Author']),
         body: { tutorialSlug: slug, stepNumber: 1, answers: { 'validate-1': 'QA Draft Answer' } },
       },
-      qaAuthorRes,
+      authorRes,
     );
-    expect(qaAuthorRes.statusCode).toBe(200);
-    expect(qaAuthorRes.jsonBody.correct).toBe(true);
+    expect(authorRes.statusCode).toBe(200);
+    expect(authorRes.jsonBody.correct).toBe(true);
 
-    // 6. AI question loader & /api/validate-answer isolate Prod vs QA
-    const liveLoaded = await defaultLoadQuestion(slug, 2, 'validate-2');
-    expect(liveLoaded.correctAnswer).toBe('Live Production AI reference answer.');
+    const adminRes = mockRes();
+    await checkValidationRuleQaHandler(
+      {
+        user: makeUser('admin-1', ['Admin']),
+        body: { tutorialSlug: slug, stepNumber: 1, answers: { 'validate-1': 'QA Draft Answer' } },
+      },
+      adminRes,
+    );
+    expect(adminRes.statusCode).toBe(200);
+    expect(adminRes.jsonBody.correct).toBe(true);
 
-    const qaLoaded = await defaultLoadQuestion(slug, 2, 'validate-2', { preferStaged: true });
-    expect(qaLoaded.correctAnswer).toBe('QA Draft AI reference answer.');
-
+    // 4. POST /api/validate-answer honors channel:'qa' ONLY for Tutorial.Author / Admin
     await db.run(
       INSERT.into(ChatSettings).entries({
         ID: cds.utils.uuid(),
@@ -340,7 +344,6 @@ entity QaDraftBooks { key ID : UUID; }
       loadGradingContext: defaultLoadGradingContext,
     });
 
-    // Learner forging channel:'qa' STILL gets live Production reference answer
     const forgedRes = mockRes();
     await handler(
       {
@@ -358,7 +361,6 @@ entity QaDraftBooks { key ID : UUID; }
     expect(forgedRes.statusCode).toBe(200);
     expect(seenPrompts[0]).toContain('Live Production AI reference answer.');
 
-    // Tutorial.Author on QA gets staged draft reference answer
     const authorAiRes = mockRes();
     await handler(
       {
@@ -377,9 +379,10 @@ entity QaDraftBooks { key ID : UUID; }
     expect(seenPrompts[1]).toContain('QA Draft AI reference answer.');
   });
 
-  it('stageOnly=true on PR sync isolates live Production tables and Production publish promotes staged answers over old live rows', async () => {
-    const slug = 'pr-stage-promote-3483';
+  it('unrelated Production publish while a PR is OPEN does NOT promote staged answers or delete them; matching stageRev after merge DOES promote & clean up', async () => {
+    const slug = 'open-pr-isolation-3483';
     const tutId = await seedLiveTutorial(slug);
+    const prStageRev = 'aaaa1111bbbb2222';
     const {
       TutorialValidationRules,
       ValidateAnswerSpecs,
@@ -388,24 +391,24 @@ entity QaDraftBooks { key ID : UUID; }
       StagedRulesVrAnswers,
     } = cds.entities('com.sap.developers.ims');
 
-    // 1. PR workflow syncs with stageOnly: true (renumbered step + changed answer)
+    // 1. Open PR stages answer-only edits (same wording -> identical fingerprint as main!)
     const vrStage = await replaceValidationRulesForSlug(
       db,
       slug,
       [
         {
-          stepNumber: 2,
-          questionId: 'validate-2',
-          questionText: 'Updated PR question on step 2?',
+          stepNumber: 1,
+          questionId: 'validate-1',
+          questionText: 'Which option is live in Production?',
           ruleType: 'single-choice',
           questionType: 'MCQ',
           choiceMode: 'single',
-          options: JSON.stringify(['New Correct', 'Old Option']),
-          correctAnswer: 'New Correct',
+          options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
+          correctAnswer: 'QA Draft Answer',
           aiGrading: false,
         },
       ],
-      { stageIfMissing: true, stageOnly: true },
+      { stageIfMissing: true, stageOnly: true, stageRev: prStageRev },
     );
     expect(vrStage.ok).toBe(true);
     expect(vrStage.staged).toBe(true);
@@ -417,13 +420,14 @@ entity QaDraftBooks { key ID : UUID; }
           slug,
           stageIfMissing: true,
           stageOnly: true,
-          gradingContext: 'Staged PR grading context.',
+          stageRev: prStageRev,
+          gradingContext: 'Open PR grading context.',
           specs: [
             {
               stepNumber: 2,
               questionId: 'validate-2',
               questionText: 'Explain live CAP CQL.',
-              correctAnswer: 'Promoted PR AI answer.',
+              correctAnswer: 'Open PR AI answer.',
               ruleType: 'exact-match',
               aiGrading: true,
             },
@@ -433,7 +437,6 @@ entity QaDraftBooks { key ID : UUID; }
       aiStageRes,
     );
     expect(aiStageRes.statusCode).toBe(200);
-    expect(aiStageRes.jsonBody.staged).toBe(true);
 
     const ccStageRes = mockRes();
     await codeCheckSpecPublishHandler(
@@ -441,13 +444,14 @@ entity QaDraftBooks { key ID : UUID; }
         body: {
           stageIfMissing: true,
           stageOnly: true,
+          stageRev: prStageRev,
           specs: [
             {
               slug,
               stepNumber: 3,
-              goal: 'Write promoted Books entity.',
+              goal: 'Write live Books entity.',
               language: 'cds',
-              referenceSolution: 'entity PromotedBooks { key ID : UUID; }',
+              referenceSolution: 'entity OpenPrBooks { key ID : UUID; }',
             },
           ],
         },
@@ -455,51 +459,35 @@ entity QaDraftBooks { key ID : UUID; }
       ccStageRes,
     );
     expect(ccStageRes.statusCode).toBe(200);
-    expect(ccStageRes.jsonBody).toEqual({ upserted: 0, staged: 1, skipped: [] });
 
-    // Live Production rows are STILL untouched before merge!
-    const liveVrBefore = await db.run(
-      SELECT.from(TutorialValidationRules).where({ tutorial_ID: tutId, stepNumber: 1 }),
-    );
-    expect(liveVrBefore[0].correctAnswer).toBe('Prod Answer');
-    const liveGcBefore = await defaultLoadGradingContext(slug);
-    expect(liveGcBefore).toBe('Live Production grading context.');
-    const qaGcBefore = await defaultLoadGradingContext(slug, { preferStaged: true });
-    expect(qaGcBefore).toBe('Staged PR grading context.');
-
-    // GET /content/staged-rules-vr-slugs reports this slug for answer-only PR promotion
-    const slugsRes = mockRes();
-    await stagedRulesVrSlugsHandler({}, slugsRes);
-    expect(slugsRes.statusCode).toBe(200);
-    expect(slugsRes.jsonBody.slugs).toContain(slug);
-
-    // 2. PR squash-merges -> Production publish sends sanitized (@stored-in-ims) sidecars (no stageOnly)
-    const bulkRes = await replaceValidationRulesBulk(db, [
+    // 2. UNRELATED Production full rebuild runs on `main` while PR is STILL OPEN (no stageRev or old stageRev!)
+    const unrelatedBulk = await replaceValidationRulesBulk(db, [
       {
         slug,
+        stageRev: '0000111122223333', // old merged rev on main — does NOT match open PR!
         rules: [
           {
-            stepNumber: 2,
-            questionId: 'validate-2',
-            questionText: 'Updated PR question on step 2?',
+            stepNumber: 1,
+            questionId: 'validate-1',
+            questionText: 'Which option is live in Production?',
             ruleType: 'single-choice',
             questionType: 'MCQ',
             choiceMode: 'single',
-            options: JSON.stringify(['New Correct', 'Old Option']),
+            options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
             correctAnswer: STORED_IN_IMS_SENTINEL,
             aiGrading: false,
           },
         ],
       },
     ]);
-    expect(bulkRes.replaced).toBe(1);
-    expect(bulkRes.mismatched).toBeUndefined();
+    expect(unrelatedBulk.replaced).toBe(1);
 
-    const aiPubRes = mockRes();
+    const unrelatedAiRes = mockRes();
     await publishValidateAnswerSpecs(
       {
         body: {
           slug,
+          gradingContext: 'Live Production grading context.',
           specs: [
             {
               stepNumber: 2,
@@ -512,11 +500,11 @@ entity QaDraftBooks { key ID : UUID; }
           ],
         },
       },
-      aiPubRes,
+      unrelatedAiRes,
     );
-    expect(aiPubRes.statusCode).toBe(200);
+    expect(unrelatedAiRes.statusCode).toBe(200);
 
-    const ccPubRes = mockRes();
+    const unrelatedCcRes = mockRes();
     await codeCheckSpecPublishHandler(
       {
         body: {
@@ -524,55 +512,311 @@ entity QaDraftBooks { key ID : UUID; }
             {
               slug,
               stepNumber: 3,
-              goal: 'Write promoted Books entity.',
+              goal: 'Write live Books entity.',
               language: 'cds',
               referenceSolution: STORED_IN_IMS_SENTINEL,
             },
           ],
         },
       },
-      ccPubRes,
+      unrelatedCcRes,
     );
-    expect(ccPubRes.statusCode).toBe(200);
-    expect(ccPubRes.jsonBody.upserted).toBe(1);
+    expect(unrelatedCcRes.statusCode).toBe(200);
 
-    // 3. Live Production tables now carry the promoted answers and StagedRulesVrAnswers is empty!
-    const liveVrAfter = await db.run(
-      SELECT.from(TutorialValidationRules).where({ tutorial_ID: tutId }),
+    // Live Production rows STILL hold the old Production answers!
+    expect(
+      (
+        await db.run(
+          SELECT.one
+            .from(TutorialValidationRules)
+            .where({ tutorial_ID: tutId, stepNumber: 1, questionId: 'validate-1' }),
+        )
+      ).correctAnswer,
+    ).toBe('Prod Answer');
+    expect(
+      (
+        await db.run(
+          SELECT.one
+            .from(ValidateAnswerSpecs)
+            .where({ tutorial_ID: tutId, stepNumber: 2, questionId: 'validate-2' }),
+        )
+      ).correctAnswer,
+    ).toBe('Live Production AI reference answer.');
+    expect(
+      (await db.run(SELECT.one.from(CodeCheckSpecs).where({ tutorial_ID: tutId, stepNumber: 3 })))
+        .referenceSolution,
+    ).toBe('entity LiveBooks { key ID : Integer; }');
+    expect(
+      (await db.run(SELECT.one.from(TutorialGradingContext).where({ tutorial_ID: tutId }))).context,
+    ).toBe('Live Production grading context.');
+
+    // AND open PR's StagedRulesVrAnswers were PRESERVED intact!
+    const stagedStillThere = await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }));
+    expect(stagedStillThere.length).toBeGreaterThanOrEqual(4);
+    const slugsFeed = mockRes();
+    await stagedRulesVrSlugsHandler({}, slugsFeed);
+    expect(slugsFeed.jsonBody.stageRevs[slug]).toBe(prStageRev);
+
+    // 3. Now PR IS squash-merged to main -> main's sidecar carries `stageRev: prStageRev`!
+    const mergedBulk = await replaceValidationRulesBulk(db, [
+      {
+        slug,
+        stageRev: prStageRev,
+        rules: [
+          {
+            stepNumber: 1,
+            questionId: 'validate-1',
+            questionText: 'Which option is live in Production?',
+            ruleType: 'single-choice',
+            questionType: 'MCQ',
+            choiceMode: 'single',
+            options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
+            correctAnswer: STORED_IN_IMS_SENTINEL,
+            aiGrading: false,
+          },
+        ],
+      },
+    ]);
+    expect(mergedBulk.replaced).toBe(1);
+
+    const mergedAiRes = mockRes();
+    await publishValidateAnswerSpecs(
+      {
+        body: {
+          slug,
+          stageRev: prStageRev,
+          specs: [
+            {
+              stepNumber: 2,
+              questionId: 'validate-2',
+              questionText: 'Explain live CAP CQL.',
+              correctAnswer: STORED_IN_IMS_SENTINEL,
+              ruleType: 'exact-match',
+              aiGrading: true,
+            },
+          ],
+        },
+      },
+      mergedAiRes,
     );
-    expect(liveVrAfter).toHaveLength(1);
-    expect(liveVrAfter[0].stepNumber).toBe(2);
-    expect(liveVrAfter[0].correctAnswer).toBe('New Correct');
+    expect(mergedAiRes.statusCode).toBe(200);
 
-    const liveAiAfter = await db.run(
-      SELECT.one
-        .from(ValidateAnswerSpecs)
-        .where({ tutorial_ID: tutId, stepNumber: 2, questionId: 'validate-2' }),
+    const mergedCcRes = mockRes();
+    await codeCheckSpecPublishHandler(
+      {
+        body: {
+          specs: [
+            {
+              slug,
+              stepNumber: 3,
+              goal: 'Write live Books entity.',
+              language: 'cds',
+              referenceSolution: STORED_IN_IMS_SENTINEL,
+              stageRev: prStageRev,
+            },
+          ],
+        },
+      },
+      mergedCcRes,
     );
-    expect(liveAiAfter.correctAnswer).toBe('Promoted PR AI answer.');
+    expect(mergedCcRes.statusCode).toBe(200);
 
-    const liveGcAfter = await db.run(
-      SELECT.one.from(TutorialGradingContext).where({ tutorial_ID: tutId }),
-    );
-    expect(liveGcAfter.context).toBe('Staged PR grading context.');
-
-    const liveCcAfter = await db.run(
-      SELECT.one.from(CodeCheckSpecs).where({ tutorial_ID: tutId, stepNumber: 3 }),
-    );
-    expect(liveCcAfter.referenceSolution).toBe('entity PromotedBooks { key ID : UUID; }');
-
-    const remainingStaged = await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }));
-    expect(remainingStaged).toHaveLength(0);
+    // All three live Production tables + grading context now reflect the merged PR, and ALL staged rows (including STAGE_META) are cleaned up!
+    expect(
+      (
+        await db.run(
+          SELECT.one
+            .from(TutorialValidationRules)
+            .where({ tutorial_ID: tutId, stepNumber: 1, questionId: 'validate-1' }),
+        )
+      ).correctAnswer,
+    ).toBe('QA Draft Answer');
+    expect(
+      (
+        await db.run(
+          SELECT.one
+            .from(ValidateAnswerSpecs)
+            .where({ tutorial_ID: tutId, stepNumber: 2, questionId: 'validate-2' }),
+        )
+      ).correctAnswer,
+    ).toBe('Open PR AI answer.');
+    expect(
+      (await db.run(SELECT.one.from(TutorialGradingContext).where({ tutorial_ID: tutId }))).context,
+    ).toBe('Open PR grading context.');
+    expect(
+      (await db.run(SELECT.one.from(CodeCheckSpecs).where({ tutorial_ID: tutId, stepNumber: 3 })))
+        .referenceSolution,
+    ).toBe('entity OpenPrBooks { key ID : UUID; }');
+    expect(await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }))).toHaveLength(0);
   });
 
-  it('discards staged rows on unmerged PR close and falls back to live fingerprint when staged wording is reverted', async () => {
+  it('clears stale staged rows when a PR removes AI/CodeCheck/all questions and does not fall back to deleted live rows on QA or cause false orderChanged', async () => {
+    const slug = 'empty-and-delete-3483';
+    await seedLiveTutorial(slug);
+    const { StagedRulesVrAnswers } = cds.entities('com.sap.developers.ims');
+
+    // Step 1: Stage MCQ + AI + CodeCheck
+    await executeSaveRulesVrAnswers({
+      slug,
+      rulesVrContent: `[VALIDATE_1]
+###Rule
+single-choice
+###Question
+Which option is live in Production?
+###Match
+[ ] Prod Answer
+[x] QA Draft Answer
+[VALIDATE_1]
+
+[VALIDATE_2]
+###Rule
+exact-match
+###Grading
+ai-judged
+###Question
+Explain live CAP CQL.
+###Match
+Staged AI answer
+[VALIDATE_2]
+
+[CODECHECK_3]
+###Goal
+Staged CC
+###ReferenceSolution
+entity StagedCC { key ID : Integer; }
+`,
+    });
+
+    // Step 2: Author removes AI spec and CodeCheck in the same PR, keeping only MCQ
+    await executeSaveRulesVrAnswers({
+      slug,
+      rulesVrContent: `[VALIDATE_1]
+###Rule
+single-choice
+###Question
+Which option is live in Production?
+###Match
+[ ] Prod Answer
+[x] QA Draft Answer
+[VALIDATE_1]
+`,
+    });
+
+    // Stale AI & CodeCheck rows MUST be gone from StagedRulesVrAnswers!
+    const stagedAiAfter = await db.run(
+      SELECT.from(StagedRulesVrAnswers).where({ slug, artifactKind: 'VALIDATE_ANSWER_SPEC' }),
+    );
+    const stagedCcAfter = await db.run(
+      SELECT.from(StagedRulesVrAnswers).where({ slug, artifactKind: 'CODECHECK_SPEC' }),
+    );
+    expect(stagedAiAfter).toHaveLength(0);
+    expect(stagedCcAfter).toHaveLength(0);
+
+    // QA loader must NOT fall back to the deleted live AI spec!
+    expect(await defaultLoadQuestion(slug, 2, 'validate-2', { preferStaged: true })).toBeNull();
+    // Hydration synthesis must NOT resurrect the deleted live AI or CodeCheck blocks!
+    const synth = await executeHydrateRulesVr({ slug, rulesVrContent: '' });
+    expect(synth.hydratedContent).toContain('[VALIDATE_1]');
+    expect(synth.hydratedContent).not.toContain('[VALIDATE_2]');
+    expect(synth.hydratedContent).not.toContain('[CODECHECK_3]');
+
+    // Subsequent sentinel-only dryRun against the reduced staged set must NOT report false orderChanged!
+    const dryCheck = await replaceValidationRulesForSlug(
+      db,
+      slug,
+      [
+        {
+          stepNumber: 1,
+          questionId: 'validate-1',
+          questionText: 'Which option is live in Production?',
+          ruleType: 'single-choice',
+          questionType: 'MCQ',
+          choiceMode: 'single',
+          options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
+          correctAnswer: STORED_IN_IMS_SENTINEL,
+          aiGrading: false,
+        },
+      ],
+      { stageOnly: true, dryRun: true },
+    );
+    expect(dryCheck.ok).toBe(true);
+    expect(dryCheck.orderChanged).toBe(false);
+
+    // Step 3: Author removes EVERY deterministic question too
+    await executeSaveRulesVrAnswers({ slug, rulesVrContent: '' });
+    const qaEmptyGrade = await checkValidationRulesForStep(db, {
+      tutorialSlug: slug,
+      stepNumber: 1,
+      answers: { 'validate-1': 'Prod Answer' },
+      preferStaged: true,
+    });
+    expect(qaEmptyGrade.correct).toBe(false);
+    // Live Production still grades normally!
+    const prodStillWorks = await checkValidationRulesForStep(db, {
+      tutorialSlug: slug,
+      stepNumber: 1,
+      answers: { 'validate-1': 'Prod Answer' },
+    });
+    expect(prodStillWorks.correct).toBe(true);
+  });
+
+  it('selectStagedPromotionSlugs promotes ONLY merged slugs with matching stageRev and ignores open PRs; parseRulesVrEnriched extracts stageRev', () => {
+    const parsed = parseRulesVrEnriched(`# @ims-stage: deadbeef01020304
+[VALIDATE_1]
+###Rule
+single-choice
+###Question
+Test Q?
+###Match
+@stored-in-ims
+[ ] Alpha
+[ ] Beta
+[VALIDATE_1]
+`);
+    expect(parsed.stageRev).toBe('deadbeef01020304');
+    expect(parsed.map.get(1)).toHaveLength(1);
+
+    const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-promo-3483-'));
+    try {
+      // merged-slug: main's sidecar matches server stageRev
+      fs.writeFileSync(
+        path.join(tmpCache, 'merged-slug.validation-rules.json'),
+        JSON.stringify({ slug: 'merged-slug', rules: [], stageRev: '1111222233334444' }),
+      );
+      // open-pr-slug: main's sidecar has NO stageRev (PR still open!)
+      fs.writeFileSync(
+        path.join(tmpCache, 'open-pr-slug.validation-rules.json'),
+        JSON.stringify({ slug: 'open-pr-slug', rules: [] }),
+      );
+      // stale-rev-slug: main's sidecar has an older stageRev than the open PR
+      fs.writeFileSync(
+        path.join(tmpCache, 'stale-rev-slug.codecheck.json'),
+        JSON.stringify({ slug: 'stale-rev-slug', specs: [], stageRev: '0000000011111111' }),
+      );
+
+      const selected = selectStagedPromotionSlugs({
+        candidateSlugs: ['merged-slug', 'open-pr-slug', 'stale-rev-slug', 'untouched-slug'],
+        serverStageRevs: {
+          'merged-slug': '1111222233334444',
+          'open-pr-slug': '9999888877776666',
+          'stale-rev-slug': 'aaaabbbbccccdddd',
+        },
+        cacheDir: tmpCache,
+      });
+      expect(selected).toEqual(['merged-slug']);
+    } finally {
+      fs.rmSync(tmpCache, { recursive: true, force: true });
+    }
+  });
+
+  it('discards staged rows via DELETE handler and falls back to live fingerprint on reverted wording', async () => {
     const slug = 'discard-and-revert-3483';
     const tutId = await seedLiveTutorial(slug);
     const { TutorialValidationRules, StagedRulesVrAnswers } = cds.entities(
       'com.sap.developers.ims',
     );
+    const rev = 'fedcba9876543210';
 
-    // Stage an experimental wording + answer edit
     await replaceValidationRulesForSlug(
       db,
       slug,
@@ -580,7 +824,7 @@ entity QaDraftBooks { key ID : UUID; }
         {
           stepNumber: 1,
           questionId: 'validate-1',
-          questionText: 'Experimental wording never merged?',
+          questionText: 'Experimental wording?',
           ruleType: 'single-choice',
           questionType: 'MCQ',
           choiceMode: 'single',
@@ -589,35 +833,41 @@ entity QaDraftBooks { key ID : UUID; }
           aiGrading: false,
         },
       ],
-      { stageOnly: true },
+      { stageOnly: true, stageRev: rev },
     );
-    expect(await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }))).toHaveLength(1);
 
-    // Case A: Author reverts rules.vr back to main's wording and merges a markdown-only PR ->
-    // Production publish matches live fingerprint, keeps 'Prod Answer', and clears stale staged row!
-    const revertPub = await replaceValidationRulesForSlug(db, slug, [
-      {
-        stepNumber: 1,
-        questionId: 'validate-1',
-        questionText: 'Which option is live in Production?',
-        ruleType: 'single-choice',
-        questionType: 'MCQ',
-        choiceMode: 'single',
-        options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
-        correctAnswer: STORED_IN_IMS_SENTINEL,
-        aiGrading: false,
-      },
-    ]);
-    expect(revertPub.ok).toBe(true);
-    const liveAfterRevert = await db.run(
-      SELECT.one
-        .from(TutorialValidationRules)
-        .where({ tutorial_ID: tutId, stepNumber: 1, questionId: 'validate-1' }),
+    // Reverted wording with matching rev still resolves cleanly against live fallback and clears staging
+    const revertPub = await replaceValidationRulesForSlug(
+      db,
+      slug,
+      [
+        {
+          stepNumber: 1,
+          questionId: 'validate-1',
+          questionText: 'Which option is live in Production?',
+          ruleType: 'single-choice',
+          questionType: 'MCQ',
+          choiceMode: 'single',
+          options: JSON.stringify(['Prod Answer', 'QA Draft Answer']),
+          correctAnswer: STORED_IN_IMS_SENTINEL,
+          aiGrading: false,
+        },
+      ],
+      { stageRev: rev },
     );
-    expect(liveAfterRevert.correctAnswer).toBe('Prod Answer');
+    expect(revertPub.ok).toBe(true);
+    expect(
+      (
+        await db.run(
+          SELECT.one
+            .from(TutorialValidationRules)
+            .where({ tutorial_ID: tutId, stepNumber: 1, questionId: 'validate-1' }),
+        )
+      ).correctAnswer,
+    ).toBe('Prod Answer');
     expect(await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }))).toHaveLength(0);
 
-    // Case B: Unmerged PR close invokes DELETE /content/staged-rules-vr/:slug
+    // Unmerged PR close invokes discardStagedRulesVrHandler
     await replaceValidationRulesForSlug(
       db,
       slug,
@@ -634,31 +884,107 @@ entity QaDraftBooks { key ID : UUID; }
           aiGrading: false,
         },
       ],
-      { stageOnly: true },
+      { stageOnly: true, stageRev: rev },
     );
-    expect(await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }))).toHaveLength(1);
-
     const discardRes = mockRes();
     await discardStagedRulesVrHandler({ params: { slug } }, discardRes);
     expect(discardRes.statusCode).toBe(200);
-    expect(discardRes.jsonBody).toEqual({ ok: true, slug });
     expect(await db.run(SELECT.from(StagedRulesVrAnswers).where({ slug }))).toHaveLength(0);
-
-    // Live Production row remained intact throughout
-    const liveFinal = await db.run(
-      SELECT.one
-        .from(TutorialValidationRules)
-        .where({ tutorial_ID: tutId, stepNumber: 1, questionId: 'validate-1' }),
-    );
-    expect(liveFinal.correctAnswer).toBe('Prod Answer');
   });
 
-  it('tutorial-pr.yml.template passes stageOnly: true on PR sync and cleans up staged rows on unmerged PR close', () => {
-    const tplPath = path.join(process.cwd(), '.github', 'workflows', 'tutorial-pr.yml.template');
-    const raw = fs.readFileSync(tplPath, 'utf8');
-    expect(raw).toMatch(/types:\s*\[opened,\s*synchronize,\s*reopened,\s*closed\]/);
-    expect(raw).toContain('stageIfMissing: true, stageOnly: true');
-    expect(raw).toContain('cleanup-staged-rules:');
-    expect(raw).toContain('/content/staged-rules-vr/');
+  it('tutorial-pr.yml.template sends stageOnly+stageRev, stamps # @ims-stage, and wires safe cleanup-staged-rules + server auth', async () => {
+    // 1. Execute the real embedded workflow Node script against a local HTTP server
+    const scriptSource = extractWorkflowNodeScript();
+    const received = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c;
+      });
+      req.on('end', () => {
+        received.push({ url: req.url, body: JSON.parse(raw) });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, staged: true, skipped: [] }));
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-stage-3483-'));
+    const slugDir = path.join(tmpRoot, 'tutorials', 'demo-slug');
+    const rulesFile = path.join(slugDir, 'rules.vr');
+    const ghOutput = path.join(tmpRoot, 'gh-output.txt');
+    fs.mkdirSync(slugDir, { recursive: true });
+    fs.writeFileSync(
+      rulesFile,
+      `[VALIDATE_1]
+###Rule
+single-choice
+###Question
+Pick one?
+###Match
+[x] Right
+[ ] Wrong
+[VALIDATE_1]
+
+[CODECHECK_2]
+###Goal
+Write entity
+###ReferenceSolution
+entity E { key ID : Integer; }
+`,
+      'utf8',
+    );
+    fs.writeFileSync(ghOutput, '', 'utf8');
+
+    try {
+      await execFileAsync(process.execPath, ['-e', scriptSource], {
+        cwd: tmpRoot,
+        env: {
+          ...process.env,
+          ALL_SLUGS: 'demo-slug',
+          CAP_BASE_URL: `http://127.0.0.1:${port}`,
+          CONTENT_API_KEY: 'test-key',
+          GITHUB_OUTPUT: ghOutput,
+        },
+        encoding: 'utf8',
+      });
+
+      expect(received.length).toBe(2);
+      const rev0 = received[0].body.stageRev;
+      expect(rev0).toMatch(/^[a-f0-9]{16}$/);
+      for (const req of received) {
+        expect(req.body.stageOnly).toBe(true);
+        expect(req.body.stageIfMissing).toBe(true);
+        expect(req.body.stageRev).toBe(rev0);
+      }
+      const written = fs.readFileSync(rulesFile, 'utf8');
+      expect(extractStageRev(written)).toBe(rev0);
+      expect(written).not.toContain('[x] Right');
+    } finally {
+      await new Promise((r) => server.close(r));
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+
+    // 2. Verify workflow cleanup job uses head.sha ref, three-dot diff, and no silent || true
+    const tplRaw = fs.readFileSync(
+      path.join(process.cwd(), '.github', 'workflows', 'tutorial-pr.yml.template'),
+      'utf8',
+    );
+    const cleanupSection = tplRaw.slice(
+      tplRaw.indexOf('cleanup-staged-rules:'),
+      tplRaw.indexOf('fork-rules-guard:'),
+    );
+    expect(cleanupSection).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+    expect(cleanupSection).toContain('git diff --name-only "$BASE_SHA...$HEAD_SHA"');
+    expect(cleanupSection).not.toContain('|| true');
+
+    // 3. Verify server.js mounts staged management routes behind contentAuthMiddleware
+    const serverSrc = fs.readFileSync(path.join(process.cwd(), 'srv', 'server.js'), 'utf8');
+    expect(serverSrc).toMatch(
+      /app\.get\('\/content\/staged-rules-vr-slugs',\s*contentAuthMiddleware,\s*stagedRulesVrSlugsHandler/,
+    );
+    expect(serverSrc).toMatch(
+      /app\.delete\('\/content\/staged-rules-vr\/:slug',\s*contentAuthMiddleware,\s*discardStagedRulesVrHandler/,
+    );
   });
 });

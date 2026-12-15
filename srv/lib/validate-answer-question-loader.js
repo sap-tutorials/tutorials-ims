@@ -1,6 +1,6 @@
 // srv/lib/validate-answer-question-loader.js
 import cds from '@sap/cds';
-import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems, loadStageMeta } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('validate-answer-loader');
 
@@ -30,14 +30,16 @@ export async function defaultLoadQuestion(slug, stepNumber, questionId, opts = {
     const lcSlug = slug.toLowerCase();
 
     // [#3483] On author-authenticated QA preview, prefer StagedRulesVrAnswers
-    // so authors test PR quiz answers before merge without mutating Production.
+    // (including intentionally empty staged sets when a PR removes all AI questions).
     if (opts?.preferStaged) {
-      const staged = await loadStagedItems(
-        cds.db,
-        lcSlug,
-        STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
-      );
-      if (staged.length > 0) {
+      const [staged, stageMeta] = await Promise.all([
+        loadStagedItems(cds.db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+        loadStageMeta(cds.db, lcSlug),
+      ]);
+      const hasStagedSet =
+        staged.length > 0 ||
+        Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]);
+      if (hasStagedSet) {
         const key = `${stepNumber}:${questionId}`;
         const hit = staged.find((it) => it.itemKey === key)?.payload;
         if (!hit) return null;

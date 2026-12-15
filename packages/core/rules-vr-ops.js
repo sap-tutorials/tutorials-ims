@@ -5,15 +5,78 @@
 // isolated `srv-sage/author-sage-service.js` (via `@tutorials/core` /
 // `core.bundle.mjs`).
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import cds from '@sap/cds';
 import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
+  loadStageMeta,
+  upsertStageMeta,
   replaceStagedItems,
 } from './staged-rules-vr-answers.js';
 
 export const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
+const STAGE_REV_LINE_RE = /^#\s*@ims-stage:\s*([a-f0-9]{8,64})\s*$/im;
+const STAGE_REV_STRIP_RE = /^#\s*@ims-stage:\s*[a-f0-9]{8,64}[ \t]*\r?\n?/gim;
+
+/**
+ * [#3483] Extract the `# @ims-stage: <rev>` token from a `rules.vr` file, or null.
+ */
+export function extractStageRev(content) {
+  if (typeof content !== 'string' || !content) return null;
+  const m = content.match(STAGE_REV_LINE_RE);
+  return m && m[1] ? m[1].trim().toLowerCase() : null;
+}
+
+/**
+ * [#3483] Remove any `# @ims-stage: <rev>` header line(s) from `rules.vr` content.
+ */
+export function stripStageRev(content) {
+  if (typeof content !== 'string' || !content) return '';
+  return content.replace(STAGE_REV_STRIP_RE, '');
+}
+
+/**
+ * [#3483] Stamp `# @ims-stage: <rev>` at the top of sanitized `rules.vr` content
+ * (replacing any previous stage-rev header). Gives answer-only PRs a deterministic
+ * 1-line Git diff and cryptographically binds staged HANA rows to the PR commit.
+ */
+export function stampStageRev(content, rev) {
+  const clean = stripStageRev(String(content || ''));
+  const cleanRev = typeof rev === 'string' ? rev.trim().toLowerCase() : '';
+  if (!cleanRev) return clean;
+  return `# @ims-stage: ${cleanRev}\n${clean}`;
+}
+
+/**
+ * [#3483] Generate a fresh 16-hex-char stage revision token.
+ */
+export function generateStageRev() {
+  return randomBytes(8).toString('hex');
+}
+
+/**
+ * [#3483] Decide whether a Production publish may promote `StagedRulesVrAnswers`
+ * rows into live Production grading tables:
+ *   - When staged rows carry a `stageRev` token, promote ONLY if the merged
+ *     `main` sidecar carries the exact matching `incomingStageRev` token.
+ *     Unrelated Production publishes while a PR is still open see a missing or
+ *     different `incomingStageRev`, so they leave live rows AND staged rows untouched.
+ *   - For legacy/brand-new #3420 staged rows without a `stageRev`, promote ONLY
+ *     when no live Production rows exist yet (first publish).
+ */
+export function canPromoteStagedSet({ incomingStageRev, stagedRev, hasLiveRows }) {
+  const inc =
+    typeof incomingStageRev === 'string' && incomingStageRev.trim()
+      ? incomingStageRev.trim().toLowerCase()
+      : null;
+  const stg =
+    typeof stagedRev === 'string' && stagedRev.trim() ? stagedRev.trim().toLowerCase() : null;
+  if (stg) {
+    return Boolean(inc && inc === stg);
+  }
+  return !hasLiveRows;
+}
 
 function normalizeTextForFingerprint(s) {
   return String(s ?? '').slice(0, 2000).trim().replace(/\s+/g, ' ');
@@ -618,12 +681,14 @@ export function hydrateRulesVr(
   storedAnswerByStepAndId,
   storedCodeCheckByStep = null,
 ) {
-  return transformRulesVr(
-    sanitizedRulesVr,
-    'hydrate',
-    storedAnswerByStepAndId,
-    storedCodeCheckByStep,
-  ).content;
+  return stripStageRev(
+    transformRulesVr(
+      sanitizedRulesVr,
+      'hydrate',
+      storedAnswerByStepAndId,
+      storedCodeCheckByStep,
+    ).content,
+  );
 }
 
 export function synthesizeRulesVrFromStored({
@@ -782,7 +847,7 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     throw err;
   }
 
-  const [vrRows, aiRows, ccRows, gcRow, stagedVr, stagedAi, stagedCc, stagedGc] =
+  const [vrRows, aiRows, ccRows, gcRow, stagedVr, stagedAi, stagedCc, stagedGc, stageMeta] =
     await Promise.all([
       SELECT.from(TutorialValidationRules)
         .columns(
@@ -820,59 +885,39 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
       loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
       loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC),
       loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT),
+      loadStageMeta(db, lcSlug),
     ]);
 
-  const effectiveVrRows =
-    stagedVr.length > 0 ? stagedVr.map((it) => it.payload).filter(Boolean) : vrRows;
-  const effectiveAiRows =
-    stagedAi.length > 0 ? stagedAi.map((it) => it.payload).filter(Boolean) : aiRows;
-  const effectiveCcRows = (() => {
-    if (stagedCc.length === 0) return ccRows;
-    const byStep = new Map();
-    for (const c of ccRows) byStep.set(c.stepNumber, c);
-    for (const st of stagedCc) {
-      if (st.payload) byStep.set(st.payload.stepNumber ?? st.stepNumber, st.payload);
-    }
-    return [...byStep.values()];
-  })();
-  const effectiveGc =
-    stagedGc.length > 0 ? (stagedGc[0]?.payload?.context ?? null) : (gcRow?.context ?? null);
+  const stagedKinds = stageMeta?.stagedKinds || {};
+  const hasStagedVr = stagedVr.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.VALIDATION_RULE]);
+  const hasStagedAi =
+    stagedAi.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]);
+  const hasStagedCc = stagedCc.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.CODECHECK_SPEC]);
+  const hasStagedGc = stagedGc.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.GRADING_CONTEXT]);
 
-  // Build answer maps with live rows as baseline and staged rows overlaid on top
+  // [#3483] Staged rows REPLACE live rows per artifact kind (including empty sets
+  // when a PR removes all questions/specs of a given kind).
+  const effectiveVrRows = hasStagedVr ? stagedVr.map((it) => it.payload).filter(Boolean) : vrRows;
+  const effectiveAiRows = hasStagedAi ? stagedAi.map((it) => it.payload).filter(Boolean) : aiRows;
+  const effectiveCcRows = hasStagedCc ? stagedCc.map((it) => it.payload).filter(Boolean) : ccRows;
+  const effectiveGc = hasStagedGc ? (stagedGc[0]?.payload?.context ?? null) : (gcRow?.context ?? null);
+
   const answerMap = new Map();
-  for (const r of vrRows) {
+  for (const r of effectiveVrRows) {
     if (r.correctAnswer != null && r.correctAnswer !== STORED_IN_IMS_SENTINEL) {
       answerMap.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
     }
   }
-  for (const s of aiRows) {
+  for (const s of effectiveAiRows) {
     if (s.correctAnswer != null && s.correctAnswer !== STORED_IN_IMS_SENTINEL) {
-      answerMap.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
-    }
-  }
-  for (const st of stagedVr) {
-    const r = st.payload;
-    if (r && r.correctAnswer != null && r.correctAnswer !== STORED_IN_IMS_SENTINEL) {
-      answerMap.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
-    }
-  }
-  for (const st of stagedAi) {
-    const s = st.payload;
-    if (s && s.correctAnswer != null && s.correctAnswer !== STORED_IN_IMS_SENTINEL) {
       answerMap.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
     }
   }
 
   const codeCheckMap = new Map();
-  for (const cc of ccRows) {
+  for (const cc of effectiveCcRows) {
     if (cc.referenceSolution != null && cc.referenceSolution !== STORED_IN_IMS_SENTINEL) {
       codeCheckMap.set(cc.stepNumber, cc.referenceSolution);
-    }
-  }
-  for (const st of stagedCc) {
-    const cc = st.payload;
-    if (cc && cc.referenceSolution != null && cc.referenceSolution !== STORED_IN_IMS_SENTINEL) {
-      codeCheckMap.set(cc.stepNumber ?? st.stepNumber, cc.referenceSolution);
     }
   }
 
@@ -896,11 +941,11 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
  * Shared DB-backed handler logic for `saveRulesVrAnswers(slug, rulesVrContent)`
  * used by both AuthorService and AuthorSageService.
  *
- * [#3483] Writes exclusively to `StagedRulesVrAnswers` so SAGE Studio saves,
+ * [#3483] Writes exclusively to `StagedRulesVrAnswers` with a fresh `stageRev`
+ * stamped as `# @ims-stage: <rev>` in `sanitizedContent`, so SAGE Studio saves,
  * manual editor syncs, and QA PR commits NEVER mutate live Production grading
- * tables (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs`).
- * Staged answers are promoted into live tables only on Production content publish
- * after the PR merges to `main`.
+ * tables (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs`),
+ * and unrelated Production publishes cannot promote open-PR staged rows.
  */
 export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
   const lcSlug = String(slug || '').trim().toLowerCase();
@@ -917,16 +962,19 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
   }
 
   const {
-    sanitizedContent,
+    sanitizedContent: rawSanitizedContent,
     validationRules,
     validateAnswerSpecs,
     codeCheckSpecs,
     hadCleartextAnswers,
-  } = sanitizeRulesVr(rulesVrContent);
+  } = sanitizeRulesVr(stripStageRev(rulesVrContent));
 
-  // [#3422 / #3483] Preserve existing @stored-in-ims answers in TutorialValidationRules
-  // (preferring previously staged PR edits over live Production rows) only when
-  // the normalized question+options fingerprint matches.
+  const stageMeta = await loadStageMeta(db, lcSlug);
+  const stagedKinds = stageMeta?.stagedKinds || {};
+
+  // [#3422 / #3483] Verify @stored-in-ims sentinels: when a staged snapshot already
+  // exists for this kind, it REPLACES live rows as the baseline (with live rows as
+  // fallback if wording was reverted back to `main`).
   let resolvedVrByKey = new Map();
   if (validationRules.some((r) => r.correctAnswer === STORED_IN_IMS_SENTINEL)) {
     const [existingVr, stagedVr] = await Promise.all([
@@ -936,19 +984,15 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
       loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
     ]);
     const liveNonAi = existingVr.filter((r) => !r.aiGrading);
-    const combinedByKey = new Map();
-    for (const row of liveNonAi) {
-      combinedByKey.set(`${row.stepNumber}:${row.questionId}`, row);
-    }
-    for (const st of stagedVr) {
-      if (st.payload && !st.payload.aiGrading) {
-        combinedByKey.set(st.itemKey, st.payload);
-      }
-    }
+    const hasStagedVr =
+      stagedVr.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.VALIDATION_RULE]);
+    const primaryRows = hasStagedVr
+      ? stagedVr.map((st) => st.payload).filter((p) => p && !p.aiGrading)
+      : liveNonAi;
     const vrCheck = verifyAndResolveSentinelAnswers(
       validationRules.filter((r) => !r.aiGrading),
-      [...combinedByKey.values()],
-      liveNonAi,
+      primaryRows,
+      hasStagedVr ? liveNonAi : [],
     );
     if (!vrCheck.ok) {
       const err = new Error(vrCheck.mismatches.map((m) => m.detail).join(' '));
@@ -959,8 +1003,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     resolvedVrByKey = vrCheck.resolvedAnswerByKey;
   }
 
-  // [#3422 / #3483] Preserve existing @stored-in-ims answers in ValidateAnswerSpecs
-  // (staged overlaid on live) only when the normalized question fingerprint matches.
+  // [#3422 / #3483] Same staged-replaces-live semantics for ValidateAnswerSpecs.
   let resolvedAiByKey = new Map();
   if (validateAnswerSpecs.some((s) => s.correctAnswer === STORED_IN_IMS_SENTINEL)) {
     const [existingAi, stagedAi] = await Promise.all([
@@ -969,19 +1012,15 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
         .where({ tutorial_ID: tut.ID }),
       loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
     ]);
-    const combinedAiByKey = new Map();
-    for (const row of existingAi) {
-      combinedAiByKey.set(`${row.stepNumber}:${row.questionId}`, row);
-    }
-    for (const st of stagedAi) {
-      if (st.payload) {
-        combinedAiByKey.set(st.itemKey, st.payload);
-      }
-    }
+    const hasStagedAi =
+      stagedAi.length > 0 || Boolean(stagedKinds[STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]);
+    const primaryAi = hasStagedAi
+      ? stagedAi.map((st) => st.payload).filter(Boolean)
+      : existingAi;
     const aiCheck = verifyAndResolveSentinelAnswers(
       validateAnswerSpecs,
-      [...combinedAiByKey.values()],
-      existingAi,
+      primaryAi,
+      hasStagedAi ? existingAi : [],
     );
     if (!aiCheck.ok) {
       const err = new Error(aiCheck.mismatches.map((m) => m.detail).join(' '));
@@ -1017,6 +1056,8 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     }
   }
 
+  const stageRev = generateStageRev();
+
   const stagedVrItems = validationRules.map((r) => {
     const qid = String(r.questionId).slice(0, 100);
     const key = `${r.stepNumber}:${qid}`;
@@ -1028,6 +1069,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
       itemKey: key,
       stepNumber: r.stepNumber,
       payload: {
+        stageRev,
         stepNumber: r.stepNumber,
         questionId: qid,
         questionText: (r.questionText || '').slice(0, 2000),
@@ -1047,6 +1089,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
       itemKey,
       stepNumber: s.stepNumber,
       payload: {
+        stageRev,
         stepNumber: s.stepNumber,
         questionId: s.questionId,
         questionText: s.questionText,
@@ -1070,6 +1113,7 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
       itemKey: String(c.stepNumber),
       stepNumber: c.stepNumber,
       payload: {
+        stageRev,
         stepNumber: c.stepNumber,
         goal: c.goal,
         language: c.language || null,
@@ -1083,24 +1127,33 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     };
   });
 
+  // Always replace ALL artifact kinds (even when empty `[]`) so removing all
+  // questions/AI specs/CodeCheck specs in a PR clears prior staged rows cleanly.
   // Run against `db` (ambient CAP request transaction when invoked from OData
   // AuthorService/AuthorSageService — avoids nested root `cds.tx()` SQLite lock
   // contention inside an already-open action transaction).
   await replaceStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE, stagedVrItems);
-  if (stagedAiItems.length > 0) {
-    await replaceStagedItems(
-      db,
-      lcSlug,
-      STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
-      stagedAiItems,
-    );
-  }
-  if (CodeCheckSpecs && stagedCcItems.length > 0) {
+  await replaceStagedItems(
+    db,
+    lcSlug,
+    STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+    stagedAiItems,
+  );
+  if (CodeCheckSpecs) {
     await replaceStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC, stagedCcItems);
   }
+  await upsertStageMeta(db, lcSlug, {
+    stageRev,
+    stagedKinds: {
+      [STAGED_ARTIFACT_KINDS.VALIDATION_RULE]: true,
+      [STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]: true,
+      ...(CodeCheckSpecs ? { [STAGED_ARTIFACT_KINDS.CODECHECK_SPEC]: true } : {}),
+    },
+    replaceKinds: true,
+  });
 
   return {
-    sanitizedContent,
+    sanitizedContent: stampStageRev(rawSanitizedContent, stageRev),
     savedValidationRules: validationRules.length,
     savedAiSpecs: validateAnswerSpecs.length,
     hadCleartextAnswers,

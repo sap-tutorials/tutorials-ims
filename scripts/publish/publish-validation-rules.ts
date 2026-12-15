@@ -21,7 +21,7 @@ const SUFFIX = '.validation-rules.json'
 const CONCURRENCY = 6
 const BATCH = 200
 
-interface SidecarItem { slug: string; rules: unknown[] }
+interface SidecarItem { slug: string; rules: unknown[]; stageRev?: string }
 
 function resolveFiles(cacheDir: string, slugs?: string[]): string[] {
   if (slugs) {
@@ -81,7 +81,11 @@ export async function publishValidationRules(opts: {
     try {
       const parsed = JSON.parse(raw)
       if (parsed && parsed.slug && Array.isArray(parsed.rules)) {
-        items.push({ slug: String(parsed.slug), rules: parsed.rules })
+        const item: SidecarItem = { slug: String(parsed.slug), rules: parsed.rules }
+        if (typeof parsed.stageRev === 'string' && parsed.stageRev.trim()) {
+          item.stageRev = parsed.stageRev.trim().toLowerCase()
+        }
+        items.push(item)
       }
     } catch {
       console.warn(`[publish-validation-rules] malformed sidecar skipped: ${f}`)

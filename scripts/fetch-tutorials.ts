@@ -1703,6 +1703,7 @@ async function main() {
           gradingContext,
           challengeSteps,
           challengeDirective,
+          stageRev,
         } = parseRulesVrEnriched(rulesContent)
 
         // [#208/#312] AI-authored quiz expansion. Always-on as of #312
@@ -1807,6 +1808,7 @@ async function main() {
           if (typeof gradingContext === 'string' && gradingContext.length > 0) {
             sidecarPayload.gradingContext = gradingContext
           }
+          if (stageRev) sidecarPayload.stageRev = stageRev
           writeFileSync(validateSidecarPath, JSON.stringify(sidecarPayload, null, 2))
         }
 
@@ -1816,7 +1818,13 @@ async function main() {
         if (allRules.length > 0) {
           writeFileSync(
             join(CACHE_DIR, `${t.slug.toLowerCase()}.validation-rules.json`),
-            JSON.stringify({ slug: t.slug.toLowerCase(), rules: allRules }, null, 2),
+            JSON.stringify(
+              stageRev
+                ? { slug: t.slug.toLowerCase(), rules: allRules, stageRev }
+                : { slug: t.slug.toLowerCase(), rules: allRules },
+              null,
+              2,
+            ),
           )
         }
 
@@ -1867,7 +1875,16 @@ async function main() {
             // Source directories like extend-RAP-App produce mixed-case t.slug; the
             // Task 2.1 publish path matches against the lowercase HANA row, so a
             // mixed-case slug here would cause spec_missing at runtime.
-            writeFileSync(sidecarPath, JSON.stringify({ slug: t.slug.toLowerCase(), specs: sidecar }, null, 2))
+            writeFileSync(
+              sidecarPath,
+              JSON.stringify(
+                stageRev
+                  ? { slug: t.slug.toLowerCase(), specs: sidecar, stageRev }
+                  : { slug: t.slug.toLowerCase(), specs: sidecar },
+                null,
+                2,
+              ),
+            )
           }
         }
 

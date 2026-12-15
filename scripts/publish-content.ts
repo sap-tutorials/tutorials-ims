@@ -230,6 +230,52 @@ export function buildPayload(
  * without round-tripping through gzip.
  */
 /**
+ * [#3483] Read the local `# @ims-stage: <rev>` token carried in a slug's sidecar
+ * JSON files (`validation-rules`, `validate-answer`, or `codecheck`).
+ * Returns null if absent or unreadable.
+ */
+export function readLocalSidecarStageRev(cacheDir: string, slug: string): string | null {
+  const lc = slug.toLowerCase();
+  for (const suffix of ['.validation-rules.json', '.validate-answer.json', '.codecheck.json']) {
+    const filePath = join(cacheDir, `${lc}${suffix}`);
+    if (!existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf-8')) as { stageRev?: unknown };
+      if (typeof parsed?.stageRev === 'string' && parsed.stageRev.trim()) {
+        return parsed.stageRev.trim().toLowerCase();
+      }
+    } catch {
+      // Malformed sidecar — ignore
+    }
+  }
+  return null;
+}
+
+/**
+ * [#3483] Select slugs whose merged `main` sidecar carries the exact `stageRev`
+ * token stored in HANA `StagedRulesVrAnswers`. Open (unmerged) PRs do NOT match
+ * `main`'s sidecar `stageRev` and are NEVER selected for Production promotion.
+ */
+export function selectStagedPromotionSlugs(opts: {
+  candidateSlugs: string[];
+  serverStageRevs: Record<string, string | null>;
+  cacheDir: string;
+}): string[] {
+  const { candidateSlugs, serverStageRevs, cacheDir } = opts;
+  const matched: string[] = [];
+  for (const slug of candidateSlugs) {
+    const lc = slug.toLowerCase();
+    const serverRev = serverStageRevs[lc];
+    if (typeof serverRev !== 'string' || !serverRev.trim()) continue;
+    const localRev = readLocalSidecarStageRev(cacheDir, lc);
+    if (localRev && localRev === serverRev.trim().toLowerCase()) {
+      matched.push(slug);
+    }
+  }
+  return matched;
+}
+
+/**
  * #672 short-circuit support: compute pre-gzip SHA-256 of each slug's source
  * markdown WITHOUT building the gzip payload. Used in delta mode to drop slugs
  * whose source bytes already match the server, before paying for buildPayload's
@@ -1525,10 +1571,11 @@ async function main() {
     if (dropped > 0) log(`#672 short-circuit: dropped ${dropped} of ${beforeCount} slugs (source + html hash both match server)`);
   }
 
-  // [#3483] Check for slugs with pending StagedRulesVrAnswers in HANA so
-  // answer-only single-repo PR merges (where stripped rules.vr + HTML hashes
-  // are byte-identical to Production) still promote staged quiz answers
-  // instead of short-circuiting before sidecar publish runs.
+  // [#3483] Check for slugs whose MERGED `main` sidecar carries a `# @ims-stage: <rev>`
+  // token matching HANA `StagedRulesVrAnswers`. Open (unmerged) PRs have a stageRev
+  // that is NOT on `main`, so they are never selected here and never promoted by
+  // unrelated Production rebuilds. Merged answer-only PRs DO match and are promoted
+  // even when HTML/source hashes are byte-identical to Production (#672).
   let stagedPromotionSlugs: string[] = [];
   if (channel !== 'qa') {
     try {
@@ -1536,13 +1583,22 @@ async function main() {
         headers: opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {},
       });
       if (stagedRes.ok) {
-        const stagedBody = (await stagedRes.json()) as { slugs?: string[] };
-        const stagedSet = new Set(
-          (Array.isArray(stagedBody?.slugs) ? stagedBody.slugs : []).map((s) => s.toLowerCase()),
-        );
-        stagedPromotionSlugs = [...tutorials.keys()].filter((s) => stagedSet.has(s.toLowerCase()));
+        const stagedBody = (await stagedRes.json()) as {
+          slugs?: string[];
+          stageRevs?: Record<string, string | null>;
+        };
+        const serverStageRevs =
+          stagedBody?.stageRevs && typeof stagedBody.stageRevs === 'object'
+            ? stagedBody.stageRevs
+            : {};
+        const cacheDir = join(process.cwd(), '.tutorial-cache');
+        stagedPromotionSlugs = selectStagedPromotionSlugs({
+          candidateSlugs: [...tutorials.keys()],
+          serverStageRevs,
+          cacheDir,
+        });
         if (stagedPromotionSlugs.length > 0) {
-          log(`[staged-rules-vr] ${stagedPromotionSlugs.length} slug(s) in scope have pending staged answers to promote: ${stagedPromotionSlugs.join(', ')}`);
+          log(`[staged-rules-vr] ${stagedPromotionSlugs.length} merged slug(s) have matching staged answers to promote: ${stagedPromotionSlugs.join(', ')}`);
         }
       }
     } catch (err) {

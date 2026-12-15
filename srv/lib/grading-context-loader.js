@@ -10,7 +10,7 @@
 // blocked by a missing or unavailable grading-context row.
 
 import cds from '@sap/cds';
-import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems, loadStageMeta } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('grading-context-loader');
 
@@ -33,8 +33,14 @@ export async function defaultLoadGradingContext(slug, opts = {}) {
     const lcSlug = slug.toLowerCase();
 
     if (opts?.preferStaged) {
-      const staged = await loadStagedItems(cds.db, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
-      if (staged.length > 0) {
+      const [staged, stageMeta] = await Promise.all([
+        loadStagedItems(cds.db, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT),
+        loadStageMeta(cds.db, lcSlug),
+      ]);
+      const hasStagedSet =
+        staged.length > 0 ||
+        Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.GRADING_CONTEXT]);
+      if (hasStagedSet) {
         return staged[0]?.payload?.context ?? null;
       }
     }

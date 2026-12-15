@@ -23,7 +23,7 @@
 //     }
 
 import cds from '@sap/cds';
-import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems, loadStageMeta } from './staged-rules-vr-answers.js';
 
 const NS = 'com.sap.developers.ims';
 const MAX_QUESTIONS_PER_CHECK = 25;
@@ -113,8 +113,14 @@ export async function checkValidationRulesForStep(
 
   let rows = null;
   if (preferStaged) {
-    const staged = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE);
-    if (staged.length > 0) {
+    const [staged, stageMeta] = await Promise.all([
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+      loadStageMeta(db, lcSlug),
+    ]);
+    const hasStagedSet =
+      staged.length > 0 ||
+      Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATION_RULE]);
+    if (hasStagedSet) {
       rows = staged
         .filter((it) => it.stepNumber === stepNumber && it.payload)
         .map((it) => it.payload);

@@ -93,10 +93,12 @@ jobs:
             exit 0
           fi
           node - <<'EOF'
+          const crypto = require('node:crypto');
           const fs = require('node:fs');
           const path = require('node:path');
 
           const SENTINEL = '@stored-in-ims';
+          const STAGE_REV_STRIP_RE = /^#\s*@ims-stage:\s*[a-f0-9]{8,64}[ \t]*\r?\n?/gim;
           const REGEX_TYPES = new Set(['regex', 'regex-begins-with']);
           const slugs = (process.env.ALL_SLUGS || '').split(',').map(s => s.trim()).filter(Boolean);
           const baseUrl = (process.env.CAP_BASE_URL || '').replace(/\/$/, '');
@@ -314,24 +316,25 @@ jobs:
               }
 
               if (hadCleartext) {
+                const stageRev = crypto.randomBytes(8).toString('hex');
                 if (validationRules.length > 0) {
                   await postAndCheck(
                     '/content/publish-validation-rules',
-                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, stageOnly: true },
+                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, stageOnly: true, stageRev },
                     'to stage validation rules',
                   );
                 }
                 if (validateAnswerSpecs.length > 0) {
                   await postAndCheck(
                     '/content/validate-answer-specs',
-                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, stageOnly: true },
+                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, stageOnly: true, stageRev },
                     'to stage AI answer specs',
                   );
                 }
                 if (codeCheckSpecs.length > 0) {
                   const cJson = await postAndCheck(
                     '/content/code-check-specs',
-                    { specs: codeCheckSpecs, stageIfMissing: true, stageOnly: true },
+                    { specs: codeCheckSpecs, stageIfMissing: true, stageOnly: true, stageRev },
                     'to stage CodeCheck reference solutions',
                   );
                   if (Array.isArray(cJson.skipped) && cJson.skipped.includes(lcSlug)) {
@@ -339,9 +342,10 @@ jobs:
                     throw new Error(`code-check-specs skipped ${slug}`);
                   }
                 }
-                fs.writeFileSync(rulesPath, outLines.join('\n'), 'utf8');
+                const cleanOut = outLines.join('\n').replace(STAGE_REV_STRIP_RE, '');
+                fs.writeFileSync(rulesPath, `# @ims-stage: ${stageRev}\n${cleanOut}`, 'utf8');
                 modifiedFiles++;
-                console.log(`Staged & stripped cleartext answers for ${slug}`);
+                console.log(`Staged (rev=${stageRev}) & stripped cleartext answers for ${slug}`);
               } else if (validationRules.length > 0 || validateAnswerSpecs.length > 0) {
                 // [#3422] Sentinel-only PR edit: run dryRun fingerprint & step-order verification
                 // so renumbered steps, reordered questions, or reworded questions/options that
@@ -460,6 +464,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -474,14 +479,14 @@ jobs:
             echo "::notice::CONTENT_API_KEY secret not configured; skipping staged rules.vr cleanup."
             exit 0
           fi
-          slugs=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+          slugs=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
             | awk -F/ '/^tutorials\/[^/]+\/rules\.vr$/{print $2}' | sort -u)
           for s in $slugs; do
             case "$s" in *[!a-z0-9-]* | -* | "" ) continue ;; esac
             echo "Discarding staged rules.vr answers for unmerged PR slug: $s"
             curl -fsS -X DELETE \
               -H "Authorization: Bearer ${CONTENT_API_KEY}" \
-              "${CAP_BASE_URL%/}/content/staged-rules-vr/${s}" || true
+              "${CAP_BASE_URL%/}/content/staged-rules-vr/${s}"
           done
 
   fork-rules-guard:
