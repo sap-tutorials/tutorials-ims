@@ -8,6 +8,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   NS,
+  compactIri,
+  validatePrefixesMap,
   parseTurtleToModel,
   extractClasses,
   extractObjectProperties,
@@ -279,5 +281,31 @@ kg:edge a owl:ObjectProperty ;
     const result = validateOntology({ turtleSource: ttl });
     expect(result.valid).toBe(false);
     expect(result.errors[0].code).toBe('RDF_UNDECLARED_PREFIX');
+  });
+
+  it('preserves blank-node cycles without dropping triples in serializeTurtle', () => {
+    const ttl = `@prefix ex: <https://example.org/> .
+_:a ex:next _:b .
+_:b ex:next _:a .
+`;
+    const p1 = parseTurtleToModel(ttl);
+    expect(p1.store.size).toBe(2);
+    const out = serializeTurtle(p1.store, { prefixes: p1.prefixes });
+    const p2 = parseTurtleToModel(out);
+    expect(p2.parseError).toBeNull();
+    expect(p2.store.size).toBe(2);
+  });
+
+  it('rejects hostile prefix keys/values and trailing dots in compactIri', () => {
+    expect(() => validatePrefixesMap({ 'bad>key': 'https://example.org/' })).toThrow(TypeError);
+    expect(() => validatePrefixesMap({ ex: 'https://example.org/>\n@prefix evil: <urn:x>' })).toThrow(TypeError);
+    expect(compactIri('https://developers.sap.com/kg/foo.', { kg: NS.KG })).toBe('<https://developers.sap.com/kg/foo.>');
+  });
+
+  it('skolemizes blank nodes into deterministic IRIs when skolemBaseIri is provided', () => {
+    const { store } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    const nt = serializeNTriples(store, { skolemBaseIri: 'https://developers.sap.com/kg/ontology/core' });
+    expect(nt).not.toMatch(/(?:^|\s)_:/m);
+    expect(nt).toContain('<https://developers.sap.com/kg/ontology/core#_bn_1>');
   });
 });

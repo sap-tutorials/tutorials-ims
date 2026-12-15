@@ -17,6 +17,8 @@ export const {
   PORTAL_ABOX_GRAPH_IRI,
   KNOWN_DATATYPES,
   IRI_RE,
+  PN_PREFIX_RE,
+  validatePrefixesMap,
   compactIri,
   expandIri,
   extractHeaderComments,
@@ -41,7 +43,9 @@ export const {
   convertRdfFormat,
   validateOntology,
   MAX_PUBLIC_SPARQL_LIMIT,
+  MAX_PUBLIC_SPARQL_OFFSET,
   MAX_PUBLIC_SPARQL_CHARS,
   SparqlGuardError,
   guardPublicSparql,
+  inspectAdminSparql,
 } = mod;

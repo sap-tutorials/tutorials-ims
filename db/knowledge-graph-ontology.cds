@@ -21,12 +21,14 @@ type OntologyMappingKind : String(30) enum {
 }
 
 @cds.autoexpose: false
+@assert.unique.slug: [slug]
+@assert.unique.tboxGraphIri: [tboxGraphIri]
 entity OntologyWorkspaces : cuid, managed {
-  slug              : String(80)  @assert.unique;         // 'core', 'staging-ktt', ...
+  slug              : String(80)  @mandatory;             // 'core', 'staging-ktt', ...
   title             : String(160);
   description       : String(1000);
   ontologyIri       : String(500);                        // 'https://developers.sap.com/kg/ontology/core'
-  tboxGraphIri      : String(500) @assert.unique;         // 'https://developers.sap.com/kg/ontology/core'
+  tboxGraphIri      : String(500) @mandatory;             // 'https://developers.sap.com/kg/ontology/core'
   aboxGraphIri      : String(500);                        // 'https://developers.sap.com/kg/tutorials-v3'
   defaultPrefix     : String(40)  default 'kg';
   defaultNamespace  : String(500) default 'https://developers.sap.com/kg/';
@@ -45,9 +47,10 @@ entity OntologyWorkspaces : cuid, managed {
 }
 
 @cds.autoexpose: false
+@assert.unique.workspaceRevision: [workspace, revisionNumber]
 entity OntologyRevisions : cuid, managed {
   workspace         : Association to OntologyWorkspaces @assert.notNull;
-  revisionNumber    : Integer;
+  revisionNumber    : Integer @mandatory;
   turtleSource      : LargeString;                        // Canonical deterministic .ttl
   commitMessage     : String(500);
   contentHash       : String(64);                         // SHA-256 hex

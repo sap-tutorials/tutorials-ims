@@ -11,7 +11,7 @@
 //        serializeTurtle(parse(serializeTurtle(store))) === serializeTurtle(store)
 
 import { DataFactory } from 'n3';
-import { NS, DEFAULT_PREFIXES, compactIri } from './constants.js';
+import { NS, DEFAULT_PREFIXES, compactIri, validatePrefixesMap } from './constants.js';
 import { readRdfList } from './rdf-model.js';
 
 const { namedNode } = DataFactory;
@@ -243,10 +243,48 @@ function serializeSubjectBlock(store, subjectTerm, prefixes, inlineBlanks) {
 }
 
 /**
+ * Detect blank nodes participating in a cycle (e.g. `_:a :p _:b . _:b :q _:a .`)
+ * so they are never marked inline-only (which would otherwise drop the entire
+ * cyclic component because no non-blank root references them).
+ */
+function findCyclicBlankNodes(store) {
+  const bnAdj = new Map();
+  for (const q of store.getQuads(null, null, null, null)) {
+    if (q.subject.termType === 'BlankNode' && q.object.termType === 'BlankNode') {
+      if (!bnAdj.has(q.subject.value)) bnAdj.set(q.subject.value, []);
+      bnAdj.get(q.subject.value).push(q.object.value);
+    }
+  }
+  const cyclic = new Set();
+  const state = new Map(); // 0/undefined=unvisited, 1=visiting, 2=done
+  const path = [];
+  function dfs(u) {
+    state.set(u, 1);
+    path.push(u);
+    for (const v of bnAdj.get(u) || []) {
+      const st = state.get(v) || 0;
+      if (st === 1) {
+        const idx = path.indexOf(v);
+        for (let i = idx; i < path.length; i++) cyclic.add(path[i]);
+      } else if (st === 0) {
+        dfs(v);
+      }
+    }
+    path.pop();
+    state.set(u, 2);
+  }
+  for (const u of bnAdj.keys()) {
+    if (!state.has(u)) dfs(u);
+  }
+  return cyclic;
+}
+
+/**
  * Serialize an N3.Store into deterministic, human-friendly Turtle preserving
  * leading `#` header comments and ordered `@prefix` declarations.
  */
 export function serializeTurtle(store, { prefixes = DEFAULT_PREFIXES, headerComments = [] } = {}) {
+  const safePrefixes = validatePrefixesMap(prefixes || DEFAULT_PREFIXES);
   const out = [];
 
   if (Array.isArray(headerComments) && headerComments.length > 0) {
@@ -254,7 +292,7 @@ export function serializeTurtle(store, { prefixes = DEFAULT_PREFIXES, headerComm
     out.push('');
   }
 
-  const prefixEntries = Object.entries(prefixes || DEFAULT_PREFIXES);
+  const prefixEntries = Object.entries(safePrefixes);
   if (prefixEntries.length > 0) {
     const maxLen = Math.max(...prefixEntries.map(([k]) => k.length));
     for (const [k, ns] of prefixEntries) {
@@ -264,18 +302,23 @@ export function serializeTurtle(store, { prefixes = DEFAULT_PREFIXES, headerComm
     out.push('');
   }
 
-  // Blank nodes referenced once (or RDF list nodes) are inlined into their parent subject.
+  // Blank nodes referenced once (and NOT part of a blank-node cycle) are inlined.
   const bnRefCounts = collectReferencedBlankNodes(store);
+  const cyclicBlanks = findCyclicBlankNodes(store);
   const inlineBlanks = new Set();
   for (const [bnId, count] of bnRefCounts.entries()) {
-    if (count === 1) inlineBlanks.add(bnId);
+    if (count === 1 && !cyclicBlanks.has(bnId)) inlineBlanks.add(bnId);
   }
-  // Mark all RDF list nodes as inlined so they never emit as top-level subjects.
+  // Mark non-cyclic RDF list nodes as inlined so they never emit as top-level subjects.
   for (const q of store.getQuads(null, namedNode(RDF_FIRST), null, null)) {
-    if (q.subject.termType === 'BlankNode') inlineBlanks.add(q.subject.value);
+    if (q.subject.termType === 'BlankNode' && !cyclicBlanks.has(q.subject.value)) {
+      inlineBlanks.add(q.subject.value);
+    }
   }
   for (const q of store.getQuads(null, namedNode(RDF_REST), null, null)) {
-    if (q.subject.termType === 'BlankNode') inlineBlanks.add(q.subject.value);
+    if (q.subject.termType === 'BlankNode' && !cyclicBlanks.has(q.subject.value)) {
+      inlineBlanks.add(q.subject.value);
+    }
   }
 
   // Collect top-level subjects
@@ -292,14 +335,14 @@ export function serializeTurtle(store, { prefixes = DEFAULT_PREFIXES, headerComm
     const sa = classifySubjectSection(store, a);
     const sb = classifySubjectSection(store, b);
     if (sa !== sb) return sa - sb;
-    const ca = a.termType === 'NamedNode' ? compactIri(a.value, prefixes) : `_:${a.value}`;
-    const cb = b.termType === 'NamedNode' ? compactIri(b.value, prefixes) : `_:${b.value}`;
+    const ca = a.termType === 'NamedNode' ? compactIri(a.value, safePrefixes) : `_:${a.value}`;
+    const cb = b.termType === 'NamedNode' ? compactIri(b.value, safePrefixes) : `_:${b.value}`;
     return ca.localeCompare(cb);
   });
 
   const blocks = [];
   for (const subj of subjects) {
-    const block = serializeSubjectBlock(store, subj, prefixes, inlineBlanks);
+    const block = serializeSubjectBlock(store, subj, safePrefixes, inlineBlanks);
     if (block) blocks.push(block);
   }
 
@@ -313,16 +356,24 @@ export function serializeTurtle(store, { prefixes = DEFAULT_PREFIXES, headerComm
 /**
  * Serialize an N3.Store into deterministic N-Triples (one triple per line)
  * suitable for HANA KGE `KG_GRAPH_INSERT` batches.
- * Skolemnizes blank nodes deterministically via `_:b<n>` if needed.
+ *
+ * When `skolemBaseIri` is supplied (recommended for batched HANA KGE inserts),
+ * blank nodes are deterministically skolemized into `<skolemBaseIri#_bn_<n>>`
+ * IRIs so SHACL `sh:property` blank-node subtrees never fragment across
+ * `KG_GRAPH_INSERT` batch boundaries.
  */
-export function serializeNTriples(store) {
+export function serializeNTriples(store, { skolemBaseIri = null } = {}) {
   const bnIdMap = new Map();
   let bnSeq = 0;
   const mapBn = (id) => {
     if (!bnIdMap.has(id)) {
-      bnIdMap.set(id, `b${++bnSeq}`);
+      bnIdMap.set(id, ++bnSeq);
     }
-    return `_:${bnIdMap.get(id)}`;
+    const seq = bnIdMap.get(id);
+    if (skolemBaseIri) {
+      return `<${skolemBaseIri}#_bn_${seq}>`;
+    }
+    return `_:b${seq}`;
   };
 
   const formatNtTerm = (term) => {

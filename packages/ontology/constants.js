@@ -54,6 +54,34 @@ export const KNOWN_DATATYPES = Object.freeze(new Set([
 
 export const IRI_RE = /^(?:https?:\/\/[A-Za-z0-9./_~:#?[\]@!$&'()*+,;=%-]+|urn:[A-Za-z0-9:._~-]+)$/;
 
+// Turtle PN_PREFIX (empty prefix allowed for default `:`; non-empty cannot start/end with `.`).
+export const PN_PREFIX_RE = /^(?:|[A-Za-z](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)$/;
+
+// Turtle PN_LOCAL safe subset (cannot end with `.`).
+const PN_LOCAL_RE = /^[A-Za-z_](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/;
+
+/**
+ * Validate a prefix map `{ [prefix]: namespaceIri }` against Turtle PN_PREFIX
+ * and safe IRI rules so unescaped prefixes can never corrupt or inject Turtle.
+ * Throws TypeError on invalid entry; returns a sanitized shallow copy.
+ */
+export function validatePrefixesMap(prefixes) {
+  if (!prefixes || typeof prefixes !== 'object' || Array.isArray(prefixes)) {
+    throw new TypeError('prefixes must be a plain object mapping prefix to namespace IRI');
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(prefixes)) {
+    if (typeof k !== 'string' || !PN_PREFIX_RE.test(k)) {
+      throw new TypeError(`Invalid Turtle prefix key: ${JSON.stringify(k)}`);
+    }
+    if (typeof v !== 'string' || !IRI_RE.test(v) || /[\s<>"{}|^`\\]/.test(v)) {
+      throw new TypeError(`Invalid namespace IRI for prefix '${k}': ${JSON.stringify(v)}`);
+    }
+    clean[k] = v;
+  }
+  return clean;
+}
+
 /**
  * Compact a full IRI to a CURIE using the provided prefix map when possible,
  * otherwise return `<iri>`.
@@ -66,8 +94,7 @@ export function compactIri(iri, prefixes = DEFAULT_PREFIXES) {
     if (typeof ns !== 'string' || !ns) continue;
     if (iri.startsWith(ns) && ns.length > bestNs.length) {
       const local = iri.slice(ns.length);
-      // Valid PN_LOCAL without slashes/spaces/angle brackets
-      if (/^[A-Za-z_][A-Za-z0-9._-]*$/.test(local)) {
+      if (PN_LOCAL_RE.test(local)) {
         bestPrefix = prefix;
         bestNs = ns;
       }

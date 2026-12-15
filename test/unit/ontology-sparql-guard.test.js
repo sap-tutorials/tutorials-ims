@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 import sparqljs from 'sparqljs';
 import {
   guardPublicSparql,
+  inspectAdminSparql,
   SparqlGuardError,
   CORE_ONTOLOGY_IRI,
   PORTAL_ABOX_GRAPH_IRI,
@@ -143,5 +144,56 @@ describe('guardPublicSparql — security rejections', () => {
     expect(() =>
       guardPublicSparql({ ...BASE_OPTS, query: 'SELECT ??? BROKEN' })
     ).toThrow(SparqlGuardError);
+  });
+
+  it('rejects SERVICE and GRAPH ?g inside SELECT, HAVING, and ORDER BY EXISTS expressions', () => {
+    const bypasses = [
+      'SELECT (EXISTS { SERVICE <http://evil.example/> { ?s ?p ?o } } AS ?b) WHERE { ?s ?p ?o }',
+      'SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (EXISTS { SERVICE <http://evil.example/> { ?s ?p ?o } })',
+      'SELECT ?s WHERE { ?s ?p ?o } ORDER BY (EXISTS { SERVICE <http://evil.example/> { ?s ?p ?o } })',
+      'SELECT (EXISTS { GRAPH ?g { ?s ?p ?o } } AS ?b) WHERE { ?s ?p ?o }',
+      'SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (EXISTS { GRAPH <urn:secret:graph> { ?s ?p ?o } })',
+      'SELECT ?s WHERE { ?s ?p ?o } ORDER BY (EXISTS { GRAPH ?g { ?s ?p ?o } })',
+    ];
+    for (const q of bypasses) {
+      expect(() => guardPublicSparql({ ...BASE_OPTS, query: q })).toThrow(SparqlGuardError);
+    }
+  });
+
+  it('caps nested subquery LIMIT even when omitted and rejects huge OFFSET', () => {
+    const res = guardPublicSparql({
+      ...BASE_OPTS,
+      query: 'SELECT ?s WHERE { { SELECT ?s WHERE { ?s ?p ?o } } }',
+    });
+    const reparsed = new SparqlParser().parse(res.safeQuery);
+    const subQuery = reparsed.where.find((w) => w.type === 'group')?.patterns?.find((p) => p.type === 'query')
+      || reparsed.where.find((w) => w.type === 'query');
+    expect(subQuery?.limit).toBe(100);
+
+    expect(() =>
+      guardPublicSparql({
+        ...BASE_OPTS,
+        query: 'SELECT ?s WHERE { ?s ?p ?o } OFFSET 50000',
+      })
+    ).toThrow(/OFFSET/i);
+  });
+});
+
+describe('inspectAdminSparql — AST-exact UPDATE & prefixed graph detection', () => {
+  it('detects UPDATE after leading # comments and single-line PREFIX prologue', () => {
+    const q1 = `# admin hotfix\nPREFIX ont: <https://developers.sap.com/kg/ontology/> INSERT DATA { GRAPH ont:core { <urn:a> <urn:b> <urn:c> } }`;
+    const r1 = inspectAdminSparql(q1);
+    expect(r1.isUpdate).toBe(true);
+    expect(r1.queryType).toBe('UPDATE');
+    expect(r1.touchesGraph(CORE_ONTOLOGY_IRI)).toBe(true);
+    expect(r1.touchesGraph(PORTAL_ABOX_GRAPH_IRI)).toBe(false);
+  });
+
+  it('classifies SELECT with # comments as read-only', () => {
+    const q = `# read only\nSELECT ?s WHERE { ?s ?p ?o } LIMIT 5`;
+    const r = inspectAdminSparql(q);
+    expect(r.isUpdate).toBe(false);
+    expect(r.queryType).toBe('SELECT');
+    expect(r.touchesGraph(CORE_ONTOLOGY_IRI)).toBe(false);
   });
 });

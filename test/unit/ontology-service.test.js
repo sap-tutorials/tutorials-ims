@@ -2,9 +2,10 @@
 // CAP service-level unit tests for KnowledgeGraphService Ontology Studio endpoints (#3473).
 // Boots the real CAP server against in-memory SQLite via cds.test().
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import cds from '@sap/cds';
-import { seedPortalOntology } from '../../srv/lib/ontology/seed-portal-ontology.js';
+import { seedPortalOntology, buildCanonicalCoreOntology } from '../../srv/lib/ontology/seed-portal-ontology.js';
+import { syncTboxToHanaKge } from '../../srv/lib/ontology/kge-sync.js';
 import { EXCLUDED_NAMING_COLUMNS } from '../../srv/lib/ontology/ontology-service-handlers.js';
 
 // Ensure KG feature flag is enabled before cds.test boots.
@@ -43,6 +44,11 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
         usageGuidance: 'INTERNAL AUTHOR GUIDANCE DO NOT EXPOSE PUBLICLY',
         concept_ID: 'c-btp',
       },
+    ]));
+    await db.run(INSERT.into('com.sap.developers.ims.Tutorials').entries([
+      { ID: 't-pub', slug: 'public-cap-tut', title: 'Public CAP Tutorial', status: 'ACTIVE', visibility: 'LISTED' },
+      { ID: 't-unlisted', slug: 'secret-unlisted', title: 'Secret Unlisted Draft', status: 'ACTIVE', visibility: 'UNLISTED' },
+      { ID: 't-gated', slug: 'secret-gated', title: 'Internal Role-Gated Tut', status: 'ACTIVE', visibility: 'ROLE_GATED' },
     ]));
   });
 
@@ -215,5 +221,139 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     await expect(
       asAnon().send('introspectHanaMappingTargets')
     ).rejects.toThrow();
+  });
+
+  it('previewClassInstances excludes UNLISTED and ROLE_GATED tutorials on SQLite fallback', async () => {
+    const preview = await asAnon().send('previewClassInstances', {
+      slug: 'core',
+      classIri: 'https://developers.sap.com/kg/Tutorial',
+      limit: 25,
+    });
+    const slugs = preview.items.map((i) => i.slug);
+    expect(slugs).toContain('public-cap-tut');
+    expect(slugs).not.toContain('secret-unlisted');
+    expect(slugs).not.toContain('secret-gated');
+  });
+
+  it('createOntologyWorkspace safely handles newlines in title and rewrites cloned owl:Ontology IRI', async () => {
+    const wsNewline = await asAdmin().send('createOntologyWorkspace', {
+      slug: 'safe-title-ws',
+      title: 'Line 1\n"Quoted" \\ Backslash',
+      isPublic: false,
+    });
+    expect(wsNewline.tripleCount).toBeGreaterThanOrEqual(2);
+
+    const wsClone = await asAdmin().send('createOntologyWorkspace', {
+      slug: 'cloned-ws',
+      title: 'Cloned Workspace',
+      isPublic: false,
+      cloneFromSlug: 'core',
+    });
+    const cloneBundle = await asAdmin().send('getOntologyBundle', { slug: 'cloned-ws' });
+    expect(cloneBundle.turtleSource).toContain('<https://developers.sap.com/kg/ontology/cloned-ws>');
+    expect(cloneBundle.turtleSource).not.toContain('<https://developers.sap.com/kg/ontology/core>\n  a owl:Ontology');
+
+    await asAdmin().send('deleteOntologyWorkspace', { slug: 'safe-title-ws' });
+    await asAdmin().send('deleteOntologyWorkspace', { slug: 'cloned-ws' });
+  });
+
+  it('saveOntologyRevision rejects hostile prefixesJson injection attempts', async () => {
+    const bundle = await asAdmin().send('getOntologyBundle', { slug: 'core' });
+    await expect(
+      asAdmin().send('saveOntologyRevision', {
+        slug: 'core',
+        turtleSource: bundle.turtleSource,
+        prefixesJson: JSON.stringify({ 'bad>key': 'https://example.org/' }),
+      })
+    ).rejects.toThrow(/Invalid Turtle prefix/i);
+  });
+
+  it('saveOntologyDiagram & deleteOntologyDiagram manage defaults cleanly and reject unknown explicit diagramId', async () => {
+    const saved = await asAdmin().send('saveOntologyDiagram', {
+      slug: 'core',
+      lensKey: 'custom-lens',
+      name: 'Custom Lens',
+      isDefault: true,
+      positionsJson: JSON.stringify({ 'https://developers.sap.com/kg/Concept': { x: 10, y: 20 } }),
+      viewportJson: JSON.stringify({ x: 0, y: 0, zoom: 1 }),
+    });
+    expect(saved.lensKey).toBe('custom-lens');
+    expect(saved.isDefault).toBe(true);
+
+    const bundle = await asAdmin().send('getOntologyBundle', { slug: 'core' });
+    const defaults = bundle.diagrams.filter((d) => d.isDefault);
+    expect(defaults.length).toBe(1);
+    expect(defaults[0].lensKey).toBe('custom-lens');
+
+    await expect(
+      asAdmin().send('saveOntologyDiagram', {
+        slug: 'core',
+        diagramId: '00000000-0000-0000-0000-000000000099',
+        lensKey: 'full',
+        name: 'Missing ID',
+      })
+    ).rejects.toThrow(/not found/i);
+
+    const del = await asAdmin().send('deleteOntologyDiagram', { diagramId: saved.ID });
+    expect(del).toEqual({ deleted: true });
+  });
+
+  it('upsertTableMapping & deleteTableMapping enforce non-PII entity allowlist', async () => {
+    await expect(
+      asAdmin().send('upsertTableMapping', {
+        slug: 'core',
+        subjectClassIri: 'https://developers.sap.com/kg/Concept',
+        cdsEntityName: 'com.sap.developers.ims.Users',
+      })
+    ).rejects.toThrow(/not in the non-PII mapping allowlist/i);
+
+    const created = await asAdmin().send('upsertTableMapping', {
+      slug: 'core',
+      subjectClassIri: 'https://developers.sap.com/kg/Concept',
+      predicateIri: 'https://developers.sap.com/kg/relatedTo',
+      mappingKind: 'JOIN_EDGE',
+      cdsEntityName: 'com.sap.developers.ims.ConceptEdges',
+      keyColumn: 'SOURCE_ID',
+      valueColumn: 'TARGET_ID',
+    });
+    expect(created.ID).toBeTruthy();
+
+    const del = await asAdmin().send('deleteTableMapping', { mappingId: created.ID });
+    expect(del).toEqual({ deleted: true });
+  });
+
+  it('runAdminOntologySparql classifies commented/single-line PREFIX UPDATE statements accurately', async () => {
+    const res = await asAdmin().send('runAdminOntologySparql', {
+      slug: 'core',
+      query: '# comment\nPREFIX ont: <https://developers.sap.com/kg/ontology/> INSERT DATA { GRAPH ont:core { <urn:x> <urn:y> <urn:z> } }',
+    });
+    expect(res.queryType).toBe('UPDATE');
+  });
+
+  it('syncTboxToHanaKge bootstraps, clears, inserts skolemized batches, and retries once on transient failure', async () => {
+    const { store } = buildCanonicalCoreOntology();
+    let callCount = 0;
+    const mockHanaDb = {
+      kind: 'hana',
+      run: vi.fn(async (sql, args) => {
+        callCount++;
+        // Fail the very first call to exercise the retry path
+        if (callCount === 1) throw new Error('Transient HANA lock timeout');
+        return [{ RESPONSE: 'ok', HEADERS: '' }];
+      }),
+    };
+
+    const res = await syncTboxToHanaKge({
+      db: mockHanaDb,
+      graphIri: 'https://developers.sap.com/kg/ontology/core',
+      store,
+    });
+    expect(res.synced).toBe(true);
+    expect(res.tripleCount).toBe(store.size);
+    // Attempt 1 failed on bootstrap (1 call) + Attempt 2: bootstrap + clear + insert (3 calls) = 4
+    expect(mockHanaDb.run).toHaveBeenCalledTimes(4);
+    const insertTriplesArg = mockHanaDb.run.mock.calls[3][1][1];
+    expect(insertTriplesArg).not.toMatch(/(?:^|\s)_:/m);
+    expect(insertTriplesArg).toContain('<https://developers.sap.com/kg/ontology/core#_bn_1>');
   });
 });

@@ -343,6 +343,24 @@ describe('projectFromFixtures — batching', () => {
     expect(triples).toContain(`<${KG}category/cat-1> <${RDF_TYPE}> <${KG}Category> .`);
     expect(triples).toContain(`<${KG}category/cat-1> <${RDFS_LABEL}> "Cloud Development" .`);
   });
+
+  it('excludes UNLISTED and ROLE_GATED tutorials from public ABox projection (#3473)', async () => {
+    const fixtures = {
+      ...EMPTY_FIXTURES,
+      tutorials: [
+        { slug: 'public-tut', title: 'Public Tutorial', visibility: 'LISTED', missions: [], tags: [] },
+        { slug: 'hidden-tut', title: 'Secret Unlisted Title', visibility: 'UNLISTED', missions: [], tags: [] },
+        { slug: 'gated-tut', title: 'Internal Role-Gated Title', visibility: 'ROLE_GATED', missions: [], tags: [] },
+      ],
+    };
+    const { triples } = await collectAll(fixtures);
+    const joined = triples.join('\n');
+    expect(joined).toContain('Public Tutorial');
+    expect(joined).not.toContain('hidden-tut');
+    expect(joined).not.toContain('Secret Unlisted Title');
+    expect(joined).not.toContain('gated-tut');
+    expect(joined).not.toContain('Internal Role-Gated Title');
+  });
 });
 
 // ---------------------------------------------------------------------------

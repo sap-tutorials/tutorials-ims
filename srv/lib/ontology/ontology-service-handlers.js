@@ -4,35 +4,39 @@
 
 import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
+import { Store, DataFactory } from 'n3';
 import {
   NS,
   DEFAULT_PREFIXES,
   PORTAL_ABOX_GRAPH_IRI,
   IRI_RE,
+  validatePrefixesMap,
   parseTurtleToModel,
   serializeTurtle,
-  serializeNTriples,
   computeModelStats,
   validateOntology,
   guardPublicSparql,
+  inspectAdminSparql,
   SparqlGuardError,
 } from './core.js';
 import { seedPortalOntology } from './seed-portal-ontology.js';
+import { isHanaDb, syncTboxToHanaKge } from './kge-sync.js';
 import {
   kgGraphClear,
-  kgGraphInsert,
   kgOntologySparql,
   ALLOWED_ONTOLOGY_ACCEPT_MIMES,
 } from '../kg-sparql-client.js';
-import { BOOTSTRAP_TRIPLE } from '../kg-graph-rebuild.js';
 import { createIpRateLimiter, IpRateLimitError } from '../ip-rate-limit.js';
+
+const { namedNode, literal, quad } = DataFactory;
 
 const NAMESPACE = 'com.sap.developers.ims';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,78}[a-z0-9]?$/;
-const NT_BATCH_SIZE = 2000;
 const PUBLIC_SPARQL_TIMEOUT_MS = 5_000;
 const ADMIN_SPARQL_TIMEOUT_MS = 30_000;
 const BUNDLE_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_PREFIXES_JSON_LEN = 4000;
+const MAX_VIEWPORT_JSON_LEN = 2000;
 
 /**
  * Strictly non-PII domain entities allowed for HANA relational-to-KG mapping
@@ -102,18 +106,6 @@ const EXCLUDED_INTERNAL_COLUMNS = Object.freeze(new Set([
   'embeddingVec',
 ]));
 
-const SPARQL_UPDATE_RE = /^\s*(?:(?:BASE|PREFIX)\s+[^\n]*\n\s*)*(INSERT|DELETE|CLEAR|DROP|CREATE|LOAD|COPY|MOVE|ADD|WITH)\b/i;
-
-function isHanaDb(db) {
-  return Boolean(
-    db && (
-      db.kind === 'hana' ||
-      db.options?.kind === 'hana' ||
-      db.constructor?.name === 'HANAService'
-    )
-  );
-}
-
 function isOntologyAdmin(req) {
   return Boolean(
     req?.user?.is?.('KnowledgeGraph.Admin') ||
@@ -147,34 +139,13 @@ function parseSparqlJsonBindings(jsonStr) {
   return { columns: vars, rows };
 }
 
-/**
- * Sync canonical N-Triples to a HANA KGE TBox named graph using the proven
- * BOOTSTRAP_TRIPLE → CLEAR GRAPH → batched INSERT DATA pattern (never DDL).
- */
-async function syncTboxToHanaKge({ db, graphIri, store, log }) {
-  if (!isHanaDb(db)) {
-    return { synced: false, reason: 'non-hana-db' };
-  }
-  const nt = serializeNTriples(store);
-  const lines = nt ? nt.split('\n').filter(Boolean) : [];
-
-  // 1) Bootstrap triple guarantees named graph exists before CLEAR GRAPH
-  await kgGraphInsert({ db, graphIri, triples: BOOTSTRAP_TRIPLE });
-  // 2) Clear prior TBox triples
-  await kgGraphClear({ db, graphIri });
-  // 3) Insert fresh N-Triples in bounded batches
-  for (let i = 0; i < lines.length; i += NT_BATCH_SIZE) {
-    const batch = lines.slice(i, i + NT_BATCH_SIZE).join('\n');
-    await kgGraphInsert({ db, graphIri, triples: batch });
-  }
-  log?.info?.(`[ontology] synced ${lines.length} triples to HANA KGE <${graphIri}>`);
-  return { synced: true, tripleCount: lines.length };
-}
-
-function validateJsonString(val, fieldName, fallback) {
+function validateJsonString(val, fieldName, fallback, maxLen = null) {
   if (val == null || val === '') return fallback;
   if (typeof val !== 'string') throw new TypeError(`${fieldName} must be a JSON string`);
   JSON.parse(val);
+  if (maxLen && val.length > maxLen) {
+    throw new RangeError(`${fieldName} exceeds maximum length of ${maxLen} characters`);
+  }
   return val;
 }
 
@@ -183,12 +154,61 @@ function toHanaTableName(cdsEntityName) {
 }
 
 /**
+ * Build an initial empty workspace Turtle document safely using N3.Store
+ * (no string concatenation — handles arbitrary newlines, quotes, backslashes).
+ */
+function buildInitialWorkspaceTurtle(ontologyIri, title) {
+  const store = new Store();
+  const subj = namedNode(ontologyIri);
+  store.addQuad(quad(subj, namedNode(`${NS.RDF}type`), namedNode(`${NS.OWL}Ontology`)));
+  store.addQuad(quad(subj, namedNode(`${NS.RDFS}label`), literal(String(title).trim())));
+  const safeComment = String(title).replace(/[\r\n]+/g, ' ').trim();
+  const prefixes = {
+    kg: NS.KG,
+    owl: NS.OWL,
+    rdfs: NS.RDFS,
+    xsd: NS.XSD,
+    sh: NS.SH,
+  };
+  return serializeTurtle(store, {
+    prefixes,
+    headerComments: [`# ${safeComment}`],
+  });
+}
+
+/**
+ * Rewrite any `<oldOntologyIri> a owl:Ontology` subject triples inside a cloned
+ * store to `<newOntologyIri>` so the cloned workspace owns its own ontology IRI.
+ */
+function rewriteClonedOntologyIri(store, newOntologyIri) {
+  const rdfType = namedNode(`${NS.RDF}type`);
+  const owlOntology = namedNode(`${NS.OWL}Ontology`);
+  const oldOntologyNodes = store
+    .getQuads(null, rdfType, owlOntology, null)
+    .filter((q) => q.subject.termType === 'NamedNode' && q.subject.value !== newOntologyIri)
+    .map((q) => q.subject);
+
+  const newSubj = namedNode(newOntologyIri);
+  for (const oldSubj of oldOntologyNodes) {
+    for (const q of store.getQuads(oldSubj, null, null, null)) {
+      store.removeQuad(q);
+      store.addQuad(quad(newSubj, q.predicate, q.object));
+    }
+    for (const q of store.getQuads(null, null, oldSubj, null)) {
+      store.removeQuad(q);
+      store.addQuad(quad(q.subject, q.predicate, newSubj));
+    }
+  }
+}
+
+/**
  * Register all Ontology Studio functions and actions on KnowledgeGraphService.
  */
 export function registerOntologyHandlers(srv, { db, log, audit }) {
   const publicSparqlLimiter = createIpRateLimiter({ windowMs: 60_000, max: 30 });
 
-  // Local in-memory bundle cache (paired with cds-caching when available).
+  // Distributed cds-caching when bound; local fallback ONLY when cds-caching is absent
+  // so multi-instance CF deployments never serve stale diagrams/mappings after bust.
   const localBundleCache = new Map();
   let cdsCachePromise = null;
   async function getCdsCache() {
@@ -203,10 +223,9 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const cache = await getCdsCache();
     if (cache && typeof cache.get === 'function') {
       try {
-        const hit = await cache.get(key);
-        if (hit) return hit;
+        return (await cache.get(key)) || null;
       } catch {
-        // fail-open to local cache
+        return null;
       }
     }
     const entry = localBundleCache.get(key);
@@ -216,15 +235,16 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
 
   async function setCachedBundle(slug, bundle) {
     const key = `ontology:bundle:${slug}`;
-    localBundleCache.set(key, { value: bundle, expiresAt: Date.now() + BUNDLE_CACHE_TTL_MS });
     const cache = await getCdsCache();
     if (cache && typeof cache.set === 'function') {
       try {
         await cache.set(key, bundle, { ttl: BUNDLE_CACHE_TTL_MS });
+        return;
       } catch {
         // fail-open
       }
     }
+    localBundleCache.set(key, { value: bundle, expiresAt: Date.now() + BUNDLE_CACHE_TTL_MS });
   }
 
   async function bustBundleCache(slug) {
@@ -268,6 +288,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
           'classCount', 'propertyCount', 'tripleCount', 'validationErrors',
           'createdAt', 'modifiedAt',
         )
+        // slug-canonical: pre-canonicalized
         .where({ slug: cleanSlug })
     );
     if (!ws) {
@@ -277,6 +298,63 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       return req.reject(404, `Ontology workspace '${cleanSlug}' not found`);
     }
     return ws;
+  }
+
+  /**
+   * Atomically advance `currentRevision` with optimistic concurrency (WHERE
+   * ID = ws.ID AND currentRevision = expectedRev), then insert the matching
+   * OntologyRevisions row. Throws 409 Conflict if another writer advanced the
+   * revision concurrently.
+   */
+  async function persistNewRevisionAtomically(req, {
+    ws,
+    canonicalTurtle,
+    commitMessage,
+    contentHash,
+    prefixesJsonSerialized,
+    stats,
+    validationErrors,
+  }) {
+    const expectedRev = ws.currentRevision || 0;
+    const nextRevision = expectedRev + 1;
+    const { OntologyWorkspaces, OntologyRevisions } = entities();
+
+    const updateSet = {
+      currentRevision: nextRevision,
+      classCount: stats.classCount,
+      propertyCount: stats.propertyCount,
+      tripleCount: stats.tripleCount,
+      validationErrors,
+    };
+    if (prefixesJsonSerialized !== undefined) {
+      updateSet.prefixesJson = prefixesJsonSerialized;
+    }
+
+    const updated = await db.run(
+      UPDATE(OntologyWorkspaces)
+        .set(updateSet)
+        .where({ ID: ws.ID, currentRevision: expectedRev })
+    );
+    if (!updated) {
+      return req.reject(
+        409,
+        `Concurrent modification detected on ontology '${ws.slug}' (expected revision ${expectedRev}). Reload and retry.`
+      );
+    }
+
+    await db.run(
+      INSERT.into(OntologyRevisions).entries({
+        ID: cds.utils.uuid(),
+        workspace_ID: ws.ID,
+        revisionNumber: nextRevision,
+        turtleSource: canonicalTurtle,
+        commitMessage: String(commitMessage || `Revision ${nextRevision}`).slice(0, 500),
+        contentHash,
+        tripleCount: stats.tripleCount,
+      })
+    );
+
+    return nextRevision;
   }
 
   // ─── 1. ontologySession (PUBLIC) ───────────────────────────────────────
@@ -381,19 +459,24 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const aboxGraph = ws.aboxGraphIri || PORTAL_ABOX_GRAPH_IRI;
     const admin = isOntologyAdmin(req);
 
-    // HANA KGE path
+    // HANA KGE path — subquery selects exact `cap` distinct instances first so
+    // multiple kg:altLabel values never starve the instance count.
     if (isHanaDb(db) && IRI_RE.test(aboxGraph)) {
       try {
-        const sparql = `SELECT DISTINCT ?instance ?label ?altLabel WHERE {
+        const sparql = `SELECT ?instance ?label ?altLabel WHERE {
+  {
+    SELECT DISTINCT ?instance WHERE {
+      GRAPH <${aboxGraph}> { ?instance a <${classIri}> . }
+    } LIMIT ${cap}
+  }
   GRAPH <${aboxGraph}> {
-    ?instance a <${classIri}> .
     OPTIONAL { ?instance <http://www.w3.org/2000/01/rdf-schema#label> ?rdfsLabel }
     OPTIONAL { ?instance <https://developers.sap.com/kg/name> ?kgName }
     OPTIONAL { ?instance <https://developers.sap.com/kg/title> ?kgTitle }
     BIND(COALESCE(?rdfsLabel, ?kgName, ?kgTitle) AS ?label)
     OPTIONAL { ?instance <https://developers.sap.com/kg/altLabel> ?altLabel }
   }
-} LIMIT ${cap * 3}`;
+}`;
         const res = await kgOntologySparql({
           db,
           sparql,
@@ -473,6 +556,16 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const q = SELECT.from(targetEntity).columns(...cols).limit(cap);
     if (mapping.cdsEntityName === 'com.sap.developers.ims.Concepts' && elements.status) {
       q.where({ status: 'ACTIVE' });
+    } else if (mapping.cdsEntityName === 'com.sap.developers.ims.Tutorials' && elements.visibility) {
+      // Visibility gate (#3473): never expose UNLISTED or ROLE_GATED tutorials on public preview
+      q.where`visibility is null or visibility = 'LISTED'`;
+    } else if (
+      !admin &&
+      (mapping.cdsEntityName === 'com.sap.developers.ims.Missions' ||
+        mapping.cdsEntityName === 'com.sap.developers.ims.Groups') &&
+      elements.published
+    ) {
+      q.where({ published: true });
     }
     const rows = (await db.run(q)) || [];
 
@@ -606,7 +699,6 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
 
     const t0 = Date.now();
     if (!isHanaDb(db)) {
-      // Local SQLite dev fallback: return a clean structured response without 500ing
       return {
         queryType: guarded.queryType,
         acceptMime,
@@ -705,16 +797,31 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       return req.reject(400, `Turtle syntax error on line ${parsed.parseError.line}: ${parsed.parseError.message}`);
     }
 
-    let mergedPrefixes = parsed.prefixes || DEFAULT_PREFIXES;
+    let mergedPrefixes = { ...(parsed.prefixes || DEFAULT_PREFIXES) };
     if (prefixesJson) {
+      let extra;
       try {
-        const extra = JSON.parse(prefixesJson);
-        if (extra && typeof extra === 'object') {
-          mergedPrefixes = { ...mergedPrefixes, ...extra };
-        }
+        extra = JSON.parse(prefixesJson);
       } catch {
         return req.reject(400, 'prefixesJson must be valid JSON');
       }
+      try {
+        const cleanExtra = validatePrefixesMap(extra);
+        mergedPrefixes = { ...mergedPrefixes, ...cleanExtra };
+      } catch (err) {
+        return req.reject(400, err.message);
+      }
+    }
+
+    try {
+      mergedPrefixes = validatePrefixesMap(mergedPrefixes);
+    } catch (err) {
+      return req.reject(400, err.message);
+    }
+
+    const serializedPrefixes = JSON.stringify(mergedPrefixes);
+    if (serializedPrefixes.length > MAX_PREFIXES_JSON_LEN) {
+      return req.reject(400, `prefixesJson exceeds maximum length of ${MAX_PREFIXES_JSON_LEN} characters`);
     }
 
     const canonicalTurtle = serializeTurtle(parsed.store, {
@@ -730,40 +837,25 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     });
     const contentHash = createHash('sha256').update(canonicalTurtle, 'utf8').digest('hex');
 
+    // Persist CDS revision atomically first (optimistic concurrency on currentRevision),
+    // then sync to HANA KGE best-effort with retry so CDS and KGE never diverge silently.
+    const nextRevision = await persistNewRevisionAtomically(req, {
+      ws,
+      canonicalTurtle,
+      commitMessage,
+      contentHash,
+      prefixesJsonSerialized: serializedPrefixes,
+      stats,
+      validationErrors: validation.errors.length,
+    });
+    if (typeof nextRevision !== 'number') return;
+
     const syncResult = await syncTboxToHanaKge({
       db,
       graphIri: ws.tboxGraphIri,
       store: parsed.store,
       log,
     });
-
-    const nextRevision = (ws.currentRevision || 0) + 1;
-    const { OntologyWorkspaces, OntologyRevisions } = entities();
-
-    await db.run(
-      INSERT.into(OntologyRevisions).entries({
-        ID: cds.utils.uuid(),
-        workspace_ID: ws.ID,
-        revisionNumber: nextRevision,
-        turtleSource: canonicalTurtle,
-        commitMessage: String(commitMessage || `Revision ${nextRevision}`).slice(0, 500),
-        contentHash,
-        tripleCount: stats.tripleCount,
-      })
-    );
-
-    await db.run(
-      UPDATE(OntologyWorkspaces)
-        .set({
-          currentRevision: nextRevision,
-          prefixesJson: JSON.stringify(mergedPrefixes).slice(0, 4000),
-          classCount: stats.classCount,
-          propertyCount: stats.propertyCount,
-          tripleCount: stats.tripleCount,
-          validationErrors: validation.errors.length,
-        })
-        .where({ ID: ws.ID })
-    );
 
     await bustBundleCache(ws.slug);
     await audit('OntologySaveRevision', {
@@ -802,7 +894,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const ws = await findWorkspaceOrReject(req, slug, { requirePublicIfAnon: false });
     if (!ws || !ws.ID) return;
 
-    const { OntologyWorkspaces, OntologyRevisions } = entities();
+    const { OntologyRevisions } = entities();
     const targetRev = await db.run(
       SELECT.one.from(OntologyRevisions)
         .columns('revisionNumber', 'turtleSource', 'contentHash')
@@ -821,37 +913,22 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       defaultNamespace: ws.defaultNamespace || NS.KG,
     });
 
+    const nextRevision = await persistNewRevisionAtomically(req, {
+      ws,
+      canonicalTurtle: targetRev.turtleSource,
+      commitMessage: `Rollback to revision ${revNum}`,
+      contentHash: targetRev.contentHash,
+      stats,
+      validationErrors: validation.errors.length,
+    });
+    if (typeof nextRevision !== 'number') return;
+
     const syncResult = await syncTboxToHanaKge({
       db,
       graphIri: ws.tboxGraphIri,
       store: parsed.store,
       log,
     });
-
-    const nextRevision = (ws.currentRevision || 0) + 1;
-    await db.run(
-      INSERT.into(OntologyRevisions).entries({
-        ID: cds.utils.uuid(),
-        workspace_ID: ws.ID,
-        revisionNumber: nextRevision,
-        turtleSource: targetRev.turtleSource,
-        commitMessage: `Rollback to revision ${revNum}`,
-        contentHash: targetRev.contentHash,
-        tripleCount: stats.tripleCount,
-      })
-    );
-
-    await db.run(
-      UPDATE(OntologyWorkspaces)
-        .set({
-          currentRevision: nextRevision,
-          classCount: stats.classCount,
-          propertyCount: stats.propertyCount,
-          tripleCount: stats.tripleCount,
-          validationErrors: validation.errors.length,
-        })
-        .where({ ID: ws.ID })
-    );
 
     await bustBundleCache(ws.slug);
     await audit('OntologyRollbackRevision', {
@@ -890,7 +967,10 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const ws = await findWorkspaceOrReject(req, slug, { requirePublicIfAnon: false });
     if (!ws || !ws.ID) return;
 
-    const isUpdate = SPARQL_UPDATE_RE.test(query);
+    // AST-exact UPDATE & target-graph inspection (handles # comments, single-line PREFIX, prefixed graph IRIs)
+    const inspected = inspectAdminSparql(query);
+    const isUpdate = inspected.isUpdate;
+
     await audit('OntologyAdminRunSparql', {
       user: req.user?.id ?? 'unknown',
       slug: ws.slug,
@@ -902,7 +982,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const t0 = Date.now();
     if (!isHanaDb(db)) {
       return {
-        queryType: isUpdate ? 'UPDATE' : 'SELECT',
+        queryType: inspected.queryType,
         acceptMime,
         columns: ['info'],
         rows: [JSON.stringify(['HANA KGE not bound in local SQLite mode'])],
@@ -922,8 +1002,8 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
         timeoutMs: ADMIN_SPARQL_TIMEOUT_MS,
       });
 
-      // Keep CDS OntologyRevisions synchronized when an Admin SPARQL UPDATE mutates the workspace TBox graph.
-      if (isUpdate && query.includes(ws.tboxGraphIri)) {
+      // Keep CDS OntologyRevisions synchronized when an Admin SPARQL UPDATE touches the workspace TBox graph.
+      if (inspected.touchesGraph(ws.tboxGraphIri)) {
         try {
           const snapshotRes = await kgOntologySparql({
             db,
@@ -934,35 +1014,25 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
           });
           const parsedSnap = parseTurtleToModel(snapshotRes.response || '');
           if (!parsedSnap.parseError) {
-            const canonical = serializeTurtle(parsedSnap.store, {
-              prefixes: ws.prefixesJson ? JSON.parse(ws.prefixesJson) : DEFAULT_PREFIXES,
-            });
+            let safePrefixes = DEFAULT_PREFIXES;
+            if (ws.prefixesJson) {
+              try {
+                safePrefixes = validatePrefixesMap(JSON.parse(ws.prefixesJson));
+              } catch {
+                safePrefixes = DEFAULT_PREFIXES;
+              }
+            }
+            const canonical = serializeTurtle(parsedSnap.store, { prefixes: safePrefixes });
             const stats = computeModelStats(parsedSnap.store);
             const validation = validateOntology({ store: parsedSnap.store, turtleSource: canonical });
-            const nextRev = (ws.currentRevision || 0) + 1;
-            const { OntologyWorkspaces, OntologyRevisions } = entities();
-            await db.run(
-              INSERT.into(OntologyRevisions).entries({
-                ID: cds.utils.uuid(),
-                workspace_ID: ws.ID,
-                revisionNumber: nextRev,
-                turtleSource: canonical,
-                commitMessage: 'Synced after Admin SPARQL UPDATE',
-                contentHash: createHash('sha256').update(canonical, 'utf8').digest('hex'),
-                tripleCount: stats.tripleCount,
-              })
-            );
-            await db.run(
-              UPDATE(OntologyWorkspaces)
-                .set({
-                  currentRevision: nextRev,
-                  classCount: stats.classCount,
-                  propertyCount: stats.propertyCount,
-                  tripleCount: stats.tripleCount,
-                  validationErrors: validation.errors.length,
-                })
-                .where({ ID: ws.ID })
-            );
+            await persistNewRevisionAtomically(req, {
+              ws,
+              canonicalTurtle: canonical,
+              commitMessage: 'Synced after Admin SPARQL UPDATE',
+              contentHash: createHash('sha256').update(canonical, 'utf8').digest('hex'),
+              stats,
+              validationErrors: validation.errors.length,
+            });
             await bustBundleCache(ws.slug);
           }
         } catch (syncErr) {
@@ -973,7 +1043,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       if (acceptMime === 'application/sparql-results+json' && !isUpdate) {
         const { columns, rows } = parseSparqlJsonBindings(res.response);
         return {
-          queryType: 'SELECT',
+          queryType: inspected.queryType,
           acceptMime,
           columns,
           rows,
@@ -985,7 +1055,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       }
 
       return {
-        queryType: isUpdate ? 'UPDATE' : 'CONSTRUCT',
+        queryType: inspected.queryType,
         acceptMime,
         columns: [],
         rows: [],
@@ -1018,6 +1088,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     const { OntologyWorkspaces, OntologyRevisions, OntologyDiagrams } = entities();
 
     const dup = await db.run(
+      // slug-canonical: pre-canonicalized
       SELECT.one.from(OntologyWorkspaces).columns('ID').where({ slug: cleanSlug })
     );
     if (dup) {
@@ -1025,24 +1096,31 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     }
 
     const ontologyIri = `https://developers.sap.com/kg/ontology/${cleanSlug}`;
-    let initialTurtle = `# ${String(title).trim()}\n\n@prefix kg:   <https://developers.sap.com/kg/> .\n@prefix owl:  <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .\n@prefix sh:   <http://www.w3.org/ns/shacl#> .\n\n<${ontologyIri}>\n  a owl:Ontology ;\n  rdfs:label "${String(title).trim().replace(/"/g, '\\"')}" .\n`;
+    let initialTurtle = buildInitialWorkspaceTurtle(ontologyIri, title);
 
     if (cloneFromSlug) {
       const srcWs = await findWorkspaceOrReject(req, cloneFromSlug, { requirePublicIfAnon: false });
-      if (srcWs && srcWs.ID) {
-        const srcRev = await db.run(
-          SELECT.one.from(OntologyRevisions)
-            .columns('turtleSource')
-            .where({ workspace_ID: srcWs.ID })
-            .orderBy('revisionNumber desc')
-        );
-        if (srcRev?.turtleSource) initialTurtle = srcRev.turtleSource;
-      }
+      if (!srcWs || !srcWs.ID) return;
+      const srcRev = await db.run(
+        SELECT.one.from(OntologyRevisions)
+          .columns('turtleSource')
+          .where({ workspace_ID: srcWs.ID })
+          .orderBy('revisionNumber desc')
+      );
+      if (srcRev?.turtleSource) initialTurtle = srcRev.turtleSource;
     }
 
     const parsed = parseTurtleToModel(initialTurtle);
+    if (parsed.parseError) {
+      return req.reject(400, `Initial workspace Turtle failed to parse: ${parsed.parseError.message}`);
+    }
+    if (cloneFromSlug) {
+      rewriteClonedOntologyIri(parsed.store, ontologyIri);
+    }
+
+    const safePrefixes = validatePrefixesMap(parsed.prefixes || DEFAULT_PREFIXES);
     const canonical = serializeTurtle(parsed.store, {
-      prefixes: parsed.prefixes,
+      prefixes: safePrefixes,
       headerComments: parsed.headerComments,
     });
     const stats = computeModelStats(parsed.store);
@@ -1060,7 +1138,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       aboxGraphIri: PORTAL_ABOX_GRAPH_IRI,
       defaultPrefix: 'kg',
       defaultNamespace: NS.KG,
-      prefixesJson: JSON.stringify(parsed.prefixes || DEFAULT_PREFIXES),
+      prefixesJson: JSON.stringify(safePrefixes),
       isSystemSeeded: false,
       isPublic: Boolean(isPublic),
       currentRevision: 1,
@@ -1070,7 +1148,14 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       validationErrors: validation.errors.length,
     };
 
-    await db.run(INSERT.into(OntologyWorkspaces).entries(entry));
+    try {
+      await db.run(INSERT.into(OntologyWorkspaces).entries(entry));
+    } catch (err) {
+      if (/unique|constraint|2067|301/i.test(err?.message || '')) {
+        return req.reject(409, `Ontology workspace '${cleanSlug}' already exists`);
+      }
+      throw err;
+    }
     await db.run(
       INSERT.into(OntologyRevisions).entries({
         ID: cds.utils.uuid(),
@@ -1096,6 +1181,14 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
         viewportJson: JSON.stringify({ x: 0, y: 0, zoom: 0.85, visibleIris: [] }),
       })
     );
+
+    // Sync initial TBox graph to HANA KGE immediately so SPARQL works before first edit
+    await syncTboxToHanaKge({
+      db,
+      graphIri: ontologyIri,
+      store: parsed.store,
+      log,
+    });
 
     await audit('OntologyCreateWorkspace', {
       user: req.user?.id ?? 'unknown',
@@ -1167,7 +1260,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     let cleanVp;
     try {
       cleanPos = validateJsonString(positionsJson, 'positionsJson', '{}');
-      cleanVp = validateJsonString(viewportJson, 'viewportJson', '{}');
+      cleanVp = validateJsonString(viewportJson, 'viewportJson', '{}', MAX_VIEWPORT_JSON_LEN);
     } catch (err) {
       return req.reject(400, err.message);
     }
@@ -1186,10 +1279,18 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       existing = await db.run(
         SELECT.one.from(OntologyDiagrams).where({ ID: diagramId, workspace_ID: ws.ID })
       );
-    }
-    if (!existing) {
+      if (!existing) {
+        return req.reject(404, `Diagram '${diagramId}' not found in workspace '${ws.slug}'`);
+      }
+    } else {
       existing = await db.run(
         SELECT.one.from(OntologyDiagrams).where({ workspace_ID: ws.ID, lensKey: cleanKey })
+      );
+    }
+
+    if (isDefault) {
+      await db.run(
+        UPDATE(OntologyDiagrams).set({ isDefault: false }).where({ workspace_ID: ws.ID })
       );
     }
 
@@ -1201,7 +1302,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       isDefault: Boolean(isDefault),
       layoutAlgorithm: String(layoutAlgorithm || 'elk-layered').slice(0, 30),
       positionsJson: cleanPos,
-      viewportJson: cleanVp.slice(0, 2000),
+      viewportJson: cleanVp,
     };
 
     let savedId;
@@ -1340,8 +1441,7 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
       const isNaming = entityName === 'com.sap.developers.ims.NamingEntries';
       const columns = [];
       for (const [colName, el] of Object.entries(def.elements || {})) {
-        // Skip compositions/associations (expose scalar/FK columns cleanly)
-        if (el.type === 'cds.Composition') continue;
+        if (el.type === 'cds.Composition' || el.type === 'cds.Association') continue;
         if (EXCLUDED_INTERNAL_COLUMNS.has(colName)) continue;
         if (isNaming && EXCLUDED_NAMING_COLUMNS.has(colName)) continue;
         columns.push({

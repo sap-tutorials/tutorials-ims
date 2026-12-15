@@ -18,6 +18,7 @@ import {
   computeModelStats,
   validateOntology,
 } from './core.js';
+import { syncTboxToHanaKge } from './kge-sync.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 
@@ -874,6 +875,7 @@ export function buildCanonicalCoreOntology() {
   const validation = validateOntology({ store, prefixes, turtleSource: canonicalTurtle });
   const contentHash = createHash('sha256').update(canonicalTurtle, 'utf8').digest('hex');
   return {
+    store,
     turtleSource: canonicalTurtle,
     prefixes,
     stats,
@@ -905,13 +907,14 @@ export async function seedPortalOntology(dbOverride) {
   }
 
   const existing = await db.run(
+    // slug-canonical: sentinel
     SELECT.one.from(OntologyWorkspaces).columns('ID').where({ slug: 'core' })
   );
   if (existing) {
     return { seeded: false, skipped: true, workspaceId: existing.ID };
   }
 
-  const { turtleSource, prefixes, stats, validation, contentHash } = buildCanonicalCoreOntology();
+  const { store, turtleSource, prefixes, stats, validation, contentHash } = buildCanonicalCoreOntology();
   const workspaceId = cds.utils.uuid();
 
   await db.run(
@@ -969,5 +972,14 @@ export async function seedPortalOntology(dbOverride) {
     )
   );
 
-  return { seeded: true, workspaceId, stats };
+  // Sync canonical TBox triples into HANA KGE (<https://developers.sap.com/kg/ontology/core>)
+  // on cold-start seed so public SPARQL queries work immediately before any admin edit (#3473).
+  const kgeSync = await syncTboxToHanaKge({
+    db,
+    graphIri: CORE_ONTOLOGY_IRI,
+    store,
+    log: cds.log('portal-ontology'),
+  });
+
+  return { seeded: true, workspaceId, stats, syncedToKge: kgeSync.synced };
 }

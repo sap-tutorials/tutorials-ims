@@ -1,15 +1,16 @@
 // packages/ontology/sparql-guard.js
-// AST-level SPARQL 1.1 guard for anonymous public Ontology Studio queries (#3473).
+// AST-level SPARQL 1.1 guard for anonymous public Ontology Studio queries,
+// plus AST-exact admin UPDATE / target-graph inspection (#3473).
 //
-// Enforces:
+// Public endpoint enforces:
 //   1. Read-only query forms ONLY: SELECT, ASK, CONSTRUCT (rejects UPDATE, DESCRIBE,
 //      LOAD, CLEAR, DROP, CREATE, MOVE, COPY, ADD).
-//   2. Rejects SERVICE federation blocks everywhere in the AST.
-//   3. Rejects GRAPH ?var wildcards and GRAPH <iri> clauses outside the workspace's
-//      allowed graphs [tboxGraphIri, aboxGraphIri].
-//   4. Rejects user-supplied FROM / FROM NAMED targeting graphs outside the workspace's
-//      allowed graphs, and injects explicit FROM <tboxGraphIri> + FROM <aboxGraphIri>.
-//   5. Enforces LIMIT <= 100 (clamps if > 100, injects LIMIT 100 if omitted on SELECT/CONSTRUCT).
+//   2. Walks the ENTIRE parsed AST (variables, WHERE, GROUP BY, HAVING, ORDER BY,
+//      VALUES, subqueries, EXISTS/NOT EXISTS expressions) to reject SERVICE federation
+//      and GRAPH ?var wildcards or GRAPH <iri> clauses outside [tboxGraphIri, aboxGraphIri].
+//   3. Rejects user-supplied FROM / FROM NAMED targeting graphs outside [tboxGraphIri, aboxGraphIri],
+//      and injects explicit FROM <tboxGraphIri> + FROM <aboxGraphIri>.
+//   4. Enforces LIMIT <= 100 on root and nested subqueries, and caps OFFSET <= 10,000.
 
 import sparqljs from 'sparqljs';
 import { IRI_RE } from './constants.js';
@@ -18,6 +19,7 @@ const { Parser: SparqlParser, Generator: SparqlGenerator } = sparqljs;
 
 const ALLOWED_QUERY_TYPES = new Set(['SELECT', 'ASK', 'CONSTRUCT']);
 export const MAX_PUBLIC_SPARQL_LIMIT = 100;
+export const MAX_PUBLIC_SPARQL_OFFSET = 10_000;
 export const MAX_PUBLIC_SPARQL_CHARS = 16_000;
 
 export class SparqlGuardError extends Error {
@@ -28,14 +30,32 @@ export class SparqlGuardError extends Error {
   }
 }
 
+function validateFromClause(fromObj, allowedGraphs) {
+  const checkList = (arr) => {
+    for (const item of arr || []) {
+      const iri = typeof item === 'string' ? item : item?.value;
+      if (!iri || !allowedGraphs.has(iri)) {
+        throw new SparqlGuardError(
+          `FROM graph <${iri || ''}> is outside this workspace's allowed scope.`,
+          'SPARQL_FROM_OUT_OF_SCOPE'
+        );
+      }
+    }
+  };
+  checkList(fromObj.default);
+  checkList(fromObj.named);
+}
+
 /**
- * Recursively walk a sparqljs AST node, checking every pattern for disallowed
- * SERVICE federation, GRAPH ?var wildcards, or unauthorized named-graph IRIs.
+ * Recursively walk the ENTIRE sparqljs AST (root query, SELECT expressions,
+ * WHERE patterns, GROUP BY, HAVING, ORDER BY, VALUES, EXISTS/NOT EXISTS, and
+ * nested subqueries), checking every node for disallowed SERVICE federation,
+ * GRAPH ?var wildcards, unauthorized named-graph IRIs, or uncapped limits/offsets.
  */
-function walkAstPatterns(node, allowedGraphs) {
+function walkAstNode(node, allowedGraphs, cap, isRoot = false) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const item of node) walkAstPatterns(item, allowedGraphs);
+    for (const item of node) walkAstNode(item, allowedGraphs, cap, false);
     return;
   }
 
@@ -62,56 +82,42 @@ function walkAstPatterns(node, allowedGraphs) {
     }
   }
 
-  // Recurse into nested subqueries (e.g. `{ SELECT ... }` inside WHERE)
   if (node.type === 'query') {
     if (!ALLOWED_QUERY_TYPES.has(node.queryType)) {
       throw new SparqlGuardError(
-        `Subquery type ${String(node.queryType)} is not permitted.`,
+        `SPARQL ${String(node.queryType)} queries are not permitted on the public endpoint (allowed: SELECT, ASK, CONSTRUCT).`,
         'SPARQL_QUERY_TYPE_FORBIDDEN'
       );
     }
     if (node.from) {
       validateFromClause(node.from, allowedGraphs);
     }
-    if (node.limit !== undefined && node.limit > MAX_PUBLIC_SPARQL_LIMIT) {
-      node.limit = MAX_PUBLIC_SPARQL_LIMIT;
+    if (node.offset !== undefined && Number(node.offset) > MAX_PUBLIC_SPARQL_OFFSET) {
+      throw new SparqlGuardError(
+        `OFFSET exceeds maximum allowed value of ${MAX_PUBLIC_SPARQL_OFFSET}.`,
+        'SPARQL_OFFSET_TOO_LARGE'
+      );
+    }
+    // Cap nested subqueries even when they omit LIMIT
+    if (!isRoot && node.queryType !== 'ASK') {
+      const subLim = node.limit !== undefined ? Number(node.limit) : null;
+      if (subLim === null || !Number.isFinite(subLim) || subLim > cap || subLim < 0) {
+        node.limit = cap;
+      }
     }
   }
 
   for (const key of Object.keys(node)) {
-    if (key === 'termType' || key === 'value') continue;
+    if (key === 'termType' || key === 'value' || key === 'prefixes' || key === 'base') continue;
     const val = node[key];
     if (val && typeof val === 'object') {
-      walkAstPatterns(val, allowedGraphs);
+      walkAstNode(val, allowedGraphs, cap, false);
     }
   }
 }
 
-function validateFromClause(fromObj, allowedGraphs) {
-  const checkList = (arr) => {
-    for (const item of arr || []) {
-      const iri = typeof item === 'string' ? item : item?.value;
-      if (!iri || !allowedGraphs.has(iri)) {
-        throw new SparqlGuardError(
-          `FROM graph <${iri || ''}> is outside this workspace's allowed scope.`,
-          'SPARQL_FROM_OUT_OF_SCOPE'
-        );
-      }
-    }
-  };
-  checkList(fromObj.default);
-  checkList(fromObj.named);
-}
-
 /**
  * Parse, validate, and rewrite a public SPARQL query string.
- *
- * @param {object} opts
- * @param {string} opts.query          — Raw SPARQL query text
- * @param {string} opts.tboxGraphIri   — Workspace TBox named graph IRI
- * @param {string} [opts.aboxGraphIri] — Workspace ABox named graph IRI
- * @param {number} [opts.maxLimit=100] — Maximum allowed LIMIT
- * @returns {{ safeQuery: string, queryType: string, limitApplied: number | null, originalLimit: number | null }}
  */
 export function guardPublicSparql({
   query,
@@ -156,28 +162,19 @@ export function guardPublicSparql({
     );
   }
 
-  if (!ALLOWED_QUERY_TYPES.has(parsed.queryType)) {
-    throw new SparqlGuardError(
-      `SPARQL ${parsed.queryType} queries are not permitted on the public endpoint (allowed: SELECT, ASK, CONSTRUCT).`,
-      'SPARQL_QUERY_TYPE_FORBIDDEN'
-    );
-  }
+  const cap = Math.min(Math.max(1, Number(maxLimit) || MAX_PUBLIC_SPARQL_LIMIT), MAX_PUBLIC_SPARQL_LIMIT);
 
-  if (parsed.from) {
-    validateFromClause(parsed.from, allowedGraphs);
-  }
-
-  walkAstPatterns(parsed.where, allowedGraphs);
+  // Walk the ENTIRE parsed AST (variables, WHERE, GROUP BY, HAVING, ORDER BY, VALUES, subqueries).
+  walkAstNode(parsed, allowedGraphs, cap, true);
 
   // Inject explicit dataset scope so queries execute strictly over this workspace's
-  // TBox + ABox named graphs (never leaking other tenant/internal graphs).
+  // TBox + ABox named graphs.
   const defaultGraphs = [...allowedGraphs].map((iri) => ({ termType: 'NamedNode', value: iri }));
   parsed.from = {
     default: defaultGraphs,
     named: defaultGraphs,
   };
 
-  const cap = Math.min(Math.max(1, Number(maxLimit) || MAX_PUBLIC_SPARQL_LIMIT), MAX_PUBLIC_SPARQL_LIMIT);
   const originalLimit = parsed.limit !== undefined ? Number(parsed.limit) : null;
   let limitApplied = null;
   if (parsed.queryType !== 'ASK') {
@@ -198,4 +195,67 @@ export function guardPublicSparql({
     limitApplied,
     originalLimit,
   };
+}
+
+/**
+ * AST-exact inspection for Admin SPARQL statements (handles `#` comments,
+ * single-line `PREFIX ... INSERT ...`, and prefixed target graph IRIs).
+ *
+ * Returns `{ isUpdate, queryType, targetGraphs: Set<string>, touchesGraph(iri) }`.
+ */
+export function inspectAdminSparql(query) {
+  const targetGraphs = new Set();
+  let touchesAllGraphs = false;
+
+  const collectGraphs = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const it of node) collectGraphs(it);
+      return;
+    }
+    if (node.type === 'graph' && node.name?.termType === 'NamedNode') {
+      targetGraphs.add(node.name.value);
+    }
+    if (node.graph) {
+      if (node.graph.type === 'graph' && node.graph.name?.value) {
+        targetGraphs.add(node.graph.name.value);
+      } else if (node.graph.termType === 'NamedNode') {
+        targetGraphs.add(node.graph.value);
+      } else if (node.graph.all || node.graph.named) {
+        touchesAllGraphs = true;
+      }
+    }
+    if (node.destination?.name?.value) targetGraphs.add(node.destination.name.value);
+    if (node.into?.name?.value) targetGraphs.add(node.into.name.value);
+    for (const k of Object.keys(node)) {
+      if (k === 'termType' || k === 'value' || k === 'prefixes') continue;
+      if (node[k] && typeof node[k] === 'object') collectGraphs(node[k]);
+    }
+  };
+
+  try {
+    const parser = new SparqlParser();
+    const parsed = parser.parse(String(query || ''));
+    const isUpdate = parsed?.type === 'update';
+    if (isUpdate) {
+      collectGraphs(parsed.updates);
+    }
+    return {
+      isUpdate,
+      queryType: isUpdate ? 'UPDATE' : (parsed?.queryType || 'SELECT'),
+      targetGraphs,
+      touchesGraph: (iri) => Boolean(isUpdate && (touchesAllGraphs || targetGraphs.has(iri))),
+    };
+  } catch {
+    // Fallback for vendor-specific SPARQL extensions sparqljs cannot parse:
+    // strip `#` comments and inspect first keyword after BASE/PREFIX prologues.
+    const stripped = String(query || '').replace(/#[^\n]*/g, ' ');
+    const isUpdate = /\b(INSERT|DELETE|CLEAR|DROP|CREATE|LOAD|COPY|MOVE|ADD|WITH)\b/i.test(stripped);
+    return {
+      isUpdate,
+      queryType: isUpdate ? 'UPDATE' : 'SELECT',
+      targetGraphs,
+      touchesGraph: (iri) => Boolean(isUpdate && stripped.includes(iri)),
+    };
+  }
 }

@@ -344,10 +344,13 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
   }
 
   // Section 4 - Tutorials: rdf:type, slug, rdfs:label, partOf (mission), taggedWith, aboutProduct
+  // Visibility gate (#3473): never emit UNLISTED or ROLE_GATED tutorials into the
+  // public ABox graph (prevents leaking restricted tutorial titles/slugs via public SPARQL).
   const tagSlugs = new Set();
   const productSlugs = new Set();
   for (const t of tutorials) {
     if (!t || !t.slug) continue;
+    if (t.visibility && t.visibility !== 'LISTED') continue;
     const tIri = iriTutorial(t.slug);
     buffer.push(triple(tIri, iri(RDF_TYPE), iri(KG_TUTORIAL)));
     if (buffer.length >= batchSize) { yield buffer; buffer = []; }
@@ -1514,9 +1517,14 @@ async function loadFixtures(db) {
   );
 
   // Build ID->slug maps for FK resolution.
+  // Visibility gate (#3473): exclude UNLISTED and ROLE_GATED tutorials from
+  // the public ABox projection (links referencing them also drop cleanly because
+  // tutorialById only contains LISTED tutorials).
   const conceptById = new Map(concepts.map((c) => [c.ID, c.slug]));
   const allTutorials = await db.run(
-    SELECT.from(Tutorials).columns('ID', 'slug', 'title')
+    SELECT.from(Tutorials)
+      .columns('ID', 'slug', 'title', 'visibility')
+      .where`visibility is null or visibility = 'LISTED'`
   );
   const tutorialById = new Map(allTutorials.map((t) => [t.ID, t.slug]));
   const allMissions = await db.run(
