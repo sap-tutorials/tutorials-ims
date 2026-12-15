@@ -68,6 +68,7 @@ describe('memory-guardrails (#3476)', () => {
     const fakeGhFgPat = ['github_pat', '_', '11ABCDEFG_0123456789abcdefghijklmnopqrstuvwxyz'].join('');
     const fakeAwsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
     const fakeAiKey = ['sk', '-proj-', 'abc12345678901234567890xyz'].join('');
+    const fakePgUri = ['postgres', '://', 'admin', ':', 'supersecret99', '@db.example.local:5432/app'].join('');
 
     const secretCases = [
       ['PEM private key', `Key is ${fakePem}`],
@@ -78,7 +79,7 @@ describe('memory-guardrails (#3476)', () => {
       ['AWS key', `Uses ${fakeAwsKey} in BTP`],
       ['AI API key', `Uses ${fakeAiKey}`],
       ['Bearer header', `Header Bearer ${'a1b2c3d4'.repeat(5)}`],
-      ['Credentialed URI', 'Connects to postgres://admin:supersecret99@db.example.local:5432/app'],
+      ['Credentialed URI', `Connects to ${fakePgUri}`],
       ['BTP service key JSON', '{"uaa":{"clientsecret":"my-secret","xsappname":"demo"}}'],
       ['Password assignment', 'Uses password=SuperSecretValue123 for local HANA'],
       ['API key assignment', 'api_key: abcd1234efgh5678ijkl'],
