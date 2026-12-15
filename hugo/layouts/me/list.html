@@ -11,6 +11,10 @@
     <div id="me-community-profile"></div>
   </ui5-panel>
 
+  <ui5-panel id="joule-memory" header-text="Joule Memory" data-panel="joule-memory">
+    <div id="me-joule-memory"></div>
+  </ui5-panel>
+
   <ui5-panel header-text="Recent Activity" data-panel="recent">
     <div id="me-recent-activity"></div>
   </ui5-panel>
@@ -42,15 +46,42 @@
   // is set imperatively (template binding to UI5 boolean attrs is unreliable
   // per [feedback_ui5_dialog_open_imperative_only]).
   customElements.whenDefined('ui5-panel').then(function () {
+    function openJouleMemoryPanel() {
+      var target = document.getElementById('joule-memory');
+      if (!target) return;
+      target.collapsed = false;
+      try { localStorage.setItem('me.panel.joule-memory', 'expanded'); } catch (e) {}
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    function expandHashTarget() {
+      if (window.location.hash !== '#joule-memory') return;
+      openJouleMemoryPanel();
+    }
+
     document.querySelectorAll('ui5-panel[data-panel]').forEach(function (p) {
       var key = 'me.panel.' + p.dataset.panel;
-      if (localStorage.getItem(key) === 'collapsed') { p.collapsed = true; }
+      var forceExpand = window.location.hash === '#joule-memory' && p.id === 'joule-memory';
+      try {
+        if (!forceExpand && localStorage.getItem(key) === 'collapsed') { p.collapsed = true; }
+      } catch (e) {}
       // ui5-panel emits `toggle` on chevron click; no detail payload — read
       // p.collapsed after the event fires. UI5 v2.22 — contract unchanged
       // from v1.x but worth re-confirming after a major ui5 bump.
       p.addEventListener('toggle', function () {
-        localStorage.setItem(key, p.collapsed ? 'collapsed' : 'expanded');
+        try { localStorage.setItem(key, p.collapsed ? 'collapsed' : 'expanded'); } catch (e) {}
       });
+    });
+
+    expandHashTarget();
+    window.addEventListener('hashchange', expandHashTarget);
+    document.addEventListener('click', function (ev) {
+      var link = ev.target && ev.target.closest && ev.target.closest('a[href="/me/#joule-memory"], a[href="#joule-memory"]');
+      if (link) {
+        openJouleMemoryPanel();
+      }
     });
   });
 </script>

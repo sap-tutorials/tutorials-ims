@@ -27,6 +27,23 @@ Joule is not a generic chatbot. It only knows the SAP tutorial corpus and a smal
 
 Don't paste private data, customer data, or credentials into the chat. Treat it like any other assisted tool.
 
+## Joule Memory
+
+When you're signed in, **Joule Memory** lets Joule remember durable facts about your setup — such as your tech stack, IDE/OS environment, preferred response style, and learning goals — across conversations and connected MCP IDE clients.
+
+- **Explicit commands work out of the box.** Tell Joule directly what to remember or forget:
+  - *"Joule, remember I use CAP with TypeScript on macOS."*
+  - *"Prefer concise answers with runnable CLI commands."*
+  - *"Forget that I use HANA 2.0."*
+- **Inline feedback with 1-click Undo.** Whenever Joule saves, updates, or forgets a memory, a subtle **"Memory saved"** / **"Memory updated"** pill appears right in the chat turn with **Undo** (reverts immediately) and **Manage** buttons.
+- **Auto-save from chat is strictly opt-in.** Background/automatic saving from ordinary chat turns is **off by default**. You can turn it on (or off again at any time) using the **Auto-save durable preferences from chat (Opt-in)** toggle in your Memory settings.
+- **Full self-service control.** Open **Joule Memory** from the Joule panel header (or from your header user menu → **Joule Memory** at `/me/#joule-memory`) to:
+  - Pause or resume Joule Memory without losing saved items.
+  - Add, filter by category, edit, or delete individual memories.
+  - Export your profile as **JSON** or **Markdown**.
+  - Permanently **Clear All Memories**.
+- **Do not save secrets or personal data.** Joule Memory is for general developer preferences only — never store passwords, API keys, BTP service keys, tokens, email addresses, or customer data. Built-in guardrails automatically block credentials, PII, and unsafe directives before anything is saved.
+
 ## Privacy
 
 Your chat history is yours. It's not shared with other users.

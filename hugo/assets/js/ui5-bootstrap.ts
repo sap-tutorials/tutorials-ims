@@ -230,6 +230,10 @@ import "@ui5/webcomponents-icons/dist/navigation-left-arrow.js";
 import "@ui5/webcomponents-icons/dist/navigation-right-arrow.js";
 import "@ui5/webcomponents-icons/dist/reset.js";
 import "@ui5/webcomponents-icons/dist/download.js";
+// #3476 Joule Memory (/me/#joule-memory) action icons.
+import "@ui5/webcomponents-icons/dist/add.js";
+import "@ui5/webcomponents-icons/dist/edit.js";
+import "@ui5/webcomponents-icons/dist/delete.js";
 
 // ui5-popover placement arrows. Even with `hide-arrow`, the component
 // still resolves these by name on first render — without them, console
