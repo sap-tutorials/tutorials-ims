@@ -2,7 +2,7 @@
 // Public /build/teched feed (issue #2312). Verifies the bounded, LOB-safe
 // rewrite: same {sessions,speakers,tracks,buildAt} shape, LOBs present, public
 // projection (no source/audit fields), and optional venue/upcoming scoping.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,8 +95,20 @@ describe('GET /build/teched', () => {
     expect(data.sessions.some((s) => s.sessionCode === 'KEY100')).toBe(false);
   });
 
-  it('?upcoming=true keeps not-yet-ended sessions (fixture is in 2026-12)', async () => {
-    const { data } = await project.get('/build/teched?upcoming=true');
-    expect(data.sessions.length).toBe(6);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('?upcoming=true keeps not-yet-ended sessions and drops ended ones (fixture is 2026-12-15)', async () => {
+    // Freeze Date before the fixture's 2026-12-15 sessions so the test never
+    // depends on wall-clock time; toFake: ['Date'] leaves HTTP/IO timers real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'));
+    const before = await project.get('/build/teched?upcoming=true');
+    expect(before.data.sessions.length).toBe(6);
+
+    vi.setSystemTime(new Date('2026-12-16T00:00:00.000Z'));
+    const after = await project.get('/build/teched?upcoming=true');
+    expect(after.data.sessions.length).toBe(0);
   });
 });
