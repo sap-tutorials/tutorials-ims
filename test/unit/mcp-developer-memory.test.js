@@ -135,13 +135,22 @@ describe('Dual-Surface Authenticated MCP Parity for Joule Memory (#3476, PR 2)',
       expect(cleared.deletedCount).toBe(2); // 1 active + 1 soft-deleted
     });
 
-    it('rejects writes with 503 when ChatSettings.memoryEnabled is false while keeping reads open', async () => {
+    it('rejects create/update/delete with 503 when ChatSettings.memoryEnabled is false while allowing reads and clear_all erasure', async () => {
+      const alice = asUser(ALICE_SAPID);
+      // Seed a memory while enabled
+      const seeded = await sendAs(devSrv, alice, 'manage_my_memories', {
+        action: 'create',
+        category: 'tech_stack',
+        content: 'Uses CAP and HANA Cloud',
+      });
+      expect(seeded.status).toBe('applied');
+
       const { ChatSettings } = cds.entities('com.sap.developers.ims');
       await UPDATE(ChatSettings).set({ memoryEnabled: false });
 
-      const alice = asUser(ALICE_SAPID);
       const profile = await sendAs(devSrv, alice, 'get_my_memories', {});
       expect(profile.featureEnabled).toBe(false);
+      expect(profile.count).toBe(1);
 
       await expect(
         sendAs(devSrv, alice, 'manage_my_memories', {
@@ -150,6 +159,48 @@ describe('Dual-Surface Authenticated MCP Parity for Joule Memory (#3476, PR 2)',
           content: 'Uses CAP',
         }),
       ).rejects.toMatchObject({ code: 503 });
+
+      await expect(
+        sendAs(devSrv, alice, 'manage_my_memories', {
+          action: 'update',
+          memoryId: seeded.memory.ID,
+          content: 'Updated content',
+        }),
+      ).rejects.toMatchObject({ code: 503 });
+
+      await expect(
+        sendAs(devSrv, alice, 'manage_my_memories', {
+          action: 'delete',
+          memoryId: seeded.memory.ID,
+        }),
+      ).rejects.toMatchObject({ code: 503 });
+
+      // clear_all stays open when memoryEnabled === false (data-erasure right)
+      const cleared = await sendAs(devSrv, alice, 'manage_my_memories', { action: 'clear_all' });
+      expect(cleared.status).toBe('applied');
+      expect(cleared.action).toBe('cleared_all');
+      expect(cleared.deletedCount).toBe(1);
+
+      const afterClear = await sendAs(devSrv, alice, 'get_my_memories', {});
+      expect(afterClear.count).toBe(0);
+    });
+
+    it('getMyMemories fails loudly when DeveloperMemories entity is missing from CDS model', async () => {
+      const { getMyMemories } = await import('../../packages/mcp/mcp-progress-store.js');
+      const strippedIms = { ...cds.entities('com.sap.developers.ims') };
+      delete strippedIms.DeveloperMemories;
+      const origDesc = Object.getOwnPropertyDescriptor(cds, 'entities');
+      Object.defineProperty(cds, 'entities', {
+        configurable: true,
+        writable: true,
+        value: () => strippedIms,
+      });
+      try {
+        await expect(getMyMemories(asUser(ALICE_SAPID))).rejects.toThrow(/DeveloperMemories entity is not available/);
+      } finally {
+        if (origDesc) Object.defineProperty(cds, 'entities', origDesc);
+        else delete cds.entities;
+      }
     });
 
     it('enforces PAT write scope (assertPatWriteScope): read-only PAT -> 403, write PAT -> allowed', async () => {
@@ -292,6 +343,123 @@ describe('Dual-Surface Authenticated MCP Parity for Joule Memory (#3476, PR 2)',
       } finally {
         failSpy.mockRestore();
       }
+
+      // Structured OData JSON 404 application error -> relayed as 404
+      const app404 = Object.assign(new Error('Request failed'), {
+        status: 404,
+        reason: {
+          response: {
+            status: 404,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            data: { error: { code: '404', message: 'Memory not found' } },
+          },
+        },
+      });
+      const app404Spy = vi.spyOn(cds.connect, 'to').mockResolvedValueOnce({ send: vi.fn().mockRejectedValue(app404) });
+      try {
+        let rejected = null;
+        const req = {
+          data: { action: 'delete', memoryId: '00000000-0000-0000-0000-000000000001' },
+          user: asUser(ALICE_SAPID),
+          reject: (code, msg) => { rejected = { code, msg }; return undefined; },
+        };
+        await handlers.manage_my_memories(req);
+        expect(rejected).toEqual({ code: 404, msg: 'Memory not found' });
+      } finally {
+        app404Spy.mockRestore();
+      }
+
+      // Raw transport / destination HTML 404 -> degraded to graceful 503 (never leaked as app 404)
+      const html404 = Object.assign(new Error('404 Not Found'), {
+        status: 404,
+        reason: {
+          response: {
+            status: 404,
+            headers: { 'content-type': 'text/html' },
+            data: '<html><body>404 Not Found</body></html>',
+          },
+        },
+      });
+      const html404Spy = vi.spyOn(cds.connect, 'to').mockResolvedValueOnce({ send: vi.fn().mockRejectedValue(html404) });
+      try {
+        let rejected = null;
+        const req = {
+          data: { action: 'delete', memoryId: '00000000-0000-0000-0000-000000000001' },
+          user: asUser(ALICE_SAPID),
+          reject: (code, msg) => { rejected = { code, msg }; return undefined; },
+        };
+        await handlers.manage_my_memories(req);
+        expect(rejected).toEqual({ code: 503, msg: 'memory service temporarily unavailable' });
+      } finally {
+        html404Spy.mockRestore();
+      }
+
+      // clear_all bypasses srv-mcp ChatSettings.memoryEnabled=false pre-check
+      const { ChatSettings } = cds.entities('com.sap.developers.ims');
+      await UPDATE(ChatSettings).set({ memoryEnabled: false });
+      const clearSend = vi.fn().mockResolvedValue({ status: 'applied', action: 'cleared_all', deletedCount: 2 });
+      const clearSpy = vi.spyOn(cds.connect, 'to').mockResolvedValueOnce({ send: clearSend });
+      try {
+        let rejected = null;
+        const req = {
+          data: { action: 'clear_all' },
+          user: asUser(ALICE_SAPID),
+          reject: (code, msg) => { rejected = { code, msg }; return undefined; },
+        };
+        const out = await handlers.manage_my_memories(req);
+        expect(rejected).toBeNull();
+        expect(out.deletedCount).toBe(2);
+        expect(clearSend).toHaveBeenCalledWith('manageDeveloperMemoryFor', expect.objectContaining({
+          actingSapId: ALICE_SAPID,
+          action: 'clear_all',
+        }));
+      } finally {
+        clearSpy.mockRestore();
+        await UPDATE(ChatSettings).set({ memoryEnabled: true });
+      }
+
+      // PROVIDER_PRINCIPAL_MODE = capture | strict forwards actingOwnerId + actorToken (and 403s when absent)
+      const prevMode = process.env.PROVIDER_PRINCIPAL_MODE;
+      for (const mode of ['capture', 'strict']) {
+        process.env.PROVIDER_PRINCIPAL_MODE = mode;
+        const syntheticJwt = ['header', 'payload', 'sig'].join('.');
+        const fwdSend = vi.fn().mockResolvedValue({ status: 'applied', action: 'created' });
+        const fwdSpy = vi.spyOn(cds.connect, 'to').mockResolvedValueOnce({ send: fwdSend });
+        try {
+          let rejected = null;
+          const verifiedUser = asUser(ALICE_SAPID, ['authenticated-user'], {
+            attr: { email: 'i930001@example.test', dbUserId: 'mcp-alice-id' },
+            authInfo: { token: { jwt: syntheticJwt } },
+          });
+          const req = {
+            data: { action: 'create', category: 'tech_stack', content: 'Uses CAP' },
+            user: verifiedUser,
+            reject: (code, msg) => { rejected = { code, msg }; return undefined; },
+          };
+          const out = await handlers.manage_my_memories(req);
+          expect(rejected).toBeNull();
+          expect(out.status).toBe('applied');
+          expect(fwdSend).toHaveBeenCalledWith('manageDeveloperMemoryFor', expect.objectContaining({
+            actingOwnerId: 'mcp-alice-id',
+            actorToken: syntheticJwt,
+            action: 'create',
+          }));
+
+          // Missing actorToken -> 403
+          let missingRejected = null;
+          const missingReq = {
+            data: { action: 'create', category: 'tech_stack', content: 'Uses CAP' },
+            user: asUser(ALICE_SAPID, ['authenticated-user'], { attr: { dbUserId: 'mcp-alice-id' } }),
+            reject: (code, msg) => { missingRejected = { code, msg }; return undefined; },
+          };
+          await handlers.manage_my_memories(missingReq);
+          expect(missingRejected).toEqual({ code: 403, msg: 'Verified actor required.' });
+        } finally {
+          fwdSpy.mockRestore();
+        }
+      }
+      if (prevMode === undefined) delete process.env.PROVIDER_PRINCIPAL_MODE;
+      else process.env.PROVIDER_PRINCIPAL_MODE = prevMode;
     });
 
     it('AdminService.ChatSettings persists Joule Memory settings and validates numeric bounds', async () => {

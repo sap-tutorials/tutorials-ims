@@ -102,8 +102,8 @@ export function buildManageDeveloperMemoryTool({ allowImplicit = false } = {}) {
                   type: 'string',
                   enum: modeEnum,
                   description: allowImplicit
-                    ? '"explicit" for direct user requests; "implicit" only for durable facts naturally volunteered.'
-                    : 'Must be "explicit" — implicit capture is not enabled for this user.',
+                    ? 'REQUIRED for create, update, and delete (omit for list). "explicit" for direct user requests; "implicit" only for durable facts naturally volunteered.'
+                    : 'REQUIRED for create, update, and delete (omit for list). Must be "explicit" — implicit capture is not enabled for this user.',
                 },
               },
               required: ['action'],
@@ -225,6 +225,17 @@ export async function manageDeveloperMemoryHandler({
       continue;
     }
 
+    // Paused user: block ALL operations (including list) so prior memories are
+    // neither disclosed back to the model nor modified while paused.
+    if (uSettings.memoryEnabled === false) {
+      results.push({
+        action,
+        status: 'paused_by_user',
+        message: 'Joule Memory is currently paused by the user. Do not read or modify memories until they resume it via the Memory button.',
+      });
+      continue;
+    }
+
     if (action === 'list') {
       const items = dbUser?.ID
         ? await listActiveMemories(dbUser.ID, { category: op.category })
@@ -245,17 +256,18 @@ export async function manageDeveloperMemoryHandler({
       continue;
     }
 
-    // Write operations (`create` | `update` | `delete`)
-    if (uSettings.memoryEnabled === false) {
+    // Write operations (`create` | `update` | `delete`) require an explicit `mode`
+    // ('explicit' | 'implicit') — never silently default missing mode to 'explicit'.
+    const mode = typeof op.mode === 'string' ? op.mode.trim().toLowerCase() : '';
+    if (mode !== 'explicit' && mode !== 'implicit') {
       results.push({
         action,
-        status: 'paused_by_user',
-        message: 'Joule Memory is currently paused by the user. Do not modify memories until they resume it via the Memory button.',
+        status: 'invalid_args',
+        message: 'mode is required for create, update, and delete and must be "explicit" or "implicit".',
       });
       continue;
     }
 
-    const mode = op.mode === 'implicit' ? 'implicit' : 'explicit';
     if (mode === 'implicit' && !implicitAllowed) {
       results.push({
         action,
@@ -466,6 +478,8 @@ export async function manageDeveloperMemoryHandler({
     topStatus = 'applied';
   } else if (results.length > 0 && results.every((r) => r.status === 'paused_by_user')) {
     topStatus = 'paused_by_user';
+  } else if (results.length > 0 && results.every((r) => r.status === 'invalid_args')) {
+    topStatus = 'invalid_args';
   } else if (results.length > 0 && results.every((r) => r.status === 'implicit_opt_in_required')) {
     topStatus = 'implicit_opt_in_required';
   } else if (blocked.length > 0 && results.every((r) => r.status === 'blocked')) {

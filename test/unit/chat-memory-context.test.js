@@ -262,9 +262,42 @@ describe('Joule Memory System Prompt Injector (chat-context.js & chat-invocation
     expect(inv.system).toContain('Uses CAP Java and Spring Boot');
     expect(inv.system).toContain("The user's name is Alice Dev.");
     expect(inv.memoryRefMap.get('m1')).toBe(created.memory.ID);
+    expect(inv.userMemoryState).toEqual({ memoryEnabled: true, autoCaptureEnabled: false });
 
     const memTool = inv.tools.find((t) => t.function?.name === 'manage_developer_memory');
     expect(memTool).toBeDefined();
     expect(memTool.function.parameters.properties.operations.items.properties.mode.enum).toEqual(['explicit']);
+  });
+
+  it('strictly enforces charBudget with 15 memories (double-digit refs m10..m15 never overflow)', () => {
+    const fifteen = Array.from({ length: 15 }, (_, i) => ({
+      ID: `id-${String(i + 1).padStart(2, '0')}`,
+      category: i < 2 ? 'response_preferences' : (i % 2 === 0 ? 'tech_stack' : 'environment_tooling'),
+      content: `Developer atomic preference number ${i + 1} for SAP BTP CAP workflow`,
+      createdAt: `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00Z`,
+      modifiedAt: `2026-02-${String(i + 1).padStart(2, '0')}T00:00:00Z`,
+      conceptSlug: i === 4 ? 'cap' : null,
+    }));
+
+    // Choose a tight budget that fits ~11 items (forcing m10/m11 multi-digit refs)
+    // right near the boundary where an optimistic m1..m9 estimate would overflow.
+    for (const budget of [900, 950, 1000, 1050, 1100]) {
+      const res = selectMemoriesForPrompt(
+        fifteen,
+        { kind: 'tutorial', slug: 'cap-workflow', tags: ['cap'] },
+        budget,
+        { includeRefs: true, learningPrefsLine: '- (Learning Preferences, read-only): deployment=btp-cloud' },
+      );
+      expect(res.truncated).toBe(true);
+      expect(res.body.length).toBeLessThanOrEqual(budget);
+      expect(res.memoryRefMap.size).toBe(res.selected.length);
+      // Every selected item has a matching sequential ref in memoryRefMap
+      for (let idx = 0; idx < res.selected.length; idx++) {
+        expect(res.memoryRefMap.get(`m${idx + 1}`)).toBe(res.selected[idx].ID);
+      }
+      // Both response_preferences items stay pinned at the top
+      expect(res.selected[0].category).toBe('response_preferences');
+      expect(res.selected[1].category).toBe('response_preferences');
+    }
   });
 });

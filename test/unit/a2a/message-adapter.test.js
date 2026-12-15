@@ -39,6 +39,25 @@ describe('mapFrame', () => {
     expect(ev.kind).toBe('artifact-update');
     expect(ev.artifact.name).toBe('tutorial-cards');
   });
+  it('maps memory-event and memory-blocked frames to artifact-update events (#3476)', () => {
+    const memFrame = {
+      type: 'memory-event',
+      events: [{ memoryId: 'm-1', revision: 1, action: 'created', category: 'tech_stack', content: 'Uses CAP' }],
+    };
+    const ev1 = mapFrame(memFrame, ctx);
+    expect(ev1.kind).toBe('artifact-update');
+    expect(ev1.artifact.name).toBe('memory-event');
+    expect(ev1.artifact.parts[0].data).toEqual(memFrame);
+
+    const blockedFrame = {
+      type: 'memory-blocked',
+      items: [{ reasonCode: 'secret_detected', message: 'Not saved.' }],
+    };
+    const ev2 = mapFrame(blockedFrame, ctx);
+    expect(ev2.kind).toBe('artifact-update');
+    expect(ev2.artifact.name).toBe('memory-blocked');
+    expect(ev2.artifact.parts[0].data).toEqual(blockedFrame);
+  });
   it('swallows tool frames (returns null)', () => {
     expect(mapFrame({ type: 'tool', name: 'searchTutorials' }, ctx)).toBeNull();
   });
@@ -50,10 +69,15 @@ describe('makeSseShim', () => {
     const realRes = { write: (s) => written.push(s), flush: () => {}, setHeader: () => {}, flushHeaders: () => {}, on: () => {}, end: () => {} };
     const shim = makeSseShim(realRes, { taskId: 't1', contextId: 'c1' });
     shim.write('data: ' + JSON.stringify({ type: 'delta', content: 'Hi' }) + '\n\n');
+    shim.write('data: ' + JSON.stringify({ type: 'memory-event', events: [{ memoryId: 'm-1', revision: 1, action: 'created', category: 'tech_stack', content: 'Uses CAP' }] }) + '\n\n');
+    shim.write('data: ' + JSON.stringify({ type: 'memory-blocked', items: [{ reasonCode: 'secret_detected', message: 'Blocked' }] }) + '\n\n');
     shim.write('data: ' + JSON.stringify({ type: 'done' }) + '\n\n');
     const joined = written.join('');
     expect(joined).toContain('status-update');
     expect(joined).toContain('Hi');
+    expect(joined).toContain('artifact-update');
+    expect(joined).toContain('memory-event');
+    expect(joined).toContain('memory-blocked');
     expect(joined).toContain('completed');
   });
 });

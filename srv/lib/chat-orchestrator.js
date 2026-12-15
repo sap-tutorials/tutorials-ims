@@ -909,7 +909,7 @@ export async function dispatchTool(name, args, user, context = {}) {
   return { error: 'unknown_tool' };
 }
 
-export async function streamChat({ res, system, messages, deploymentId, modelName, temperature, maxTokens, signal, tools, user, pageContext, memoryRefMap }) {
+export async function streamChat({ res, system, messages, deploymentId, modelName, temperature, maxTokens, signal, tools, user, pageContext, memoryRefMap, settings, userMemoryState }) {
   // streamChat receives `deploymentId`/`modelName` from its callers — srv/server.js's
   // /chat/stream route already reads ChatSettings before invoking us (see server.js
   // around line 1086), and unit tests pass explicit values. Unifying through
@@ -1029,7 +1029,7 @@ export async function streamChat({ res, system, messages, deploymentId, modelNam
 
       for (const tc of collectedToolCalls) {
         const result = allowedToolNames.has(tc.name)
-          ? await dispatchTool(tc.name, tc.args || {}, user, { memoryRefMap })
+          ? await dispatchTool(tc.name, tc.args || {}, user, { memoryRefMap, settings, userMemoryState })
           : { error: 'tool_not_allowed' };
         history.push({
           role: 'tool',

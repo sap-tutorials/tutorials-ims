@@ -8,6 +8,7 @@
 const CARD_FRAME_TYPES = new Set([
   'tutorial-cards', 'doc-citations', 'analytics-result', 'generated-query',
   'explanation', 'step-citations', 'external-content-cards', 'community-peers-cards',
+  'memory-event', 'memory-blocked',
 ]);
 
 export function extractText(message) {

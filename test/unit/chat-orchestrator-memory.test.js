@@ -168,15 +168,71 @@ describe('Joule Memory Tool & Orchestrator SSE Protocol (#3476, PR 2)', () => {
       expect(rows[0].source).toBe('chat_implicit');
     });
 
-    it('returns paused_by_user on writes without mutating storage when user paused memory', async () => {
+    it('rejects omitted or invalid mode on create, update, and delete with invalid_args while keeping list working without mode', async () => {
+      const existing = await reconcileCreateMemory({
+        userId: aliceDbId,
+        category: 'tech_stack',
+        content: 'Uses CAP with Node.js',
+        source: 'chat_explicit',
+      });
+      const memoryRefMap = new Map([['m1', existing.memory.ID]]);
+
+      const createMissing = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'create', category: 'tech_stack', content: 'Uses ABAP Cloud' }],
+      }, alice);
+      expect(createMissing.status).toBe('invalid_args');
+      expect(createMissing.applied).toEqual([]);
+
+      const updateMissing = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'update', memoryRef: 'm1', content: 'Uses CAP with Java' }],
+      }, alice, { memoryRefMap });
+      expect(updateMissing.status).toBe('invalid_args');
+      expect(updateMissing.applied).toEqual([]);
+
+      const deleteMissing = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'delete', memoryRef: 'm1' }],
+      }, alice, { memoryRefMap });
+      expect(deleteMissing.status).toBe('invalid_args');
+      expect(deleteMissing.applied).toEqual([]);
+
+      const badMode = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'create', category: 'tech_stack', content: 'Uses ABAP Cloud', mode: 'auto' }],
+      }, alice);
+      expect(badMode.status).toBe('invalid_args');
+
+      // Storage was untouched (still only the original 1 item)
+      const listed = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'list' }],
+      }, alice);
+      expect(listed.status).toBe('ok');
+      expect(listed.results[0].items).toHaveLength(1);
+      expect(listed.results[0].items[0].content).toBe('Uses CAP with Node.js');
+    });
+
+    it('returns paused_by_user on writes AND list without disclosing or mutating memories when user paused memory', async () => {
+      await reconcileCreateMemory({
+        userId: aliceDbId,
+        category: 'tech_stack',
+        content: 'Existing private preference',
+        source: 'chat_explicit',
+      });
       await saveUserMemorySettings(aliceDbId, { memoryEnabled: false, autoCaptureEnabled: true });
-      const res = await dispatchTool('manage_developer_memory', {
+
+      const writeRes = await dispatchTool('manage_developer_memory', {
         operations: [{ action: 'create', category: 'tech_stack', content: 'Uses ABAP Cloud', mode: 'explicit' }],
       }, alice);
+      expect(writeRes.status).toBe('paused_by_user');
+      expect(writeRes.applied).toEqual([]);
 
-      expect(res.status).toBe('paused_by_user');
-      expect(res.applied).toEqual([]);
-      expect(await listActiveMemories(aliceDbId)).toHaveLength(0);
+      const listRes = await dispatchTool('manage_developer_memory', {
+        operations: [{ action: 'list' }],
+      }, alice);
+      expect(listRes.status).toBe('paused_by_user');
+      expect(listRes.results[0].items).toBeUndefined();
+      expect(JSON.stringify(listRes)).not.toContain('Existing private preference');
+
+      // Existing row untouched, no new row created
+      expect(await listActiveMemories(aliceDbId)).toHaveLength(1);
     });
 
     it('resolves short refs (m1) for single-turn update and delete', async () => {

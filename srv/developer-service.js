@@ -1337,9 +1337,24 @@ export default class DeveloperService extends cds.ApplicationService {
 
     // Shared MCP write executor used by BOTH `manage_my_memories` (/mcp-pat/api)
     // and `manageDeveloperMemoryFor` (srv-mcp /mcp-auth/api write-forward).
-    const doManageDeveloperMemory = async ({ dbUserId, action, category, content, memoryId, source = 'mcp', req }) => {
-      const runtime = await getMemoryRuntimeConfig();
-      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+    // `clear_all` stays reachable even when `ChatSettings.memoryEnabled === false`
+    // (matches `clearAllDeveloperMemories` data-erasure contract).
+    const doManageDeveloperMemory = async ({ dbUserId, action, category, content, memoryId, source = 'mcp', req, runtime = null }) => {
+      if (action === 'clear_all') {
+        const res = dbUserId ? await clearAllMemoriesForUser(dbUserId) : { deletedCount: 0 };
+        return {
+          status: 'applied',
+          action: 'cleared_all',
+          undoable: false,
+          reasonCode: null,
+          userMessage: null,
+          deletedCount: res.deletedCount,
+          memory: null,
+        };
+      }
+
+      const cfg = runtime ?? await getMemoryRuntimeConfig();
+      if (!cfg.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
 
       if (action === 'create') {
         const res = await reconcileCreateMemory({
@@ -1347,7 +1362,7 @@ export default class DeveloperService extends cds.ApplicationService {
           category,
           content,
           source,
-          maxMemories: runtime.maxMemoriesPerUser,
+          maxMemories: cfg.maxMemoriesPerUser,
         });
         if (!res.ok) {
           return {
@@ -1433,27 +1448,19 @@ export default class DeveloperService extends cds.ApplicationService {
         };
       }
 
-      if (action === 'clear_all') {
-        const res = dbUserId ? await clearAllMemoriesForUser(dbUserId) : { deletedCount: 0 };
-        return {
-          status: 'applied',
-          action: 'cleared_all',
-          undoable: false,
-          reasonCode: null,
-          userMessage: null,
-          deletedCount: res.deletedCount,
-          memory: null,
-        };
-      }
-
       return req.reject(400, 'action must be one of: create, update, delete, clear_all');
     };
 
     // Expose hook so direct handleManageMyMemories(req) invocations can execute
     // through the same DeveloperService persistence path.
     this._executeManageMyMemories = async (req, parsed) => {
-      const runtime = await getMemoryRuntimeConfig();
-      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      // Single ChatSettings read per call; clear_all bypasses the kill-switch
+      // so users retain data-erasure rights when memoryEnabled is turned off.
+      let runtime = null;
+      if (parsed.action !== 'clear_all') {
+        runtime = await getMemoryRuntimeConfig();
+        if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      }
       const dbUser = parsed.action === 'create'
         ? await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID'])
         : await resolveDbUserScoped(req, ['ID']);
@@ -1466,6 +1473,7 @@ export default class DeveloperService extends cds.ApplicationService {
         memoryId: parsed.memoryId,
         source: 'mcp',
         req,
+        runtime,
       });
     };
 
@@ -1475,8 +1483,11 @@ export default class DeveloperService extends cds.ApplicationService {
       const parsed = mcpDev.validateManageMyMemoriesArgs(req.data);
       if (!parsed.ok) return req.reject(400, parsed.message);
 
-      const runtime = await getMemoryRuntimeConfig();
-      if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      let runtime = null;
+      if (parsed.action !== 'clear_all') {
+        runtime = await getMemoryRuntimeConfig();
+        if (!runtime.memoryEnabled) return req.reject(503, 'Joule Memory is currently disabled.');
+      }
 
       if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
         const actor = await resolveActingPrincipal(req);
@@ -1488,6 +1499,7 @@ export default class DeveloperService extends cds.ApplicationService {
           memoryId: parsed.memoryId,
           source: 'mcp',
           req: actor.request,
+          runtime,
         });
       }
 
@@ -1513,6 +1525,7 @@ export default class DeveloperService extends cds.ApplicationService {
         memoryId: parsed.memoryId,
         source: 'mcp',
         req,
+        runtime,
       });
     });
 

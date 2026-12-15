@@ -163,11 +163,14 @@ export default class McpDeveloperService extends cds.ApplicationService {
     // #3476 — Joule Memory write-forward via MainDeveloperService.manageDeveloperMemoryFor
     this.on('manage_my_memories', (req) => handleManageMyMemories(req, async (r, parsed) => {
       // Fail fast with 503 when Joule Memory is disabled platform-wide (main-srv also enforces).
-      const { ChatSettings } = cds.entities('com.sap.developers.ims') ?? {};
-      if (ChatSettings) {
-        const cfg = await SELECT.one.from(ChatSettings).columns('memoryEnabled');
-        if (!cfg?.memoryEnabled) {
-          return r.reject(503, 'Joule Memory is currently disabled.');
+      // `clear_all` is exempt so developers always retain data-erasure rights.
+      if (parsed.action !== 'clear_all') {
+        const { ChatSettings } = cds.entities('com.sap.developers.ims') ?? {};
+        if (ChatSettings) {
+          const cfg = await SELECT.one.from(ChatSettings).columns('memoryEnabled');
+          if (!cfg?.memoryEnabled) {
+            return r.reject(503, 'Joule Memory is currently disabled.');
+          }
         }
       }
 
@@ -227,15 +230,40 @@ export default class McpDeveloperService extends cds.ApplicationService {
  * see the module header. Until that destination is created in the target env, the
  * connect/send throws and this handler returns a graceful 503.
  */
+/**
+ * Distinguish genuine CAP/OData application-level 400/404 errors (e.g. Memory
+ * not found, invalid argument) from raw HTTP transport/destination-routing 404s
+ * (e.g. HTML or plain-text CF router 404s), which must degrade gracefully to 503.
+ */
+export function isODataApplicationClientError(err) {
+  const status = Number(err?.status ?? err?.statusCode ?? err?.reason?.response?.status ?? err?.code);
+  if (status !== 400 && status !== 404) return false;
+  const resp = err?.reason?.response ?? err?.response;
+  if (resp) {
+    const ct = String(resp.headers?.['content-type'] ?? resp.headers?.['Content-Type'] ?? '').toLowerCase();
+    const body = resp.data ?? resp.body;
+    if (ct && !ct.includes('application/json')) return false;
+    if (typeof body === 'string') return false;
+    return Boolean(body && typeof body === 'object' && body.error && typeof body.error === 'object');
+  }
+  if (typeof err?.message === 'string' && /^\s*</.test(err.message)) return false;
+  return Boolean(err?.status === status || err?.statusCode === status || err?.code === status);
+}
+
 async function forwardWriteToMainSrv(event, payload, req, { serviceLabel = 'progress', passClientErrors = false } = {}) {
   try {
     const mainSrv = await cds.connect.to('MainDeveloperService');
     const result = await mainSrv.send(event, payload);
     return result;
   } catch (err) {
-    const status = Number(err?.status || err?.statusCode || err?.code);
-    if (passClientErrors && (status === 400 || status === 404)) {
-      return req.reject(status, err?.message || 'Request failed');
+    if (passClientErrors && isODataApplicationClientError(err)) {
+      const status = Number(err?.status ?? err?.statusCode ?? err?.reason?.response?.status ?? err?.code);
+      const odataMsg =
+        err?.reason?.response?.data?.error?.message ??
+        err?.response?.data?.error?.message ??
+        err?.message ??
+        'Request failed';
+      return req.reject(status, odataMsg);
     }
     if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
       LOG.warn('[srv-mcp] verified actor forwarding unavailable');

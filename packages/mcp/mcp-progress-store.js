@@ -459,9 +459,11 @@ export async function getMyMemories(user, { category } = {}) {
     where.category = category;
   }
 
-  const rows = DeveloperMemories
-    ? await SELECT.from(DeveloperMemories).where(where).orderBy('createdAt asc', 'ID asc')
-    : [];
+  if (!DeveloperMemories) {
+    throw new Error('DeveloperMemories entity is not available in CDS model (com.sap.developers.ims)');
+  }
+
+  const rows = await SELECT.from(DeveloperMemories).where(where).orderBy('createdAt asc', 'ID asc');
 
   const conceptIds = [...new Set(rows.map((r) => r.concept_ID).filter(Boolean))];
   const conceptMap = new Map();

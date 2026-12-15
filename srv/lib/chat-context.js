@@ -512,12 +512,11 @@ export function selectMemoriesForPrompt(
 ) {
   const list = Array.isArray(memories) ? [...memories] : [];
   const sortedAll = list.sort(compareMemoryDeterministic);
-  const memoryRefMap = new Map();
-
   const buildOutput = (chosen) => {
+    const refMap = new Map();
     const lines = chosen.map((m, idx) => {
       const ref = `m${idx + 1}`;
-      if (includeRefs && m.ID) memoryRefMap.set(ref, m.ID);
+      if (includeRefs && m.ID) refMap.set(ref, m.ID);
       return formatMemoryLine(m, ref, includeRefs);
     });
     if (learningPrefsLine) lines.push(learningPrefsLine);
@@ -525,7 +524,7 @@ export function selectMemoriesForPrompt(
       selected: chosen,
       lines,
       body: lines.join('\n'),
-      memoryRefMap,
+      memoryRefMap: refMap,
       truncated: chosen.length < sortedAll.length,
     };
   };
@@ -562,22 +561,35 @@ export function selectMemoriesForPrompt(
 
   const reservedChars = learningPrefsLine ? learningPrefsLine.length + 1 : 0;
   const available = Math.max(0, charBudget - reservedChars);
-  const picked = [];
+  const pickedEntries = [];
   let used = 0;
 
-  for (const entry of scored) {
-    // Use worst-case ref width (`m999`) during greedy fit so final formatted length
-    // never exceeds `charBudget` after re-sorting and sequential numbering.
-    const candidateLine = formatMemoryLine(entry.memory, `m${picked.length + 1}`, includeRefs);
-    const sep = picked.length > 0 ? 1 : 0;
+  for (let rankIdx = 0; rankIdx < scored.length; rankIdx++) {
+    const entry = scored[rankIdx];
+    // Estimate with fixed worst-case 4-char ref (`m999`) so renumbering to
+    // multi-digit refs (`m10..m250`) after deterministic re-sort never exceeds budget.
+    const candidateLine = formatMemoryLine(entry.memory, 'm999', includeRefs);
+    const sep = pickedEntries.length > 0 ? 1 : 0;
     if (used + sep + candidateLine.length <= available) {
-      picked.push(entry.memory);
+      pickedEntries.push({ memory: entry.memory, rankIdx });
       used += sep + candidateLine.length;
     }
   }
 
-  picked.sort(compareMemoryDeterministic);
-  return buildOutput(picked);
+  // Re-sort deterministically and verify final rendered length <= charBudget,
+  // trimming the lowest-ranked item if needed.
+  const buildDeterministic = (entries) => {
+    const chosen = entries.map((e) => e.memory).sort(compareMemoryDeterministic);
+    return buildOutput(chosen);
+  };
+
+  let out = buildDeterministic(pickedEntries);
+  while (out.body.length > charBudget && pickedEntries.length > 0) {
+    // Drop lowest-ranked (highest rankIdx) entry and re-render deterministically.
+    pickedEntries.pop();
+    out = buildDeterministic(pickedEntries);
+  }
+  return out;
 }
 
 async function loadReadOnlyLearningPrefs(userId) {
