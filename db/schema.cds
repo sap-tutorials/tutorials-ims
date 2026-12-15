@@ -11,6 +11,7 @@ using from './ktt';
 using from './credential-rotation';
 using from './sage-releases';
 using from './naming';
+using from './knowledge-graph-ontology';
 
 // Sequence-backed business ID for backward compatibility with legacy integer IDs
 aspect LegacyKeyed {

@@ -2325,6 +2325,24 @@ cds.on('served', async () => {
     }
   }
 
+  // Seed the canonical developers.sap.com Knowledge Graph Ontology (#3473).
+  // Cold-start fixture rule: inserts only when OntologyWorkspaces has no row
+  // for slug = 'core'; never overwrites admin revisions/diagrams. Non-fatal.
+  if (!globalThis.__portalOntologySeeded) {
+    globalThis.__portalOntologySeeded = true;
+    try {
+      const { seedPortalOntology } = await import('./lib/ontology/seed-portal-ontology.js');
+      const result = await seedPortalOntology(cds.db);
+      if (result.seeded) {
+        console.log(
+          `[portal-ontology] seeded canonical core ontology (${result.stats?.classCount ?? 0} classes, ${result.stats?.tripleCount ?? 0} triples)`
+        );
+      }
+    } catch (err) {
+      console.warn('[portal-ontology] seed failed (non-fatal):', err.message);
+    }
+  }
+
   // Seed baseline Category.seedDescription texts (tunes the embedding-based
   // category classifier). Idempotent + non-destructive: fills only rows whose
   // seedDescription is empty, never overwrites admin edits. Kept out of CSV so

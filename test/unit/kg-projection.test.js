@@ -31,6 +31,7 @@ import { projectFromFixtures, iriEscapeSegment } from '../../srv/lib/kg-projecti
 
 const KG = 'https://developers.sap.com/kg/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 
 const EMPTY_FIXTURES = {
   concepts: [],
@@ -55,7 +56,7 @@ async function collectAll(fixtures, batchSize = 5000) {
 // ---------------------------------------------------------------------------
 
 describe('projectFromFixtures — Concepts', () => {
-  it('emits 3 triples for an ACTIVE concept (type, slug, name)', async () => {
+  it('emits 4 triples for an ACTIVE concept (type, slug, name, rdfs:label)', async () => {
     const fixtures = {
       ...EMPTY_FIXTURES,
       concepts: [
@@ -72,7 +73,10 @@ describe('projectFromFixtures — Concepts', () => {
     expect(triples).toContain(
       `<${KG}concept/cap-handlers> <${KG}name> "CAP Service Handlers" .`
     );
-    expect(triples.length).toBe(3);
+    expect(triples).toContain(
+      `<${KG}concept/cap-handlers> <${RDFS_LABEL}> "CAP Service Handlers" .`
+    );
+    expect(triples.length).toBe(4);
   });
 
   it('emits NO triples for a MERGED concept', async () => {
@@ -289,9 +293,10 @@ describe('projectFromFixtures — N-Triples literal escaping', () => {
 // ---------------------------------------------------------------------------
 
 describe('projectFromFixtures — batching', () => {
-  it('with batchSize=2, 5 triples are emitted as batches of [2, 2, 1]', async () => {
-    // One ACTIVE concept emits 3 triples. We add an extends-link (1 triple)
-    // and a partOf (1 triple) → total 5.
+  it('with batchSize=2, 9 triples are emitted in batches <= 2 with final partial batch', async () => {
+    // One ACTIVE concept emits 4 triples (type, slug, name, rdfs:label),
+    // extends-link emits 1 triple, and Tutorial t1 emits 4 triples
+    // (type, slug, rdfs:label, partOf) → total 9.
     const fixtures = {
       ...EMPTY_FIXTURES,
       concepts: [
@@ -301,18 +306,42 @@ describe('projectFromFixtures — batching', () => {
         { tutorial_slug: 't1', predicate: 'extends', extendsTutorial_slug: 't0' },
       ],
       tutorials: [
-        { slug: 't1', missions: ['m1'], tags: [] },
+        { slug: 't1', title: 'Tutorial One', missions: ['m1'], tags: [] },
       ],
     };
     const { batches, triples } = await collectAll(fixtures, /*batchSize=*/ 2);
-    expect(triples.length).toBe(5);
+    expect(triples.length).toBe(9);
     // Allow the implementation freedom in section ordering; what matters
     // is that no batch exceeds batchSize and the final partial is yielded.
     for (const b of batches) {
       expect(b.length).toBeLessThanOrEqual(2);
       expect(b.length).toBeGreaterThan(0);
     }
-    expect(batches.reduce((n, b) => n + b.length, 0)).toBe(5);
+    expect(batches.reduce((n, b) => n + b.length, 0)).toBe(9);
+  });
+
+  it('emits rdf:type and rdfs:label for all 6 Phase-1 core node types (#3473)', async () => {
+    const fixtures = {
+      ...EMPTY_FIXTURES,
+      tutorials: [{ slug: 'tut-1', title: 'Build a CAP App', missions: ['mis-1'], tags: ['software-product>sap-btp'] }],
+      missions: [{ slug: 'mis-1', title: 'CAP Mission', group_slug: 'grp-1', categories: ['cat-1'] }],
+      groups: [{ slug: 'grp-1', title: 'CAP Group' }],
+      tags: [{ name: 'software-product>sap-btp', label: 'SAP BTP' }],
+      categories: [{ slug: 'cat-1', label: 'Cloud Development' }],
+    };
+    const { triples } = await collectAll(fixtures);
+    expect(triples).toContain(`<${KG}tutorial/tut-1> <${RDF_TYPE}> <${KG}Tutorial> .`);
+    expect(triples).toContain(`<${KG}tutorial/tut-1> <${RDFS_LABEL}> "Build a CAP App" .`);
+    expect(triples).toContain(`<${KG}mission/mis-1> <${RDF_TYPE}> <${KG}Mission> .`);
+    expect(triples).toContain(`<${KG}mission/mis-1> <${RDFS_LABEL}> "CAP Mission" .`);
+    expect(triples).toContain(`<${KG}group/grp-1> <${RDF_TYPE}> <${KG}Group> .`);
+    expect(triples).toContain(`<${KG}group/grp-1> <${RDFS_LABEL}> "CAP Group" .`);
+    expect(triples).toContain(`<${KG}tag/software-product%3Esap-btp> <${RDF_TYPE}> <${KG}Tag> .`);
+    expect(triples).toContain(`<${KG}tag/software-product%3Esap-btp> <${RDFS_LABEL}> "SAP BTP" .`);
+    expect(triples).toContain(`<${KG}product/sap-btp> <${RDF_TYPE}> <${KG}Product> .`);
+    expect(triples).toContain(`<${KG}product/sap-btp> <${RDFS_LABEL}> "SAP BTP" .`);
+    expect(triples).toContain(`<${KG}category/cat-1> <${RDF_TYPE}> <${KG}Category> .`);
+    expect(triples).toContain(`<${KG}category/cat-1> <${RDFS_LABEL}> "Cloud Development" .`);
   });
 });
 
