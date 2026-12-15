@@ -109,4 +109,14 @@ describe('ExploreHeader', () => {
     // The FilterDropdown child component should be mounted.
     expect(wrapper.findComponent({ name: 'FilterDropdown' }).exists()).toBe(true)
   })
+
+  it('renders a View Ontology link pointing to /ontology/', () => {
+    const wrapper = mount(ExploreHeader, {
+      props: { allNodes, ...makeFilterProps() },
+    })
+    const link = wrapper.find('a.explore-header__ontology-link')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('/ontology/')
+    expect(link.text()).toContain('View Ontology')
+  })
 })

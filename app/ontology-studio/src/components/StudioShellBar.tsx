@@ -24,6 +24,8 @@ import logIcon from '@ui5/webcomponents-icons/dist/log.js';
 import pictureIcon from '@ui5/webcomponents-icons/dist/picture.js';
 import inspectIcon from '@ui5/webcomponents-icons/dist/inspect.js';
 import databaseIcon from '@ui5/webcomponents-icons/dist/database.js';
+import commandLineIcon from '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
+import historyIcon from '@ui5/webcomponents-icons/dist/history.js';
 import { normalizeFormat, type RdfFormat } from '@tutorials/ontology/format-converters.js';
 import { useOntologyStore } from '../store/useOntologyStore';
 import { useHorizonTheme } from '../lib/theme';
@@ -37,6 +39,9 @@ export interface StudioShellBarProps {
   onExportCanvasImage?: (format: CanvasExportFormat) => void;
   onToggleInspector?: () => void;
   onOpenHanaMappings?: () => void;
+  sparqlOpen?: boolean;
+  onToggleSparql?: () => void;
+  onOpenHistory?: () => void;
 }
 
 const FORMAT_META: Record<RdfFormat, { ext: string; mime: string; label: string }> = {
@@ -73,6 +78,9 @@ export default function StudioShellBar({
   onExportCanvasImage,
   onToggleInspector,
   onOpenHanaMappings,
+  sparqlOpen,
+  onToggleSparql,
+  onOpenHistory,
 }: StudioShellBarProps) {
   const { themeMode, isDark, cycleThemeMode } = useHorizonTheme();
 
@@ -316,6 +324,30 @@ export default function StudioShellBar({
               data-testid="toolbar-inspector-toggle-btn"
             >
               Inspector
+            </Button>
+          )}
+
+          {onToggleSparql && (
+            <Button
+              design={sparqlOpen ? 'Emphasized' : 'Default'}
+              icon={commandLineIcon}
+              tooltip="Toggle SPARQL 1.1 Scratchpad (Ctrl+Shift+Q / ⌘⇧Q)"
+              onClick={onToggleSparql}
+              data-testid="toolbar-sparql-toggle-btn"
+            >
+              SPARQL
+            </Button>
+          )}
+
+          {mode === 'admin' && session.canEditOntology && onOpenHistory && (
+            <Button
+              design="Default"
+              icon={historyIcon}
+              tooltip="View Revision History & 1-Click Rollback"
+              onClick={onOpenHistory}
+              data-testid="toolbar-history-btn"
+            >
+              History
             </Button>
           )}
 

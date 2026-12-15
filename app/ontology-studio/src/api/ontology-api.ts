@@ -119,6 +119,31 @@ export interface UpsertTableMappingParams {
   notes?: string;
 }
 
+export interface OntologySparqlResponse {
+  queryType: string;
+  acceptMime: string;
+  columns: string[];
+  rows: string[];
+  rawResponse: string | null;
+  latencyMs: number;
+  limitApplied: number | null;
+  rewrittenQuery: string | null;
+}
+
+export interface OntologyRevisionSummary {
+  ID: string;
+  revisionNumber: number;
+  commitMessage: string | null;
+  contentHash: string | null;
+  tripleCount: number;
+  createdAt: string | null;
+  createdBy: string | null;
+}
+
+export interface OntologyRevisionDetail extends OntologyRevisionSummary {
+  turtleSource: string;
+}
+
 function escapeODataString(val: string): string {
   return encodeURIComponent(val.replace(/'/g, "''"));
 }
@@ -375,4 +400,103 @@ export async function deleteTableMappingApi(
   });
   const data = await parseODataJson<unknown>(res, 'deleteTableMapping');
   return unwrapOData<{ deleted: boolean }>(data);
+}
+
+export async function runPublicOntologySparqlApi(
+  params: { slug: string; query: string },
+  signal?: AbortSignal
+): Promise<OntologySparqlResponse> {
+  const res = await fetch('/graph/runPublicOntologySparql', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+  const data = await parseODataJson<unknown>(res, 'runPublicOntologySparql');
+  return unwrapOData<OntologySparqlResponse>(data);
+}
+
+export async function runAdminOntologySparqlApi(
+  params: { slug: string; query: string; acceptMime?: string },
+  signal?: AbortSignal
+): Promise<OntologySparqlResponse> {
+  const res = await csrfFetch('/graph/runAdminOntologySparql', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      slug: params.slug,
+      query: params.query,
+      acceptMime: params.acceptMime || 'application/sparql-results+json',
+    }),
+    ...(signal ? { signal } : {}),
+  });
+  const data = await parseODataJson<unknown>(res, 'runAdminOntologySparql');
+  return unwrapOData<OntologySparqlResponse>(data);
+}
+
+export async function fetchOntologyRevisions(
+  slug: string,
+  limit = 30,
+  signal?: AbortSignal
+): Promise<OntologyRevisionSummary[]> {
+  const safeSlug = escapeODataString(slug.trim().toLowerCase() || 'core');
+  const safeLimit = Math.min(Math.max(1, Math.floor(limit) || 30), 100);
+  const res = await fetch(
+    `/graph/listOntologyRevisions(slug='${safeSlug}',limit=${safeLimit})`,
+    {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    }
+  );
+  const data = await parseODataJson<unknown>(res, `listOntologyRevisions(${slug})`);
+  const list = unwrapOData<OntologyRevisionSummary[]>(data);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function fetchOntologyRevisionDetail(
+  slug: string,
+  revisionNumber: number,
+  signal?: AbortSignal
+): Promise<OntologyRevisionDetail> {
+  const safeSlug = escapeODataString(slug.trim().toLowerCase() || 'core');
+  const safeRev = Math.max(1, Math.floor(revisionNumber));
+  const res = await fetch(
+    `/graph/getOntologyRevision(slug='${safeSlug}',revisionNumber=${safeRev})`,
+    {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    }
+  );
+  const data = await parseODataJson<unknown>(
+    res,
+    `getOntologyRevision(${slug}, ${safeRev})`
+  );
+  return unwrapOData<OntologyRevisionDetail>(data);
+}
+
+export async function rollbackOntologyRevisionApi(params: {
+  slug: string;
+  revisionNumber: number;
+}): Promise<OntologySaveResult> {
+  const res = await csrfFetch('/graph/rollbackOntologyRevision', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseODataJson<unknown>(res, 'rollbackOntologyRevision');
+  return unwrapOData<OntologySaveResult>(data);
 }

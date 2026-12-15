@@ -172,6 +172,27 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
 
     const revs = await asAdmin().send('listOntologyRevisions', { slug: 'core', limit: 10 });
     expect(revs.map((r) => r.revisionNumber)).toEqual([3, 2, 1]);
+
+    // getOntologyRevision returns full turtleSource for admin diffing
+    const rev2Detail = await asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 2 });
+    expect(rev2Detail.revisionNumber).toBe(2);
+    expect(rev2Detail.turtleSource).toContain('kg:DemoExtension');
+    expect(rev2Detail.commitMessage).toBe('Add DemoExtension class');
+
+    const rev1Detail = await asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 1 });
+    expect(rev1Detail.revisionNumber).toBe(1);
+    expect(rev1Detail.turtleSource).not.toContain('kg:DemoExtension');
+
+    // Missing revision -> 404, invalid revision -> 400, anonymous caller -> 403
+    await expect(
+      asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 999 })
+    ).rejects.toThrow(/Revision 999 not found/i);
+    await expect(
+      asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 0 })
+    ).rejects.toThrow(/Valid positive revisionNumber/i);
+    await expect(
+      asAnon().send('getOntologyRevision', { slug: 'core', revisionNumber: 1 })
+    ).rejects.toThrow();
   });
 
   it('createOntologyWorkspace / deleteOntologyWorkspace respects isPublic visibility and blocks deleting system core', async () => {

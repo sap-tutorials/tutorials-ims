@@ -131,6 +131,13 @@ function onToInput(e: Event) {
       @toggleNodeType="emit('toggleNodeType', $event)"
       @togglePredicate="emit('togglePredicate', $event)"
     />
+    <a
+      href="/ontology/"
+      class="explore-header__ontology-link"
+      title="Open Knowledge Graph Ontology Studio"
+    >
+      View Ontology
+    </a>
     <datalist id="explore-nodes-from">
       <option
         v-for="n in slugSuggestions"
@@ -216,5 +223,23 @@ function onToInput(e: Event) {
 .explore-header__find-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.explore-header__ontology-link {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid #0a6ed1;
+  background: #fff;
+  color: #0a6ed1;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.explore-header__ontology-link:hover {
+  background: #e8f4fd;
+  border-color: #085caf;
+  color: #085caf;
 }
 </style>

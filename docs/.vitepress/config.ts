@@ -172,6 +172,7 @@ export default defineConfig({
           { text: 'HANA KG Engine access',            link: '/developers/architecture/hana-kge-access' },
           { text: 'Khoros community link',            link: '/developers/architecture/khoros-link' },
           { text: 'Knowledge graph',                  link: '/developers/architecture/knowledge-graph' },
+          { text: 'Ontology Studio',                  link: '/developers/architecture/ontology-studio' },
           { text: 'Observability',                    link: '/developers/architecture/observability' },
           { text: 'Scaling playbook',                 link: '/developers/architecture/scaling-playbook' },
           { text: 'MCP server',                       link: '/developers/architecture/mcp-server' }

@@ -6,12 +6,14 @@ import pushpinOffIcon from '@ui5/webcomponents-icons/dist/pushpin-off.js';
 import navDownIcon from '@ui5/webcomponents-icons/dist/navigation-down-arrow.js';
 import navRightIcon from '@ui5/webcomponents-icons/dist/navigation-right-arrow.js';
 import sourceCodeIcon from '@ui5/webcomponents-icons/dist/source-code.js';
+import commandLineIcon from '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
 import errorIcon from '@ui5/webcomponents-icons/dist/error.js';
 import alertIcon from '@ui5/webcomponents-icons/dist/alert.js';
 import type { ClassPropertyInfo } from '@tutorials/ontology/rdf-model.js';
 import type { OntologyClassNode } from '../../lib/graph-projection';
 import { useOntologyStore } from '../../store/useOntologyStore';
 import { findSubjectLine } from '../../editor/turtle-language';
+import { generateClassSparqlQuery } from '../../lib/sparql-presets';
 
 export function formatCardinality(
   minCount: number | null | undefined,
@@ -89,6 +91,7 @@ function OntologyClassCardInner({
   const expandSubclasses = useOntologyStore((s) => s.expandSubclasses);
   const setSelectedIri = useOntologyStore((s) => s.setSelectedIri);
   const requestRevealLine = useOntologyStore((s) => s.requestRevealLine);
+  const requestSparqlQuery = useOntologyStore((s) => s.requestSparqlQuery);
 
   const handleJumpToTurtle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -96,6 +99,12 @@ function OntologyClassCardInner({
     const turtle = useOntologyStore.getState().turtleSource;
     const line = findSubjectLine(turtle, cls.curie, cls.iri);
     requestRevealLine(line, 1);
+  };
+
+  const handleQueryInSparql = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const prefixes = useOntologyStore.getState().prefixes;
+    requestSparqlQuery(generateClassSparqlQuery(cls.iri, prefixes), cls.curie);
   };
 
   const diagTooltip =
@@ -195,6 +204,16 @@ function OntologyClassCardInner({
               onClick={handleJumpToTurtle}
             >
               <Icon name={sourceCodeIcon} />
+            </button>
+            <button
+              type="button"
+              className="ont-card-icon-btn"
+              title="Query instances in SPARQL Scratchpad"
+              aria-label={`Query ${cls.curie} in SPARQL`}
+              data-testid={`card-sparql-${cls.curie}`}
+              onClick={handleQueryInSparql}
+            >
+              <Icon name={commandLineIcon} />
             </button>
           </div>
         </div>

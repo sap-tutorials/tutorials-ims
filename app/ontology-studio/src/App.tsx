@@ -10,11 +10,15 @@ import SaveRevisionDialog from './components/SaveRevisionDialog';
 import OntologyInspector from './components/inspector/OntologyInspector';
 import SampleInstancesDrawer from './components/drawers/SampleInstancesDrawer';
 import HanaMappingDrawer from './components/drawers/HanaMappingDrawer';
+import RevisionHistoryDrawer from './components/drawers/RevisionHistoryDrawer';
 import { useOntologyStore } from './store/useOntologyStore';
 import type { CanvasExportFormat } from './lib/canvas-export';
 
-// Lazy-load Monaco Turtle editor into its dedicated `monaco` chunk
+// Lazy-load Monaco Turtle editor & SPARQL Scratchpad into the dedicated `monaco` chunk
 const TurtleEditor = lazy(() => import('./components/TurtleEditor'));
+const SparqlScratchpadDrawer = lazy(
+  () => import('./components/drawers/SparqlScratchpadDrawer')
+);
 
 export default function App() {
   const bootstrap = useOntologyStore((s) => s.bootstrap);
@@ -28,9 +32,13 @@ export default function App() {
   const selectedIri = useOntologyStore((s) => s.selectedIri);
   const activeSlug = useOntologyStore((s) => s.activeSlug);
   const classes = useOntologyStore((s) => s.classes);
+  const sparqlQueryRequest = useOntologyStore((s) => s.sparqlQueryRequest);
 
   const [prefixDialogOpen, setPrefixDialogOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
+  const [sparqlOpen, setSparqlOpen] = useState(false);
+  const [sparqlHeight, setSparqlHeight] = useState(320);
   const [sampleInstancesClassIri, setSampleInstancesClassIri] = useState<string | null>(null);
   const [hanaMappingsOpen, setHanaMappingsOpen] = useState(false);
   const [hanaMappingsClassIri, setHanaMappingsClassIri] = useState<string | null>(null);
@@ -73,7 +81,27 @@ export default function App() {
     setSampleInstancesClassIri(null);
     setHanaMappingsOpen(false);
     setHanaMappingsClassIri(null);
+    setHistoryDialogOpen(false);
   }, [activeSlug]);
+
+  // Auto-open SPARQL Scratchpad whenever a Class Card or Inspector requests a 1-click query
+  useEffect(() => {
+    if (sparqlQueryRequest) {
+      setSparqlOpen(true);
+    }
+  }, [sparqlQueryRequest]);
+
+  // Global Ctrl+Shift+Q / Cmd+Shift+Q shortcut to toggle SPARQL 1.1 Scratchpad
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        setSparqlOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Clear stale drawer target IRIs if the targeted class is deleted
   useEffect(() => {
@@ -117,6 +145,9 @@ export default function App() {
         onOpenSaveDialog={() => setSaveDialogOpen(true)}
         onExportCanvasImage={handleExportCanvasImage}
         onToggleInspector={toggleInspector}
+        sparqlOpen={sparqlOpen}
+        onToggleSparql={() => setSparqlOpen((v) => !v)}
+        onOpenHistory={() => setHistoryDialogOpen(true)}
         onOpenHanaMappings={() =>
           handleOpenHanaMappings(
             selectedIri && classes.some((c) => c.iri === selectedIri) ? selectedIri : null
@@ -192,6 +223,23 @@ export default function App() {
         </main>
       )}
 
+      {!loadError && sparqlOpen && (
+        <Suspense
+          fallback={
+            <div className="sparql-drawer sparql-loading-fallback" style={{ height: `${sparqlHeight}px` }}>
+              <Text>Loading SPARQL 1.1 Scratchpad…</Text>
+            </div>
+          }
+        >
+          <SparqlScratchpadDrawer
+            open={sparqlOpen}
+            height={sparqlHeight}
+            onResizeHeight={setSparqlHeight}
+            onClose={() => setSparqlOpen(false)}
+          />
+        </Suspense>
+      )}
+
       <PrefixManagerDialog
         open={prefixDialogOpen}
         onClose={() => setPrefixDialogOpen(false)}
@@ -200,6 +248,11 @@ export default function App() {
       <SaveRevisionDialog
         open={saveDialogOpen}
         onClose={() => setSaveDialogOpen(false)}
+      />
+
+      <RevisionHistoryDrawer
+        open={historyDialogOpen}
+        onClose={() => setHistoryDialogOpen(false)}
       />
 
       <SampleInstancesDrawer

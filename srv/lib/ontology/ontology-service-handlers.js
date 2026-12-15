@@ -780,6 +780,29 @@ export function registerOntologyHandlers(srv, { db, log, audit }) {
     )) || [];
   });
 
+  // ─── 6b. getOntologyRevision (ADMIN — full turtleSource for diffing) ───
+  srv.on('getOntologyRevision', async (req) => {
+    const denied = assertAdmin(req);
+    if (denied) return denied;
+    const { slug = 'core', revisionNumber } = req.data || {};
+    const revNum = Number.parseInt(revisionNumber, 10);
+    if (!Number.isFinite(revNum) || revNum < 1) {
+      return req.reject(400, 'Valid positive revisionNumber is required');
+    }
+    const ws = await findWorkspaceOrReject(req, slug, { requirePublicIfAnon: false });
+    if (!ws || !ws.ID) return;
+    const { OntologyRevisions } = entities();
+    const row = await db.run(
+      SELECT.one.from(OntologyRevisions)
+        .columns('ID', 'revisionNumber', 'turtleSource', 'commitMessage', 'contentHash', 'tripleCount', 'createdAt', 'createdBy')
+        .where({ workspace_ID: ws.ID, revisionNumber: revNum })
+    );
+    if (!row) {
+      return req.reject(404, `Revision ${revNum} not found for workspace '${ws.slug}'`);
+    }
+    return row;
+  });
+
   // ─── 7. saveOntologyRevision (ADMIN) ───────────────────────────────────
   srv.on('saveOntologyRevision', async (req) => {
     const denied = assertAdmin(req);
