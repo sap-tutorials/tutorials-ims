@@ -407,7 +407,7 @@ describe('DataPrivacyService.exportDataSubject', () => {
     expect(initial.informationEndpoint).toBe('/dpp/information');
     expect(initial.retentionEndpoint).toBe('/dpp/retention/iLMObjects');
     expect(initial.exportEndpoint).toBe('/admin/data-privacy/exportDataSubject');
-    expect(initial.ilmObjectCount).toBe(12);
+    expect(initial.ilmObjectCount).toBe(14);
 
     const targetUrl = 'https://dpi-tenant.launchpad.cfapps.eu10.hana.ondemand.com/site';
     const saved = await srv.tx({ user }, (tx) =>

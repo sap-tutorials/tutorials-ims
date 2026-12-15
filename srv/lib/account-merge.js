@@ -5,6 +5,7 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
           UserIdentities, EventRegistrations, CatGameAwards,
           PuzzleProgress, PetSubmissions, UserMetaData, UserLearningPreferences,
           SessionFavorites, DeveloperEnvironmentTabs,
+          DeveloperMemorySettings, DeveloperMemories, ChatSettings,
           PrimaryAccounts, SecondaryAccounts } = cds.entities('com.sap.developers.ims');
   const LOG = cds.log('account-merge');
 
@@ -201,6 +202,47 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
     return 1;
   }
 
+  // DeveloperMemorySettings: PK user_ID only, NO ID — primary wins if it has a row; else move secondary's.
+  async function transferDeveloperMemorySettings(DeveloperMemorySettings, pId, sId) {
+    if (!DeveloperMemorySettings) return 0;
+    const primary = await SELECT.one.from(DeveloperMemorySettings).where({ user_ID: pId });
+    if (primary) { await DELETE.from(DeveloperMemorySettings).where({ user_ID: sId }); return 0; }
+    const sec = await SELECT.one.from(DeveloperMemorySettings).where({ user_ID: sId });
+    if (!sec) return 0;
+    await UPDATE(DeveloperMemorySettings).where({ user_ID: sId }).set({ user_ID: pId });
+    return 1;
+  }
+
+  // DeveloperMemories: move ACTIVE rows not colliding on (category, normalizedHash),
+  // clamped to maxMemoriesPerUser; delete soft-deleted or leftover secondary rows.
+  async function transferDeveloperMemories(DeveloperMemories, ChatSettings, pId, sId) {
+    if (!DeveloperMemories) return 0;
+    const settingsRow = ChatSettings ? await SELECT.one.from(ChatSettings).columns('maxMemoriesPerUser') : null;
+    const cap = Number(settingsRow?.maxMemoriesPerUser) || 100;
+    const primaryRows = await SELECT.from(DeveloperMemories)
+      .columns('category', 'normalizedHash')
+      .where({ user_ID: pId, status: 'ACTIVE' });
+    const existingKeys = new Set(primaryRows.map(r => `${r.category}|${r.normalizedHash}`));
+    let remaining = Math.max(0, cap - primaryRows.length);
+
+    const secRows = await SELECT.from(DeveloperMemories)
+      .where({ user_ID: sId })
+      .orderBy('createdAt asc', 'ID asc');
+    let movedCount = 0;
+    for (const r of secRows) {
+      const key = `${r.category}|${r.normalizedHash}`;
+      if (r.status === 'ACTIVE' && remaining > 0 && !existingKeys.has(key)) {
+        await UPDATE(DeveloperMemories).where({ ID: r.ID }).set({ user_ID: pId });
+        existingKeys.add(key);
+        remaining--;
+        movedCount++;
+      } else {
+        await DELETE.from(DeveloperMemories).where({ ID: r.ID });
+      }
+    }
+    return movedCount;
+  }
+
   const moved = {};
   moved.puzzleProgress   = await transferPuzzleProgress(PuzzleProgress, primaryUser.ID, secondaryUser.ID);
   moved.petSubmissions   = await transferPetSubmissions(PetSubmissions, primaryUser.ID, secondaryUser.ID);
@@ -208,6 +250,8 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
   moved.sessionFavorites = await transferSessionFavorites(SessionFavorites, primaryUser.ID, secondaryUser.ID);
   moved.userMetaData     = await transferUserMetaData(UserMetaData, primaryUser.ID, secondaryUser.ID);
   moved.learningPrefs    = await transferLearningPrefs(UserLearningPreferences, primaryUser.ID, secondaryUser.ID);
+  moved.developerMemorySettings = await transferDeveloperMemorySettings(DeveloperMemorySettings, primaryUser.ID, secondaryUser.ID);
+  moved.developerMemories       = await transferDeveloperMemories(DeveloperMemories, ChatSettings, primaryUser.ID, secondaryUser.ID);
 
   // Dedupe TaskRecords on (taskType, taskLegacyId)
   moved.taskRecordsDeduped = await dedupeTaskRecords(TaskRecords, primaryUser.ID);

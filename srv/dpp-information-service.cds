@@ -458,6 +458,76 @@ service sap.dpp.InformationService @(path: '/dpp/information') {
         null as dppBlockingDate            : Date,
         null as ilmEarliestDestructionDate : Date
   };
+
+  @readonly
+  @PersonalData: {
+    EntitySemantics: 'DataSubjectDetails'
+  }
+  @UI.LineItem: [
+    { Value: memoryEnabled },
+    { Value: autoCaptureEnabled },
+    { Value: createdAt },
+    { Value: modifiedAt }
+  ]
+  @UI.FieldGroup#CAP_DPI_GENERATED: {
+    Label: 'Joule Memory Settings',
+    Data : [
+      { Value: user_ID },
+      { Value: memoryEnabled },
+      { Value: autoCaptureEnabled },
+      { Value: createdAt },
+      { Value: modifiedAt }
+    ]
+  }
+  entity DeveloperMemorySettings as projection on ims.DeveloperMemorySettings {
+    key user,
+        memoryEnabled,
+        autoCaptureEnabled,
+        createdAt,
+        modifiedAt,
+        null as dppBlockingDate            : Date,
+        null as ilmEarliestDestructionDate : Date
+  };
+
+  @readonly
+  @PersonalData: {
+    EntitySemantics: 'DataSubjectDetails'
+  }
+  @UI.LineItem: [
+    { Value: ID },
+    { Value: category },
+    { Value: content },
+    { Value: source },
+    { Value: status },
+    { Value: modifiedAt }
+  ]
+  @UI.FieldGroup#CAP_DPI_GENERATED: {
+    Label: 'Joule Developer Memories',
+    Data : [
+      { Value: ID },
+      { Value: user_ID },
+      { Value: category },
+      { Value: content },
+      { Value: previousContent },
+      { Value: source },
+      { Value: status },
+      { Value: createdAt },
+      { Value: modifiedAt }
+    ]
+  }
+  entity DeveloperMemories as projection on ims.DeveloperMemories {
+    key ID,
+        user,
+        category,
+        content,
+        previousContent,
+        source,
+        status,
+        createdAt,
+        modifiedAt,
+        null as dppBlockingDate            : Date,
+        null as ilmEarliestDestructionDate : Date
+  };
 }
 
 annotate sap.dpp.InformationService.Users with {
@@ -555,6 +625,21 @@ annotate sap.dpp.InformationService.SessionFavorites with {
   user                       @PersonalData.FieldSemantics: 'DataSubjectID';
   sessionRef                 @PersonalData.IsPotentiallyPersonal;
   createdAt                  @PersonalData.FieldSemantics: 'EndOfBusinessDate';
+  dppBlockingDate            @UI.HiddenFilter @PersonalData.FieldSemantics: 'BlockingDate';
+  ilmEarliestDestructionDate @UI.HiddenFilter @PersonalData.FieldSemantics: 'EndOfRetentionDate';
+};
+
+annotate sap.dpp.InformationService.DeveloperMemorySettings with {
+  user                       @PersonalData.FieldSemantics: 'DataSubjectID';
+  dppBlockingDate            @UI.HiddenFilter @PersonalData.FieldSemantics: 'BlockingDate';
+  ilmEarliestDestructionDate @UI.HiddenFilter @PersonalData.FieldSemantics: 'EndOfRetentionDate';
+};
+
+annotate sap.dpp.InformationService.DeveloperMemories with {
+  user                       @PersonalData.FieldSemantics: 'DataSubjectID';
+  content                    @PersonalData.IsPotentiallyPersonal;
+  previousContent            @PersonalData.IsPotentiallyPersonal;
+  modifiedAt                 @PersonalData.FieldSemantics: 'EndOfBusinessDate';
   dppBlockingDate            @UI.HiddenFilter @PersonalData.FieldSemantics: 'BlockingDate';
   ilmEarliestDestructionDate @UI.HiddenFilter @PersonalData.FieldSemantics: 'EndOfRetentionDate';
 };

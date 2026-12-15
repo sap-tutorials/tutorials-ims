@@ -46,6 +46,7 @@ export const ANALYTICS_SCHEMA = {
     'user', 'user_ID', 'email', 'givenName', 'familyName',
     'accountNumber', 'titleSnapshot', 'progressNote',
     'submissionIdStarted', 'submissionIdCompleted',
+    'content', 'previousContent',
   ],
   K_ANON_MIN: 5,
   MAX_LIMIT: 100,

@@ -329,3 +329,15 @@ export async function cleanupPublishTimings(retentionDays = 90) {
   LOG.info(`[#805] pruned ${deleted} PublishTimings rows older than ${retentionDays} days`);
   return deleted;
 }
+
+/**
+ * #3476 — Hard-delete soft-deleted Joule Memory rows after their 1-click Undo
+ * window expires (default 24h) so deleted personal content is never retained.
+ */
+export async function cleanupDeletedMemories(retentionHours = 24) {
+  const { purgeExpiredDeletedMemories } = await import('../lib/memory/memory-store.js');
+  const LOG = cds.log('jobs/cleanup');
+  const deleted = await purgeExpiredDeletedMemories(retentionHours);
+  LOG.info(`[#3476] purged ${deleted} expired soft-deleted DeveloperMemories rows older than ${retentionHours}h`);
+  return deleted;
+}
