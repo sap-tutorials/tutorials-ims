@@ -91,10 +91,13 @@ Grading routes per question:
 (`grading.ts`): if the question has no `correctAnswer` / `correctAnswers`
 and the widget is not in preview mode, it is sent to `/content/validate-rule`;
 local failures short-circuit before any server call. In **author preview**
-(`isPreview`, the VS Code preview), grading stays local and instant. The
-**QA channel** (`/tutorials-qa/*`) builds keep client answers unless the source
-`rules.vr` is already sanitized (`@stored-in-ims`), in which case the widget
-falls back to `/content/validate-rule` like production (the call is routed by the approuter to the main srv, so it returns `tutorial_not_found` for a brand-new slug that has not been published to prod HANA yet). `/content/validate-rule`
+(`isPreview`, the VS Code preview), grading stays local and instant. The **QA channel** (`/tutorials-qa/*`) builds keep client answers unless the source
+`rules.vr` is already sanitized (`@stored-in-ims`), in which case `Validation.vue`
+routes deterministic checks to the author-authenticated `POST /author/validate-rule-qa`
+(and passes `channel: 'qa'` to `POST /api/validate-answer`), which prefer pending
+`StagedRulesVrAnswers` over live Production rows (#3483). Production pages always call
+anonymous `/content/validate-rule` (or `/api/validate-answer` without QA staging),
+which read only live Production tables until the PR is squash-merged and published. `/content/validate-rule`
 is served by the main `tutorials-srv` only (it reads `TutorialValidationRules`;
 `srv-qa` has no such entity, see `scripts/check-srv-qa-route-drift.ts`).
 

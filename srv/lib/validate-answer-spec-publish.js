@@ -34,7 +34,7 @@ function isStoredSentinel(val) {
 }
 
 export async function publishValidateAnswerSpecs(req, res) {
-  const { slug, specs, gradingContext, stageIfMissing, dryRun } = req.body || {};
+  const { slug, specs, gradingContext, stageIfMissing, stageOnly, dryRun } = req.body || {};
   if (typeof slug !== 'string' || !slug || !Array.isArray(specs)) {
     return res.status(400).json({ error: 'invalid_body' });
   }
@@ -127,38 +127,56 @@ export async function publishValidateAnswerSpecs(req, res) {
     let orderChangeSummary = null;
     await cds.tx(async (tx) => {
       const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
-      if (!tut) {
-        if (!stageIfMissing) {
-          const err = new Error('tutorial_not_found');
-          err.status = 404;
-          throw err;
-        }
-        // [#3420 / #3422] Stage AI-graded specs keyed by slug, verifying fingerprints for @stored-in-ims.
-        const prevStaged = await loadStagedItems(
-          tx,
-          lcSlug,
-          STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
-        );
-        const check = verifyAndResolveSentinelAnswers(
-          specs,
-          prevStaged.map((it) => it.payload).filter(Boolean),
-        );
-        orderChanged = check.orderChanged;
-        orderChangeSummary = check.orderChangeSummary;
-        if (!check.ok) {
-          const err = new Error('answer_fingerprint_mismatch');
-          err.status = 409;
-          err.body = {
-            ok: false,
-            error: 'answer_fingerprint_mismatch',
-            slug: lcSlug,
-            orderChanged: check.orderChanged,
-            orderChangeSummary: check.orderChangeSummary,
-            mismatches: check.mismatches,
-            detail: check.mismatches.map((m) => m.detail).join(' '),
-          };
-          throw err;
-        }
+      if (!tut && !stageIfMissing && !stageOnly) {
+        const err = new Error('tutorial_not_found');
+        err.status = 404;
+        throw err;
+      }
+
+      // [#1729 / #3420 / #3422 / #3483] Verify @stored-in-ims sentinels by content fingerprint
+      // with StagedRulesVrAnswers OVERLAYING live ValidateAnswerSpecs (live rows kept as
+      // fallback if a staged wording edit was reverted to the live wording).
+      const [existingRows, stagedRows] = await Promise.all([
+        tut
+          ? SELECT.from(ValidateAnswerSpecs)
+              .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
+              .where({ tutorial_ID: tut.ID })
+          : Promise.resolve([]),
+        loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+      ]);
+      const combinedByKey = new Map();
+      for (const r of existingRows) {
+        combinedByKey.set(`${r.stepNumber}:${r.questionId}`, r);
+      }
+      for (const st of stagedRows) {
+        if (st.payload) combinedByKey.set(st.itemKey, st.payload);
+      }
+
+      const check = verifyAndResolveSentinelAnswers(
+        specs,
+        [...combinedByKey.values()],
+        existingRows,
+      );
+      orderChanged = check.orderChanged;
+      orderChangeSummary = check.orderChangeSummary;
+      if (!check.ok) {
+        const err = new Error('answer_fingerprint_mismatch');
+        err.status = 409;
+        err.body = {
+          ok: false,
+          error: 'answer_fingerprint_mismatch',
+          slug: lcSlug,
+          orderChanged: check.orderChanged,
+          orderChangeSummary: check.orderChangeSummary,
+          mismatches: check.mismatches,
+          detail: check.mismatches.map((m) => m.detail).join(' '),
+        };
+        throw err;
+      }
+
+      // [#3420 / #3483] Stage-only (or unpublished slug with stageIfMissing):
+      // write exclusively to StagedRulesVrAnswers — never mutate live Production rows.
+      if (stageOnly || !tut) {
         wasStaged = true;
         if (dryRun) return;
 
@@ -197,39 +215,6 @@ export async function publishValidateAnswerSpecs(req, res) {
         return;
       }
 
-      // [#1729 / #3420 / #3422] Verify @stored-in-ims sentinels by content fingerprint
-      // against ValidateAnswerSpecs (+ StagedRulesVrAnswers on first publish).
-      const [existingRows, stagedRows] = await Promise.all([
-        SELECT.from(ValidateAnswerSpecs)
-          .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
-          .where({ tutorial_ID: tut.ID }),
-        loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
-      ]);
-      const combinedByKey = new Map();
-      for (const st of stagedRows) {
-        if (st.payload) combinedByKey.set(st.itemKey, st.payload);
-      }
-      for (const r of existingRows) {
-        combinedByKey.set(`${r.stepNumber}:${r.questionId}`, r);
-      }
-
-      const check = verifyAndResolveSentinelAnswers(specs, [...combinedByKey.values()]);
-      orderChanged = check.orderChanged;
-      orderChangeSummary = check.orderChangeSummary;
-      if (!check.ok) {
-        const err = new Error('answer_fingerprint_mismatch');
-        err.status = 409;
-        err.body = {
-          ok: false,
-          error: 'answer_fingerprint_mismatch',
-          slug: lcSlug,
-          orderChanged: check.orderChanged,
-          orderChangeSummary: check.orderChangeSummary,
-          mismatches: check.mismatches,
-          detail: check.mismatches.map((m) => m.detail).join(' '),
-        };
-        throw err;
-      }
       if (dryRun) return;
 
       // REPLACE semantics: drop slug's existing rows, insert the new set.
@@ -299,7 +284,7 @@ export async function publishValidateAnswerSpecs(req, res) {
       });
     }
     return res.status(200).json(
-      stageIfMissing
+      stageIfMissing || stageOnly
         ? {
             ok: true,
             staged: wasStaged,

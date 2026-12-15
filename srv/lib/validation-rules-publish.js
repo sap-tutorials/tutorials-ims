@@ -18,8 +18,10 @@ import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
   loadStagedItemsForSlugs,
+  listStagedSlugs,
   replaceStagedItems,
   deleteStagedItems,
+  deleteAllStagedForSlugs,
 } from './staged-rules-vr-answers.js'
 
 const NS = 'com.sap.developers.ims'
@@ -67,34 +69,72 @@ function ruleEntries(tutorialId, rules, existingAnswerByKey = null) {
  * @param {Array}  rules – array of rule objects from the sidecar JSON
  */
 export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) {
-  const { stageIfMissing = false, dryRun = false } = opts
+  const { stageIfMissing = false, stageOnly = false, dryRun = false } = opts
   const { Tutorials, TutorialValidationRules } = cds.entities(NS)
   const lcSlug = String(slug || '').toLowerCase()
   const incomingList = Array.isArray(rules) ? rules : []
   const nonAiIncoming = incomingList.filter((r) => !r?.aiGrading)
   const tut = await db.run(SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }))
-  if (!tut) {
-    if (!stageIfMissing) {
-      return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
+  if (!tut && !stageIfMissing && !stageOnly) {
+    return { ok: false, reason: 'tutorial_not_found', slug: lcSlug }
+  }
+
+  // [#1729 / #3420 / #3422 / #3483] Load live + staged deterministic rules.
+  // Staged rows OVERLAY live rows so pre-merge PR/SAGE edits win over live
+  // Production rows during both incremental PR syncs and post-merge promotion.
+  // Live rows are also passed as fallback in case a staged wording edit was
+  // later reverted back to the exact live Production question.
+  const [existingRows, stagedRows] = await Promise.all([
+    tut
+      ? db.run(
+          SELECT.from(TutorialValidationRules)
+            .columns(
+              'stepNumber',
+              'questionId',
+              'ruleType',
+              'questionText',
+              'options',
+              'correctAnswer',
+              'aiGrading',
+            )
+            .where({ tutorial_ID: tut.ID })
+        )
+      : Promise.resolve([]),
+    loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+  ])
+
+  const liveNonAi = existingRows.filter((r) => !r.aiGrading)
+  const combinedByKey = new Map()
+  for (const row of liveNonAi) {
+    combinedByKey.set(`${row.stepNumber}:${row.questionId}`, row)
+  }
+  for (const s of stagedRows) {
+    if (s.payload && !s.payload.aiGrading) {
+      combinedByKey.set(s.itemKey, s.payload)
     }
-    // [#3420 / #3422] Stage validation rules keyed by slug, verifying fingerprints for any @stored-in-ims sentinels.
-    const stagedExisting = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
-    const stagedStoredRows = stagedExisting
-      .map((item) => item.payload)
-      .filter((p) => p && !p.aiGrading)
-    const check = verifyAndResolveSentinelAnswers(nonAiIncoming, stagedStoredRows)
-    if (!check.ok) {
-      return {
-        ok: false,
-        status: 409,
-        reason: 'answer_fingerprint_mismatch',
-        slug: lcSlug,
-        orderChanged: check.orderChanged,
-        orderChangeSummary: check.orderChangeSummary,
-        mismatches: check.mismatches,
-        detail: check.mismatches.map((m) => m.detail).join(' '),
-      }
+  }
+
+  const check = verifyAndResolveSentinelAnswers(
+    nonAiIncoming,
+    [...combinedByKey.values()],
+    liveNonAi,
+  )
+  if (!check.ok) {
+    return {
+      ok: false,
+      status: 409,
+      reason: 'answer_fingerprint_mismatch',
+      slug: lcSlug,
+      orderChanged: check.orderChanged,
+      orderChangeSummary: check.orderChangeSummary,
+      mismatches: check.mismatches,
+      detail: check.mismatches.map((m) => m.detail).join(' '),
     }
+  }
+
+  // [#3420 / #3483] Stage-only (or unpublished slug with stageIfMissing):
+  // write exclusively to StagedRulesVrAnswers — never mutate live Production rows.
+  if (stageOnly || !tut) {
     if (dryRun) {
       return {
         ok: true,
@@ -128,51 +168,6 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
     }
   }
 
-  // [#1729 / #3420 / #3422] Load existing + staged deterministic rules to verify
-  // question fingerprints on @stored-in-ims sentinels and detect [VALIDATE_N] order drift.
-  const [existingRows, stagedRows] = await Promise.all([
-    db.run(
-      SELECT.from(TutorialValidationRules)
-        .columns(
-          'stepNumber',
-          'questionId',
-          'ruleType',
-          'questionText',
-          'options',
-          'correctAnswer',
-          'aiGrading',
-        )
-        .where({ tutorial_ID: tut.ID })
-    ),
-    loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
-  ])
-
-  const combinedByKey = new Map()
-  for (const s of stagedRows) {
-    if (s.payload && !s.payload.aiGrading) {
-      combinedByKey.set(s.itemKey, s.payload)
-    }
-  }
-  for (const row of existingRows) {
-    if (!row.aiGrading) {
-      combinedByKey.set(`${row.stepNumber}:${row.questionId}`, row)
-    }
-  }
-
-  const check = verifyAndResolveSentinelAnswers(nonAiIncoming, [...combinedByKey.values()])
-  if (!check.ok) {
-    return {
-      ok: false,
-      status: 409,
-      reason: 'answer_fingerprint_mismatch',
-      slug: lcSlug,
-      orderChanged: check.orderChanged,
-      orderChangeSummary: check.orderChangeSummary,
-      mismatches: check.mismatches,
-      detail: check.mismatches.map((m) => m.detail).join(' '),
-    }
-  }
-
   if (dryRun) {
     return {
       ok: true,
@@ -192,7 +187,7 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
     if (entries.length) await tx.run(INSERT.into(TutorialValidationRules).entries(entries))
     await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE)
   })
-  return stageIfMissing
+  return stageIfMissing || stageOnly
     ? {
         ok: true,
         staged: false,
@@ -237,35 +232,20 @@ export async function replaceValidationRulesBulk(db, items) {
   const foundIds = [...idBySlug.values()]
   if (foundIds.length === 0) return { ok: true, replaced: 0, notFound }
 
-  // [#1729 / #3420 / #3422] Preserve existing correctAnswer (from TutorialValidationRules or
-  // StagedRulesVrAnswers) ONLY when the normalized question+options fingerprint matches.
+  // [#1729 / #3420 / #3422 / #3483] Preserve existing correctAnswer (preferring
+  // StagedRulesVrAnswers over live TutorialValidationRules on merge promotion,
+  // with live fallback if staged wording was reverted) ONLY when the normalized
+  // question+options fingerprint matches.
   // Slugs failing fingerprint verification are skipped (existing rows preserved) and reported
   // in `mismatched` rather than silently binding an answer to the wrong question.
   const storedRowsByTutId = new Map()
+  const liveRowsByTutId = new Map()
   const needsExistingIds = []
   const needsStagedSlugs = []
   for (const [slug, id] of idBySlug) {
     if ((bySlug.get(slug) || []).some((r) => isStoredSentinel(r?.correctAnswer))) {
       needsExistingIds.push(id)
       needsStagedSlugs.push(slug)
-    }
-  }
-  if (needsStagedSlugs.length > 0) {
-    const stagedBySlug = await loadStagedItemsForSlugs(
-      db,
-      needsStagedSlugs,
-      STAGED_ARTIFACT_KINDS.VALIDATION_RULE
-    )
-    for (const [slug, stagedList] of stagedBySlug) {
-      const tutId = idBySlug.get(slug)
-      if (!tutId) continue
-      if (!storedRowsByTutId.has(tutId)) storedRowsByTutId.set(tutId, new Map())
-      const m = storedRowsByTutId.get(tutId)
-      for (const s of stagedList) {
-        if (s.payload && !s.payload.aiGrading) {
-          m.set(s.itemKey, s.payload)
-        }
-      }
     }
   }
   for (let i = 0; i < needsExistingIds.length; i += DELETE_IN_CHUNK) {
@@ -288,6 +268,26 @@ export async function replaceValidationRulesBulk(db, items) {
       if (row.aiGrading) continue
       if (!storedRowsByTutId.has(row.tutorial_ID)) storedRowsByTutId.set(row.tutorial_ID, new Map())
       storedRowsByTutId.get(row.tutorial_ID).set(`${row.stepNumber}:${row.questionId}`, row)
+      if (!liveRowsByTutId.has(row.tutorial_ID)) liveRowsByTutId.set(row.tutorial_ID, [])
+      liveRowsByTutId.get(row.tutorial_ID).push(row)
+    }
+  }
+  if (needsStagedSlugs.length > 0) {
+    const stagedBySlug = await loadStagedItemsForSlugs(
+      db,
+      needsStagedSlugs,
+      STAGED_ARTIFACT_KINDS.VALIDATION_RULE
+    )
+    for (const [slug, stagedList] of stagedBySlug) {
+      const tutId = idBySlug.get(slug)
+      if (!tutId) continue
+      if (!storedRowsByTutId.has(tutId)) storedRowsByTutId.set(tutId, new Map())
+      const m = storedRowsByTutId.get(tutId)
+      for (const s of stagedList) {
+        if (s.payload && !s.payload.aiGrading) {
+          m.set(s.itemKey, s.payload)
+        }
+      }
     }
   }
 
@@ -302,9 +302,11 @@ export async function replaceValidationRulesBulk(db, items) {
       const storedRows = storedRowsByTutId.has(id)
         ? [...storedRowsByTutId.get(id).values()]
         : []
+      const liveFallback = liveRowsByTutId.get(id) || []
       const check = verifyAndResolveSentinelAnswers(
         slugRules.filter((r) => !r?.aiGrading),
         storedRows,
+        liveFallback,
       )
       if (!check.ok) {
         mismatched.push({ slug, mismatches: check.mismatches })
@@ -381,6 +383,7 @@ export async function publishValidationRules(req, res) {
     const db = await cds.connect.to('db')
     const result = await replaceValidationRulesForSlug(db, slug, rules, {
       stageIfMissing: Boolean(req.body?.stageIfMissing),
+      stageOnly: Boolean(req.body?.stageOnly),
       dryRun: Boolean(req.body?.dryRun),
     })
     if (!result.ok) return res.status(result.status || 404).json(result)
@@ -434,5 +437,42 @@ export async function validationRuleHashesHandler(_req, res) {
   } catch {
     res.set('Cache-Control', 'no-cache')
     return res.json({})
+  }
+}
+
+/**
+ * [#3483] List slugs with pending `StagedRulesVrAnswers` rows.
+ * Bearer-protected (`CONTENT_API_KEY`) and used by `scripts/publish-content.ts`
+ * so answer-only PRs (whose HTML/source hashes match Production) still promote
+ * staged answers instead of short-circuiting under #672.
+ */
+export async function stagedRulesVrSlugsHandler(_req, res) {
+  try {
+    const db = await cds.connect.to('db')
+    const slugs = await listStagedSlugs(db)
+    res.set('Cache-Control', 'no-cache')
+    return res.json({ slugs })
+  } catch (e) {
+    return res.status(500).json({ error: 'internal', detail: e?.message })
+  }
+}
+
+/**
+ * [#3483] Discard all pending `StagedRulesVrAnswers` rows for a slug.
+ * Called by `tutorial-pr.yml` when a PR is closed without merging so abandoned
+ * draft answers do not linger in staging.
+ */
+export async function discardStagedRulesVrHandler(req, res) {
+  try {
+    const rawSlug = req.params?.slug
+    if (typeof rawSlug !== 'string' || !rawSlug.trim()) {
+      return res.status(400).json({ error: 'bad_request', detail: 'expected :slug param' })
+    }
+    const lcSlug = rawSlug.trim().toLowerCase()
+    const db = await cds.connect.to('db')
+    await deleteAllStagedForSlugs(db, lcSlug)
+    return res.json({ ok: true, slug: lcSlug })
+  } catch (e) {
+    return res.status(500).json({ error: 'internal', detail: e?.message })
   }
 }

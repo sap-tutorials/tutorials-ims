@@ -92,8 +92,17 @@ import { assertSpecPublishHandler } from './lib/assert-spec-publish.js';
 import { publishValidateAnswerSpecs } from './lib/validate-answer-spec-publish.js';
 import { publishChallengeAnswers } from './lib/challenge-answer-publish.js';
 import { publishContributors, publishContributorsBulk, contributorHashesHandler } from './lib/contributors-publish.js';
-import { publishValidationRules, publishValidationRulesBulk, validationRuleHashesHandler } from './lib/validation-rules-publish.js';
-import { checkValidationRuleHandler } from './lib/check-validation-rule-handler.js';
+import {
+  publishValidationRules,
+  publishValidationRulesBulk,
+  validationRuleHashesHandler,
+  stagedRulesVrSlugsHandler,
+  discardStagedRulesVrHandler,
+} from './lib/validation-rules-publish.js';
+import {
+  checkValidationRuleHandler,
+  checkValidationRuleQaHandler,
+} from './lib/check-validation-rule-handler.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { resolveTenantSettings } from './lib/runtime-config/tenant-settings.js';
 import { makeValidateAnswerHandler } from './lib/validate-answer-handler.js';
@@ -1185,6 +1194,20 @@ cds.on('bootstrap', (app) => {
     publishValidationRulesBulk
   );
 
+  // [#3483] Staged single-repo rules.vr management (CONTENT_API_KEY protected):
+  //   - GET  /content/staged-rules-vr-slugs  — lets publish-content.ts promote
+  //     staged answers even when HTML/source hashes didn't change (#672).
+  //   - DELETE /content/staged-rules-vr/:slug — lets tutorial-pr.yml discard
+  //     abandoned staged answers when a PR is closed without merging.
+  app.get('/content/staged-rules-vr-slugs',
+    contentAuthMiddleware,
+    stagedRulesVrSlugsHandler
+  );
+  app.delete('/content/staged-rules-vr/:slug',
+    contentAuthMiddleware,
+    discardStagedRulesVrHandler
+  );
+
   // [#1729] Anonymous deterministic quiz validator for non-AI questions
   // (`single-choice`, `multiple-choice`, `exact-match`, `alpha-only`).
   // Covered by approuter's anonymous `^/content/(.*)$` route so learners
@@ -1926,6 +1949,18 @@ cds.on('bootstrap', (app) => {
     express.json({ limit: '64kb' }),
     _apiContextMw, _apiAuthMw,
     (req, res, next) => Promise.resolve(validateAnswerHandler(req, res)).catch(next)
+  );
+
+  // [#3483] Author-authenticated deterministic quiz validator for QA preview
+  // (`/tutorials-qa/*`). Prefers `StagedRulesVrAnswers` over live Production
+  // `TutorialValidationRules` so authors can verify PR quiz edits on QA while
+  // Production learners continue grading against untouched live rows. Covered
+  // by approuter's `^/author/(.*)$` route (xsuaa + sap.default + Tutorial.Author)
+  // and reserved BEFORE CAP mounts AuthorService at /author.
+  app.post('/author/validate-rule-qa',
+    express.json({ limit: '64kb' }),
+    _apiContextMw, _apiAuthMw,
+    (req, res, next) => Promise.resolve(checkValidationRuleQaHandler(req, res)).catch(next)
   );
 
   // Challenge-widget freeText AI grader (#2441). Same auth + rate-limit shape

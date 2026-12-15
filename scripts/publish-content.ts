@@ -1524,8 +1524,78 @@ async function main() {
     const dropped = beforeCount - targetSlugs.length;
     if (dropped > 0) log(`#672 short-circuit: dropped ${dropped} of ${beforeCount} slugs (source + html hash both match server)`);
   }
-  if (targetSlugs.length === 0) {
+
+  // [#3483] Check for slugs with pending StagedRulesVrAnswers in HANA so
+  // answer-only single-repo PR merges (where stripped rules.vr + HTML hashes
+  // are byte-identical to Production) still promote staged quiz answers
+  // instead of short-circuiting before sidecar publish runs.
+  let stagedPromotionSlugs: string[] = [];
+  if (channel !== 'qa') {
+    try {
+      const stagedRes = await fetch(`${opts.baseUrl}/content/staged-rules-vr-slugs`, {
+        headers: opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {},
+      });
+      if (stagedRes.ok) {
+        const stagedBody = (await stagedRes.json()) as { slugs?: string[] };
+        const stagedSet = new Set(
+          (Array.isArray(stagedBody?.slugs) ? stagedBody.slugs : []).map((s) => s.toLowerCase()),
+        );
+        stagedPromotionSlugs = [...tutorials.keys()].filter((s) => stagedSet.has(s.toLowerCase()));
+        if (stagedPromotionSlugs.length > 0) {
+          log(`[staged-rules-vr] ${stagedPromotionSlugs.length} slug(s) in scope have pending staged answers to promote: ${stagedPromotionSlugs.join(', ')}`);
+        }
+      }
+    } catch (err) {
+      console.warn(`[publish-content] Could not fetch /content/staged-rules-vr-slugs (non-fatal): ${formatErrorChain(err)}`);
+    }
+  }
+
+  if (targetSlugs.length === 0 && stagedPromotionSlugs.length === 0) {
     console.log('No changes detected. Nothing to publish.');
+    process.exit(0);
+  }
+
+  if (targetSlugs.length === 0 && stagedPromotionSlugs.length > 0) {
+    console.log(`0 HTML changes; promoting staged rules.vr answers for ${stagedPromotionSlugs.length} slug(s) (${mode} mode)`);
+    if (opts.dryRun) {
+      console.log('Dry run — would promote staged rules.vr answers for:');
+      for (const slug of stagedPromotionSlugs.slice().sort()) console.log(`  ${slug}`);
+      process.exit(0);
+    }
+    const cacheDir = join(process.cwd(), '.tutorial-cache');
+    const stagedSet = new Set(stagedPromotionSlugs.map((s) => s.toLowerCase()));
+    try {
+      const specs = collectCodeCheckSpecs(cacheDir).filter((s) => stagedSet.has(s.slug.toLowerCase()));
+      if (specs.length) {
+        log(`Promoting ${specs.length} code-check spec(s) to /content/code-check-specs`);
+        const result = await publishCodeCheckSpecs(opts.baseUrl, opts.apiKey, specs);
+        log(`code-check specs upserted=${result.upserted} skipped=${result.skipped.length}`);
+      }
+    } catch (err) {
+      console.error('[publish-content] code-check spec promotion failed (non-fatal):', formatErrorChain(err));
+    }
+    try {
+      const veResult = await publishValidateAnswerSpecs({
+        cacheDir,
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+        slugs: stagedPromotionSlugs,
+      });
+      log(`[validate-answer] promoted ${veResult.published} specs, ${veResult.failures.length} failures`);
+    } catch (err) {
+      console.error('[publish-content] validate-answer spec promotion failed (non-fatal):', formatErrorChain(err));
+    }
+    try {
+      const r = await publishValidationRules({
+        cacheDir,
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+        slugs: stagedPromotionSlugs,
+      });
+      log(`[publish-validation-rules] promoted ${r.published}/${r.total} (${r.skipped} unchanged)`);
+    } catch (err) {
+      console.error('[publish-content] validation-rules promotion failed (non-fatal):', formatErrorChain(err));
+    }
     process.exit(0);
   }
   console.log(`${targetSlugs.length} of ${tutorials.size} tutorials to publish (${mode} mode)`);
@@ -1981,9 +2051,13 @@ async function main() {
       const cacheDir = join(process.cwd(), '.tutorial-cache');
       // #2462 — same slug-targeted filter as contributors. Most changed slugs
       // have no rules sidecar, so a delta publish is typically zero POSTs here.
+      const validationRuleSlugs =
+        mode === 'delta'
+          ? [...new Set([...targetSlugs, ...stagedPromotionSlugs])]
+          : undefined;
       const r = await publishValidationRules({
         cacheDir, baseUrl: opts.baseUrl, apiKey: opts.apiKey,
-        ...(mode === 'delta' ? { slugs: targetSlugs } : {}),
+        ...(validationRuleSlugs ? { slugs: validationRuleSlugs } : {}),
       });
       log(`[publish-validation-rules] published ${r.published}/${r.total} (${r.skipped} unchanged)`);
     } catch (err) {

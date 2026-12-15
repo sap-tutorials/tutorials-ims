@@ -37,6 +37,7 @@ export async function codeCheckSpecPublishHandler(req, res) {
 
   const { Tutorials, CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
   const stageIfMissing = Boolean(body.stageIfMissing);
+  const stageOnly = Boolean(body.stageOnly);
 
   const skipped = [];
   let upserted = 0;
@@ -49,20 +50,32 @@ export async function codeCheckSpecPublishHandler(req, res) {
       // SELECT.one returns the row directly (not an array) or undefined.
       // slug-canonical: pre-canonicalized
       const tut = await SELECT.one.from(Tutorials).where({ slug });
-      if (!tut) {
-        if (!stageIfMissing) {
-          skipped.push(slug);
-          continue;
-        }
-        // [#3420 / #3421] Stage CodeCheck spec by slug until first /content/publish creates Tutorials row.
+      if (!tut && !stageIfMissing && !stageOnly) {
+        skipped.push(slug);
+        continue;
+      }
+
+      if (stageOnly || !tut) {
+        // [#3420 / #3421 / #3483] Stage CodeCheck spec by slug without mutating
+        // live Production CodeCheckSpecs until merge + Production publish.
         let stagedRef = s.referenceSolution || null;
         if (isStoredSentinel(stagedRef)) {
           const prevStaged = await loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC);
           const match = prevStaged.find((it) => it.itemKey === String(s.stepNumber));
-          stagedRef =
-            match?.payload?.referenceSolution && !isStoredSentinel(match.payload.referenceSolution)
-              ? match.payload.referenceSolution
-              : null;
+          if (match?.payload?.referenceSolution && !isStoredSentinel(match.payload.referenceSolution)) {
+            stagedRef = match.payload.referenceSolution;
+          } else if (tut) {
+            const liveRow = await SELECT.one.from(CodeCheckSpecs).where({
+              tutorial_ID: tut.ID,
+              stepNumber: s.stepNumber,
+            });
+            stagedRef =
+              liveRow?.referenceSolution && !isStoredSentinel(liveRow.referenceSolution)
+                ? liveRow.referenceSolution
+                : null;
+          } else {
+            stagedRef = null;
+          }
         }
         await upsertStagedItem(
           cds.db,
@@ -88,21 +101,23 @@ export async function codeCheckSpecPublishHandler(req, res) {
         tutorial_ID: tut.ID, stepNumber: s.stepNumber
       });
 
-      // [#3421 / #3420] When sanitized single-repo rules.vr carries `@stored-in-ims` under
-      // ###ReferenceSolution, preserve the existing server-stored solution (or promote a
-      // staged solution on first publish) and never store the literal sentinel string.
+      // [#3421 / #3420 / #3483] When sanitized single-repo rules.vr carries `@stored-in-ims` under
+      // ###ReferenceSolution, prefer a newly staged PR solution FIRST (promoting it on merge)
+      // before falling back to the existing live server-stored solution, and never store the
+      // literal sentinel string.
       let resolvedRef;
       if (isStoredSentinel(s.referenceSolution)) {
-        if (existing && existing.referenceSolution && !isStoredSentinel(existing.referenceSolution)) {
+        const stagedItems = await loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC);
+        const stagedMatch = stagedItems.find((it) => it.itemKey === String(s.stepNumber));
+        if (
+          stagedMatch?.payload?.referenceSolution &&
+          !isStoredSentinel(stagedMatch.payload.referenceSolution)
+        ) {
+          resolvedRef = stagedMatch.payload.referenceSolution;
+        } else if (existing && existing.referenceSolution && !isStoredSentinel(existing.referenceSolution)) {
           resolvedRef = existing.referenceSolution;
         } else {
-          const stagedItems = await loadStagedItems(cds.db, slug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC);
-          const stagedMatch = stagedItems.find((it) => it.itemKey === String(s.stepNumber));
-          resolvedRef =
-            stagedMatch?.payload?.referenceSolution &&
-            !isStoredSentinel(stagedMatch.payload.referenceSolution)
-              ? stagedMatch.payload.referenceSolution
-              : null;
+          resolvedRef = null;
         }
       } else {
         resolvedRef = s.referenceSolution || null;
@@ -141,6 +156,6 @@ export async function codeCheckSpecPublishHandler(req, res) {
 
   LOG.info('code-check-spec-publish', { upserted, staged, skipped: skipped.length });
   return res.status(200).json(
-    stageIfMissing ? { upserted, staged, skipped } : { upserted, skipped },
+    stageIfMissing || stageOnly ? { upserted, staged, skipped } : { upserted, skipped },
   );
 }

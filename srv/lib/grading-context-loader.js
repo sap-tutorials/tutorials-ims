@@ -10,6 +10,7 @@
 // blocked by a missing or unavailable grading-context row.
 
 import cds from '@sap/cds';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('grading-context-loader');
 
@@ -26,10 +27,17 @@ const LOG = cds.log('grading-context-loader');
  * @param {string} slug  - Tutorial slug; will be lowercased internally.
  * @returns {Promise<string|null>}
  */
-export async function defaultLoadGradingContext(slug) {
+export async function defaultLoadGradingContext(slug, opts = {}) {
   try {
     if (typeof slug !== 'string' || !slug) return null;
     const lcSlug = slug.toLowerCase();
+
+    if (opts?.preferStaged) {
+      const staged = await loadStagedItems(cds.db, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
+      if (staged.length > 0) {
+        return staged[0]?.payload?.context ?? null;
+      }
+    }
 
     const { Tutorials, TutorialGradingContext } = cds.entities('com.sap.developers.ims');
 

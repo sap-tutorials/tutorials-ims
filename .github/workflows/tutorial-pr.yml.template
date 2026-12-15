@@ -7,10 +7,11 @@
 #   2. If any `tutorials/<slug>/rules.vr` file contains a newly authored
 #      `[x]` choice marker, cleartext `###Match` answer, or `[CODECHECK_N]`
 #      `###ReferenceSolution`:
-#      - Pushes the secret answer(s) to CAP HANA (`POST /content/publish-validation-rules`,
-#        `POST /content/validate-answer-specs`, and `POST /content/code-check-specs`
-#        with `stageIfMissing: true` so brand-new tutorials stage answers cleanly).
-#      - ONLY if every publish call succeeded (never on 404/4xx/5xx), rewrites
+#      - Stages the secret answer(s) in CAP HANA `StagedRulesVrAnswers`
+#        (`POST /content/publish-validation-rules`, `POST /content/validate-answer-specs`,
+#        and `POST /content/code-check-specs` with `stageOnly: true, stageIfMissing: true`)
+#        so live Production grading tables are NEVER modified until Squash & Merge (#3483).
+#      - ONLY if every stage call succeeded (never on 404/4xx/5xx), rewrites
 #        `[x]` -> `[ ]` + `@stored-in-ims`, `###Match` -> `@stored-in-ims`, and
 #        `###ReferenceSolution` -> `@stored-in-ims`, then commits the sanitized
 #        `rules.vr` back to the PR branch so cleartext answers never land on `main`.
@@ -19,7 +20,11 @@
 #      from the PR branch.
 #   4. Posts/updates a sticky PR comment with the direct `/tutorials-qa/<slug>`
 #      preview link(s).
-#   5. On fork PRs (`head.repo.full_name != github.repository`), runs a no-secret
+#   5. When a same-repo PR is closed WITHOUT merging (`cleanup-staged-rules`),
+#      discards any pending `StagedRulesVrAnswers` rows for changed `rules.vr`
+#      slugs (`DELETE /content/staged-rules-vr/:slug`) so abandoned drafts do
+#      not linger (#3483).
+#   6. On fork PRs (`head.repo.full_name != github.repository`), runs a no-secret
 #      guard (`fork-rules-guard`) that fails the PR if any changed `rules.vr`
 #      contains cleartext `[x]`, `###Match`, or `###ReferenceSolution` answers
 #      so unstripped answers can never leak onto `main` (#3449).
@@ -28,7 +33,7 @@ name: Tutorial PR (QA Preview & Quiz Answer Sync)
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'tutorials/**'
 
@@ -38,8 +43,8 @@ permissions:
 
 jobs:
   pr-qa-and-rules:
-    # Only run on same-repo branches (forks do not have access to secrets)
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    # Only run on open/updated same-repo branches (forks do not have access to secrets)
+    if: ${{ github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -312,22 +317,22 @@ jobs:
                 if (validationRules.length > 0) {
                   await postAndCheck(
                     '/content/publish-validation-rules',
-                    { slug: lcSlug, rules: validationRules, stageIfMissing: true },
-                    'to sync validation rules',
+                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, stageOnly: true },
+                    'to stage validation rules',
                   );
                 }
                 if (validateAnswerSpecs.length > 0) {
                   await postAndCheck(
                     '/content/validate-answer-specs',
-                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true },
-                    'to sync AI answer specs',
+                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, stageOnly: true },
+                    'to stage AI answer specs',
                   );
                 }
                 if (codeCheckSpecs.length > 0) {
                   const cJson = await postAndCheck(
                     '/content/code-check-specs',
-                    { specs: codeCheckSpecs, stageIfMissing: true },
-                    'to sync CodeCheck reference solutions',
+                    { specs: codeCheckSpecs, stageIfMissing: true, stageOnly: true },
+                    'to stage CodeCheck reference solutions',
                   );
                   if (Array.isArray(cJson.skipped) && cJson.skipped.includes(lcSlug)) {
                     console.error(`::error file=${rulesPath}::Server skipped CodeCheck specs for '${slug}' (tutorial not yet published and staging unsupported). Cleartext answers were NOT stripped.`);
@@ -336,7 +341,7 @@ jobs:
                 }
                 fs.writeFileSync(rulesPath, outLines.join('\n'), 'utf8');
                 modifiedFiles++;
-                console.log(`Synced & stripped cleartext answers for ${slug}`);
+                console.log(`Staged & stripped cleartext answers for ${slug}`);
               } else if (validationRules.length > 0 || validateAnswerSpecs.length > 0) {
                 // [#3422] Sentinel-only PR edit: run dryRun fingerprint & step-order verification
                 // so renumbered steps, reordered questions, or reworded questions/options that
@@ -344,14 +349,14 @@ jobs:
                 if (validationRules.length > 0) {
                   await postAndCheck(
                     '/content/publish-validation-rules',
-                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, dryRun: true },
+                    { slug: lcSlug, rules: validationRules, stageIfMissing: true, stageOnly: true, dryRun: true },
                     'validation-rule fingerprint/order check',
                   );
                 }
                 if (validateAnswerSpecs.length > 0) {
                   await postAndCheck(
                     '/content/validate-answer-specs',
-                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, dryRun: true },
+                    { slug: lcSlug, specs: validateAnswerSpecs, stageIfMissing: true, stageOnly: true, dryRun: true },
                     'AI-spec fingerprint/order check',
                   );
                 }
@@ -444,11 +449,46 @@ jobs:
             gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$body" >/dev/null
           fi
 
+  cleanup-staged-rules:
+    name: Discard Staged rules.vr Answers (Unmerged PR)
+    # [#3483] When a same-repo PR is closed without merging, clear any staged
+    # quiz answers in HANA so abandoned drafts do not linger.
+    if: ${{ github.event.action == 'closed' && github.event.pull_request.merged == false && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Discard staged rules.vr answers for closed PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CAP_BASE_URL: ${{ vars.CAP_BASE_URL || 'https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com' }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+        run: |
+          if [ -z "$CONTENT_API_KEY" ]; then
+            echo "::notice::CONTENT_API_KEY secret not configured; skipping staged rules.vr cleanup."
+            exit 0
+          fi
+          slugs=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+            | awk -F/ '/^tutorials\/[^/]+\/rules\.vr$/{print $2}' | sort -u)
+          for s in $slugs; do
+            case "$s" in *[!a-z0-9-]* | -* | "" ) continue ;; esac
+            echo "Discarding staged rules.vr answers for unmerged PR slug: $s"
+            curl -fsS -X DELETE \
+              -H "Authorization: Bearer ${CONTENT_API_KEY}" \
+              "${CAP_BASE_URL%/}/content/staged-rules-vr/${s}" || true
+          done
+
   fork-rules-guard:
     name: Fork PR Guard (Block Cleartext rules.vr)
     # Runs without secrets on fork PRs so cleartext quiz/code-check answers
     # are flagged and fail the PR check when `pr-qa-and-rules` is skipped (#3449).
-    if: ${{ github.event.pull_request.head.repo != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    if: ${{ github.event.action != 'closed' && github.event.pull_request.head.repo != null && github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

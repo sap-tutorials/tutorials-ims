@@ -27,16 +27,23 @@ const SUFFIX = '.validate-answer.json';
  * @param {Function} [opts.fetch] - injected fetch (for testing)
  * @returns {Promise<{published: number, failures: Array<{slug: string, status: number, body: string}>}>}
  */
-export async function publishValidateAnswerSpecs({ cacheDir, baseUrl, apiKey, fetch: injectedFetch }) {
+export async function publishValidateAnswerSpecs({ cacheDir, baseUrl, apiKey, slugs, fetch: injectedFetch }) {
   const f = injectedFetch ?? globalThis.fetch;
   const failures = [];
   let published = 0;
+  const wantedSlugs = Array.isArray(slugs)
+    ? new Set(slugs.map((s) => String(s || '').toLowerCase()))
+    : null;
 
   let entries;
   try { entries = readdirSync(cacheDir); } catch { return { published, failures }; }
 
   for (const file of entries) {
     if (!file.endsWith(SUFFIX)) continue;
+    if (wantedSlugs) {
+      const fileSlug = file.slice(0, -SUFFIX.length).toLowerCase();
+      if (!wantedSlugs.has(fileSlug)) continue;
+    }
 
     const filePath = path.join(cacheDir, file);
     let raw;

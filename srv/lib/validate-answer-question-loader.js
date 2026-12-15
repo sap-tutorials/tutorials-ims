@@ -1,5 +1,6 @@
 // srv/lib/validate-answer-question-loader.js
 import cds from '@sap/cds';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('validate-answer-loader');
 
@@ -23,10 +24,34 @@ const LOG = cds.log('validate-answer-loader');
  *          (#238). `videoContext` is the transcript excerpt for video-sourced
  *          quizzes (#2345), or null.
  */
-export async function defaultLoadQuestion(slug, stepNumber, questionId) {
+export async function defaultLoadQuestion(slug, stepNumber, questionId, opts = {}) {
   try {
     if (typeof slug !== 'string' || !slug) return null;
     const lcSlug = slug.toLowerCase();
+
+    // [#3483] On author-authenticated QA preview, prefer StagedRulesVrAnswers
+    // so authors test PR quiz answers before merge without mutating Production.
+    if (opts?.preferStaged) {
+      const staged = await loadStagedItems(
+        cds.db,
+        lcSlug,
+        STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+      );
+      if (staged.length > 0) {
+        const key = `${stepNumber}:${questionId}`;
+        const hit = staged.find((it) => it.itemKey === key)?.payload;
+        if (!hit) return null;
+        return {
+          questionId: hit.questionId,
+          question: hit.questionText,
+          correctAnswer: hit.correctAnswer,
+          aiGrading: Boolean(hit.aiGrading),
+          ruleType: hit.ruleType ?? null,
+          videoContext: hit.videoContext ?? null,
+        };
+      }
+    }
+
     const { Tutorials, ValidateAnswerSpecs } = cds.entities('com.sap.developers.ims');
 
     // Two-step lookup: first the Tutorial by slug, then the spec by FK.

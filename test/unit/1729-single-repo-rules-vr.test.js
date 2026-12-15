@@ -531,12 +531,25 @@ entity Books : managed {
     });
     expect(saved2.hadCleartextAnswers).toBe(false);
 
-    const ccRow = await db.run(
+    // [#3483] executeSaveRulesVrAnswers stages into StagedRulesVrAnswers — live
+    // CodeCheckSpecs stays untouched until Production publish after PR merge.
+    const { StagedRulesVrAnswers } = cds.entities('com.sap.developers.ims');
+    const liveCcRow = await db.run(
       SELECT.one.from(CodeCheckSpecs).where({ tutorial_ID: tutId, stepNumber: 4 }),
     );
-    expect(ccRow.goal).toBe('Define the Books entity with : managed and localized title.');
-    expect(ccRow.referenceSolution).toContain('localized String(111)');
-    expect(ccRow.hasReference).toBe(true);
+    expect(liveCcRow).toBeFalsy();
+
+    const stagedCcRow = await db.run(
+      SELECT.one.from(StagedRulesVrAnswers).where({
+        slug: 'codecheck-single-repo',
+        artifactKind: 'CODECHECK_SPEC',
+        itemKey: '4',
+      }),
+    );
+    expect(stagedCcRow).toBeTruthy();
+    const stagedPayload = JSON.parse(stagedCcRow.payloadJson);
+    expect(stagedPayload.goal).toBe('Define the Books entity with : managed and localized title.');
+    expect(stagedPayload.referenceSolution).toContain('localized String(111)');
 
     // Hydrate both with template and from scratch (empty content)
     const hydrated = await executeHydrateRulesVr({

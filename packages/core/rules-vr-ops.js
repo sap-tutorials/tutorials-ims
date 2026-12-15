@@ -7,6 +7,11 @@
 
 import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
+import {
+  STAGED_ARTIFACT_KINDS,
+  loadStagedItems,
+  replaceStagedItems,
+} from './staged-rules-vr-answers.js';
 
 export const STORED_IN_IMS_SENTINEL = '@stored-in-ims';
 
@@ -62,10 +67,22 @@ function isSentinelValue(val) {
  *   orderChangeSummary: string | null,
  * }}
  */
-export function verifyAndResolveSentinelAnswers(incomingItems = [], storedRows = []) {
+export function verifyAndResolveSentinelAnswers(
+  incomingItems = [],
+  storedRows = [],
+  fallbackRows = [],
+) {
   const storedByKey = new Map();
   const storedKeysByFingerprint = new Map();
   const storedOrderedKeys = [];
+
+  const fallbackByKey = new Map();
+  for (const row of fallbackRows || []) {
+    const qid = String(row.questionId ?? '').slice(0, 100);
+    const key = `${row.stepNumber}:${qid}`;
+    if (row.correctAnswer == null || isSentinelValue(row.correctAnswer)) continue;
+    fallbackByKey.set(key, { row, fingerprint: computeQuestionFingerprint(row) });
+  }
 
   const sortedStored = [...(storedRows || [])].sort(
     (a, b) =>
@@ -125,6 +142,20 @@ export function verifyAndResolveSentinelAnswers(incomingItems = [], storedRows =
     const stored = storedByKey.get(key);
     const movedFrom = (storedKeysByFingerprint.get(incomingFp) || []).find((k) => k !== key) ?? null;
 
+    if (stored && stored.fingerprint === incomingFp) {
+      resolvedAnswerByKey.set(key, stored.row.correctAnswer);
+      continue;
+    }
+
+    // [#3483] If a staged draft modified wording/options and the author later reverted
+    // `rules.vr` back to the exact live Production question wording, fall back to the
+    // live row whose normalized fingerprint matches verbatim.
+    const fb = fallbackByKey.get(key);
+    if (fb && fb.fingerprint === incomingFp) {
+      resolvedAnswerByKey.set(key, fb.row.correctAnswer);
+      continue;
+    }
+
     if (!stored) {
       mismatches.push({
         stepNumber: it.stepNumber,
@@ -138,20 +169,15 @@ export function verifyAndResolveSentinelAnswers(incomingItems = [], storedRows =
       continue;
     }
 
-    if (stored.fingerprint !== incomingFp) {
-      mismatches.push({
-        stepNumber: it.stepNumber,
-        questionId: qid,
-        reason: movedFrom ? 'reordered_question' : 'question_or_options_changed',
-        movedFrom,
-        detail: movedFrom
-          ? `Question '${qid}' (step ${it.stepNumber}) was reordered from '${movedFrom}' while still using @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or save via SAGE) for all moved questions.`
-          : `Question text or options changed for '${qid}' (step ${it.stepNumber}) while ###Match still uses @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or edit via SAGE) so the stored answer cannot mismatch.`,
-      });
-      continue;
-    }
-
-    resolvedAnswerByKey.set(key, stored.row.correctAnswer);
+    mismatches.push({
+      stepNumber: it.stepNumber,
+      questionId: qid,
+      reason: movedFrom ? 'reordered_question' : 'question_or_options_changed',
+      movedFrom,
+      detail: movedFrom
+        ? `Question '${qid}' (step ${it.stepNumber}) was reordered from '${movedFrom}' while still using @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or save via SAGE) for all moved questions.`
+        : `Question text or options changed for '${qid}' (step ${it.stepNumber}) while ###Match still uses @stored-in-ims. Re-mark [x] or provide the cleartext ###Match answer (or edit via SAGE) so the stored answer cannot mismatch.`,
+    });
   }
 
   return {
@@ -732,6 +758,10 @@ export function synthesizeRulesVrFromStored({
 /**
  * Shared DB-backed handler logic for `hydrateRulesVr(slug, rulesVrContent)`
  * used by both AuthorService and AuthorSageService.
+ *
+ * [#3483] Overlays pending `StagedRulesVrAnswers` rows on top of live
+ * Production rows so SAGE always shows the author's latest unsquashed edits
+ * while Production grading remains untouched until PR merge + publish.
  */
 export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
   const lcSlug = String(slug || '').trim().toLowerCase();
@@ -743,6 +773,7 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     TutorialGradingContext,
   } = cds.entities(NS);
   const { SELECT } = cds.ql;
+  const db = cds.db || (await cds.connect.to('db'));
 
   const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
   if (!tut) {
@@ -751,41 +782,63 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
     throw err;
   }
 
-  const [vrRows, aiRows, ccRows, gcRow] = await Promise.all([
-    SELECT.from(TutorialValidationRules)
-      .columns(
-        'stepNumber',
-        'questionId',
-        'questionText',
-        'ruleType',
-        'questionType',
-        'choiceMode',
-        'options',
-        'correctAnswer',
-        'aiGrading',
-      )
-      .where({ tutorial_ID: tut.ID }),
-    SELECT.from(ValidateAnswerSpecs)
-      .columns('stepNumber', 'questionId', 'correctAnswer')
-      .where({ tutorial_ID: tut.ID }),
-    CodeCheckSpecs
-      ? SELECT.from(CodeCheckSpecs)
-          .columns(
-            'stepNumber',
-            'goal',
-            'language',
-            'hints',
-            'allowFileUpload',
-            'files',
-            'referenceSolution',
-          )
-          .where({ tutorial_ID: tut.ID })
-      : Promise.resolve([]),
-    TutorialGradingContext
-      ? SELECT.one.from(TutorialGradingContext).columns('context').where({ tutorial_ID: tut.ID })
-      : Promise.resolve(null),
-  ]);
+  const [vrRows, aiRows, ccRows, gcRow, stagedVr, stagedAi, stagedCc, stagedGc] =
+    await Promise.all([
+      SELECT.from(TutorialValidationRules)
+        .columns(
+          'stepNumber',
+          'questionId',
+          'questionText',
+          'ruleType',
+          'questionType',
+          'choiceMode',
+          'options',
+          'correctAnswer',
+          'aiGrading',
+        )
+        .where({ tutorial_ID: tut.ID }),
+      SELECT.from(ValidateAnswerSpecs)
+        .columns('stepNumber', 'questionId', 'questionText', 'correctAnswer', 'ruleType', 'aiGrading')
+        .where({ tutorial_ID: tut.ID }),
+      CodeCheckSpecs
+        ? SELECT.from(CodeCheckSpecs)
+            .columns(
+              'stepNumber',
+              'goal',
+              'language',
+              'hints',
+              'allowFileUpload',
+              'files',
+              'referenceSolution',
+            )
+            .where({ tutorial_ID: tut.ID })
+        : Promise.resolve([]),
+      TutorialGradingContext
+        ? SELECT.one.from(TutorialGradingContext).columns('context').where({ tutorial_ID: tut.ID })
+        : Promise.resolve(null),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT),
+    ]);
 
+  const effectiveVrRows =
+    stagedVr.length > 0 ? stagedVr.map((it) => it.payload).filter(Boolean) : vrRows;
+  const effectiveAiRows =
+    stagedAi.length > 0 ? stagedAi.map((it) => it.payload).filter(Boolean) : aiRows;
+  const effectiveCcRows = (() => {
+    if (stagedCc.length === 0) return ccRows;
+    const byStep = new Map();
+    for (const c of ccRows) byStep.set(c.stepNumber, c);
+    for (const st of stagedCc) {
+      if (st.payload) byStep.set(st.payload.stepNumber ?? st.stepNumber, st.payload);
+    }
+    return [...byStep.values()];
+  })();
+  const effectiveGc =
+    stagedGc.length > 0 ? (stagedGc[0]?.payload?.context ?? null) : (gcRow?.context ?? null);
+
+  // Build answer maps with live rows as baseline and staged rows overlaid on top
   const answerMap = new Map();
   for (const r of vrRows) {
     if (r.correctAnswer != null && r.correctAnswer !== STORED_IN_IMS_SENTINEL) {
@@ -797,6 +850,18 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
       answerMap.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
     }
   }
+  for (const st of stagedVr) {
+    const r = st.payload;
+    if (r && r.correctAnswer != null && r.correctAnswer !== STORED_IN_IMS_SENTINEL) {
+      answerMap.set(`${r.stepNumber}:${r.questionId}`, r.correctAnswer);
+    }
+  }
+  for (const st of stagedAi) {
+    const s = st.payload;
+    if (s && s.correctAnswer != null && s.correctAnswer !== STORED_IN_IMS_SENTINEL) {
+      answerMap.set(`${s.stepNumber}:${s.questionId}`, s.correctAnswer);
+    }
+  }
 
   const codeCheckMap = new Map();
   for (const cc of ccRows) {
@@ -804,15 +869,21 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
       codeCheckMap.set(cc.stepNumber, cc.referenceSolution);
     }
   }
+  for (const st of stagedCc) {
+    const cc = st.payload;
+    if (cc && cc.referenceSolution != null && cc.referenceSolution !== STORED_IN_IMS_SENTINEL) {
+      codeCheckMap.set(cc.stepNumber ?? st.stepNumber, cc.referenceSolution);
+    }
+  }
 
   const hydratedContent =
     typeof rulesVrContent === 'string' && rulesVrContent.trim().length > 0
       ? hydrateRulesVr(rulesVrContent, answerMap, codeCheckMap)
       : synthesizeRulesVrFromStored({
-          validationRules: vrRows,
-          validateAnswerSpecs: aiRows,
-          codeCheckSpecs: ccRows,
-          gradingContext: gcRow?.context ?? null,
+          validationRules: effectiveVrRows,
+          validateAnswerSpecs: effectiveAiRows,
+          codeCheckSpecs: effectiveCcRows,
+          gradingContext: effectiveGc,
         });
 
   return {
@@ -824,12 +895,19 @@ export async function executeHydrateRulesVr({ slug, rulesVrContent }) {
 /**
  * Shared DB-backed handler logic for `saveRulesVrAnswers(slug, rulesVrContent)`
  * used by both AuthorService and AuthorSageService.
+ *
+ * [#3483] Writes exclusively to `StagedRulesVrAnswers` so SAGE Studio saves,
+ * manual editor syncs, and QA PR commits NEVER mutate live Production grading
+ * tables (`TutorialValidationRules`, `ValidateAnswerSpecs`, `CodeCheckSpecs`).
+ * Staged answers are promoted into live tables only on Production content publish
+ * after the PR merges to `main`.
  */
 export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
   const lcSlug = String(slug || '').trim().toLowerCase();
   const { Tutorials, TutorialValidationRules, ValidateAnswerSpecs, CodeCheckSpecs } =
     cds.entities(NS);
-  const { SELECT, INSERT, DELETE } = cds.ql;
+  const { SELECT } = cds.ql;
+  const db = cds.db || (await cds.connect.to('db'));
 
   const tut = await SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug });
   if (!tut) {
@@ -846,16 +924,31 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     hadCleartextAnswers,
   } = sanitizeRulesVr(rulesVrContent);
 
-  // [#3422] Preserve existing @stored-in-ims answers in TutorialValidationRules only when
-  // the normalized question+options fingerprint matches the stored row.
+  // [#3422 / #3483] Preserve existing @stored-in-ims answers in TutorialValidationRules
+  // (preferring previously staged PR edits over live Production rows) only when
+  // the normalized question+options fingerprint matches.
   let resolvedVrByKey = new Map();
   if (validationRules.some((r) => r.correctAnswer === STORED_IN_IMS_SENTINEL)) {
-    const existingVr = await SELECT.from(TutorialValidationRules)
-      .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'options', 'correctAnswer', 'aiGrading')
-      .where({ tutorial_ID: tut.ID });
+    const [existingVr, stagedVr] = await Promise.all([
+      SELECT.from(TutorialValidationRules)
+        .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'options', 'correctAnswer', 'aiGrading')
+        .where({ tutorial_ID: tut.ID }),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+    ]);
+    const liveNonAi = existingVr.filter((r) => !r.aiGrading);
+    const combinedByKey = new Map();
+    for (const row of liveNonAi) {
+      combinedByKey.set(`${row.stepNumber}:${row.questionId}`, row);
+    }
+    for (const st of stagedVr) {
+      if (st.payload && !st.payload.aiGrading) {
+        combinedByKey.set(st.itemKey, st.payload);
+      }
+    }
     const vrCheck = verifyAndResolveSentinelAnswers(
       validationRules.filter((r) => !r.aiGrading),
-      existingVr.filter((r) => !r.aiGrading),
+      [...combinedByKey.values()],
+      liveNonAi,
     );
     if (!vrCheck.ok) {
       const err = new Error(vrCheck.mismatches.map((m) => m.detail).join(' '));
@@ -866,14 +959,30 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     resolvedVrByKey = vrCheck.resolvedAnswerByKey;
   }
 
-  // [#3422] Preserve existing @stored-in-ims answers in ValidateAnswerSpecs only when
-  // the normalized question fingerprint matches the stored row.
+  // [#3422 / #3483] Preserve existing @stored-in-ims answers in ValidateAnswerSpecs
+  // (staged overlaid on live) only when the normalized question fingerprint matches.
   let resolvedAiByKey = new Map();
   if (validateAnswerSpecs.some((s) => s.correctAnswer === STORED_IN_IMS_SENTINEL)) {
-    const existingAi = await SELECT.from(ValidateAnswerSpecs)
-      .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
-      .where({ tutorial_ID: tut.ID });
-    const aiCheck = verifyAndResolveSentinelAnswers(validateAnswerSpecs, existingAi);
+    const [existingAi, stagedAi] = await Promise.all([
+      SELECT.from(ValidateAnswerSpecs)
+        .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
+        .where({ tutorial_ID: tut.ID }),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+    ]);
+    const combinedAiByKey = new Map();
+    for (const row of existingAi) {
+      combinedAiByKey.set(`${row.stepNumber}:${row.questionId}`, row);
+    }
+    for (const st of stagedAi) {
+      if (st.payload) {
+        combinedAiByKey.set(st.itemKey, st.payload);
+      }
+    }
+    const aiCheck = verifyAndResolveSentinelAnswers(
+      validateAnswerSpecs,
+      [...combinedAiByKey.values()],
+      existingAi,
+    );
     if (!aiCheck.ok) {
       const err = new Error(aiCheck.mismatches.map((m) => m.detail).join(' '));
       err.code = 409;
@@ -883,23 +992,32 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
     resolvedAiByKey = aiCheck.resolvedAnswerByKey;
   }
 
-  // Preserve existing @stored-in-ims referenceSolution in CodeCheckSpecs (#3421)
+  // Preserve existing @stored-in-ims referenceSolution in CodeCheckSpecs (staged first, then live) (#3421 / #3483)
   const existingCcRefByStep = new Map();
   if (
     CodeCheckSpecs &&
     codeCheckSpecs.some((c) => c.referenceSolution === STORED_IN_IMS_SENTINEL)
   ) {
-    const existingCc = await SELECT.from(CodeCheckSpecs)
-      .columns('stepNumber', 'referenceSolution')
-      .where({ tutorial_ID: tut.ID });
+    const [existingCc, stagedCc] = await Promise.all([
+      SELECT.from(CodeCheckSpecs)
+        .columns('stepNumber', 'referenceSolution')
+        .where({ tutorial_ID: tut.ID }),
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC),
+    ]);
     for (const row of existingCc) {
       if (row.referenceSolution != null && row.referenceSolution !== STORED_IN_IMS_SENTINEL) {
         existingCcRefByStep.set(row.stepNumber, row.referenceSolution);
       }
     }
+    for (const st of stagedCc) {
+      const ref = st.payload?.referenceSolution;
+      if (ref != null && ref !== STORED_IN_IMS_SENTINEL) {
+        existingCcRefByStep.set(st.payload.stepNumber ?? st.stepNumber, ref);
+      }
+    }
   }
 
-  const vrEntries = validationRules.map((r) => {
+  const stagedVrItems = validationRules.map((r) => {
     const qid = String(r.questionId).slice(0, 100);
     const key = `${r.stepNumber}:${qid}`;
     let correctAnswer = r.correctAnswer ?? null;
@@ -907,72 +1025,78 @@ export async function executeSaveRulesVrAnswers({ slug, rulesVrContent }) {
       correctAnswer = resolvedVrByKey.get(key) ?? null;
     }
     return {
-      tutorial_ID: tut.ID,
+      itemKey: key,
       stepNumber: r.stepNumber,
-      questionId: qid,
-      questionText: (r.questionText || '').slice(0, 2000),
-      ruleType: (r.ruleType || '').slice(0, 50),
-      questionType: (r.questionType || '').slice(0, 20),
-      choiceMode: r.choiceMode || null,
-      options: r.options || null,
-      correctAnswer,
-      aiGrading: Boolean(r.aiGrading),
+      payload: {
+        stepNumber: r.stepNumber,
+        questionId: qid,
+        questionText: (r.questionText || '').slice(0, 2000),
+        ruleType: (r.ruleType || '').slice(0, 50),
+        questionType: (r.questionType || '').slice(0, 20),
+        choiceMode: r.choiceMode || null,
+        options: r.options || null,
+        correctAnswer,
+        aiGrading: Boolean(r.aiGrading),
+      },
     };
   });
 
-  const db = cds.db || (await cds.connect.to('db'));
-  await db.run(DELETE.from(TutorialValidationRules).where({ tutorial_ID: tut.ID }));
-  if (vrEntries.length > 0) {
-    await db.run(INSERT.into(TutorialValidationRules).entries(vrEntries));
-  }
-  if (validateAnswerSpecs.length > 0) {
-    await db.run(DELETE.from(ValidateAnswerSpecs).where({ tutorial_ID: tut.ID }));
-    await db.run(
-      INSERT.into(ValidateAnswerSpecs).entries(
-        validateAnswerSpecs.map((s) => ({
-          tutorial_ID: tut.ID,
-          stepNumber: s.stepNumber,
-          questionId: s.questionId,
-          questionText: s.questionText,
-          correctAnswer:
-            s.correctAnswer === STORED_IN_IMS_SENTINEL
-              ? resolvedAiByKey.get(`${s.stepNumber}:${s.questionId}`)
-              : s.correctAnswer,
-          ruleType: s.ruleType,
-          aiGrading: Boolean(s.aiGrading),
-          videoContext: null,
-        })),
-      ),
+  const stagedAiItems = validateAnswerSpecs.map((s) => {
+    const itemKey = `${s.stepNumber}:${s.questionId}`;
+    return {
+      itemKey,
+      stepNumber: s.stepNumber,
+      payload: {
+        stepNumber: s.stepNumber,
+        questionId: s.questionId,
+        questionText: s.questionText,
+        correctAnswer:
+          s.correctAnswer === STORED_IN_IMS_SENTINEL
+            ? resolvedAiByKey.get(itemKey)
+            : s.correctAnswer,
+        ruleType: s.ruleType,
+        aiGrading: Boolean(s.aiGrading),
+        videoContext: null,
+      },
+    };
+  });
+
+  const stagedCcItems = codeCheckSpecs.map((c) => {
+    const resolvedRef =
+      c.referenceSolution === STORED_IN_IMS_SENTINEL
+        ? (existingCcRefByStep.get(c.stepNumber) ?? null)
+        : (c.referenceSolution || null);
+    return {
+      itemKey: String(c.stepNumber),
+      stepNumber: c.stepNumber,
+      payload: {
+        stepNumber: c.stepNumber,
+        goal: c.goal,
+        language: c.language || null,
+        hints: Array.isArray(c.hints) ? c.hints : null,
+        allowFileUpload: Boolean(
+          c.allowFileUpload || (Array.isArray(c.files) && c.files.length > 0),
+        ),
+        files: Array.isArray(c.files) ? c.files : null,
+        referenceSolution: resolvedRef,
+      },
+    };
+  });
+
+  // Run against `db` (ambient CAP request transaction when invoked from OData
+  // AuthorService/AuthorSageService — avoids nested root `cds.tx()` SQLite lock
+  // contention inside an already-open action transaction).
+  await replaceStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE, stagedVrItems);
+  if (stagedAiItems.length > 0) {
+    await replaceStagedItems(
+      db,
+      lcSlug,
+      STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
+      stagedAiItems,
     );
   }
-
-  if (CodeCheckSpecs) {
-    await db.run(DELETE.from(CodeCheckSpecs).where({ tutorial_ID: tut.ID }));
-    if (codeCheckSpecs.length > 0) {
-      await db.run(
-        INSERT.into(CodeCheckSpecs).entries(
-          codeCheckSpecs.map((c) => {
-            const resolvedRef =
-              c.referenceSolution === STORED_IN_IMS_SENTINEL
-                ? (existingCcRefByStep.get(c.stepNumber) ?? null)
-                : (c.referenceSolution || null);
-            return {
-              tutorial_ID: tut.ID,
-              stepNumber: c.stepNumber,
-              goal: c.goal,
-              language: c.language || null,
-              hints: Array.isArray(c.hints) ? JSON.stringify(c.hints) : null,
-              allowFileUpload: Boolean(
-                c.allowFileUpload || (Array.isArray(c.files) && c.files.length > 0),
-              ),
-              files: Array.isArray(c.files) ? JSON.stringify(c.files) : null,
-              referenceSolution: resolvedRef,
-              hasReference: Boolean(resolvedRef),
-            };
-          }),
-        ),
-      );
-    }
+  if (CodeCheckSpecs && stagedCcItems.length > 0) {
+    await replaceStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.CODECHECK_SPEC, stagedCcItems);
   }
 
   return {

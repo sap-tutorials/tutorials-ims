@@ -123,7 +123,18 @@ export {
   computeProtectedMarkdownRanges,
   auditMarkdownNaming,
 } from './naming-queries.js';
-// rules-vr-ops.js (#1729 / #3421 / #3422 single-repo rules.vr hydration & save for srv + srv-sage)
+// staged-rules-vr-answers.js (#3420 / #3483 QA-isolated staging for single-repo rules.vr answers)
+export {
+  STAGED_ARTIFACT_KINDS,
+  loadStagedItems,
+  loadStagedItemsForSlugs,
+  listStagedSlugs,
+  replaceStagedItems,
+  upsertStagedItem,
+  deleteStagedItems,
+  deleteAllStagedForSlugs,
+} from './staged-rules-vr-answers.js';
+// rules-vr-ops.js (#1729 / #3421 / #3422 / #3483 single-repo rules.vr hydration & save for srv + srv-sage)
 export {
   STORED_IN_IMS_SENTINEL,
   computeQuestionFingerprint,
