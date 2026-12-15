@@ -1,0 +1,129 @@
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { BusyIndicator } from '@ui5/webcomponents-react/BusyIndicator';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
+import { Text } from '@ui5/webcomponents-react/Text';
+import StudioShellBar from './components/StudioShellBar';
+import CanvasPlaceholder from './components/CanvasPlaceholder';
+import PrefixManagerDialog from './components/PrefixManagerDialog';
+import SaveRevisionDialog from './components/SaveRevisionDialog';
+import { useOntologyStore } from './store/useOntologyStore';
+
+// Lazy-load Monaco Turtle editor into its dedicated `monaco` chunk
+const TurtleEditor = lazy(() => import('./components/TurtleEditor'));
+
+export default function App() {
+  const bootstrap = useOntologyStore((s) => s.bootstrap);
+  const isLoading = useOntologyStore((s) => s.isLoading);
+  const loadError = useOntologyStore((s) => s.loadError);
+  const notice = useOntologyStore((s) => s.notice);
+  const clearNotice = useOntologyStore((s) => s.clearNotice);
+
+  const [prefixDialogOpen, setPrefixDialogOpen] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [splitPercent, setSplitPercent] = useState(52);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialSlug = params.get('slug') || undefined;
+    void bootstrap(initialSlug);
+  }, [bootstrap]);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (!draggingRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitPercent(Math.min(78, Math.max(24, rawPct)));
+    };
+    const onPointerUp = () => {
+      draggingRef.current = false;
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, []);
+
+  return (
+    <div className="ontology-studio-shell">
+      <StudioShellBar
+        onOpenPrefixManager={() => setPrefixDialogOpen(true)}
+        onOpenSaveDialog={() => setSaveDialogOpen(true)}
+      />
+
+      {notice && (
+        <div className="studio-notice-bar">
+          <MessageStrip design={notice.design} onClose={clearNotice}>
+            {notice.text}
+          </MessageStrip>
+        </div>
+      )}
+
+      {loadError ? (
+        <main className="studio-error-state">
+          <MessageStrip design="Negative" hideCloseButton>
+            Could not load Knowledge Graph ontology: {loadError}
+          </MessageStrip>
+          <Button design="Emphasized" onClick={() => void bootstrap()}>
+            Retry
+          </Button>
+        </main>
+      ) : (
+        <main className="studio-workspace" ref={splitContainerRef}>
+          {isLoading && (
+            <div className="studio-loading-overlay">
+              <BusyIndicator active size="L" text="Loading Knowledge Graph ontology…" />
+            </div>
+          )}
+
+          <div className="split-left" style={{ width: `${splitPercent}%` }}>
+            <CanvasPlaceholder />
+          </div>
+
+          <div
+            className="split-divider"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Visual Canvas and Turtle Editor panes"
+            tabIndex={0}
+            onPointerDown={() => {
+              draggingRef.current = true;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setSplitPercent((p) => Math.max(24, p - 4));
+              if (e.key === 'ArrowRight') setSplitPercent((p) => Math.min(78, p + 4));
+            }}
+          />
+
+          <div className="split-right" style={{ width: `${100 - splitPercent}%` }}>
+            <Suspense
+              fallback={
+                <div className="monaco-loading">
+                  <Text>Loading Turtle 1.1 Editor…</Text>
+                </div>
+              }
+            >
+              <TurtleEditor />
+            </Suspense>
+          </div>
+        </main>
+      )}
+
+      <PrefixManagerDialog
+        open={prefixDialogOpen}
+        onClose={() => setPrefixDialogOpen(false)}
+      />
+
+      <SaveRevisionDialog
+        open={saveDialogOpen}
+        onClose={() => setSaveDialogOpen(false)}
+      />
+    </div>
+  );
+}
