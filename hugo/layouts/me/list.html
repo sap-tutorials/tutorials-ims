@@ -46,8 +46,7 @@
   // is set imperatively (template binding to UI5 boolean attrs is unreliable
   // per [feedback_ui5_dialog_open_imperative_only]).
   customElements.whenDefined('ui5-panel').then(function () {
-    function expandHashTarget() {
-      if (window.location.hash !== '#joule-memory') return;
+    function openJouleMemoryPanel() {
       var target = document.getElementById('joule-memory');
       if (!target) return;
       target.collapsed = false;
@@ -55,6 +54,11 @@
       if (typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+    }
+
+    function expandHashTarget() {
+      if (window.location.hash !== '#joule-memory') return;
+      openJouleMemoryPanel();
     }
 
     document.querySelectorAll('ui5-panel[data-panel]').forEach(function (p) {
@@ -73,6 +77,12 @@
 
     expandHashTarget();
     window.addEventListener('hashchange', expandHashTarget);
+    document.addEventListener('click', function (ev) {
+      var link = ev.target && ev.target.closest && ev.target.closest('a[href="/me/#joule-memory"], a[href="#joule-memory"]');
+      if (link) {
+        openJouleMemoryPanel();
+      }
+    });
   });
 </script>
 {{ end }}

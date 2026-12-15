@@ -40,6 +40,27 @@ function makeProfile(overrides: Record<string, any> = {}) {
   };
 }
 
+function jsonResponse(body: any, status = 200, extra: Record<string, any> = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    redirected: false,
+    headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+    json: async () => body,
+    ...extra,
+  };
+}
+
+function htmlResponse(status = 200, redirected = false) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    redirected,
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+  };
+}
+
 class FakeBroadcastChannel {
   static instances: FakeBroadcastChannel[] = [];
   name: string;
@@ -80,13 +101,14 @@ describe('JouleMemory.vue', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
   it('1. loads profile on mount, renders capacity counter, and highlights warning at >= 90%', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile({ count: 90, maxMemories: 100 }) };
+        return jsonResponse(makeProfile({ count: 90, maxMemories: 100 }));
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
@@ -96,7 +118,10 @@ describe('JouleMemory.vue', () => {
     await flushPromises();
     await wrapper.vm.$nextTick();
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/getDeveloperMemoryProfile()', expect.objectContaining({ credentials: 'include' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/getDeveloperMemoryProfile()',
+      expect.objectContaining({ credentials: 'include' })
+    );
     const cap = wrapper.find('[data-testid="memory-capacity"]');
     expect(cap.text()).toBe('90 / 100');
     expect(cap.classes()).toContain('joule-mem__capacity--warn');
@@ -116,11 +141,7 @@ describe('JouleMemory.vue', () => {
   });
 
   it('2. shows disabled platform banner when featureEnabled is false while keeping export & clear-all usable', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => makeProfile({ featureEnabled: false }),
-    })));
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(makeProfile({ featureEnabled: false }))));
 
     const wrapper = mount(JouleMemory);
     await flushPromises();
@@ -139,14 +160,13 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
   });
 
-  it('3. handles first-load error with Retry button and 401 sign-in message', async () => {
+  it('3. handles first-load error with Retry button and 401/redirected/200-HTML signed-out responses', async () => {
     let calls = 0;
-    const fetchMock = vi.fn(async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
       calls++;
-      if (calls === 1) return { ok: false, status: 500, json: async () => ({}) };
-      return { ok: true, status: 200, json: async () => makeProfile() };
-    });
-    vi.stubGlobal('fetch', fetchMock);
+      if (calls === 1) return jsonResponse({}, 500);
+      return jsonResponse(makeProfile());
+    }));
 
     const wrapper = mount(JouleMemory);
     await flushPromises();
@@ -161,11 +181,33 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
 
     // 401 path
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) })));
-    const authWrapper = mount(JouleMemory);
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({}, 401)));
+    const auth401 = mount(JouleMemory);
     await flushPromises();
-    expect(authWrapper.find('[data-testid="memory-auth-strip"]').text()).toContain('Please sign in');
-    authWrapper.unmount();
+    expect(auth401.find('[data-testid="memory-auth-strip"]').text()).toContain('Please sign in');
+    auth401.unmount();
+
+    // AppRouter 200 text/html login page path
+    vi.stubGlobal('fetch', vi.fn(async () => htmlResponse(200, false)));
+    const authHtml = mount(JouleMemory);
+    await flushPromises();
+    expect(authHtml.find('[data-testid="memory-auth-strip"]').exists()).toBe(true);
+    expect(authHtml.find('[data-testid="memory-load-error"]').exists()).toBe(false);
+    authHtml.unmount();
+
+    // AppRouter redirected login path on a mutation (session expired mid-session)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/getDeveloperMemoryProfile()') return jsonResponse(makeProfile());
+      if (url === '/api/addDeveloperMemory') return htmlResponse(200, true);
+      throw new Error(`unexpected: ${url}`);
+    }));
+    const expiredMutation = mount(JouleMemory);
+    await flushPromises();
+    (expiredMutation.vm as any).newContent = 'Uses SAP CAP';
+    await (expiredMutation.vm as any).onAddMemory();
+    await flushPromises();
+    expect(expiredMutation.find('[data-testid="memory-auth-strip"]').exists()).toBe(true);
+    expiredMutation.unmount();
   });
 
   it('4. toggles Enable/Pause & opt-in Auto-save switches, disables auto-save when paused, and reverts on 503', async () => {
@@ -173,13 +215,13 @@ describe('JouleMemory.vue', () => {
     let failSettings = false;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile() };
+        return jsonResponse(makeProfile());
       }
       if (url === '/api/setDeveloperMemorySettings') {
         const body = JSON.parse(init?.body as string);
         posts.push(body);
-        if (failSettings) return { ok: false, status: 503, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => body };
+        if (failSettings) return jsonResponse({}, 503);
+        return jsonResponse(body);
       }
       throw new Error(`unexpected: ${url}`);
     }));
@@ -222,41 +264,33 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
   });
 
-  it('5. filters grouped memories by category via <ui5-segmented-button>', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => makeProfile(),
-    })));
+  it('5. filters grouped memories by category via real DOM selection-change events on <ui5-segmented-button>', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(makeProfile())));
 
     const wrapper = mount(JouleMemory);
     await flushPromises();
 
     expect(wrapper.findAll('[data-memory-category]').length).toBe(2);
 
+    const segEl = wrapper.find('[data-testid="memory-category-filter"]').element;
+    const pickCategory = async (category: string) => {
+      const item = wrapper.find(`[data-category="${category}"]`).element;
+      segEl.dispatchEvent(new CustomEvent('selection-change', { detail: { selectedItems: [item] } }));
+      await wrapper.vm.$nextTick();
+    };
+
     // Select tech_stack
-    const seg = wrapper.find('[data-testid="memory-category-filter"]');
-    await (wrapper.vm as any).onFilterChange({
-      detail: { selectedItems: [{ dataset: { category: 'tech_stack' } }] },
-    });
-    await wrapper.vm.$nextTick();
+    await pickCategory('tech_stack');
     expect(wrapper.findAll('[data-memory-category]').length).toBe(1);
     expect(wrapper.find('[data-memory-category="tech_stack"]').exists()).toBe(true);
 
     // Select empty category -> empty-filtered copy
-    await (wrapper.vm as any).onFilterChange({
-      detail: { selectedItems: [{ dataset: { category: 'learning_goals' } }] },
-    });
-    await wrapper.vm.$nextTick();
+    await pickCategory('learning_goals');
     expect(wrapper.find('[data-testid="memory-empty-filtered"]').exists()).toBe(true);
 
     // Back to All
-    await (wrapper.vm as any).onFilterChange({
-      detail: { selectedItems: [{ dataset: { category: 'all' } }] },
-    });
-    await wrapper.vm.$nextTick();
+    await pickCategory('all');
     expect(wrapper.findAll('[data-memory-category]').length).toBe(2);
-    expect(seg.exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -268,11 +302,11 @@ describe('JouleMemory.vue', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
         profileCalls++;
-        return { ok: true, status: 200, json: async () => makeProfile() };
+        return jsonResponse(makeProfile());
       }
       if (url === '/api/addDeveloperMemory') {
         postedAdds.push(JSON.parse(init?.body as string));
-        return { ok: true, status: 200, json: async () => addResponse };
+        return jsonResponse(addResponse);
       }
       throw new Error(`unexpected: ${url}`);
     }));
@@ -302,9 +336,12 @@ describe('JouleMemory.vue', () => {
     expect(wrapper.find('[data-testid="memory-feedback"]').attributes('design')).toBe('Information');
     expect((wrapper.vm as any).newContent).toBe('');
 
-    // applied -> clears input, broadcasts, reloads profile, shows toast
+    // applied -> select category via real DOM change event, clears input, broadcasts, reloads profile, shows toast
     addResponse = { status: 'applied', action: 'created', memory: { ID: 'mem-3' } };
-    await (wrapper.vm as any).onAddCategoryChange({ detail: { selectedOption: { value: 'learning_goals' } } });
+    const addSelectEl = wrapper.find('[data-testid="memory-add-category"]').element;
+    addSelectEl.dispatchEvent(new CustomEvent('change', { detail: { selectedOption: { value: 'learning_goals' } } }));
+    await wrapper.vm.$nextTick();
+
     (wrapper.vm as any).newContent = 'Learning ABAP Cloud RAP';
     await (wrapper.vm as any).onAddMemory();
     await flushPromises();
@@ -317,17 +354,20 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
   });
 
-  it('7. handles inline Edit (applied, blocked, skipped, cancel) with imperative select sync', async () => {
+  it('7. handles inline Edit (applied, blocked, skipped, 404 stale refresh, cancel) via DOM events', async () => {
+    let updateStatus = 200;
     let updateResponse: any = { status: 'applied', action: 'updated' };
+    let profileCalls = 0;
     const postedUpdates: any[] = [];
 
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile() };
+        profileCalls++;
+        return jsonResponse(makeProfile());
       }
       if (url === '/api/updateDeveloperMemory') {
         postedUpdates.push(JSON.parse(init?.body as string));
-        return { ok: true, status: 200, json: async () => updateResponse };
+        return jsonResponse(updateResponse, updateStatus);
       }
       throw new Error(`unexpected: ${url}`);
     }));
@@ -343,16 +383,30 @@ describe('JouleMemory.vue', () => {
     expect(editSel.value).toBe('tech_stack');
 
     // Blocked stays in edit mode
+    updateStatus = 200;
     updateResponse = { status: 'blocked', userMessage: 'Blocked personal email.' };
     (wrapper.vm as any).editContent = 'Email is dev@example.com';
-    await (wrapper.vm as any).onSaveEdit(makeProfile().items[0]);
+    await wrapper.find('[data-testid="memory-edit-save"]').trigger('click');
     await flushPromises();
     expect((wrapper.vm as any).editingId).toBe('mem-1');
     expect(wrapper.find('[data-testid="memory-feedback"]').text()).toContain('Blocked personal email.');
 
+    // 404 exits edit mode, shows stale-memory notice, and refreshes profile
+    updateStatus = 404;
+    updateResponse = { error: { message: 'Memory not found' } };
+    const before404Calls = profileCalls;
+    await wrapper.find('[data-testid="memory-edit-save"]').trigger('click');
+    await flushPromises();
+    expect((wrapper.vm as any).editingId).toBeNull();
+    expect(wrapper.find('[data-testid="memory-feedback"]').text()).toContain('already deleted');
+    expect(profileCalls).toBe(before404Calls + 1);
+
     // Skipped exits edit mode with Information strip
+    updateStatus = 200;
     updateResponse = { status: 'skipped', userMessage: 'No change needed.' };
-    await (wrapper.vm as any).onSaveEdit(makeProfile().items[0]);
+    await wrapper.find('[data-testid="memory-edit-mem-1"]').trigger('click');
+    await wrapper.vm.$nextTick();
+    await wrapper.find('[data-testid="memory-edit-save"]').trigger('click');
     await flushPromises();
     expect((wrapper.vm as any).editingId).toBeNull();
     expect(wrapper.find('[data-testid="memory-feedback"]').attributes('design')).toBe('Information');
@@ -363,13 +417,17 @@ describe('JouleMemory.vue', () => {
     await wrapper.find('[data-testid="memory-edit-cancel"]').trigger('click');
     expect((wrapper.vm as any).editingId).toBeNull();
 
-    // Start edit + Applied
+    // Start edit + real DOM change on edit <ui5-select> + Applied
+    updateStatus = 200;
     updateResponse = { status: 'applied', action: 'updated' };
     await wrapper.find('[data-testid="memory-edit-mem-1"]').trigger('click');
     await wrapper.vm.$nextTick();
-    (wrapper.vm as any).onEditCategoryChange({ detail: { selectedOption: { value: 'response_preferences' } } });
+    wrapper.find('[data-testid="memory-edit-category"]').element.dispatchEvent(
+      new CustomEvent('change', { detail: { selectedOption: { value: 'response_preferences' } } })
+    );
+    await wrapper.vm.$nextTick();
     (wrapper.vm as any).editContent = 'Prefers TypeScript CAP examples';
-    await (wrapper.vm as any).onSaveEdit(makeProfile().items[0]);
+    await wrapper.find('[data-testid="memory-edit-save"]').trigger('click');
     await flushPromises();
 
     expect(postedUpdates.at(-1)).toEqual({
@@ -382,17 +440,18 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
   });
 
-  it('8. deletes a memory with hard: true and surfaces delete errors', async () => {
-    let failDelete = false;
+  it('8. deletes a memory with hard: true, refreshes on 404, and surfaces 500 errors', async () => {
+    let deleteStatus = 200;
+    let profileCalls = 0;
     const postedDeletes: any[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile() };
+        profileCalls++;
+        return jsonResponse(makeProfile());
       }
       if (url === '/api/deleteDeveloperMemory') {
         postedDeletes.push(JSON.parse(init?.body as string));
-        if (failDelete) return { ok: false, status: 500, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => ({ status: 'applied' }) };
+        return jsonResponse(deleteStatus === 200 ? { status: 'applied' } : {}, deleteStatus);
       }
       throw new Error(`unexpected: ${url}`);
     }));
@@ -405,7 +464,16 @@ describe('JouleMemory.vue', () => {
     expect(postedDeletes[0]).toEqual({ memoryId: 'mem-2', hard: true });
     expect((wrapper.vm as any).toastMessage).toBe('Memory deleted.');
 
-    failDelete = true;
+    // 404 refreshes profile and informs user
+    deleteStatus = 404;
+    const before404Calls = profileCalls;
+    await wrapper.find('[data-testid="memory-delete-mem-1"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-feedback"]').text()).toContain('already deleted');
+    expect(profileCalls).toBe(before404Calls + 1);
+
+    // 500 error
+    deleteStatus = 500;
     await wrapper.find('[data-testid="memory-delete-mem-1"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="memory-feedback"]').text()).toContain('Could not delete memory');
@@ -418,12 +486,12 @@ describe('JouleMemory.vue', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile({ items: currentItems, count: currentItems.length }) };
+        return jsonResponse(makeProfile({ items: currentItems, count: currentItems.length }));
       }
       if (url === '/api/clearAllDeveloperMemories') {
         clearCalled++;
         currentItems = [];
-        return { ok: true, status: 200, json: async () => ({ deletedCount: 2 }) };
+        return jsonResponse({ deletedCount: 2 });
       }
       throw new Error(`unexpected: ${url}`);
     }));
@@ -456,83 +524,71 @@ describe('JouleMemory.vue', () => {
     wrapper.unmount();
   });
 
-  it('10. exports JSON and Markdown with deferred URL.revokeObjectURL', async () => {
+  it('10. exports JSON and Markdown with deferred URL.revokeObjectURL while preserving constructible URL', async () => {
     vi.useFakeTimers();
-    const createUrlSpy = vi.fn(() => 'blob:mock-memory-url');
-    const revokeUrlSpy = vi.fn();
-    vi.stubGlobal('URL', {
-      ...URL,
-      createObjectURL: createUrlSpy,
-      revokeObjectURL: revokeUrlSpy,
-    });
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-memory-url');
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    // Verify global URL remains constructible
+    expect(new URL('https://developers.sap.com/me/#joule-memory').hash).toBe('#joule-memory');
 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/getDeveloperMemoryProfile()') {
-        return { ok: true, status: 200, json: async () => makeProfile() };
+        return jsonResponse(makeProfile());
       }
       if (url === "/api/exportDeveloperMemories(format='json')") {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            filename: 'joule-memory-2026-12-15.json',
-            mimeType: 'application/json;charset=utf-8',
-            content: '{"memories":[]}',
-          }),
-        };
+        return jsonResponse({
+          filename: 'joule-memory-2026-12-15.json',
+          mimeType: 'application/json;charset=utf-8',
+          content: '{"memories":[]}',
+        });
       }
       if (url === "/api/exportDeveloperMemories(format='markdown')") {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            filename: 'joule-memory-2026-12-15.md',
-            mimeType: 'text/markdown;charset=utf-8',
-            content: '# Joule Developer Memory Export',
-          }),
-        };
+        return jsonResponse({
+          filename: 'joule-memory-2026-12-15.md',
+          mimeType: 'text/markdown;charset=utf-8',
+          content: '# Joule Developer Memory Export',
+        });
       }
       throw new Error(`unexpected: ${url}`);
     }));
 
     const wrapper = mount(JouleMemory);
-    await flushPromises();
+    try {
+      await flushPromises();
 
-    await wrapper.find('[data-testid="memory-export-json"]').trigger('click');
-    await flushPromises();
-    expect(createUrlSpy).toHaveBeenCalledTimes(1);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    // Must be deferred, NOT revoked synchronously
-    expect(revokeUrlSpy).not.toHaveBeenCalled();
-    vi.runAllTimers();
-    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-memory-url');
+      await wrapper.find('[data-testid="memory-export-json"]').trigger('click');
+      await flushPromises();
+      expect(createUrlSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      // Must be deferred, NOT revoked synchronously
+      expect(revokeUrlSpy).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-memory-url');
 
-    await wrapper.find('[data-testid="memory-export-markdown"]').trigger('click');
-    await flushPromises();
-    expect(createUrlSpy).toHaveBeenCalledTimes(2);
-    expect(clickSpy).toHaveBeenCalledTimes(2);
-    expect(revokeUrlSpy).toHaveBeenCalledTimes(1);
-    vi.runAllTimers();
-    expect(revokeUrlSpy).toHaveBeenCalledTimes(2);
-
-    vi.useRealTimers();
-    wrapper.unmount();
+      await wrapper.find('[data-testid="memory-export-markdown"]').trigger('click');
+      await flushPromises();
+      expect(createUrlSpy).toHaveBeenCalledTimes(2);
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+      expect(revokeUrlSpy).toHaveBeenCalledTimes(1);
+      vi.runAllTimers();
+      expect(revokeUrlSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      wrapper.unmount();
+    }
   });
 
   it('11. validates conceptSlug before rendering /concepts/<slug>/ anchors', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => makeProfile({
-        count: 3,
-        items: [
-          { ID: 'm-ok', category: 'tech_stack', content: 'Uses CAP', source: 'manual', conceptSlug: 'abap-cloud', conceptName: 'ABAP Cloud' },
-          { ID: 'm-xss', category: 'tech_stack', content: 'Unsafe 1', source: 'manual', conceptSlug: 'javascript:alert(1)', conceptName: 'XSS' },
-          { ID: 'm-trav', category: 'tech_stack', content: 'Unsafe 2', source: 'manual', conceptSlug: '../admin', conceptName: 'Traversal' },
-        ],
-      }),
-    })));
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(makeProfile({
+      count: 3,
+      items: [
+        { ID: 'm-ok', category: 'tech_stack', content: 'Uses CAP', source: 'manual', conceptSlug: 'abap-cloud', conceptName: 'ABAP Cloud' },
+        { ID: 'm-xss', category: 'tech_stack', content: 'Unsafe 1', source: 'manual', conceptSlug: 'javascript:alert(1)', conceptName: 'XSS' },
+        { ID: 'm-trav', category: 'tech_stack', content: 'Unsafe 2', source: 'manual', conceptSlug: '../admin', conceptName: 'Traversal' },
+      ],
+    }))));
 
     const wrapper = mount(JouleMemory);
     await flushPromises();
@@ -549,14 +605,10 @@ describe('JouleMemory.vue', () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls++;
       const content = calls === 1 ? 'Uses CAP' : 'Uses CAP + Fiori Elements';
-      return {
-        ok: true,
-        status: 200,
-        json: async () => makeProfile({
-          count: 1,
-          items: [{ ID: 'm1', category: 'tech_stack', content, source: 'chat_explicit' }],
-        }),
-      };
+      return jsonResponse(makeProfile({
+        count: 1,
+        items: [{ ID: 'm1', category: 'tech_stack', content, source: 'chat_explicit' }],
+      }));
     }));
 
     const wrapper = mount(JouleMemory);

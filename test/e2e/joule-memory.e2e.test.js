@@ -44,9 +44,7 @@ describe.skipIf(!hasBaseUrl())('e2e: Joule Memory (/me/#joule-memory + /admin-ui
     }
   });
 
-  it('hydrates Joule Memory island on /me/#joule-memory when signed in', async () => {
-    if (!hasCredentials()) return;
-
+  it.skipIf(!hasCredentials())('hydrates Joule Memory island on /me/#joule-memory when signed in', async () => {
     const { context, page } = await newPage(browser, { authenticated: true });
     try {
       await page.goto('/me/#joule-memory', { waitUntil: 'domcontentloaded' });
@@ -59,9 +57,7 @@ describe.skipIf(!hasBaseUrl())('e2e: Joule Memory (/me/#joule-memory + /admin-ui
     }
   });
 
-  it('/admin-ui/#joule renders the four Joule Memory settings controls', async () => {
-    if (!hasCredentials()) return;
-
+  it.skipIf(!hasCredentials())('/admin-ui/#joule renders the four Joule Memory settings controls', async () => {
     const { context, page } = await newPage(browser, { authenticated: true });
     try {
       await page.route('**/admin/ChatSettings/AdminService.availableModels()', (route) => route.fulfill({

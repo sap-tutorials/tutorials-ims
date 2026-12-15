@@ -382,7 +382,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
-import { csrfFetch } from '@shared/csrf-fetch';
+import { csrfFetch, CsrfFetchError } from '@shared/csrf-fetch';
 
 export type MemoryCategoryKey =
   | 'tech_stack'
@@ -578,6 +578,23 @@ function broadcastMemoryChanged() {
   }
 }
 
+function isUnauthenticatedResponse(res: Response | any): boolean {
+  if (!res) return false;
+  if (res.status === 401 || res.redirected) return true;
+  if (!res.ok) return false;
+  const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+  return !ct.includes('application/json');
+}
+
+function markUnauthenticated() {
+  requiresAuth.value = true;
+  loaded.value = false;
+  loadError.value = null;
+  editingId.value = null;
+  feedback.value = null;
+  closeClearDialog();
+}
+
 function applyProfile(data: MemoryProfileResponse) {
   featureEnabled.value = Boolean(data.featureEnabled);
   implicitCaptureAvailable.value = data.implicitCaptureAvailable !== false;
@@ -609,9 +626,8 @@ async function loadProfile(opts: { silent?: boolean } = {}) {
       credentials: 'include',
     });
     if (seq !== loadSeq) return;
-    if (res.status === 401) {
-      requiresAuth.value = true;
-      loaded.value = false;
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
       return;
     }
     if (!res.ok) {
@@ -662,6 +678,12 @@ async function persistSettings(nextEnabled: boolean, nextAuto: boolean) {
         autoCaptureEnabled: nextAuto,
       }),
     });
+    if (isUnauthenticatedResponse(res)) {
+      memoryEnabled.value = prevEnabled;
+      autoCaptureEnabled.value = prevAuto;
+      markUnauthenticated();
+      return;
+    }
     if (!res.ok) {
       memoryEnabled.value = prevEnabled;
       autoCaptureEnabled.value = prevAuto;
@@ -678,9 +700,13 @@ async function persistSettings(nextEnabled: boolean, nextAuto: boolean) {
     autoCaptureEnabled.value = Boolean(data.autoCaptureEnabled);
     broadcastMemoryChanged();
     showToast('Memory settings updated.');
-  } catch {
+  } catch (err) {
     memoryEnabled.value = prevEnabled;
     autoCaptureEnabled.value = prevAuto;
+    if (err instanceof CsrfFetchError && isUnauthenticatedResponse(err.response)) {
+      markUnauthenticated();
+      return;
+    }
     feedback.value = {
       design: 'Negative',
       message: 'Could not update memory settings. Please try again.',
@@ -744,6 +770,10 @@ async function onAddMemory() {
         content: trimmed,
       }),
     });
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
+      return;
+    }
     let data: any = null;
     try { data = await res.json(); } catch { /* ignore */ }
 
@@ -773,7 +803,11 @@ async function onAddMemory() {
     broadcastMemoryChanged();
     await loadProfile({ silent: true });
     showToast('Memory saved.');
-  } catch {
+  } catch (err) {
+    if (err instanceof CsrfFetchError && isUnauthenticatedResponse(err.response)) {
+      markUnauthenticated();
+      return;
+    }
     feedback.value = {
       design: 'Negative',
       message: 'Could not save memory. Please try again.',
@@ -842,6 +876,19 @@ async function onSaveEdit(item: MemoryItem) {
         content: trimmed,
       }),
     });
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
+      return;
+    }
+    if (res.status === 404) {
+      editingId.value = null;
+      feedback.value = {
+        design: 'Information',
+        message: 'This memory was already deleted.',
+      };
+      await loadProfile({ silent: true });
+      return;
+    }
     let data: any = null;
     try { data = await res.json(); } catch { /* ignore */ }
 
@@ -871,7 +918,11 @@ async function onSaveEdit(item: MemoryItem) {
     broadcastMemoryChanged();
     await loadProfile({ silent: true });
     showToast('Memory updated.');
-  } catch {
+  } catch (err) {
+    if (err instanceof CsrfFetchError && isUnauthenticatedResponse(err.response)) {
+      markUnauthenticated();
+      return;
+    }
     feedback.value = {
       design: 'Negative',
       message: 'Could not update memory. Please try again.',
@@ -892,6 +943,21 @@ async function onDeleteMemory(item: MemoryItem) {
       credentials: 'include',
       body: JSON.stringify({ memoryId: item.ID, hard: true }),
     });
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
+      return;
+    }
+    if (res.status === 404) {
+      if (editingId.value === item.ID) {
+        editingId.value = null;
+      }
+      feedback.value = {
+        design: 'Information',
+        message: 'This memory was already deleted.',
+      };
+      await loadProfile({ silent: true });
+      return;
+    }
     if (!res.ok) {
       feedback.value = {
         design: 'Negative',
@@ -907,7 +973,11 @@ async function onDeleteMemory(item: MemoryItem) {
     broadcastMemoryChanged();
     await loadProfile({ silent: true });
     showToast('Memory deleted.');
-  } catch {
+  } catch (err) {
+    if (err instanceof CsrfFetchError && isUnauthenticatedResponse(err.response)) {
+      markUnauthenticated();
+      return;
+    }
     feedback.value = {
       design: 'Negative',
       message: 'Could not delete memory. Please try again.',
@@ -926,6 +996,10 @@ async function onExport(format: 'json' | 'markdown') {
       headers: { Accept: 'application/json' },
       credentials: 'include',
     });
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
+      return;
+    }
     if (!res.ok) {
       feedback.value = {
         design: 'Negative',
@@ -992,6 +1066,10 @@ async function confirmClearAll() {
       credentials: 'include',
       body: '{}',
     });
+    if (isUnauthenticatedResponse(res)) {
+      markUnauthenticated();
+      return;
+    }
     if (!res.ok) {
       closeClearDialog();
       feedback.value = {
@@ -1005,8 +1083,12 @@ async function confirmClearAll() {
     broadcastMemoryChanged();
     await loadProfile({ silent: true });
     showToast('All memories cleared.');
-  } catch {
+  } catch (err) {
     closeClearDialog();
+    if (err instanceof CsrfFetchError && isUnauthenticatedResponse(err.response)) {
+      markUnauthenticated();
+      return;
+    }
     feedback.value = {
       design: 'Negative',
       message: 'Could not clear memories. Please try again.',
