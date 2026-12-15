@@ -75,6 +75,50 @@ export interface OntologySaveResult {
   syncedToKge: boolean;
 }
 
+export interface ClassInstanceItem {
+  iri: string;
+  slug: string;
+  label: string;
+  altLabels: string[];
+  governanceBadge: string | null;
+}
+
+export interface ClassInstancePreview {
+  classIri: string;
+  source: 'hana-kge' | 'cds-fallback' | string;
+  totalReturned: number;
+  items: ClassInstanceItem[];
+}
+
+export interface HanaColumnInfo {
+  name: string;
+  type: string;
+  isKey: boolean;
+}
+
+export interface HanaMappingTarget {
+  cdsEntityName: string;
+  hanaTableName: string;
+  columns: HanaColumnInfo[];
+}
+
+export type OntologyMappingKind = 'PRIMARY_TABLE' | 'LEFT_JOIN_ENRICHMENT' | 'JOIN_EDGE';
+
+export interface UpsertTableMappingParams {
+  slug: string;
+  mappingId?: string;
+  subjectClassIri: string;
+  predicateIri?: string | null;
+  mappingKind: OntologyMappingKind;
+  cdsEntityName: string;
+  hanaTableName?: string;
+  keyColumn?: string;
+  valueColumn?: string;
+  uriTemplate?: string;
+  projectionModule?: string;
+  notes?: string;
+}
+
 function escapeODataString(val: string): string {
   return encodeURIComponent(val.replace(/'/g, "''"));
 }
@@ -268,4 +312,67 @@ export async function saveOntologyDiagramApi(params: {
   });
   const data = await parseODataJson<unknown>(res, 'saveOntologyDiagram');
   return unwrapOData<OntologyDiagramDto>(data);
+}
+
+export async function fetchPreviewClassInstances(
+  slug: string,
+  classIri: string,
+  limit = 15,
+  signal?: AbortSignal
+): Promise<ClassInstancePreview> {
+  const safeSlug = escapeODataString(slug.trim().toLowerCase() || 'core');
+  const safeIri = escapeODataString(classIri.trim());
+  const safeLimit = Math.min(Math.max(1, Math.floor(limit) || 15), 25);
+  const res = await fetch(
+    `/graph/previewClassInstances(slug='${safeSlug}',classIri='${safeIri}',limit=${safeLimit})`,
+    {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    }
+  );
+  const data = await parseODataJson<unknown>(res, `previewClassInstances(${classIri})`);
+  return unwrapOData<ClassInstancePreview>(data);
+}
+
+export async function fetchIntrospectHanaMappingTargets(): Promise<HanaMappingTarget[]> {
+  const res = await fetch('/graph/introspectHanaMappingTargets()', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseODataJson<unknown>(res, 'introspectHanaMappingTargets');
+  const list = unwrapOData<HanaMappingTarget[]>(data);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function upsertTableMappingApi(
+  params: UpsertTableMappingParams
+): Promise<OntologyTableMappingDto> {
+  const res = await csrfFetch('/graph/upsertTableMapping', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseODataJson<unknown>(res, 'upsertTableMapping');
+  return unwrapOData<OntologyTableMappingDto>(data);
+}
+
+export async function deleteTableMappingApi(
+  mappingId: string
+): Promise<{ deleted: boolean }> {
+  const res = await csrfFetch('/graph/deleteTableMapping', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ mappingId }),
+  });
+  const data = await parseODataJson<unknown>(res, 'deleteTableMapping');
+  return unwrapOData<{ deleted: boolean }>(data);
 }

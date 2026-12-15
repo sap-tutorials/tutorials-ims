@@ -557,6 +557,58 @@ function setLiteral(store, subjectNode, predicateIri, value, datatypeIri = null)
 }
 
 /**
+ * Toggle an `rdf:type` characteristic flag (`owl:SymmetricProperty`,
+ * `owl:TransitiveProperty`, `owl:FunctionalProperty`) on `subjectNode`.
+ * Supports truthy values for backwards-compatible `CREATE_OBJECT_PROPERTY` callers
+ * while explicitly clearing when `enabled === false`.
+ */
+function setRdfTypeFlag(store, subjectNode, typeIri, enabled) {
+  if (enabled === false) {
+    for (const q of store.getQuads(subjectNode, namedNode(RDF_TYPE), namedNode(typeIri), null)) {
+      store.removeQuad(q);
+    }
+  } else if (enabled) {
+    store.addQuad(quad(subjectNode, namedNode(RDF_TYPE), namedNode(typeIri)));
+  }
+}
+
+const INTEGER_DATATYPES = new Set([
+  `${NS.XSD}integer`,
+  `${NS.XSD}int`,
+  `${NS.XSD}long`,
+  `${NS.XSD}short`,
+  `${NS.XSD}nonNegativeInteger`,
+  `${NS.XSD}positiveInteger`,
+]);
+
+const DECIMAL_DATATYPES = new Set([
+  `${NS.XSD}decimal`,
+  `${NS.XSD}float`,
+  `${NS.XSD}double`,
+]);
+
+/**
+ * Create an RDF literal for a `sh:in` list member, preserving typed XSD
+ * literals (integers, decimals, booleans, URIs) when matching `datatypeIri`.
+ */
+function createShaclInLiteral(rawValue, datatypeIri) {
+  const str = String(rawValue);
+  if (datatypeIri && INTEGER_DATATYPES.has(datatypeIri) && /^-?\d+$/.test(str)) {
+    return literal(str, namedNode(datatypeIri));
+  }
+  if (datatypeIri && DECIMAL_DATATYPES.has(datatypeIri) && /^-?\d+(?:\.\d+)?$/.test(str)) {
+    return literal(str, namedNode(datatypeIri));
+  }
+  if (datatypeIri === `${NS.XSD}boolean` && (str === 'true' || str === 'false')) {
+    return literal(str, namedNode(datatypeIri));
+  }
+  if (datatypeIri === `${NS.XSD}anyURI`) {
+    return literal(str, namedNode(datatypeIri));
+  }
+  return literal(str);
+}
+
+/**
  * Write `rdfs:domain` or `rdfs:range` — uses a single IRI when length === 1,
  * or an `owl:Class` + `owl:unionOf` blank node when length > 1.
  */
@@ -719,23 +771,55 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       return { store, prefixes, mutated: removed };
     }
 
-    case 'CREATE_OBJECT_PROPERTY': {
+    case 'CREATE_OBJECT_PROPERTY':
+    case 'UPSERT_OBJECT_PROPERTY': {
       const iri = resolve(command.iri);
-      if (!iri) throw new TypeError('CREATE_OBJECT_PROPERTY requires iri');
+      if (!iri) throw new TypeError(`${type} requires iri`);
       const subj = namedNode(iri);
+      const isUpsert = type === 'UPSERT_OBJECT_PROPERTY';
       store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_OBJ_PROP)));
-      if (command.isSymmetric) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_SYM_PROP)));
-      if (command.isTransitive) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_TRANS_PROP)));
-      if (command.isFunctional) store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP)));
-      if (command.label) setLiteral(store, subj, RDFS_LABEL, command.label);
-      if (command.comment !== undefined) setLiteral(store, subj, RDFS_COMMENT, command.comment);
-      if (command.domainIris) setDomainOrRange(store, subj, RDFS_DOMAIN, command.domainIris.map(resolve));
-      if (command.rangeIris) setDomainOrRange(store, subj, RDFS_RANGE, command.rangeIris.map(resolve));
-      if (command.superPropertyIri) {
-        store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+      setRdfTypeFlag(store, subj, OWL_SYM_PROP, command.isSymmetric);
+      setRdfTypeFlag(store, subj, OWL_TRANS_PROP, command.isTransitive);
+      setRdfTypeFlag(store, subj, OWL_FUNC_PROP, command.isFunctional);
+      if (isUpsert) {
+        if (command.label !== undefined) setLiteral(store, subj, RDFS_LABEL, command.label);
+      } else if (command.label) {
+        setLiteral(store, subj, RDFS_LABEL, command.label);
       }
-      if (command.inverseOfIri) {
-        store.addQuad(quad(subj, namedNode(OWL_INVERSE_OF), namedNode(resolve(command.inverseOfIri))));
+      if (command.comment !== undefined) setLiteral(store, subj, RDFS_COMMENT, command.comment);
+      if (command.domainIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_DOMAIN, (command.domainIris || []).map(resolve));
+      }
+      if (command.rangeIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_RANGE, (command.rangeIris || []).map(resolve));
+      }
+      if (command.superPropertyIris !== undefined) {
+        for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+          store.removeQuad(q);
+        }
+        for (const rawSup of command.superPropertyIris || []) {
+          const sup = resolve(rawSup);
+          if (sup) store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(sup)));
+        }
+      } else if (command.superPropertyIri !== undefined) {
+        if (!command.superPropertyIri) {
+          for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+            store.removeQuad(q);
+          }
+        } else {
+          // Additive for single superPropertyIri so multi-parent hierarchies are never wiped
+          store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+        }
+      }
+      if (command.inverseOfIri !== undefined) {
+        if (isUpsert || !command.inverseOfIri) {
+          for (const q of store.getQuads(subj, namedNode(OWL_INVERSE_OF), null, null)) {
+            store.removeQuad(q);
+          }
+        }
+        if (command.inverseOfIri) {
+          store.addQuad(quad(subj, namedNode(OWL_INVERSE_OF), namedNode(resolve(command.inverseOfIri))));
+        }
       }
       return { store, prefixes, mutated: true };
     }
@@ -749,6 +833,28 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
         store.removeQuad(q);
         if (q.object.termType === 'BlankNode') removeBlankSubtree(store, q.object);
       }
+      // Clean up incoming property references (owl:inverseOf, rdfs:subPropertyOf)
+      for (const predIri of [OWL_INVERSE_OF, RDFS_SUBPROP]) {
+        for (const q of store.getQuads(null, namedNode(predIri), subj, null)) {
+          store.removeQuad(q);
+        }
+      }
+      // Optionally remove all sh:PropertyShape blank nodes referencing this property across classes
+      if (command.removeShapes) {
+        const shapeNodes = store
+          .getQuads(null, namedNode(SH_PATH), subj, null)
+          .map((q) => q.subject);
+        for (const shapeNode of shapeNodes) {
+          for (const ownerQuad of store.getQuads(null, namedNode(SH_PROPERTY), shapeNode, null)) {
+            store.removeQuad(ownerQuad);
+          }
+          if (shapeNode.termType === 'BlankNode') {
+            removeBlankSubtree(store, shapeNode);
+          } else {
+            for (const q of store.getQuads(shapeNode, null, null, null)) store.removeQuad(q);
+          }
+        }
+      }
       return { store, prefixes, mutated: true };
     }
 
@@ -757,19 +863,31 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
       if (!iri) throw new TypeError('UPSERT_DATATYPE_PROPERTY requires iri');
       const subj = namedNode(iri);
       store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_DATA_PROP)));
-      if (command.isFunctional === true) {
-        store.addQuad(quad(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP)));
-      } else if (command.isFunctional === false) {
-        for (const q of store.getQuads(subj, namedNode(RDF_TYPE), namedNode(OWL_FUNC_PROP), null)) {
-          store.removeQuad(q);
-        }
-      }
+      setRdfTypeFlag(store, subj, OWL_FUNC_PROP, command.isFunctional);
       if (command.label !== undefined) setLiteral(store, subj, RDFS_LABEL, command.label);
       if (command.comment !== undefined) setLiteral(store, subj, RDFS_COMMENT, command.comment);
-      if (command.domainIris) setDomainOrRange(store, subj, RDFS_DOMAIN, command.domainIris.map(resolve));
-      if (command.rangeIri) setDomainOrRange(store, subj, RDFS_RANGE, [resolve(command.rangeIri)]);
-      if (command.superPropertyIri) {
-        store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+      if (command.domainIris !== undefined) {
+        setDomainOrRange(store, subj, RDFS_DOMAIN, (command.domainIris || []).map(resolve));
+      }
+      if (command.rangeIri !== undefined) {
+        setDomainOrRange(store, subj, RDFS_RANGE, command.rangeIri ? [resolve(command.rangeIri)] : []);
+      }
+      if (command.superPropertyIris !== undefined) {
+        for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+          store.removeQuad(q);
+        }
+        for (const rawSup of command.superPropertyIris || []) {
+          const sup = resolve(rawSup);
+          if (sup) store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(sup)));
+        }
+      } else if (command.superPropertyIri !== undefined) {
+        if (!command.superPropertyIri) {
+          for (const q of store.getQuads(subj, namedNode(RDFS_SUBPROP), null, null)) {
+            store.removeQuad(q);
+          }
+        } else {
+          store.addQuad(quad(subj, namedNode(RDFS_SUBPROP), namedNode(resolve(command.superPropertyIri))));
+        }
       }
       return { store, prefixes, mutated: true };
     }
@@ -844,7 +962,12 @@ export function applySemanticCommand(store, prefixes = DEFAULT_PREFIXES, command
           if (q.object.termType === 'BlankNode') removeBlankSubtree(store, q.object);
         }
         if (Array.isArray(command.inValues) && command.inValues.length > 0) {
-          const head = writeRdfList(store, command.inValues.map((v) => literal(String(v))));
+          const dtQuad = store.getQuads(existingShape, namedNode(SH_DATATYPE), null, null)[0];
+          const effectiveDt = dtQuad?.object?.termType === 'NamedNode' ? dtQuad.object.value : null;
+          const head = writeRdfList(
+            store,
+            command.inValues.map((v) => createShaclInLiteral(v, effectiveDt))
+          );
           store.addQuad(quad(existingShape, namedNode(SH_IN), head));
         }
       }

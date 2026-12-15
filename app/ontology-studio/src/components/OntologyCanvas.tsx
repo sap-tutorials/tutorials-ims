@@ -659,6 +659,17 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
                 propIri
               );
               requestRevealLine(line, 1);
+            } else if (edge.source) {
+              setSelectedIri(edge.source);
+              const srcCls = useOntologyStore
+                .getState()
+                .classes.find((c) => c.iri === edge.source);
+              const line = findSubjectLine(
+                useOntologyStore.getState().turtleSource,
+                srcCls?.curie || edge.source,
+                edge.source
+              );
+              requestRevealLine(line, 1);
             }
           }}
           fitView
