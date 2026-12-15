@@ -13,6 +13,7 @@ import copyIcon from '@ui5/webcomponents-icons/dist/copy.js';
 import sourceCodeIcon from '@ui5/webcomponents-icons/dist/source-code.js';
 import tableViewIcon from '@ui5/webcomponents-icons/dist/table-view.js';
 import databaseIcon from '@ui5/webcomponents-icons/dist/database.js';
+import commandLineIcon from '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
 import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
 import addIcon from '@ui5/webcomponents-icons/dist/add.js';
 import editIcon from '@ui5/webcomponents-icons/dist/edit.js';
@@ -27,6 +28,7 @@ import {
 } from '@tutorials/ontology/rdf-model.js';
 import { useOntologyStore } from '../../store/useOntologyStore';
 import { findSubjectLine } from '../../editor/turtle-language';
+import { generateClassSparqlQuery } from '../../lib/sparql-presets';
 import { formatCardinality } from '../canvas/OntologyClassCard';
 import PropertyShaclEditor from './PropertyShaclEditor';
 
@@ -215,6 +217,7 @@ export default function ClassInspectorPanel({
   const setSelectedIri = useOntologyStore((s) => s.setSelectedIri);
   const requestFocusIri = useOntologyStore((s) => s.requestFocusIri);
   const requestRevealLine = useOntologyStore((s) => s.requestRevealLine);
+  const requestSparqlQuery = useOntologyStore((s) => s.requestSparqlQuery);
 
   const [label, setLabel] = useState(cls.label);
   const [comment, setComment] = useState(cls.comment);
@@ -405,6 +408,16 @@ export default function ClassInspectorPanel({
             data-testid="inspector-hana-mapping-btn"
           >
             HANA Mapping ({mappingCount})
+          </Button>
+          <Button
+            design="Default"
+            icon={commandLineIcon}
+            onClick={() =>
+              requestSparqlQuery(generateClassSparqlQuery(cls.iri, prefixes), cls.curie)
+            }
+            data-testid="inspector-sparql-btn"
+          >
+            Query in SPARQL
           </Button>
           {!readOnly && !confirmDelete && (
             <Button

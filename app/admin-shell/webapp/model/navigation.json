@@ -109,6 +109,7 @@
         { "key": "board", "title": "Board" },
         { "key": "joule", "title": "Joule Settings" },
         { "key": "knowledgeGraph", "title": "Knowledge Graph" },
+        { "key": "ontologyStudio", "title": "Ontology Studio", "href": "/ontology/", "target": "_self" },
         { "key": "kgCommunities", "title": "KG Communities" },
         { "key": "kgOnDemand", "title": "KG On-Demand" },
         { "key": "topicClusters", "title": "Topic Clusters" },

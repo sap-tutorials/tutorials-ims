@@ -35,6 +35,7 @@ import {
   fetchOntologyWorkspaces,
   fetchOntologyBundle,
   saveOntologyRevisionApi,
+  rollbackOntologyRevisionApi,
   saveOntologyDiagramApi,
   upsertTableMappingApi,
   deleteTableMappingApi,
@@ -120,6 +121,7 @@ export interface OntologyStoreState {
   notice: StudioNotice | null;
   revealLineRequest: { line: number; column: number; nonce: number } | null;
   focusIriRequest: { iri: string; nonce: number } | null;
+  sparqlQueryRequest: { query: string; label?: string; nonce: number } | null;
 
   // Actions
   bootstrap: (initialSlug?: string) => Promise<void>;
@@ -153,6 +155,7 @@ export interface OntologyStoreState {
   forkToSandbox: () => Promise<void>;
   exitSandbox: () => Promise<void>;
   saveAdminRevision: (commitMessage: string) => Promise<boolean>;
+  rollbackToRevision: (revisionNumber: number) => Promise<boolean>;
   upsertTableMapping: (
     params: Omit<UpsertTableMappingParams, 'slug'>
   ) => Promise<OntologyTableMappingDto | null>;
@@ -160,6 +163,8 @@ export interface OntologyStoreState {
   importRdf: (rawContent: string, fromFormat: RdfFormat) => Promise<void>;
   exportRdf: (toFormat: RdfFormat) => string;
   requestRevealLine: (line: number, column?: number) => void;
+  requestSparqlQuery: (query: string, label?: string) => void;
+  clearSparqlQueryRequest: () => void;
   clearNotice: () => void;
   resetForTests: () => void;
 }
@@ -358,6 +363,7 @@ function createInitialState() {
     notice: null as StudioNotice | null,
     revealLineRequest: null as { line: number; column: number; nonce: number } | null,
     focusIriRequest: null as { iri: string; nonce: number } | null,
+    sparqlQueryRequest: null as { query: string; label?: string; nonce: number } | null,
   };
 }
 
@@ -1303,6 +1309,98 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
     }
   },
 
+  rollbackToRevision: async (targetRevisionNumber: number) => {
+    const state = get();
+    if (state.mode !== 'admin' || !state.session.canEditOntology) {
+      set({
+        notice: {
+          design: 'Negative',
+          text: 'Admin Live Editor role (KnowledgeGraph.Admin) is required to restore revisions.',
+        },
+      });
+      return false;
+    }
+    const targetSlug = state.activeSlug;
+    set({ isSaving: true });
+    try {
+      const result = await rollbackOntologyRevisionApi({
+        slug: targetSlug,
+        revisionNumber: targetRevisionNumber,
+      });
+
+      const latest = get();
+      if (latest.activeSlug !== targetSlug) {
+        set({ isSaving: false });
+        return true;
+      }
+
+      const defaultNs = latest.workspace?.defaultNamespace || NS.KG;
+      const parsed = parseTurtleToModel(result.turtleSource);
+      const nextPrefixes =
+        Object.keys(parsed.prefixes).length > 0 ? { ...parsed.prefixes } : { ...latest.prefixes };
+      const diagnostics = validateOntology({
+        store: parsed.store,
+        prefixes: nextPrefixes,
+        turtleSource: result.turtleSource,
+        defaultNamespace: defaultNs,
+      });
+      const projections = projectModel(parsed.store, nextPrefixes, defaultNs);
+      const pruned = pruneLayoutAndExpanded(
+        latest.layoutMap,
+        latest.expandedIris,
+        projections.classes
+      );
+
+      set({
+        quadStore: parsed.store,
+        turtleSource: result.turtleSource,
+        prefixes: nextPrefixes,
+        headerComments: parsed.headerComments,
+        layoutMap: pruned.layoutMap,
+        expandedIris: pruned.expandedIris,
+        parseError: null,
+        diagnostics,
+        revisionNumber: result.revisionNumber,
+        lastCommitMessage: `Rollback to revision ${targetRevisionNumber}`,
+        isDirty: false,
+        isSaving: false,
+        rev: latest.rev + 1,
+        lastOrigin: 'load',
+        workspace: latest.workspace
+          ? {
+              ...latest.workspace,
+              currentRevision: result.revisionNumber,
+              classCount: result.classCount,
+              propertyCount: result.propertyCount,
+              tripleCount: result.tripleCount,
+              validationErrors: result.validationErrors,
+            }
+          : null,
+        workspaces: latest.workspaces.map((w) =>
+          w.slug === targetSlug ? { ...w, currentRevision: result.revisionNumber } : w
+        ),
+        notice: {
+          design: 'Positive',
+          text: `Restored Revision #${targetRevisionNumber} as new Revision #${result.revisionNumber} (${result.tripleCount} triples${
+            result.syncedToKge ? ', synced to HANA KGE' : ''
+          }).`,
+        },
+        ...projections,
+      });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({
+        isSaving: false,
+        notice: {
+          design: 'Negative',
+          text: `Failed to rollback revision: ${message}`,
+        },
+      });
+      return false;
+    }
+  },
+
   upsertTableMapping: async (params) => {
     const state = get();
     if (state.mode !== 'admin' || !state.session.canEditOntology) {
@@ -1451,6 +1549,18 @@ export const useOntologyStore = create<OntologyStoreState>((set, get) => ({
       },
     });
   },
+
+  requestSparqlQuery: (query: string, label?: string) => {
+    set({
+      sparqlQueryRequest: {
+        query,
+        label,
+        nonce: Date.now() + Math.random(),
+      },
+    });
+  },
+
+  clearSparqlQueryRequest: () => set({ sparqlQueryRequest: null }),
 
   clearNotice: () => set({ notice: null }),
 

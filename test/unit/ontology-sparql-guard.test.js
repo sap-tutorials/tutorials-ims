@@ -10,6 +10,11 @@ import {
   CORE_ONTOLOGY_IRI,
   PORTAL_ABOX_GRAPH_IRI,
 } from '../../srv/lib/ontology/core.js';
+import {
+  SPARQL_PRESETS,
+  generateClassSparqlQuery,
+  generateEdgeSparqlQuery,
+} from '../../app/ontology-studio/src/lib/sparql-presets.ts';
 
 const { Parser: SparqlParser } = sparqljs;
 
@@ -195,5 +200,52 @@ describe('inspectAdminSparql — AST-exact UPDATE & prefixed graph detection', (
     expect(r.isUpdate).toBe(false);
     expect(r.queryType).toBe('SELECT');
     expect(r.touchesGraph(CORE_ONTOLOGY_IRI)).toBe(false);
+  });
+});
+
+describe('Ontology Studio SPARQL presets & 1-click generators pass guardPublicSparql (#3473 PR 5)', () => {
+  it('every curated preset passes guardPublicSparql without throwing', () => {
+    expect(SPARQL_PRESETS.length).toBeGreaterThanOrEqual(6);
+    for (const preset of SPARQL_PRESETS) {
+      const guarded = guardPublicSparql({
+        ...BASE_OPTS,
+        query: preset.query,
+      });
+      expect(['SELECT', 'ASK', 'CONSTRUCT']).toContain(guarded.queryType);
+      const reparsed = new SparqlParser().parse(guarded.safeQuery);
+      const defaultFromIris = (reparsed.from?.default || []).map((n) => n.value);
+      expect(defaultFromIris).toEqual([CORE_ONTOLOGY_IRI, PORTAL_ABOX_GRAPH_IRI]);
+      if (guarded.queryType !== 'ASK') {
+        expect(guarded.limitApplied).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  it('generated 1-click class and edge queries (including slash/fragment IRIs) pass guardPublicSparql', () => {
+    const prefixes = {
+      kg: 'https://developers.sap.com/kg/',
+      rdfs: 'http://www.w3.org/2000/01/rdf-schema#',
+    };
+    const queries = [
+      generateClassSparqlQuery('https://developers.sap.com/kg/Concept', prefixes),
+      generateClassSparqlQuery('https://developers.sap.com/kg/sub/Path#Frag', prefixes),
+      generateEdgeSparqlQuery(
+        'https://developers.sap.com/kg/partOfPortfolio',
+        ['https://developers.sap.com/kg/Concept'],
+        ['https://developers.sap.com/kg/Concept'],
+        prefixes
+      ),
+      generateEdgeSparqlQuery(
+        'https://example.org/ns/has/path#rel',
+        ['https://developers.sap.com/kg/Concept'],
+        ['https://developers.sap.com/kg/Tutorial'],
+        prefixes
+      ),
+    ];
+    for (const query of queries) {
+      const guarded = guardPublicSparql({ ...BASE_OPTS, query });
+      expect(guarded.queryType).toBe('SELECT');
+      expect(guarded.limitApplied).toBe(25);
+    }
   });
 });

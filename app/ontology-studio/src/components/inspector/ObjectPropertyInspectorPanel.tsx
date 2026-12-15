@@ -11,6 +11,7 @@ import { Tag } from '@ui5/webcomponents-react/Tag';
 import { TextArea } from '@ui5/webcomponents-react/TextArea';
 import copyIcon from '@ui5/webcomponents-icons/dist/copy.js';
 import sourceCodeIcon from '@ui5/webcomponents-icons/dist/source-code.js';
+import commandLineIcon from '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
 import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
 import addIcon from '@ui5/webcomponents-icons/dist/add.js';
 import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
@@ -21,6 +22,7 @@ import { IRI_RE, compactIri, expandIri } from '@tutorials/ontology/constants.js'
 import type { ObjectPropertyInfo } from '@tutorials/ontology/rdf-model.js';
 import { useOntologyStore } from '../../store/useOntologyStore';
 import { findSubjectLine } from '../../editor/turtle-language';
+import { generateEdgeSparqlQuery } from '../../lib/sparql-presets';
 
 export interface ObjectPropertyInspectorPanelProps {
   prop: ObjectPropertyInfo;
@@ -39,6 +41,7 @@ export default function ObjectPropertyInspectorPanel({
   const setSelectedIri = useOntologyStore((s) => s.setSelectedIri);
   const requestFocusIri = useOntologyStore((s) => s.requestFocusIri);
   const requestRevealLine = useOntologyStore((s) => s.requestRevealLine);
+  const requestSparqlQuery = useOntologyStore((s) => s.requestSparqlQuery);
 
   const [label, setLabel] = useState(prop.label);
   const [comment, setComment] = useState(prop.comment);
@@ -317,6 +320,19 @@ export default function ObjectPropertyInspectorPanel({
             data-testid="inspector-jump-turtle-btn"
           >
             Jump to Turtle
+          </Button>
+          <Button
+            design="Default"
+            icon={commandLineIcon}
+            onClick={() =>
+              requestSparqlQuery(
+                generateEdgeSparqlQuery(prop.iri, prop.domains, prop.ranges, prefixes),
+                prop.curie
+              )
+            }
+            data-testid="inspector-objprop-sparql-btn"
+          >
+            Query in SPARQL
           </Button>
           {!readOnly && !confirmDelete && (
             <Button

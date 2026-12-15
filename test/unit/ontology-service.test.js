@@ -56,6 +56,12 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     return kgSrv.tx({ user: new cds.User.Anonymous() });
   }
 
+  function asNonAdmin() {
+    return kgSrv.tx({
+      user: new cds.User({ id: 'reader@sap.com', roles: ['authenticated-user'] }),
+    });
+  }
+
   function asAdmin() {
     return kgSrv.tx({
       user: new cds.User({ id: 'admin@sap.com', roles: ['KnowledgeGraph.Admin', 'Admin'] }),
@@ -172,6 +178,33 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
 
     const revs = await asAdmin().send('listOntologyRevisions', { slug: 'core', limit: 10 });
     expect(revs.map((r) => r.revisionNumber)).toEqual([3, 2, 1]);
+
+    // getOntologyRevision returns full turtleSource for admin diffing
+    const rev2Detail = await asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 2 });
+    expect(rev2Detail.revisionNumber).toBe(2);
+    expect(rev2Detail.turtleSource).toContain('kg:DemoExtension');
+    expect(rev2Detail.commitMessage).toBe('Add DemoExtension class');
+
+    const rev1Detail = await asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 1 });
+    expect(rev1Detail.revisionNumber).toBe(1);
+    expect(rev1Detail.turtleSource).not.toContain('kg:DemoExtension');
+
+    // Missing revision -> 404, invalid/non-integer revision -> 400, unauthenticated -> 401, non-admin -> 403
+    await expect(
+      asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 999 })
+    ).rejects.toMatchObject({ code: 404 });
+    await expect(
+      asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 0 })
+    ).rejects.toMatchObject({ code: 400 });
+    await expect(
+      asAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 1.5 })
+    ).rejects.toMatchObject({ code: 400 });
+    await expect(
+      asAnon().send('getOntologyRevision', { slug: 'core', revisionNumber: 1 })
+    ).rejects.toMatchObject({ code: 401 });
+    await expect(
+      asNonAdmin().send('getOntologyRevision', { slug: 'core', revisionNumber: 1 })
+    ).rejects.toMatchObject({ code: 403 });
   });
 
   it('createOntologyWorkspace / deleteOntologyWorkspace respects isPublic visibility and blocks deleting system core', async () => {
@@ -189,9 +222,21 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     const anonList = await asAnon().send('listOntologies');
     expect(anonList.some((w) => w.slug === 'staging-ktt')).toBe(false);
 
-    // Admin sees both
+    // Admin sees both and can read historical revision from a private (isPublic: false) workspace
     const adminList = await asAdmin().send('listOntologies');
     expect(adminList.some((w) => w.slug === 'staging-ktt')).toBe(true);
+    const privateRev1 = await asAdmin().send('getOntologyRevision', {
+      slug: 'staging-ktt',
+      revisionNumber: 1,
+    });
+    expect(privateRev1.revisionNumber).toBe(1);
+    expect(privateRev1.turtleSource).toContain('<https://developers.sap.com/kg/ontology/staging-ktt>');
+    await expect(
+      asAnon().send('getOntologyRevision', { slug: 'staging-ktt', revisionNumber: 1 })
+    ).rejects.toMatchObject({ code: 401 });
+    await expect(
+      asNonAdmin().send('getOntologyRevision', { slug: 'staging-ktt', revisionNumber: 1 })
+    ).rejects.toMatchObject({ code: 403 });
 
     // System core cannot be deleted
     await expect(

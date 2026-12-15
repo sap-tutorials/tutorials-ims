@@ -510,6 +510,17 @@ service KnowledgeGraphService {
     createdBy      : String;
   }
 
+  type OntologyRevisionDetail {
+    ID             : UUID;
+    revisionNumber : Integer;
+    turtleSource   : LargeString;
+    commitMessage  : String;
+    contentHash    : String;
+    tripleCount    : Integer;
+    createdAt      : Timestamp;
+    createdBy      : String;
+  }
+
   type OntologySaveResult {
     slug             : String;
     revisionNumber   : Integer;
@@ -544,6 +555,9 @@ service KnowledgeGraphService {
   // Admin Ontology Studio endpoints (require KnowledgeGraph.Admin or Admin)
   @requires : ['KnowledgeGraph.Admin', 'Admin']
   function listOntologyRevisions(slug : String, limit : Integer) returns array of OntologyRevisionSummary;
+
+  @requires : ['KnowledgeGraph.Admin', 'Admin']
+  function getOntologyRevision(slug : String, revisionNumber : Integer) returns OntologyRevisionDetail;
 
   @requires : ['KnowledgeGraph.Admin', 'Admin']
   action saveOntologyRevision(
