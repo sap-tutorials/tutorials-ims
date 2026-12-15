@@ -434,7 +434,7 @@
       "authenticationType": "xsuaa"
     },
     {
-      "source": "^/graph/(neighborhood(?:Full)?|ConceptEdges|TutorialConceptLinks|pathBetween|explore-data|clusters-data|path|searchKG|PublishedConcepts)(\\(.*\\))?(/.*)?(\\?.*)?$",
+      "source": "^/graph/(neighborhood(?:Full)?|ConceptEdges|TutorialConceptLinks|pathBetween|explore-data|clusters-data|path|searchKG|PublishedConcepts|ontologySession|listOntologies|getOntologyBundle|previewClassInstances|runPublicOntologySparql)(\\(.*\\))?(/.*)?(\\?.*)?$",
       "target": "/graph/$1$2$3$4",
       "destination": "srv-api",
       "authenticationType": "none"

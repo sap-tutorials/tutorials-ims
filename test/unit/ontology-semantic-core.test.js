@@ -1,0 +1,311 @@
+// test/unit/ontology-semantic-core.test.js
+// Unit tests for @tutorials/ontology isomorphic semantic core (#3473):
+//   - rdf-model.js (extraction, cycle-safe inheritance, semantic commands)
+//   - turtle-serializer.js (deterministic ordering, header comments, prefix order, idempotence)
+//   - format-converters.js (bidirectional .ttl / .nt / .jsonld / .owl conversion)
+//   - validator.js (Tarjan SCC cycles, disjoint violations, dangling domain/range, SHACL checks)
+
+import { describe, it, expect } from 'vitest';
+import {
+  NS,
+  compactIri,
+  validatePrefixesMap,
+  parseTurtleToModel,
+  extractClasses,
+  extractObjectProperties,
+  extractDatatypeProperties,
+  extractShaclShapes,
+  getInheritedProperties,
+  applySemanticCommand,
+  computeModelStats,
+  serializeTurtle,
+  serializeNTriples,
+  convertRdfFormat,
+  validateOntology,
+} from '../../srv/lib/ontology/core.js';
+import {
+  CORE_PORTAL_ONTOLOGY_TURTLE,
+  buildCanonicalCoreOntology,
+} from '../../srv/lib/ontology/seed-portal-ontology.js';
+
+describe('@tutorials/ontology — canonical developers.sap.com ontology & serializer idempotence', () => {
+  it('parses CORE_PORTAL_ONTOLOGY_TURTLE cleanly with zero validation errors', () => {
+    const built = buildCanonicalCoreOntology();
+    expect(built.validation.valid).toBe(true);
+    expect(built.validation.errors).toEqual([]);
+    expect(built.stats.classCount).toBe(22); // 3 abstract + 19 concrete classes
+    expect(built.stats.objectPropertyCount).toBeGreaterThanOrEqual(20);
+    expect(built.stats.datatypePropertyCount).toBeGreaterThanOrEqual(8);
+  });
+
+  it('satisfies strict serializer idempotence: serialize(parse(serialize(store))) === serialize(store)', () => {
+    const p1 = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    expect(p1.parseError).toBeNull();
+    const s1 = serializeTurtle(p1.store, { prefixes: p1.prefixes, headerComments: p1.headerComments });
+    const p2 = parseTurtleToModel(s1);
+    expect(p2.parseError).toBeNull();
+    const s2 = serializeTurtle(p2.store, { prefixes: p2.prefixes, headerComments: p2.headerComments });
+    expect(s2).toBe(s1);
+  });
+
+  it('preserves leading # header comments and author @prefix ordering', () => {
+    const sample = `# Custom Header Line 1
+# Custom Header Line 2
+
+@prefix custom: <https://example.org/custom/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+custom:Widget a owl:Class ;
+  rdfs:label "Widget" .
+`;
+    const parsed = parseTurtleToModel(sample);
+    const out = serializeTurtle(parsed.store, {
+      prefixes: parsed.prefixes,
+      headerComments: parsed.headerComments,
+    });
+    expect(out.startsWith('# Custom Header Line 1\n# Custom Header Line 2\n')).toBe(true);
+    expect(out.indexOf('@prefix custom:')).toBeLessThan(out.indexOf('@prefix owl:'));
+    expect(out.indexOf('@prefix owl:')).toBeLessThan(out.indexOf('@prefix rdfs:'));
+  });
+
+  it('models PR #3482 (#3480) Naming Center properties & edges on kg:Concept and kg:Product', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    const classes = extractClasses(store, prefixes);
+    const concept = classes.find((c) => c.iri === `${NS.KG}Concept`);
+    expect(concept).toBeDefined();
+    expect(concept.superClasses).toContain(`${NS.SKOS}Concept`);
+
+    const propPaths = concept.properties.map((p) => p.pathCurie);
+    expect(propPaths).toContain('kg:altLabel');
+    expect(propPaths).toContain('kg:namingRequestId');
+    expect(propPaths).toContain('kg:nameType');
+    expect(propPaths).toContain('kg:productCategory');
+    expect(propPaths).toContain('kg:approvedAbbreviation');
+
+    const reqIdShape = concept.shaclProperties.find((p) => p.pathCurie === 'kg:namingRequestId');
+    expect(reqIdShape?.pattern).toBe('^[0-9]+(#[0-9]+)?$');
+
+    const objProps = extractObjectProperties(store, prefixes);
+    const portfolio = objProps.find((p) => p.curie === 'kg:partOfPortfolio');
+    expect(portfolio?.domains).toEqual([`${NS.KG}Concept`]);
+    expect(portfolio?.ranges).toEqual([`${NS.KG}Concept`]);
+
+    const canon = objProps.find((p) => p.curie === 'kg:canonicalConcept');
+    expect(canon?.domains).toEqual([`${NS.KG}Product`]);
+    expect(canon?.ranges).toEqual([`${NS.KG}Concept`]);
+  });
+});
+
+describe('@tutorials/ontology — inheritance BFS & semantic commands', () => {
+  it('computes cycle-safe inherited properties from kg:LearningResource → kg:Tutorial', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    const { own, inherited } = getInheritedProperties(store, `${NS.KG}Tutorial`, prefixes);
+    expect(inherited.map((p) => p.pathCurie)).toContain('kg:slug');
+    expect(inherited.map((p) => p.pathCurie)).toContain('rdfs:label');
+    expect(inherited.every((p) => p.inheritedFrom === `${NS.KG}LearningResource`)).toBe(true);
+    expect(Array.isArray(own)).toBe(true);
+  });
+
+  it('applies CREATE_CLASS, ADD_SUBCLASS, UPDATE_SHACL_CONSTRAINT, CREATE_OBJECT_PROPERTY, DELETE_CLASS', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    const beforeStats = computeModelStats(store);
+
+    applySemanticCommand(store, prefixes, {
+      type: 'CREATE_CLASS',
+      iri: 'kg:LearningTrack',
+      label: 'Learning Track',
+      comment: 'Curated multi-mission track',
+      superClassIri: 'kg:LearningResource',
+    });
+
+    applySemanticCommand(store, prefixes, {
+      type: 'UPDATE_SHACL_CONSTRAINT',
+      classIri: 'kg:LearningTrack',
+      pathIri: 'kg:trackLevel',
+      datatypeIri: 'xsd:string',
+      minCount: 1,
+      maxCount: 1,
+      inValues: ['beginner', 'intermediate', 'advanced'],
+      order: 10,
+    });
+
+    applySemanticCommand(store, prefixes, {
+      type: 'CREATE_OBJECT_PROPERTY',
+      iri: 'kg:includesMission',
+      label: 'includes mission',
+      domainIris: ['kg:LearningTrack'],
+      rangeIris: ['kg:Mission'],
+    });
+
+    const afterAdd = computeModelStats(store);
+    expect(afterAdd.classCount).toBe(beforeStats.classCount + 1);
+    expect(afterAdd.objectPropertyCount).toBe(beforeStats.objectPropertyCount + 1);
+
+    const shapes = extractShaclShapes(store, prefixes);
+    const trackShape = shapes.find((s) => s.curie === 'kg:LearningTrack');
+    expect(trackShape?.properties[0]?.inValues).toEqual(['beginner', 'intermediate', 'advanced']);
+
+    // Serialize + re-parse keeps everything valid and idempotent
+    const ttl = serializeTurtle(store, { prefixes });
+    const reParsed = parseTurtleToModel(ttl);
+    expect(reParsed.parseError).toBeNull();
+    expect(serializeTurtle(reParsed.store, { prefixes: reParsed.prefixes })).toBe(ttl);
+
+    applySemanticCommand(store, prefixes, { type: 'DELETE_CLASS', iri: 'kg:LearningTrack' });
+    const afterDelete = computeModelStats(store);
+    expect(afterDelete.classCount).toBe(beforeStats.classCount);
+  });
+});
+
+describe('@tutorials/ontology — format converters (.ttl, .nt, .jsonld, .owl)', () => {
+  const miniTtl = `@prefix kg:   <https://developers.sap.com/kg/> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+kg:Concept a owl:Class ;
+  rdfs:label "Concept" ;
+  rdfs:comment "Core KG concept" .
+
+kg:teaches a owl:ObjectProperty ;
+  rdfs:label "teaches" ;
+  rdfs:domain kg:Tutorial ;
+  rdfs:range kg:Concept .
+`;
+
+  it('round-trips Turtle → N-Triples → Turtle', () => {
+    const nt = convertRdfFormat(miniTtl, 'ttl', 'nt');
+    expect(nt).toContain('<https://developers.sap.com/kg/Concept> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .');
+    const backTtl = convertRdfFormat(nt, 'nt', 'ttl');
+    const p = parseTurtleToModel(backTtl);
+    expect(p.parseError).toBeNull();
+    expect(p.store.size).toBe(parseTurtleToModel(miniTtl).store.size);
+  });
+
+  it('round-trips Turtle → JSON-LD → Turtle', () => {
+    const jsonld = convertRdfFormat(miniTtl, 'ttl', 'jsonld');
+    const parsedJson = JSON.parse(jsonld);
+    expect(Array.isArray(parsedJson['@graph'])).toBe(true);
+    const backTtl = convertRdfFormat(jsonld, 'jsonld', 'ttl');
+    const p = parseTurtleToModel(backTtl);
+    expect(p.parseError).toBeNull();
+    expect(p.store.size).toBe(parseTurtleToModel(miniTtl).store.size);
+  });
+
+  it('round-trips Turtle → RDF/XML (.owl) → Turtle', () => {
+    const owlXml = convertRdfFormat(miniTtl, 'ttl', 'owl');
+    expect(owlXml).toContain('<rdf:RDF');
+    expect(owlXml).toContain('rdf:about="https://developers.sap.com/kg/Concept"');
+    const backTtl = convertRdfFormat(owlXml, 'owl', 'ttl');
+    const p = parseTurtleToModel(backTtl);
+    expect(p.parseError).toBeNull();
+    expect(p.store.size).toBe(parseTurtleToModel(miniTtl).store.size);
+  });
+
+  it('serializeNTriples emits sorted valid N-Triples lines', () => {
+    const { store } = parseTurtleToModel(miniTtl);
+    const nt = serializeNTriples(store);
+    const lines = nt.split('\n');
+    expect(lines.length).toBe(store.size);
+    expect([...lines].sort()).toEqual(lines);
+  });
+});
+
+describe('@tutorials/ontology — OWL & SHACL validator', () => {
+  it('detects OWL_SUBCLASS_CYCLE via Tarjan SCC', () => {
+    const ttl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+kg:A a owl:Class ; rdfs:label "A" ; rdfs:subClassOf kg:B .
+kg:B a owl:Class ; rdfs:label "B" ; rdfs:subClassOf kg:C .
+kg:C a owl:Class ; rdfs:label "C" ; rdfs:subClassOf kg:A .
+`;
+    const result = validateOntology({ turtleSource: ttl });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.code === 'OWL_SUBCLASS_CYCLE')).toBe(true);
+  });
+
+  it('detects OWL_SUBPROP_CYCLE via Tarjan SCC', () => {
+    const ttl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+kg:p1 a owl:ObjectProperty ; rdfs:label "p1" ; rdfs:subPropertyOf kg:p2 .
+kg:p2 a owl:ObjectProperty ; rdfs:label "p2" ; rdfs:subPropertyOf kg:p1 .
+`;
+    const result = validateOntology({ turtleSource: ttl });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.code === 'OWL_SUBPROP_CYCLE')).toBe(true);
+  });
+
+  it('detects OWL_DISJOINT_VIOLATION', () => {
+    const ttl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+kg:ParentA a owl:Class ; rdfs:label "A" ; owl:disjointWith kg:ParentB .
+kg:ParentB a owl:Class ; rdfs:label "B" .
+kg:BadChild a owl:Class ; rdfs:label "Bad" ; rdfs:subClassOf kg:ParentA, kg:ParentB .
+`;
+    const result = validateOntology({ turtleSource: ttl });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.code === 'OWL_DISJOINT_VIOLATION')).toBe(true);
+  });
+
+  it('detects SHACL_INVALID_CARDINALITY, SHACL_INVALID_DATATYPE, OWL_DANGLING_DOMAIN_RANGE, and OWL_MISSING_LABEL', () => {
+    const ttl = `@prefix kg: <https://developers.sap.com/kg/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+kg:Broken a owl:Class, sh:NodeShape ;
+  sh:property [ a sh:PropertyShape ; sh:path kg:count ; sh:minCount 5 ; sh:maxCount 2 ; sh:datatype kg:NotAnXsdType ] .
+
+kg:edge a owl:ObjectProperty ;
+  rdfs:label "edge" ;
+  rdfs:domain kg:Broken ;
+  rdfs:range kg:UndeclaredTarget .
+`;
+    const result = validateOntology({ turtleSource: ttl });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.code === 'SHACL_INVALID_CARDINALITY')).toBe(true);
+    expect(result.errors.some((e) => e.code === 'SHACL_INVALID_DATATYPE')).toBe(true);
+    expect(result.warnings.some((w) => w.code === 'OWL_DANGLING_DOMAIN_RANGE')).toBe(true);
+    expect(result.infos.some((i) => i.code === 'OWL_MISSING_LABEL')).toBe(true);
+  });
+
+  it('reports RDF_UNDECLARED_PREFIX on missing prefix declaration', () => {
+    const ttl = `unknown:Thing a <http://www.w3.org/2002/07/owl#Class> .`;
+    const result = validateOntology({ turtleSource: ttl });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].code).toBe('RDF_UNDECLARED_PREFIX');
+  });
+
+  it('preserves blank-node cycles without dropping triples in serializeTurtle', () => {
+    const ttl = `@prefix ex: <https://example.org/> .
+_:a ex:next _:b .
+_:b ex:next _:a .
+`;
+    const p1 = parseTurtleToModel(ttl);
+    expect(p1.store.size).toBe(2);
+    const out = serializeTurtle(p1.store, { prefixes: p1.prefixes });
+    const p2 = parseTurtleToModel(out);
+    expect(p2.parseError).toBeNull();
+    expect(p2.store.size).toBe(2);
+  });
+
+  it('rejects hostile prefix keys/values and trailing dots in compactIri', () => {
+    expect(() => validatePrefixesMap({ 'bad>key': 'https://example.org/' })).toThrow(TypeError);
+    expect(() => validatePrefixesMap({ ex: 'https://example.org/>\n@prefix evil: <urn:x>' })).toThrow(TypeError);
+    expect(compactIri('https://developers.sap.com/kg/foo.', { kg: NS.KG })).toBe('<https://developers.sap.com/kg/foo.>');
+  });
+
+  it('skolemizes blank nodes into deterministic IRIs when skolemBaseIri is provided', () => {
+    const { store } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+    const nt = serializeNTriples(store, { skolemBaseIri: 'https://developers.sap.com/kg/ontology/core' });
+    expect(nt).not.toMatch(/(?:^|\s)_:/m);
+    expect(nt).toContain('<https://developers.sap.com/kg/ontology/core#_bn_1>');
+  });
+});

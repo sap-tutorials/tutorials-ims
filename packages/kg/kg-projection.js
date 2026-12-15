@@ -22,7 +22,14 @@ import { isWithinTTL } from '@tutorials/core/external-content-ttl.js';
 
 const KG = 'https://developers.sap.com/kg/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const KG_CONCEPT = `${KG}Concept`;
+const KG_TUTORIAL = `${KG}Tutorial`;
+const KG_MISSION = `${KG}Mission`;
+const KG_GROUP = `${KG}Group`;
+const KG_TAG = `${KG}Tag`;
+const KG_PRODUCT = `${KG}Product`;
+const KG_CATEGORY = `${KG}Category`;
 
 /**
  * Percent-encode characters that would corrupt an IRI per RFC 3986/3987.
@@ -263,6 +270,9 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
     edges = [],
     tutorials = [],
     missions = [],
+    groups = [],
+    tags = [],
+    categories = [],
     coCompletions = {},
   } = fixtures || {};
 
@@ -272,9 +282,19 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
     concepts.filter((c) => c.status === 'ACTIVE').map((c) => c.slug)
   );
 
+  const tagLabelBySlug = new Map(
+    (tags || []).filter((t) => t && t.name).map((t) => [t.name, t.label || t.name])
+  );
+  const groupTitleBySlug = new Map(
+    (groups || []).filter((g) => g && g.slug).map((g) => [g.slug, g.title || g.slug])
+  );
+  const categoryLabelBySlug = new Map(
+    (categories || []).filter((c) => c && c.slug).map((c) => [c.slug, c.label || c.slug])
+  );
+
   let buffer = [];
 
-  // Section 1 - ACTIVE Concepts: type, slug, name
+  // Section 1 - ACTIVE Concepts: type, slug, name, rdfs:label
   for (const c of concepts) {
     if (c.status !== 'ACTIVE') continue;
     buffer.push(triple(iriConcept(c.slug), iri(RDF_TYPE), iri(KG_CONCEPT)));
@@ -283,6 +303,8 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
     if (buffer.length >= batchSize) { yield buffer; buffer = []; }
     if (c.name != null) {
       buffer.push(literalTriple(iriConcept(c.slug), iriPredicate('name'), c.name));
+      if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+      buffer.push(literalTriple(iriConcept(c.slug), iri(RDFS_LABEL), c.name));
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
     }
   }
@@ -321,15 +343,29 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
     if (buffer.length >= batchSize) { yield buffer; buffer = []; }
   }
 
-  // Section 4 - Tutorials: partOf (mission), taggedWith, aboutProduct
+  // Section 4 - Tutorials: rdf:type, slug, rdfs:label, partOf (mission), taggedWith, aboutProduct
+  // Visibility gate (#3473): never emit UNLISTED or ROLE_GATED tutorials into the
+  // public ABox graph (prevents leaking restricted tutorial titles/slugs via public SPARQL).
+  const tagSlugs = new Set();
   const productSlugs = new Set();
   for (const t of tutorials) {
+    if (!t || !t.slug) continue;
+    if (t.visibility && t.visibility !== 'LISTED') continue;
+    const tIri = iriTutorial(t.slug);
+    buffer.push(triple(tIri, iri(RDF_TYPE), iri(KG_TUTORIAL)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(tIri, iriPredicate('slug'), t.slug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(tIri, iri(RDFS_LABEL), t.title || t.slug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+
     for (const missionSlug of t.missions || []) {
-      buffer.push(triple(iriTutorial(t.slug), iriPredicate('partOf'), iriMission(missionSlug)));
+      buffer.push(triple(tIri, iriPredicate('partOf'), iriMission(missionSlug)));
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
     }
     for (const tagSlug of t.tags || []) {
-      buffer.push(triple(iriTutorial(t.slug), iriPredicate('taggedWith'), iriTag(tagSlug)));
+      tagSlugs.add(tagSlug);
+      buffer.push(triple(tIri, iriPredicate('taggedWith'), iriTag(tagSlug)));
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
       // aboutProduct: tags of shape "software-product>...". Extract the
       // suffix as the product slug.
@@ -337,22 +373,76 @@ export async function* projectFromFixtures(fixtures, batchSize = 5000) {
       if (m) {
         const productSlug = m[1];
         productSlugs.add(productSlug);
-        buffer.push(triple(iriTutorial(t.slug), iriPredicate('aboutProduct'), iriProduct(productSlug)));
+        buffer.push(triple(tIri, iriPredicate('aboutProduct'), iriProduct(productSlug)));
         if (buffer.length >= batchSize) { yield buffer; buffer = []; }
       }
     }
   }
 
-  // Section 5 - Missions: partOf (group), inCategory
+  // Emit rdf:type, kg:slug, rdfs:label for referenced Tag and Product nodes (#3473).
+  for (const tagSlug of tagSlugs) {
+    const tagIri = iriTag(tagSlug);
+    buffer.push(triple(tagIri, iri(RDF_TYPE), iri(KG_TAG)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(tagIri, iriPredicate('slug'), tagSlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(tagIri, iri(RDFS_LABEL), tagLabelBySlug.get(tagSlug) || tagSlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+  }
+  for (const productSlug of productSlugs) {
+    const prodIri = iriProduct(productSlug);
+    buffer.push(triple(prodIri, iri(RDF_TYPE), iri(KG_PRODUCT)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(prodIri, iriPredicate('slug'), productSlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    const prodLabel = tagLabelBySlug.get(`software-product>${productSlug}`) || productSlug;
+    buffer.push(literalTriple(prodIri, iri(RDFS_LABEL), prodLabel));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+  }
+
+  // Section 5 - Missions: rdf:type, slug, rdfs:label, partOf (group), inCategory
+  const groupSlugs = new Set((groups || []).filter((g) => g && g.slug).map((g) => g.slug));
+  const categorySlugs = new Set((categories || []).filter((c) => c && c.slug).map((c) => c.slug));
   for (const m of missions) {
+    if (!m || !m.slug) continue;
+    const mIri = iriMission(m.slug);
+    buffer.push(triple(mIri, iri(RDF_TYPE), iri(KG_MISSION)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(mIri, iriPredicate('slug'), m.slug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(mIri, iri(RDFS_LABEL), m.title || m.slug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+
     if (m.group_slug) {
-      buffer.push(triple(iriMission(m.slug), iriPredicate('partOf'), iriGroup(m.group_slug)));
+      groupSlugs.add(m.group_slug);
+      buffer.push(triple(mIri, iriPredicate('partOf'), iriGroup(m.group_slug)));
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
     }
     for (const categorySlug of m.categories || []) {
-      buffer.push(triple(iriMission(m.slug), iriPredicate('inCategory'), iriCategory(categorySlug)));
+      categorySlugs.add(categorySlug);
+      buffer.push(triple(mIri, iriPredicate('inCategory'), iriCategory(categorySlug)));
       if (buffer.length >= batchSize) { yield buffer; buffer = []; }
     }
+  }
+
+  // Emit rdf:type, kg:slug, rdfs:label for Group and Category nodes (#3473).
+  for (const groupSlug of groupSlugs) {
+    const gIri = iriGroup(groupSlug);
+    buffer.push(triple(gIri, iri(RDF_TYPE), iri(KG_GROUP)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(gIri, iriPredicate('slug'), groupSlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(gIri, iri(RDFS_LABEL), groupTitleBySlug.get(groupSlug) || groupSlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+  }
+  for (const categorySlug of categorySlugs) {
+    const catIri = iriCategory(categorySlug);
+    buffer.push(triple(catIri, iri(RDF_TYPE), iri(KG_CATEGORY)));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(catIri, iriPredicate('slug'), categorySlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
+    buffer.push(literalTriple(catIri, iri(RDFS_LABEL), categoryLabelBySlug.get(categorySlug) || categorySlug));
+    if (buffer.length >= batchSize) { yield buffer; buffer = []; }
   }
 
   // Section 6 - Top-N co-completions (Tutorial -> Tutorial)
@@ -563,7 +653,6 @@ export function buildCoCompletionTriples(rows) {
 // ---------------------------------------------------------------------------
 
 const KG_LEARNING_JOURNEY = `${KG}LearningJourney`;
-const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 
 /**
  * Emit N-Triples for Learning Journeys + their concept-cover + prerequisite
@@ -1428,18 +1517,23 @@ async function loadFixtures(db) {
   );
 
   // Build ID->slug maps for FK resolution.
+  // Visibility gate (#3473): exclude UNLISTED and ROLE_GATED tutorials from
+  // the public ABox projection (links referencing them also drop cleanly because
+  // tutorialById only contains LISTED tutorials).
   const conceptById = new Map(concepts.map((c) => [c.ID, c.slug]));
   const allTutorials = await db.run(
-    SELECT.from(Tutorials).columns('ID', 'slug')
+    SELECT.from(Tutorials)
+      .columns('ID', 'slug', 'title', 'visibility')
+      .where`visibility is null or visibility = 'LISTED'`
   );
   const tutorialById = new Map(allTutorials.map((t) => [t.ID, t.slug]));
   const allMissions = await db.run(
-    SELECT.from(Missions).columns('ID', 'slug', 'group_ID')
+    SELECT.from(Missions).columns('ID', 'slug', 'title', 'group_ID')
   );
   const missionSlugById = new Map(allMissions.map((m) => [m.ID, m.slug]));
-  const allGroups = await db.run(SELECT.from(Groups).columns('ID', 'slug'));
+  const allGroups = await db.run(SELECT.from(Groups).columns('ID', 'slug', 'title'));
   const groupSlugById = new Map(allGroups.map((g) => [g.ID, g.slug]));
-  const allCategories = await db.run(SELECT.from(Categories).columns('ID', 'slug'));
+  const allCategories = await db.run(SELECT.from(Categories).columns('ID', 'slug', 'label'));
   const categorySlugById = new Map(allCategories.map((c) => [c.ID, c.slug]));
 
   // TutorialConceptLinks - flatten associations to plain slug strings.
@@ -1476,7 +1570,7 @@ async function loadFixtures(db) {
   }
 
   // Tutorial tags
-  const allTags = await db.run(SELECT.from(Tags).columns('ID', 'name'));
+  const allTags = await db.run(SELECT.from(Tags).columns('ID', 'name', 'label'));
   const tagSlugById = new Map(allTags.map((t) => [t.ID, t.name]));
   const tutorialTags = await db.run(
     SELECT.from(TutorialTags).columns('tutorial_ID', 'tag_ID')
@@ -1522,6 +1616,7 @@ async function loadFixtures(db) {
 
   const tutorials = allTutorials.map((t) => ({
     slug: t.slug,
+    title: t.title || t.slug,
     missions: [...(missionsByTutorialId.get(t.ID) || [])],
     tags: tagsByTutorialId.get(t.ID) || [],
   }));
@@ -1540,6 +1635,7 @@ async function loadFixtures(db) {
 
   const missionsOut = allMissions.map((m) => ({
     slug: m.slug,
+    title: m.title || m.slug,
     group_slug: m.group_ID ? groupSlugById.get(m.group_ID) : null,
     categories: categoriesByMissionId.get(m.ID) || [],
   }));
@@ -2083,6 +2179,9 @@ async function loadFixtures(db) {
     edges,
     tutorials,
     missions: missionsOut,
+    groups: allGroups.map((g) => ({ slug: g.slug, title: g.title || g.slug })),
+    tags: allTags.map((t) => ({ name: t.name, label: t.label || t.name })),
+    categories: allCategories.map((c) => ({ slug: c.slug, label: c.label || c.slug })),
     coCompletions,
     learningJourneys,
     blogPosts,

@@ -39,6 +39,7 @@ const workspaceAliases = {
   '@tutorials/content': path.join(packagesDir, 'content'),
   '@tutorials/mcp': path.join(packagesDir, 'mcp'),
   '@tutorials/kg': path.join(packagesDir, 'kg'),
+  '@tutorials/ontology': path.join(packagesDir, 'ontology'),
   '@tutorials/channels': path.join(packagesDir, 'channels'),
 };
 
@@ -94,6 +95,10 @@ const targets = [
   {
     entry: resolveWorkspacePkg('kg'),
     out: path.join(outDir, 'kg.bundle.mjs'),
+  },
+  {
+    entry: resolveWorkspacePkg('ontology'),
+    out: path.join(outDir, 'ontology.bundle.mjs'),
   },
   {
     entry: resolveWorkspacePkg('channels'),

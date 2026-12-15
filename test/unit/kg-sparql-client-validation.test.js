@@ -12,6 +12,7 @@ import {
   kgGraphInsert,
   kgQuery,
   kgAdminRunSparql,
+  kgOntologySparql,
   __TESTING__,
 } from '../../srv/lib/kg-sparql-client.js';
 
@@ -258,6 +259,46 @@ describe('kgAdminRunSparql validation', () => {
   it('rejects sparql exceeding 16MB', async () => {
     const sparql = 'x'.repeat(16 * 1024 * 1024 + 1);
     await expect(kgAdminRunSparql({ db: stubDb, sparql, isUpdate: false })).rejects.toThrow(RangeError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// kgOntologySparql (#3473)
+// ---------------------------------------------------------------------------
+
+describe('kgOntologySparql validation', () => {
+  it('accepts default acceptMime (application/sparql-results+json)', async () => {
+    await expect(kgOntologySparql({ db: stubDb, sparql: 'SELECT ?s WHERE { ?s ?p ?o } LIMIT 1' }))
+      .resolves.toBeDefined();
+  });
+
+  it('accepts text/turtle for CONSTRUCT queries', async () => {
+    await expect(kgOntologySparql({
+      db: stubDb,
+      sparql: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } LIMIT 1',
+      acceptMime: 'text/turtle',
+      isUpdate: false,
+    })).resolves.toBeDefined();
+  });
+
+  it('rejects unsupported acceptMime', async () => {
+    await expect(kgOntologySparql({
+      db: stubDb,
+      sparql: 'SELECT ?s WHERE { ?s ?p ?o }',
+      acceptMime: 'text/html',
+    })).rejects.toThrow(TypeError);
+  });
+
+  it('rejects empty sparql', async () => {
+    await expect(kgOntologySparql({ db: stubDb, sparql: '' })).rejects.toThrow(RangeError);
+  });
+
+  it('rejects non-boolean isUpdate', async () => {
+    await expect(kgOntologySparql({
+      db: stubDb,
+      sparql: 'SELECT ?s WHERE { ?s ?p ?o }',
+      isUpdate: 'N',
+    })).rejects.toThrow(TypeError);
   });
 });
 

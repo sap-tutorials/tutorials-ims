@@ -567,6 +567,7 @@ import { handleSharedConcepts, handleNeighborhood, handleSearchConcepts, handleC
 import { computeLearningPath } from './lib/kg/learning-path.js';
 import { assembleLearningPathGraph } from './lib/kg/learning-path-graph.js';
 import { resolveDbUserScoped } from './lib/resolve-db-user.js';
+import { registerOntologyHandlers } from './lib/ontology/ontology-service-handlers.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 
@@ -2018,6 +2019,9 @@ export default cds.service.impl(async function () {
       return req.error(500, `Rebuild failed: ${err.message ?? 'unknown error'}`);
     }
   });
+
+  // ─── Ontology Viewer & Editor Studio (#3473) ──────────────────────────
+  registerOntologyHandlers(this, { db, log, audit });
 });
 
 // Re-export the parser constant so tests / future inspectors can verify
