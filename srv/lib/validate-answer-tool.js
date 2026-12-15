@@ -107,7 +107,7 @@ async function safeCall(fn, ...args) {
 export async function dispatchValidateAnswer(input, deps) {
   const startedAt = Date.now();
   const slug = (input.tutorialSlug || '').toLowerCase();
-  const { stepNumber, questionId, submittedAnswer } = input;
+  const { stepNumber, questionId, submittedAnswer, preferStaged } = input;
 
   // Base persistence context — reused across all error paths.
   const baseCtx = { slug, stepNumber, questionId, submittedAnswer };
@@ -122,11 +122,15 @@ export async function dispatchValidateAnswer(input, deps) {
   // 1b. Load grading context if enabled (fail-open via safeCall).
   // Only loaded when the flag is on; null when off or loader returns nothing.
   const grounding = settings?.gradingContextEnabled
-    ? await safeCall(deps?.loadGradingContext, slug)
+    ? preferStaged
+      ? await safeCall(deps?.loadGradingContext, slug, { preferStaged: true })
+      : await safeCall(deps?.loadGradingContext, slug)
     : null;
 
   // 2. Load question via injected callback
-  const question = await safeCall(deps?.loadQuestion, slug, stepNumber, questionId);
+  const question = preferStaged
+    ? await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { preferStaged: true })
+    : await safeCall(deps?.loadQuestion, slug, stepNumber, questionId);
   if (!question) {
     return persistError(baseCtx, 'question_missing', startedAt, deps);
   }

@@ -959,4 +959,61 @@ describe('Validation.vue — #1729 server-side deterministic rule grading', () =
     expect(getVm(wrapper).result).toBe('incorrect')
     expect(getVm(wrapper).perQuestionResults['validate-1']?.verdict).toBe('fail')
   })
+
+  it('calls POST /author/validate-rule-qa via csrfFetch when viewing /tutorials-qa/ (#3483)', async () => {
+    const prevPath = window.location.pathname
+    window.history.pushState({}, '', '/tutorials-qa/stripped-test/')
+    try {
+      fetchMock.mockResolvedValueOnce(
+        mockFetchResponse({
+          correct: true,
+          perQuestion: [{ id: 'validate-1', correct: true }],
+        }),
+      )
+
+      const wrapper = await submitWithAnswers(
+        [STRIPPED_MCQ],
+        { 'validate-1': 'Opt B' },
+        { slug: 'stripped-test', stepNumber: 1 },
+      )
+
+      const postCall = fetchMock.mock.calls.find((c) => c[0] === '/author/validate-rule-qa')
+      expect(postCall).toBeTruthy()
+      expect(fetchMock.mock.calls.some((c) => c[0] === '/content/validate-rule')).toBe(false)
+      expect(getVm(wrapper).result).toBe('correct')
+    } finally {
+      window.history.pushState({}, '', prevPath || '/')
+    }
+  })
+
+  it('sends channel:"qa" to POST /api/validate-answer when viewing /tutorials-qa/ (#3483)', async () => {
+    const prevPath = window.location.pathname
+    window.history.pushState({}, '', '/tutorials-qa/ai-qa-test/')
+    try {
+      fetchMock.mockResolvedValueOnce(
+        mockFetchResponse({ verdict: 'pass', summary: 'Correct on QA.' }),
+      )
+
+      const wrapper = await submitWithAnswers(
+        [
+          {
+            id: 'validate-2',
+            type: 'text',
+            question: 'Explain CQL.',
+            aiGrading: true,
+          },
+        ],
+        { 'validate-2': 'Fluent CDS query language' },
+        { slug: 'ai-qa-test', stepNumber: 2 },
+      )
+
+      const postCall = fetchMock.mock.calls.find((c) => c[0] === '/api/validate-answer')
+      expect(postCall).toBeTruthy()
+      const sentBody = JSON.parse(postCall![1].body)
+      expect(sentBody.channel).toBe('qa')
+      expect(getVm(wrapper).result).toBe('correct')
+    } finally {
+      window.history.pushState({}, '', prevPath || '/')
+    }
+  })
 })

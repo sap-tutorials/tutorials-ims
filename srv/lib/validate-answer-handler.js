@@ -112,7 +112,7 @@ export function makeValidateAnswerHandler(deps = {}) {
     }
 
     // ── 2. Body validation ────────────────────────────────────────────────
-    const { tutorialSlug, stepNumber, questionId, submittedAnswer } = req.body || {};
+    const { tutorialSlug, stepNumber, questionId, submittedAnswer, channel } = req.body || {};
 
     if (typeof tutorialSlug !== 'string' || !tutorialSlug) {
       return res.status(400).json({ error: 'invalid_body' });
@@ -143,10 +143,16 @@ export function makeValidateAnswerHandler(deps = {}) {
     }
 
     // ── 4. Dispatch to core tool ─────────────────────────────────────────
+    // [#3483] Only Tutorial.Author / Admin callers on QA preview may grade against
+    // StagedRulesVrAnswers; Production learners always grade against live rows.
+    const preferStaged =
+      channel === 'qa' && Boolean(user.is?.('Tutorial.Author') || user.is?.('Admin'));
     let verdict;
     try {
       verdict = await dispatchValidateAnswer(
-        { tutorialSlug, stepNumber, questionId, submittedAnswer },
+        preferStaged
+          ? { tutorialSlug, stepNumber, questionId, submittedAnswer, preferStaged: true }
+          : { tutorialSlug, stepNumber, questionId, submittedAnswer },
         { user, callModel, loadQuestion, loadGradingContext }
       );
     } catch (err) {

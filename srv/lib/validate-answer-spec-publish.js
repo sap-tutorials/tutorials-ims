@@ -17,12 +17,18 @@
 // question on a re-publish means the author removed it.
 
 import cds from '@sap/cds';
-import { verifyAndResolveSentinelAnswers } from './rules-vr-serializer.js';
+import {
+  verifyAndResolveSentinelAnswers,
+  canPromoteStagedSet,
+} from './rules-vr-serializer.js';
 import {
   STAGED_ARTIFACT_KINDS,
   loadStagedItems,
+  loadStageMeta,
+  upsertStageMeta,
   replaceStagedItems,
   deleteStagedItems,
+  cleanupStageMetaIfEmpty,
 } from './staged-rules-vr-answers.js';
 
 const LOG = cds.log('validate-answer-publish');
@@ -34,7 +40,7 @@ function isStoredSentinel(val) {
 }
 
 export async function publishValidateAnswerSpecs(req, res) {
-  const { slug, specs, gradingContext, stageIfMissing, dryRun } = req.body || {};
+  const { slug, specs, gradingContext, stageIfMissing, stageOnly, stageRev, dryRun } = req.body || {};
   if (typeof slug !== 'string' || !slug || !Array.isArray(specs)) {
     return res.status(400).json({ error: 'invalid_body' });
   }
@@ -127,22 +133,36 @@ export async function publishValidateAnswerSpecs(req, res) {
     let orderChangeSummary = null;
     await cds.tx(async (tx) => {
       const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
-      if (!tut) {
-        if (!stageIfMissing) {
-          const err = new Error('tutorial_not_found');
-          err.status = 404;
-          throw err;
-        }
-        // [#3420 / #3422] Stage AI-graded specs keyed by slug, verifying fingerprints for @stored-in-ims.
-        const prevStaged = await loadStagedItems(
-          tx,
-          lcSlug,
-          STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
-        );
-        const check = verifyAndResolveSentinelAnswers(
-          specs,
-          prevStaged.map((it) => it.payload).filter(Boolean),
-        );
+      if (!tut && !stageIfMissing && !stageOnly) {
+        const err = new Error('tutorial_not_found');
+        err.status = 404;
+        throw err;
+      }
+
+      const [existingRows, stagedRows, stageMeta] = await Promise.all([
+        tut
+          ? SELECT.from(ValidateAnswerSpecs)
+              .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
+              .where({ tutorial_ID: tut.ID })
+          : Promise.resolve([]),
+        loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
+        loadStageMeta(tx, lcSlug),
+      ]);
+      const stagedPayloads = stagedRows.map((st) => st.payload).filter(Boolean);
+      const hasStagedSet =
+        stagedRows.length > 0 ||
+        Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]);
+      const storedStageRev =
+        stageMeta?.stageRev ||
+        stagedRows.find((s) => typeof s.payload?.stageRev === 'string')?.payload?.stageRev ||
+        null;
+
+      // [#3420 / #3483] Stage-only (or unpublished slug with stageIfMissing):
+      // write exclusively to StagedRulesVrAnswers — never mutate live Production rows.
+      if (stageOnly || !tut) {
+        const primaryRows = hasStagedSet ? stagedPayloads : existingRows;
+        const fallbackRows = hasStagedSet ? existingRows : [];
+        const check = verifyAndResolveSentinelAnswers(specs, primaryRows, fallbackRows);
         orderChanged = check.orderChanged;
         orderChangeSummary = check.orderChangeSummary;
         if (!check.ok) {
@@ -162,6 +182,8 @@ export async function publishValidateAnswerSpecs(req, res) {
         wasStaged = true;
         if (dryRun) return;
 
+        const cleanStageRev =
+          typeof stageRev === 'string' && stageRev.trim() ? stageRev.trim().toLowerCase() : null;
         const stagedSpecs = specs.map((s) => {
           const itemKey = `${s.stepNumber}:${s.questionId}`;
           const resolvedAnswer = isStoredSentinel(s.correctAnswer)
@@ -171,6 +193,7 @@ export async function publishValidateAnswerSpecs(req, res) {
             itemKey,
             stepNumber: s.stepNumber,
             payload: {
+              ...(cleanStageRev ? { stageRev: cleanStageRev } : {}),
               stepNumber: s.stepNumber,
               questionId: s.questionId,
               questionText: s.questionText,
@@ -187,33 +210,36 @@ export async function publishValidateAnswerSpecs(req, res) {
           STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC,
           stagedSpecs,
         );
+        const kindsToRecord = { [STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC]: true };
         if (gradingContext !== undefined) {
           const gcItems =
             typeof gradingContext === 'string' && gradingContext.length > 0
               ? [{ itemKey: 'context', stepNumber: null, payload: { context: gradingContext } }]
               : [];
           await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT, gcItems);
+          kindsToRecord[STAGED_ARTIFACT_KINDS.GRADING_CONTEXT] = true;
+        }
+        if (cleanStageRev || stageOnly) {
+          await upsertStageMeta(tx, lcSlug, {
+            stageRev: cleanStageRev,
+            stagedKinds: kindsToRecord,
+          });
         }
         return;
       }
 
-      // [#1729 / #3420 / #3422] Verify @stored-in-ims sentinels by content fingerprint
-      // against ValidateAnswerSpecs (+ StagedRulesVrAnswers on first publish).
-      const [existingRows, stagedRows] = await Promise.all([
-        SELECT.from(ValidateAnswerSpecs)
-          .columns('stepNumber', 'questionId', 'ruleType', 'questionText', 'correctAnswer')
-          .where({ tutorial_ID: tut.ID }),
-        loadStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC),
-      ]);
-      const combinedByKey = new Map();
-      for (const st of stagedRows) {
-        if (st.payload) combinedByKey.set(st.itemKey, st.payload);
-      }
-      for (const r of existingRows) {
-        combinedByKey.set(`${r.stepNumber}:${r.questionId}`, r);
-      }
-
-      const check = verifyAndResolveSentinelAnswers(specs, [...combinedByKey.values()]);
+      // [#3483] Production publish: promote StagedRulesVrAnswers ONLY when the merged
+      // `main` sidecar carries the matching stageRev (or first publish of a brand-new slug).
+      const shouldPromoteStaged =
+        hasStagedSet &&
+        canPromoteStagedSet({
+          incomingStageRev: stageRev,
+          stagedRev: storedStageRev,
+          hasLiveRows: existingRows.length > 0,
+        });
+      const primaryRows = shouldPromoteStaged ? stagedPayloads : existingRows;
+      const fallbackRows = shouldPromoteStaged ? existingRows : [];
+      const check = verifyAndResolveSentinelAnswers(specs, primaryRows, fallbackRows);
       orderChanged = check.orderChanged;
       orderChangeSummary = check.orderChangeSummary;
       if (!check.ok) {
@@ -230,6 +256,7 @@ export async function publishValidateAnswerSpecs(req, res) {
         };
         throw err;
       }
+
       if (dryRun) return;
 
       // REPLACE semantics: drop slug's existing rows, insert the new set.
@@ -255,22 +282,30 @@ export async function publishValidateAnswerSpecs(req, res) {
           }),
         );
       }
-      await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC);
+      if (shouldPromoteStaged) {
+        await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATE_ANSWER_SPEC);
+      }
 
-      // [#3090] REPLACE the grading context row for this slug (inside the same
-      // tx so the whole publish is atomic). On srv-qa (TutorialGradingContext
-      // entity absent), skip without throwing — the main publish must succeed.
+      // [#3090 / #3483] REPLACE the grading context row for this slug (inside the same
+      // tx so the whole publish is atomic). Only promote staged GRADING_CONTEXT when
+      // stageRev matches (never from an unrelated open PR!).
       if (TutorialGradingContext) {
+        const stagedGc = await loadStagedItems(
+          tx,
+          lcSlug,
+          STAGED_ARTIFACT_KINDS.GRADING_CONTEXT,
+        );
+        const canPromoteGc =
+          (stagedGc.length > 0 ||
+            Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.GRADING_CONTEXT])) &&
+          canPromoteStagedSet({
+            incomingStageRev: stageRev,
+            stagedRev: storedStageRev,
+            hasLiveRows: existingRows.length > 0,
+          });
         let effectiveGradingContext = gradingContext;
-        if (effectiveGradingContext === undefined) {
-          const stagedGc = await loadStagedItems(
-            tx,
-            lcSlug,
-            STAGED_ARTIFACT_KINDS.GRADING_CONTEXT,
-          );
-          if (stagedGc[0]?.payload?.context) {
-            effectiveGradingContext = stagedGc[0].payload.context;
-          }
+        if (effectiveGradingContext === undefined && canPromoteGc && stagedGc[0]?.payload?.context) {
+          effectiveGradingContext = stagedGc[0].payload.context;
         }
         await DELETE.from(TutorialGradingContext).where({ tutorial_ID: tut.ID });
         if (typeof effectiveGradingContext === 'string' && effectiveGradingContext.length > 0) {
@@ -279,7 +314,12 @@ export async function publishValidateAnswerSpecs(req, res) {
             context: effectiveGradingContext,
           });
         }
-        await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
+        if (canPromoteGc || shouldPromoteStaged) {
+          await deleteStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT);
+        }
+      }
+      if (shouldPromoteStaged) {
+        await cleanupStageMetaIfEmpty(tx, lcSlug);
       }
     });
     LOG.info('validate-answer-spec-publish', {
@@ -299,7 +339,7 @@ export async function publishValidateAnswerSpecs(req, res) {
       });
     }
     return res.status(200).json(
-      stageIfMissing
+      stageIfMissing || stageOnly
         ? {
             ok: true,
             staged: wasStaged,

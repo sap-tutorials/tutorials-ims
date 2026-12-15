@@ -230,6 +230,52 @@ export function buildPayload(
  * without round-tripping through gzip.
  */
 /**
+ * [#3483] Read the local `# @ims-stage: <rev>` token carried in a slug's sidecar
+ * JSON files (`validation-rules`, `validate-answer`, or `codecheck`).
+ * Returns null if absent or unreadable.
+ */
+export function readLocalSidecarStageRev(cacheDir: string, slug: string): string | null {
+  const lc = slug.toLowerCase();
+  for (const suffix of ['.validation-rules.json', '.validate-answer.json', '.codecheck.json']) {
+    const filePath = join(cacheDir, `${lc}${suffix}`);
+    if (!existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf-8')) as { stageRev?: unknown };
+      if (typeof parsed?.stageRev === 'string' && parsed.stageRev.trim()) {
+        return parsed.stageRev.trim().toLowerCase();
+      }
+    } catch {
+      // Malformed sidecar — ignore
+    }
+  }
+  return null;
+}
+
+/**
+ * [#3483] Select slugs whose merged `main` sidecar carries the exact `stageRev`
+ * token stored in HANA `StagedRulesVrAnswers`. Open (unmerged) PRs do NOT match
+ * `main`'s sidecar `stageRev` and are NEVER selected for Production promotion.
+ */
+export function selectStagedPromotionSlugs(opts: {
+  candidateSlugs: string[];
+  serverStageRevs: Record<string, string | null>;
+  cacheDir: string;
+}): string[] {
+  const { candidateSlugs, serverStageRevs, cacheDir } = opts;
+  const matched: string[] = [];
+  for (const slug of candidateSlugs) {
+    const lc = slug.toLowerCase();
+    const serverRev = serverStageRevs[lc];
+    if (typeof serverRev !== 'string' || !serverRev.trim()) continue;
+    const localRev = readLocalSidecarStageRev(cacheDir, lc);
+    if (localRev && localRev === serverRev.trim().toLowerCase()) {
+      matched.push(slug);
+    }
+  }
+  return matched;
+}
+
+/**
  * #672 short-circuit support: compute pre-gzip SHA-256 of each slug's source
  * markdown WITHOUT building the gzip payload. Used in delta mode to drop slugs
  * whose source bytes already match the server, before paying for buildPayload's
@@ -1524,8 +1570,88 @@ async function main() {
     const dropped = beforeCount - targetSlugs.length;
     if (dropped > 0) log(`#672 short-circuit: dropped ${dropped} of ${beforeCount} slugs (source + html hash both match server)`);
   }
-  if (targetSlugs.length === 0) {
+
+  // [#3483] Check for slugs whose MERGED `main` sidecar carries a `# @ims-stage: <rev>`
+  // token matching HANA `StagedRulesVrAnswers`. Open (unmerged) PRs have a stageRev
+  // that is NOT on `main`, so they are never selected here and never promoted by
+  // unrelated Production rebuilds. Merged answer-only PRs DO match and are promoted
+  // even when HTML/source hashes are byte-identical to Production (#672).
+  let stagedPromotionSlugs: string[] = [];
+  if (channel !== 'qa') {
+    try {
+      const stagedRes = await fetch(`${opts.baseUrl}/content/staged-rules-vr-slugs`, {
+        headers: opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {},
+      });
+      if (stagedRes.ok) {
+        const stagedBody = (await stagedRes.json()) as {
+          slugs?: string[];
+          stageRevs?: Record<string, string | null>;
+        };
+        const serverStageRevs =
+          stagedBody?.stageRevs && typeof stagedBody.stageRevs === 'object'
+            ? stagedBody.stageRevs
+            : {};
+        const cacheDir = join(process.cwd(), '.tutorial-cache');
+        stagedPromotionSlugs = selectStagedPromotionSlugs({
+          candidateSlugs: [...tutorials.keys()],
+          serverStageRevs,
+          cacheDir,
+        });
+        if (stagedPromotionSlugs.length > 0) {
+          log(`[staged-rules-vr] ${stagedPromotionSlugs.length} merged slug(s) have matching staged answers to promote: ${stagedPromotionSlugs.join(', ')}`);
+        }
+      }
+    } catch (err) {
+      console.warn(`[publish-content] Could not fetch /content/staged-rules-vr-slugs (non-fatal): ${formatErrorChain(err)}`);
+    }
+  }
+
+  if (targetSlugs.length === 0 && stagedPromotionSlugs.length === 0) {
     console.log('No changes detected. Nothing to publish.');
+    process.exit(0);
+  }
+
+  if (targetSlugs.length === 0 && stagedPromotionSlugs.length > 0) {
+    console.log(`0 HTML changes; promoting staged rules.vr answers for ${stagedPromotionSlugs.length} slug(s) (${mode} mode)`);
+    if (opts.dryRun) {
+      console.log('Dry run — would promote staged rules.vr answers for:');
+      for (const slug of stagedPromotionSlugs.slice().sort()) console.log(`  ${slug}`);
+      process.exit(0);
+    }
+    const cacheDir = join(process.cwd(), '.tutorial-cache');
+    const stagedSet = new Set(stagedPromotionSlugs.map((s) => s.toLowerCase()));
+    try {
+      const specs = collectCodeCheckSpecs(cacheDir).filter((s) => stagedSet.has(s.slug.toLowerCase()));
+      if (specs.length) {
+        log(`Promoting ${specs.length} code-check spec(s) to /content/code-check-specs`);
+        const result = await publishCodeCheckSpecs(opts.baseUrl, opts.apiKey, specs);
+        log(`code-check specs upserted=${result.upserted} skipped=${result.skipped.length}`);
+      }
+    } catch (err) {
+      console.error('[publish-content] code-check spec promotion failed (non-fatal):', formatErrorChain(err));
+    }
+    try {
+      const veResult = await publishValidateAnswerSpecs({
+        cacheDir,
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+        slugs: stagedPromotionSlugs,
+      });
+      log(`[validate-answer] promoted ${veResult.published} specs, ${veResult.failures.length} failures`);
+    } catch (err) {
+      console.error('[publish-content] validate-answer spec promotion failed (non-fatal):', formatErrorChain(err));
+    }
+    try {
+      const r = await publishValidationRules({
+        cacheDir,
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+        slugs: stagedPromotionSlugs,
+      });
+      log(`[publish-validation-rules] promoted ${r.published}/${r.total} (${r.skipped} unchanged)`);
+    } catch (err) {
+      console.error('[publish-content] validation-rules promotion failed (non-fatal):', formatErrorChain(err));
+    }
     process.exit(0);
   }
   console.log(`${targetSlugs.length} of ${tutorials.size} tutorials to publish (${mode} mode)`);
@@ -1981,9 +2107,13 @@ async function main() {
       const cacheDir = join(process.cwd(), '.tutorial-cache');
       // #2462 — same slug-targeted filter as contributors. Most changed slugs
       // have no rules sidecar, so a delta publish is typically zero POSTs here.
+      const validationRuleSlugs =
+        mode === 'delta'
+          ? [...new Set([...targetSlugs, ...stagedPromotionSlugs])]
+          : undefined;
       const r = await publishValidationRules({
         cacheDir, baseUrl: opts.baseUrl, apiKey: opts.apiKey,
-        ...(mode === 'delta' ? { slugs: targetSlugs } : {}),
+        ...(validationRuleSlugs ? { slugs: validationRuleSlugs } : {}),
       });
       log(`[publish-validation-rules] published ${r.published}/${r.total} (${r.skipped} unchanged)`);
     } catch (err) {

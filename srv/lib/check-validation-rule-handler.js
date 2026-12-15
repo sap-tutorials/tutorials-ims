@@ -23,7 +23,7 @@
 //     }
 
 import cds from '@sap/cds';
-import { STAGED_ARTIFACT_KINDS, loadStagedItems } from './staged-rules-vr-answers.js';
+import { STAGED_ARTIFACT_KINDS, loadStagedItems, loadStageMeta } from './staged-rules-vr-answers.js';
 
 const NS = 'com.sap.developers.ims';
 const MAX_QUESTIONS_PER_CHECK = 25;
@@ -97,37 +97,64 @@ export function evaluateDeterministicRule(rule, rawSubmitted) {
 
 /**
  * Core, unit-testable function to check a map of answers for a (slug, stepNumber).
+ *
+ * [#3483] When `preferStaged` is true (author-authenticated QA preview via
+ * `POST /author/validate-rule-qa`), pending `StagedRulesVrAnswers` rows take
+ * precedence over live `TutorialValidationRules` so authors can verify PR quiz
+ * changes on `/tutorials-qa/<slug>` while Production learners keep grading
+ * against untouched live rows.
  */
-export async function checkValidationRulesForStep(db, { tutorialSlug, stepNumber, answers }) {
+export async function checkValidationRulesForStep(
+  db,
+  { tutorialSlug, stepNumber, answers, preferStaged = false },
+) {
   const { Tutorials, TutorialValidationRules } = cds.entities(NS);
   const lcSlug = String(tutorialSlug || '').trim().toLowerCase();
-  const tut = await db.run(
-    SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }),
-  );
-  let rows;
-  if (!tut) {
-    // [#3420] Fall back to staged validation rules so /tutorials-qa/<new-slug>
-    // can grade quizzes on brand-new single-repo tutorials before first publish.
-    const staged = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE);
-    if (staged.length === 0) {
-      return { ok: false, reason: 'tutorial_not_found' };
+
+  let rows = null;
+  if (preferStaged) {
+    const [staged, stageMeta] = await Promise.all([
+      loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE),
+      loadStageMeta(db, lcSlug),
+    ]);
+    const hasStagedSet =
+      staged.length > 0 ||
+      Boolean(stageMeta?.stagedKinds?.[STAGED_ARTIFACT_KINDS.VALIDATION_RULE]);
+    if (hasStagedSet) {
+      rows = staged
+        .filter((it) => it.stepNumber === stepNumber && it.payload)
+        .map((it) => it.payload);
     }
-    rows = staged
-      .filter((it) => it.stepNumber === stepNumber && it.payload)
-      .map((it) => it.payload);
-  } else {
-    rows = await db.run(
-      SELECT.from(TutorialValidationRules)
-        .columns(
-          'questionId',
-          'ruleType',
-          'questionType',
-          'choiceMode',
-          'correctAnswer',
-          'aiGrading',
-        )
-        .where({ tutorial_ID: tut.ID, stepNumber }),
+  }
+
+  if (rows === null) {
+    const tut = await db.run(
+      SELECT.one.from(Tutorials).columns('ID').where({ slug: lcSlug }),
     );
+    if (!tut) {
+      // [#3420] Fall back to staged validation rules so /tutorials-qa/<new-slug>
+      // can grade quizzes on brand-new single-repo tutorials before first publish.
+      const staged = await loadStagedItems(db, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE);
+      if (staged.length === 0) {
+        return { ok: false, reason: 'tutorial_not_found' };
+      }
+      rows = staged
+        .filter((it) => it.stepNumber === stepNumber && it.payload)
+        .map((it) => it.payload);
+    } else {
+      rows = await db.run(
+        SELECT.from(TutorialValidationRules)
+          .columns(
+            'questionId',
+            'ruleType',
+            'questionType',
+            'choiceMode',
+            'correctAnswer',
+            'aiGrading',
+          )
+          .where({ tutorial_ID: tut.ID, stepNumber }),
+      );
+    }
   }
 
   const ruleByQid = new Map();
@@ -156,10 +183,7 @@ export async function checkValidationRulesForStep(db, { tutorialSlug, stepNumber
   };
 }
 
-/**
- * Express handler for POST /content/validate-rule.
- */
-export async function checkValidationRuleHandler(req, res) {
+async function handleValidateRuleRequest(req, res, { preferStaged = false } = {}) {
   try {
     const { tutorialSlug, stepNumber, answers } = req.body || {};
     if (
@@ -210,6 +234,7 @@ export async function checkValidationRuleHandler(req, res) {
       tutorialSlug,
       stepNumber,
       answers,
+      preferStaged,
     });
     if (!result.ok) {
       return res.status(404).json({ error: result.reason });
@@ -222,4 +247,27 @@ export async function checkValidationRuleHandler(req, res) {
     cds.log('validate-rule').error('checkValidationRuleHandler failed', err?.message ?? err);
     return res.status(500).json({ error: 'internal' });
   }
+}
+
+/**
+ * Express handler for anonymous Production POST /content/validate-rule.
+ */
+export async function checkValidationRuleHandler(req, res) {
+  return handleValidateRuleRequest(req, res, { preferStaged: false });
+}
+
+/**
+ * [#3483] Author-gated Express handler for POST /author/validate-rule-qa.
+ * Prefers `StagedRulesVrAnswers` over live `TutorialValidationRules` so
+ * `/tutorials-qa/<slug>` grades PR draft answers without affecting Production.
+ */
+export async function checkValidationRuleQaHandler(req, res) {
+  const user = cds.context?.user || req.user;
+  if (!user || !user.id || user.id === 'anonymous') {
+    return res.status(401).json({ error: 'unauthenticated' });
+  }
+  if (!user.is?.('Tutorial.Author') && !user.is?.('Admin')) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+  return handleValidateRuleRequest(req, res, { preferStaged: true });
 }
