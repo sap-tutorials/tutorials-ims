@@ -251,6 +251,9 @@ function classifySingleFile(file) {
   if (file.startsWith('app/explore/')) return { scopes: ['explore'] };
   if (file.startsWith('app/channel-atlas/')) return { scopes: ['channel-atlas'] };
   if (file.startsWith('app/analytics-explorer/')) return { scopes: ['analytics'] };
+  if (file === 'app/ontology-studio/src/lib/sparql-presets.ts') {
+    return { scopes: ['cap'], ontologyStudio: true };
+  }
   if (file.startsWith('app/ontology-studio/')) return { scopes: [], ontologyStudio: true };
 
   // Skills & parity tests
