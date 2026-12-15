@@ -10,7 +10,7 @@ const { resolveSecret } = require('./credstore-secret')
 const BASE = '/sap-oauth'
 const COOKIE = '__Host-sap-oauth-binding'
 const TTL = 300
-const SAP_ID = /^[IDPS][0-9]{5,12}$/
+const SAP_ID = /^[CIDPS][0-9]{5,12}$/
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/
 const housekeeping = new Set(['openid', 'uaa.user', 'uaa.resource'])
 const hash = value => crypto.createHash('sha256').update(value).digest('base64url')
@@ -287,4 +287,4 @@ function createBroker(dependencies = {}) {
   return { publicHandler:(req,res,next)=>route(req,res,next,false), protectedHandler:(req,res,next)=>route(req,res,next,true) }
 }
 const broker = createBroker()
-module.exports = { createBroker, configuration, allowedRedirect, ...broker }
+module.exports = { createBroker, configuration, allowedRedirect, SAP_ID, ...broker }

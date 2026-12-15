@@ -28,11 +28,14 @@ describe('legacy mode privileged-role enforcement on the request path (#3306)', 
     expect(user.roles['authenticated-user']).toBe(1);
   });
 
-  it('keeps privileged roles for a verified sap.default token', async () => {
+  it('keeps privileged roles for a verified sap.default token (including C-users)', async () => {
     delete process.env.PROVIDER_PRINCIPAL_MODE;
-    const user = xsuaaUser();
-    user.roles = { Admin: 1, 'authenticated-user': 1 };
-    await run(user);
-    expect(user.roles.Admin).toBe(1);
+    for (const user_uuid of ['P0009999001', 'C1234567']) {
+      const user = xsuaaUser({ user_uuid });
+      user.roles = { Admin: 1, 'Tutorial.Author': 1, 'authenticated-user': 1 };
+      await run(user);
+      expect(user.roles.Admin).toBe(1);
+      expect(user.roles['Tutorial.Author']).toBe(1);
+    }
   });
 });

@@ -7,8 +7,8 @@ import {
 } from '../../packages/core/provider-principal.js';
 
 describe('verified provider principal', () => {
-  it('accepts signed SAP-default SAP IDs including migrated D numbers', () => {
-    for (const user_uuid of ['I123456', 'D123456', 'P0009999001', 'S0123456789']) {
+  it('accepts signed SAP-default SAP IDs including C and migrated D numbers', () => {
+    for (const user_uuid of ['C1234567', 'I123456', 'D123456', 'P0009999001', 'S0123456789']) {
       const principal = verifiedPrincipalFromUser(xsuaaUser({ user_uuid }));
       expect(principal.principalId).toBe(user_uuid);
       expect(isSapDefaultPrincipal(principal)).toBe(true);
@@ -38,7 +38,7 @@ describe('verified provider principal', () => {
     const p = verifiedPrincipalFromUser(xsuaaUser({ origin: 'sap.custom',
       user_uuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' }));
     expect(p.principalId).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-    for (const user_uuid of ['p0009999001', ' P0009999001', 'P0009999001 ', 'shared@example.invalid']) {
+    for (const user_uuid of ['p0009999001', ' P0009999001', 'P0009999001 ', 'c1234567', ' C1234567', 'X1234567', 'shared@example.invalid']) {
       expect(verifiedPrincipalFromUser(xsuaaUser({ user_uuid }))).toBeNull();
     }
   });
@@ -116,10 +116,13 @@ describe('verified provider principal', () => {
 describe('legacy-mode privileged-role enforcement (#3306)', () => {
   const withRoles = (user, roles) => { user.roles = Object.fromEntries(roles.map(r => [r, 1])); return user; };
 
-  it('keeps privileged roles for a verified sap.default principal', () => {
-    const user = withRoles(xsuaaUser(), ['Admin', 'Tutorial.Author', 'authenticated-user']);
-    expect(enforceSapDefaultPrivilegedRoles(user)).toEqual([]);
-    expect(user.roles.Admin).toBe(1);
+  it('keeps privileged roles for a verified sap.default principal (including C-users)', () => {
+    for (const user_uuid of ['P0009999001', 'C1234567']) {
+      const user = withRoles(xsuaaUser({ user_uuid }), ['Admin', 'Tutorial.Author', 'authenticated-user']);
+      expect(enforceSapDefaultPrivilegedRoles(user)).toEqual([]);
+      expect(user.roles.Admin).toBe(1);
+      expect(user.roles['Tutorial.Author']).toBe(1);
+    }
   });
 
   it('strips privileged roles from a non-sap.default human token but keeps others', () => {
