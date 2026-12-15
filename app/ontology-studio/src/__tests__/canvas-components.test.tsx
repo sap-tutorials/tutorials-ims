@@ -12,13 +12,16 @@ import {
 import { validateOntology } from '@tutorials/ontology/validator.js';
 import OntologyClassCard, { formatCardinality } from '../components/canvas/OntologyClassCard';
 import SearchFocusModal from '../components/canvas/SearchFocusModal';
+import CreateClassDialog from '../components/canvas/CreateClassDialog';
+import CreateEdgeDialog from '../components/canvas/CreateEdgeDialog';
+import { mergeProjectedNodes } from '../components/OntologyCanvas';
 import { useOntologyStore } from '../store/useOntologyStore';
 import {
   computeD3ForceLayout,
   computeFallbackLayeredLayout,
 } from '../lib/d3-force-layout';
 import { ontologyLayoutClient } from '../lib/layout-client';
-import type { OntologyClassNodeData } from '../lib/graph-projection';
+import type { OntologyClassNode, OntologyClassNodeData } from '../lib/graph-projection';
 
 const KG = 'https://developers.sap.com/kg/';
 
@@ -313,5 +316,164 @@ describe('OntologyClassCard, ⌘K Search-to-Focus & Layout Pinning (#3473 PR 3)'
     });
     expect(clientPos[`${KG}LearningResource`]).toEqual({ x: 500, y: 100 });
     expect(clientPos[`${KG}Tutorial`]).toBeDefined();
+  });
+
+  it('keeps progressive-disclosure buttons accessible on collapsed cards and preserves live position when pinning an unpositioned card', () => {
+    const { classes } = seedCardStore();
+    useOntologyStore.setState({ layoutMap: {} });
+    const lr = classes.find((c) => c.curie === 'kg:LearningResource')!;
+
+    render(
+      <ReactFlowProvider>
+        <OntologyClassCard
+          {...{
+            ...makeNodeProps({
+              classInfo: lr,
+              pinned: false,
+              collapsed: true,
+              showInherited: false,
+              inheritedProperties: [],
+              errorCount: 0,
+              warningCount: 0,
+              infoCount: 0,
+              nodeDiagnostics: [],
+              hiddenNeighborCount: 2,
+              hiddenSubclassCount: 1,
+            }),
+            positionAbsoluteX: 315,
+            positionAbsoluteY: 185,
+          }}
+        />
+      </ReactFlowProvider>
+    );
+
+    // Progressive disclosure buttons still rendered even when collapsed
+    expect(screen.getByText('+2 Neighbors')).toBeTruthy();
+    expect(screen.getByText('+1 Subclasses')).toBeTruthy();
+    // Property rows hidden when collapsed
+    expect(screen.queryByText('kg:slug')).toBeNull();
+
+    // Pinning an unpositioned card records its live (315, 185) coordinates instead of (0, 0)
+    fireEvent.click(screen.getByLabelText('Pin kg:LearningResource'));
+    expect(useOntologyStore.getState().layoutMap[lr.iri]).toEqual({
+      x: 315,
+      y: 185,
+      pinned: true,
+    });
+  });
+
+  it('mergeProjectedNodes preserves xyflow v12 measured, width, height, and dragging across projection updates', () => {
+    const { classes } = seedCardStore();
+    const tutorial = classes.find((c) => c.curie === 'kg:Tutorial')!;
+    const prevNode: OntologyClassNode = {
+      id: tutorial.iri,
+      type: 'ontologyClass',
+      position: { x: 100, y: 200 },
+      measured: { width: 272, height: 184 },
+      width: 272,
+      height: 184,
+      dragging: true,
+      data: {
+        classInfo: tutorial,
+        pinned: false,
+        collapsed: false,
+        showInherited: false,
+        inheritedProperties: [],
+        errorCount: 0,
+        warningCount: 0,
+        infoCount: 0,
+        nodeDiagnostics: [],
+        hiddenNeighborCount: 0,
+        hiddenSubclassCount: 0,
+      },
+    };
+    const freshNext: OntologyClassNode = {
+      ...prevNode,
+      position: { x: 140, y: 260 },
+      measured: undefined,
+      width: undefined,
+      height: undefined,
+      dragging: undefined,
+    };
+
+    const merged = mergeProjectedNodes([prevNode], [freshNext]);
+    expect(merged[0].position).toEqual({ x: 140, y: 260 });
+    expect(merged[0].measured).toEqual({ width: 272, height: 184 });
+    expect(merged[0].width).toBe(272);
+    expect(merged[0].height).toBe(184);
+    expect(merged[0].dragging).toBe(true);
+  });
+
+  it('CreateClassDialog creates & pins class on success, and leaves zero orphan layout entry when applyCommand no-ops', () => {
+    seedCardStore();
+    const onClose = vi.fn();
+
+    // 1. Simulate syntax error blocking applyCommand → must NOT leave orphan layoutMap entry!
+    useOntologyStore.setState({
+      parseError: { message: 'Unexpected token', line: 5, column: 1 },
+    });
+    const { rerender } = render(
+      <CreateClassDialog open={true} position={{ x: 420, y: 310 }} onClose={onClose} />
+    );
+
+    const curieInput = document.getElementById('create-class-curie') as HTMLElement & {
+      value: string;
+    };
+    curieInput.value = 'kg:BlockedClass';
+    fireEvent.input(curieInput);
+    fireEvent.click(screen.getByText('Create Class'));
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useOntologyStore.getState().layoutMap[`${KG}BlockedClass`]).toBeUndefined();
+
+    // 2. Clear syntax error → creates class and pins exact (420, 310) coordinates
+    useOntologyStore.setState({ parseError: null });
+    rerender(<CreateClassDialog open={true} position={{ x: 420, y: 310 }} onClose={onClose} />);
+    curieInput.value = 'kg:CreatedClass';
+    fireEvent.input(curieInput);
+    fireEvent.click(screen.getByText('Create Class'));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(useOntologyStore.getState().classes.some((c) => c.curie === 'kg:CreatedClass')).toBe(
+      true
+    );
+    expect(useOntologyStore.getState().layoutMap[`${KG}CreatedClass`]).toEqual({
+      x: 420,
+      y: 310,
+      pinned: true,
+    });
+  });
+
+  it('CreateEdgeDialog displays owl:unionOf warning when extending an existing property and dispatches semantic edge commands', () => {
+    seedCardStore();
+    const onClose = vi.fn();
+
+    render(
+      <CreateEdgeDialog
+        open={true}
+        sourceIri={`${KG}Tutorial`}
+        targetIri={`${KG}TechEdSession`}
+        onClose={onClose}
+      />
+    );
+
+    // Switch relation selector to existingObjectProperty (kg:covers already has domain+range!)
+    const relSelect = document.getElementById('edge-relation-kind')!;
+    const existingOpt = relSelect.querySelector('[data-rel="existingObjectProperty"]') as HTMLElement;
+    fireEvent(
+      relSelect,
+      new CustomEvent('change', { detail: { selectedOption: existingOpt } })
+    );
+
+    expect(screen.getByTestId('extend-prop-union-warning').textContent).toContain('owl:unionOf');
+
+    // Switch to disjointWith and submit
+    const djOpt = relSelect.querySelector('[data-rel="disjointWith"]') as HTMLElement;
+    fireEvent(relSelect, new CustomEvent('change', { detail: { selectedOption: djOpt } }));
+    fireEvent.click(screen.getByText('Add Relation'));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const tut = useOntologyStore.getState().classes.find((c) => c.curie === 'kg:Tutorial');
+    expect(tut?.disjointClasses).toContain(`${KG}TechEdSession`);
   });
 });

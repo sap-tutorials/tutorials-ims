@@ -300,25 +300,41 @@ export default function CreateEdgeDialog({
           </>
         )}
 
-        {relation === 'existingObjectProperty' && (
-          <div className="canvas-dialog-field">
-            <Label required for="edge-existing-prop">
-              Existing Object Property
-            </Label>
-            <Select
-              id="edge-existing-prop"
-              onChange={(e) => {
-                setExistingPropIri(e.detail.selectedOption?.dataset.iri || '');
-              }}
-            >
-              {objectProperties.map((p) => (
-                <Option key={p.iri} data-iri={p.iri} selected={existingPropIri === p.iri}>
-                  {p.curie} — {p.label}
-                </Option>
-              ))}
-            </Select>
-          </div>
-        )}
+        {relation === 'existingObjectProperty' && (() => {
+          const selectedExisting = objectProperties.find((p) => p.iri === existingPropIri);
+          const hasExistingEndpoints = Boolean(
+            selectedExisting &&
+              (selectedExisting.domains.length > 0 || selectedExisting.ranges.length > 0)
+          );
+          return (
+            <>
+              <div className="canvas-dialog-field">
+                <Label required for="edge-existing-prop">
+                  Existing Object Property
+                </Label>
+                <Select
+                  id="edge-existing-prop"
+                  onChange={(e) => {
+                    setExistingPropIri(e.detail.selectedOption?.dataset.iri || '');
+                  }}
+                >
+                  {objectProperties.map((p) => (
+                    <Option key={p.iri} data-iri={p.iri} selected={existingPropIri === p.iri}>
+                      {p.curie} — {p.label}
+                    </Option>
+                  ))}
+                </Select>
+              </div>
+              {hasExistingEndpoints && (
+                <MessageStrip design="Critical" hideCloseButton data-testid="extend-prop-union-warning">
+                  Extending {selectedExisting?.curie} merges domains and ranges via{' '}
+                  <code>owl:unionOf</code>, which connects every domain × range pair. Create a new
+                  ObjectProperty instead if you only want {sourceCurie} → {targetCurie}.
+                </MessageStrip>
+              )}
+            </>
+          );
+        })()}
       </div>
     </Dialog>
   );

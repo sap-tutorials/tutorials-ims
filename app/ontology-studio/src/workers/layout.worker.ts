@@ -1,10 +1,11 @@
 /// <reference lib="webworker" />
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api';
-import type {
-  LayoutEdgeInput,
-  LayoutNodeInput,
-  LayoutPositionMap,
+import {
+  resolvePinnedCollisions,
+  type LayoutEdgeInput,
+  type LayoutNodeInput,
+  type LayoutPositionMap,
 } from '../lib/d3-force-layout';
 
 export interface ElkLayoutWorkerRequest {
@@ -82,7 +83,8 @@ self.onmessage = async (event: MessageEvent<ElkLayoutWorkerRequest>) => {
       }
     }
 
-    const response: ElkLayoutWorkerResponse = { id, positions };
+    const resolvedPositions = resolvePinnedCollisions(positions, nodes);
+    const response: ElkLayoutWorkerResponse = { id, positions: resolvedPositions };
     self.postMessage(response);
   } catch (err) {
     const response: ElkLayoutWorkerResponse = {

@@ -3,7 +3,7 @@ import { Icon } from '@ui5/webcomponents-react/Icon';
 import searchIcon from '@ui5/webcomponents-icons/dist/search.js';
 import { compactIri } from '@tutorials/ontology/constants.js';
 import { useOntologyStore } from '../../store/useOntologyStore';
-import { computeVisibleClassIris } from '../../lib/graph-projection';
+import { computeVisibleClassIris, resolveActiveDiagram } from '../../lib/graph-projection';
 import { findSubjectLine } from '../../editor/turtle-language';
 
 export interface SearchFocusItem {
@@ -37,7 +37,7 @@ export default function SearchFocusModal({ open, onClose }: SearchFocusModalProp
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const visibleIris = useMemo(() => {
-    const activeDiagram = diagrams.find((d) => d.lensKey === activeLensKey);
+    const activeDiagram = resolveActiveDiagram(diagrams, activeLensKey);
     return computeVisibleClassIris(classes, activeDiagram, expandedIris);
   }, [classes, diagrams, activeLensKey, expandedIris]);
 

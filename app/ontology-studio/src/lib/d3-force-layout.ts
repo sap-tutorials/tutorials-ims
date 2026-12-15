@@ -221,5 +221,111 @@ export function computeFallbackLayeredLayout(
     cursorY += maxRowHeight + 96;
   }
 
-  return result;
+  return resolvePinnedCollisions(result, nodes);
+}
+
+/**
+ * Deterministic overlap-resolution pass for ELK and fallback layered layouts (#3473 PR 3).
+ * Ensures no unpinned node's bounding box overlaps any pinned node (or another unpinned
+ * node after nudging) while keeping pinned node coordinates strictly untouched.
+ */
+export function resolvePinnedCollisions(
+  positions: LayoutPositionMap,
+  nodes: LayoutNodeInput[],
+  margin = 28
+): LayoutPositionMap {
+  const out: LayoutPositionMap = {};
+  for (const [id, pos] of Object.entries(positions)) {
+    out[id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
+  }
+
+  const pinnedNodes = nodes.filter((n) => n.pinned && out[n.id]);
+  if (pinnedNodes.length === 0) return out;
+
+  const dimsById = new Map(
+    nodes.map((n) => [n.id, { w: Math.max(180, n.width || 272), h: Math.max(76, n.height || 140) }])
+  );
+  const pinnedIds = new Set(pinnedNodes.map((n) => n.id));
+  const unpinnedNodes = nodes.filter((n) => !n.pinned && out[n.id]);
+
+  const boxesOverlap = (
+    ax: number,
+    ay: number,
+    aw: number,
+    ah: number,
+    bx: number,
+    by: number,
+    bw: number,
+    bh: number
+  ) =>
+    ax < bx + bw + margin &&
+    ax + aw + margin > bx &&
+    ay < by + bh + margin &&
+    ay + ah + margin > by;
+
+  const countOverlaps = (
+    uId: string,
+    ux: number,
+    uy: number,
+    uw: number,
+    uh: number,
+    onlyPinned: boolean
+  ) => {
+    let hits = 0;
+    for (const other of nodes) {
+      if (other.id === uId || !out[other.id]) continue;
+      if (onlyPinned && !pinnedIds.has(other.id)) continue;
+      const oPos = out[other.id];
+      const oDim = dimsById.get(other.id)!;
+      if (boxesOverlap(ux, uy, uw, uh, oPos.x, oPos.y, oDim.w, oDim.h)) {
+        hits++;
+      }
+    }
+    return hits;
+  };
+
+  for (let pass = 0; pass < 12; pass++) {
+    let movedAny = false;
+    for (const u of unpinnedNodes) {
+      const uPos = out[u.id];
+      const uDim = dimsById.get(u.id)!;
+
+      for (const other of nodes) {
+        if (other.id === u.id || !out[other.id]) continue;
+        if (pass === 0 && !pinnedIds.has(other.id)) continue;
+
+        const oPos = out[other.id];
+        const oDim = dimsById.get(other.id)!;
+        if (!boxesOverlap(uPos.x, uPos.y, uDim.w, uDim.h, oPos.x, oPos.y, oDim.w, oDim.h)) {
+          continue;
+        }
+
+        const candidates = [
+          { x: Math.round(oPos.x + oDim.w + margin), y: uPos.y, dist: oPos.x + oDim.w + margin - uPos.x },
+          { x: uPos.x, y: Math.round(oPos.y + oDim.h + margin), dist: oPos.y + oDim.h + margin - uPos.y },
+          { x: Math.round(oPos.x - uDim.w - margin), y: uPos.y, dist: uPos.x + uDim.w + margin - oPos.x },
+          { x: uPos.x, y: Math.round(oPos.y - uDim.h - margin), dist: uPos.y + uDim.h + margin - oPos.y },
+        ];
+
+        // Pick escape direction with zero pinned overlaps first, fewest total overlaps next,
+        // and smallest push distance as tie-breaker (prevents oscillation between two obstacles).
+        candidates.sort((a, b) => {
+          const pinA = countOverlaps(u.id, a.x, a.y, uDim.w, uDim.h, true);
+          const pinB = countOverlaps(u.id, b.x, b.y, uDim.w, uDim.h, true);
+          if (pinA !== pinB) return pinA - pinB;
+          const allA = countOverlaps(u.id, a.x, a.y, uDim.w, uDim.h, false);
+          const allB = countOverlaps(u.id, b.x, b.y, uDim.w, uDim.h, false);
+          if (allA !== allB) return allA - allB;
+          return a.dist - b.dist;
+        });
+
+        uPos.x = candidates[0].x;
+        uPos.y = candidates[0].y;
+        movedAny = true;
+      }
+    }
+    if (!movedAny) break;
+  }
+
+  return out;
 }

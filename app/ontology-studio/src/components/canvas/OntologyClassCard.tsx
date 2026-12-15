@@ -58,7 +58,12 @@ function PropertyRow({
   );
 }
 
-function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>) {
+function OntologyClassCardInner({
+  data,
+  selected,
+  positionAbsoluteX,
+  positionAbsoluteY,
+}: NodeProps<OntologyClassNode>) {
   const {
     classInfo: cls,
     pinned,
@@ -71,6 +76,11 @@ function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>
     hiddenNeighborCount,
     hiddenSubclassCount,
   } = data;
+
+  const currentPos =
+    Number.isFinite(positionAbsoluteX) && Number.isFinite(positionAbsoluteY)
+      ? { x: Math.round(positionAbsoluteX), y: Math.round(positionAbsoluteY) }
+      : undefined;
 
   const toggleNodePin = useOntologyStore((s) => s.toggleNodePin);
   const toggleNodeCollapsed = useOntologyStore((s) => s.toggleNodeCollapsed);
@@ -104,8 +114,6 @@ function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>
     .join(' ');
 
   const hasSuperClasses = cls.superClasses.length > 0 || showInherited;
-  const hasFooterActions =
-    hasSuperClasses || hiddenNeighborCount > 0 || hiddenSubclassCount > 0;
 
   return (
     <div
@@ -161,7 +169,7 @@ function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>
               aria-pressed={pinned}
               onClick={(e) => {
                 e.stopPropagation();
-                toggleNodePin(cls.iri);
+                toggleNodePin(cls.iri, currentPos);
               }}
             >
               <Icon name={pinned ? pushpinOnIcon : pushpinOffIcon} />
@@ -174,7 +182,7 @@ function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>
               aria-expanded={!collapsed}
               onClick={(e) => {
                 e.stopPropagation();
-                toggleNodeCollapsed(cls.iri);
+                toggleNodeCollapsed(cls.iri, currentPos);
               }}
             >
               <Icon name={collapsed ? navRightIcon : navDownIcon} />
@@ -236,72 +244,72 @@ function OntologyClassCardInner({ data, selected }: NodeProps<OntologyClassNode>
       </div>
 
       {/* Collapsible Inline Property Rows */}
-      {!collapsed && (
-        <>
-          {(cls.properties.length > 0 || (showInherited && inheritedProperties.length > 0)) && (
-            <div className="ont-card-props" role="list" aria-label={`${cls.curie} properties`}>
-              {cls.properties.map((prop) => (
-                <PropertyRow key={`own::${prop.path}`} prop={prop} />
+      {!collapsed &&
+        (cls.properties.length > 0 || (showInherited && inheritedProperties.length > 0)) && (
+          <div className="ont-card-props" role="list" aria-label={`${cls.curie} properties`}>
+            {cls.properties.map((prop) => (
+              <PropertyRow key={`own::${prop.path}`} prop={prop} />
+            ))}
+            {showInherited &&
+              inheritedProperties.map((prop) => (
+                <PropertyRow
+                  key={`inh::${prop.inheritedFrom || ''}::${prop.path}`}
+                  prop={prop}
+                  isInherited
+                />
               ))}
-              {showInherited &&
-                inheritedProperties.map((prop) => (
-                  <PropertyRow
-                    key={`inh::${prop.inheritedFrom || ''}::${prop.path}`}
-                    prop={prop}
-                    isInherited
-                  />
-                ))}
-            </div>
+          </div>
+        )}
+
+      {/* Footer: Show Inherited (when expanded) + Progressive Disclosure (always accessible, even when collapsed) */}
+      {((!collapsed && hasSuperClasses) ||
+        hiddenNeighborCount > 0 ||
+        hiddenSubclassCount > 0) && (
+        <div className="ont-card-footer nodrag nopan">
+          {!collapsed && hasSuperClasses && (
+            <button
+              type="button"
+              className={`ont-card-footer-btn ${showInherited ? 'ont-card-footer-btn-active' : ''}`}
+              aria-pressed={showInherited}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleNodeShowInherited(cls.iri, currentPos);
+              }}
+            >
+              {showInherited
+                ? `Hide Inherited (${inheritedProperties.length})`
+                : 'Show Inherited'}
+            </button>
           )}
 
-          {hasFooterActions && (
-            <div className="ont-card-footer nodrag nopan">
-              {hasSuperClasses && (
-                <button
-                  type="button"
-                  className={`ont-card-footer-btn ${showInherited ? 'ont-card-footer-btn-active' : ''}`}
-                  aria-pressed={showInherited}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleNodeShowInherited(cls.iri);
-                  }}
-                >
-                  {showInherited
-                    ? `Hide Inherited (${inheritedProperties.length})`
-                    : 'Show Inherited'}
-                </button>
-              )}
-
-              {hiddenNeighborCount > 0 && (
-                <button
-                  type="button"
-                  className="ont-card-footer-btn"
-                  title="Expand 1-hop connected neighbor classes into current lens"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    expandNeighbors(cls.iri);
-                  }}
-                >
-                  +{hiddenNeighborCount} Neighbors
-                </button>
-              )}
-
-              {hiddenSubclassCount > 0 && (
-                <button
-                  type="button"
-                  className="ont-card-footer-btn"
-                  title="Expand direct and transitive subclasses into current lens"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    expandSubclasses(cls.iri);
-                  }}
-                >
-                  +{hiddenSubclassCount} Subclasses
-                </button>
-              )}
-            </div>
+          {hiddenNeighborCount > 0 && (
+            <button
+              type="button"
+              className="ont-card-footer-btn"
+              title="Expand 1-hop connected neighbor classes into current lens"
+              onClick={(e) => {
+                e.stopPropagation();
+                expandNeighbors(cls.iri);
+              }}
+            >
+              +{hiddenNeighborCount} Neighbors
+            </button>
           )}
-        </>
+
+          {hiddenSubclassCount > 0 && (
+            <button
+              type="button"
+              className="ont-card-footer-btn"
+              title="Expand direct and transitive subclasses into current lens"
+              onClick={(e) => {
+                e.stopPropagation();
+                expandSubclasses(cls.iri);
+              }}
+            >
+              +{hiddenSubclassCount} Subclasses
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

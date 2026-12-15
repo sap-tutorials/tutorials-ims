@@ -7,7 +7,11 @@ import {
   computeModelStats,
 } from '@tutorials/ontology/rdf-model.js';
 import { validateOntology } from '@tutorials/ontology/validator.js';
-import { useOntologyStore } from '../store/useOntologyStore';
+import {
+  useOntologyStore,
+  serializeSafeViewportJson,
+} from '../store/useOntologyStore';
+import { computeVisibleClassIris } from '../lib/graph-projection';
 import {
   loadSandboxRecord,
   _clearSandboxMemoryForTests,
@@ -237,13 +241,18 @@ kg:Mission
     expect(after.layoutMap).toEqual(prevLayout);
   });
 
-  it('preserves user-pinned coordinates when switching curated diagram lenses', () => {
+  it('preserves user-pinned coordinates for unpositioned IRIs while preferring target lens saved positionsJson and resetting layoutDirty', () => {
+    // Pin Concept in core-learning AND mark layoutDirty = true
+    useOntologyStore.getState().updateLayoutEntry(`${KG}Concept`, { x: 520, y: 260, pinned: true });
+    expect(useOntologyStore.getState().layoutDirty).toBe(true);
+
     useOntologyStore.getState().selectLens('naming-portfolio');
     const state = useOntologyStore.getState();
     expect(state.activeLensKey).toBe('naming-portfolio');
-    // Saved non-pinned position from naming-portfolio lens loaded for Concept
+    expect(state.layoutDirty).toBe(false);
+    // Target lens's own saved positionsJson for Concept takes precedence over core-learning's pin!
     expect(state.layoutMap[`${KG}Concept`]).toEqual({ x: 900, y: 120, pinned: false });
-    // User-pinned positions from previous lens preserved!
+    // User-pinned positions for IRIs NOT in naming-portfolio's savedPositions are retained
     expect(state.layoutMap[`${KG}LearningResource`]).toEqual({ x: 250, y: 40, pinned: true });
     expect(state.layoutMap[`${KG}Tutorial`]).toEqual({
       x: 120,
@@ -253,20 +262,42 @@ kg:Mission
     });
   });
 
-  it('persists layout to IndexedDB in sandbox mode and to POST /graph/saveOntologyDiagram in admin mode', async () => {
-    // 1. Sandbox mode: persists to IndexedDB with zero server writes
+  it('persists layout to IndexedDB in sandbox mode and sends exact pruned payload + handles errors in admin mode', async () => {
+    // Inject a stale removed class into layoutMap to verify pruning before save
+    useOntologyStore.setState((s) => ({
+      layoutMap: {
+        ...s.layoutMap,
+        [`${KG}RemovedGhost`]: { x: 1, y: 2, pinned: true },
+      },
+      expandedIris: [`${KG}RemovedGhost`],
+    }));
+
+    // 1. Sandbox mode: persists pruned layout + expandedIris to IndexedDB with zero server writes
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const sandboxSaved = await useOntologyStore.getState().saveDiagramLayout({ x: 10, y: 20, zoom: 1 });
+    const sandboxSaved = await useOntologyStore
+      .getState()
+      .saveDiagramLayout({ x: 10, y: 20, zoom: 1 });
     expect(sandboxSaved).toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
     const record = await loadSandboxRecord('core');
     expect(record?.layoutMap[`${KG}LearningResource`]).toEqual({ x: 250, y: 40, pinned: true });
+    expect(record?.layoutMap[`${KG}RemovedGhost`]).toBeUndefined();
+    expect(record?.expandedIris).toEqual([]);
 
-    // 2. Admin mode: calls POST /graph/saveOntologyDiagram
+    // 2. Admin mode: verify exact POST /graph/saveOntologyDiagram payload (diagramId, pruned positionsJson, viewportJson with visibleIris)
     hydrateTestStore('admin');
-    fetchSpy.mockImplementation(async (input) => {
+    useOntologyStore.getState().applyCommand({
+      type: 'CREATE_CLASS',
+      iri: 'kg:NewCourse',
+      label: 'New Course',
+    });
+    const capturedBodies: Array<Record<string, unknown>> = [];
+
+    fetchSpy.mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('saveOntologyDiagram')) {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        capturedBodies.push(body);
         return new Response(
           JSON.stringify({
             ID: 'd-core',
@@ -276,13 +307,12 @@ kg:Mission
             sortOrder: 20,
             isDefault: false,
             layoutAlgorithm: 'elk-layered',
-            positionsJson: JSON.stringify(useOntologyStore.getState().layoutMap),
-            viewportJson: JSON.stringify({ x: 15, y: 25, zoom: 0.9 }),
+            positionsJson: String(body.positionsJson || '{}'),
+            viewportJson: String(body.viewportJson || '{}'),
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }
-      // CSRF token HEAD probe
       return new Response('', {
         status: 200,
         headers: { 'x-csrf-token': 'test-token' },
@@ -294,8 +324,143 @@ kg:Mission
       .saveDiagramLayout({ x: 15, y: 25, zoom: 0.9 });
     expect(adminSaved).toBe(true);
     expect(useOntologyStore.getState().layoutDirty).toBe(false);
-    expect(
-      fetchSpy.mock.calls.some(([url]) => String(url).includes('/graph/saveOntologyDiagram'))
-    ).toBe(true);
+    expect(capturedBodies).toHaveLength(1);
+    const capturedBody = capturedBodies[0];
+    expect(capturedBody.diagramId).toBe('d-core');
+    expect(capturedBody.lensKey).toBe('core-learning');
+    const savedVp = JSON.parse(String(capturedBody.viewportJson || '{}'));
+    expect(savedVp.x).toBe(15);
+    expect(savedVp.y).toBe(25);
+    expect(savedVp.zoom).toBe(0.9);
+    expect(savedVp.visibleIris).toContain(`${KG}NewCourse`);
+
+    // 3. Error path: server returns 500 → returns false, clears isSavingLayout, sets Negative notice
+    fetchSpy.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('saveOntologyDiagram')) {
+        return new Response(JSON.stringify({ error: { message: 'DB unavailable' } }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 200, headers: { 'x-csrf-token': 'test-token' } });
+    });
+
+    const failedSave = await useOntologyStore.getState().saveDiagramLayout({ x: 0, y: 0, zoom: 1 });
+    expect(failedSave).toBe(false);
+    expect(useOntologyStore.getState().isSavingLayout).toBe(false);
+    expect(useOntologyStore.getState().notice?.design).toBe('Negative');
+    expect(useOntologyStore.getState().notice?.text).toContain('DB unavailable');
+  });
+
+  it('prunes stale layoutMap & expandedIris entries when classes are renamed or deleted via code edit or DELETE_CLASS', () => {
+    const store = useOntologyStore.getState();
+    store.applyCommand({ type: 'CREATE_CLASS', iri: 'kg:TempClass', label: 'Temp' });
+    expect(useOntologyStore.getState().layoutMap[`${KG}TempClass`]).toBeDefined();
+    expect(useOntologyStore.getState().expandedIris).toContain(`${KG}TempClass`);
+
+    // DELETE_CLASS prunes both layoutMap and expandedIris
+    useOntologyStore.getState().applyCommand({ type: 'DELETE_CLASS', iri: 'kg:TempClass' });
+    expect(useOntologyStore.getState().layoutMap[`${KG}TempClass`]).toBeUndefined();
+    expect(useOntologyStore.getState().expandedIris).not.toContain(`${KG}TempClass`);
+
+    // Incremental typing rename in code edit prunes intermediate kg:Foo when renamed to kg:FooBar
+    useOntologyStore.getState().applyCodeEdit(COMMENTED_TURTLE + '\nkg:Foo a owl:Class .\n');
+    expect(useOntologyStore.getState().layoutMap[`${KG}Foo`]).toBeDefined();
+    useOntologyStore.getState().applyCodeEdit(COMMENTED_TURTLE + '\nkg:FooBar a owl:Class .\n');
+    expect(useOntologyStore.getState().layoutMap[`${KG}Foo`]).toBeUndefined();
+    expect(useOntologyStore.getState().layoutMap[`${KG}FooBar`]).toBeDefined();
+  });
+
+  it('keeps the full lens unfiltered so newly created classes remain visible after lens switch or Reset Lens', () => {
+    useOntologyStore.setState((s) => ({
+      activeLensKey: 'full',
+      diagrams: [
+        {
+          ID: 'd-full',
+          lensKey: 'full',
+          name: 'Full KG',
+          description: null,
+          sortOrder: 10,
+          isDefault: true,
+          layoutAlgorithm: 'elk-layered',
+          positionsJson: '{}',
+          viewportJson: JSON.stringify({
+            visibleIris: [`${KG}LearningResource`, `${KG}Tutorial`, `${KG}Concept`],
+          }),
+        },
+        ...s.diagrams,
+      ],
+    }));
+
+    useOntologyStore.getState().applyCommand({
+      type: 'CREATE_CLASS',
+      iri: 'kg:BrandNewEntity',
+      label: 'Brand New Entity',
+    });
+
+    // Switch away to naming-portfolio, then back to full, then Reset Lens
+    useOntologyStore.getState().selectLens('naming-portfolio');
+    useOntologyStore.getState().selectLens('full');
+    useOntologyStore.getState().resetLensFilter();
+
+    const state = useOntologyStore.getState();
+    const fullDiagram = state.diagrams.find((d) => d.lensKey === 'full');
+    const visible = computeVisibleClassIris(state.classes, fullDiagram, state.expandedIris);
+    expect(visible.has(`${KG}BrandNewEntity`)).toBe(true);
+  });
+
+  it('supports expandNeighbors, expandSubclasses, revealIrisInView, resetLensFilter, and requestFocusIri on hidden classes & object properties', () => {
+    useOntologyStore.getState().applyCommand({
+      type: 'CREATE_OBJECT_PROPERTY',
+      iri: 'kg:teaches',
+      label: 'teaches',
+      domainIris: ['kg:Tutorial'],
+      rangeIris: ['kg:Concept'],
+    });
+    // Switch to naming-portfolio lens where only kg:Concept is visible
+    useOntologyStore.getState().selectLens('naming-portfolio');
+
+    // Expand 1-hop neighbors of kg:Concept → reveals kg:Tutorial
+    const addedNeighbors = useOntologyStore.getState().expandNeighbors(`${KG}Concept`);
+    expect(addedNeighbors).toBe(1);
+    expect(useOntologyStore.getState().expandedIris).toContain(`${KG}Tutorial`);
+
+    // Reset lens restores default filter
+    useOntologyStore.getState().resetLensFilter();
+    expect(useOntologyStore.getState().expandedIris).toEqual([]);
+
+    // requestFocusIri on an objectProperty reveals both its domain & range endpoints
+    useOntologyStore.getState().requestFocusIri(`${KG}teaches`);
+    expect(useOntologyStore.getState().selectedIri).toBe(`${KG}teaches`);
+    expect(useOntologyStore.getState().expandedIris).toContain(`${KG}Tutorial`);
+    expect(useOntologyStore.getState().focusIriRequest?.iri).toBe(`${KG}teaches`);
+
+    // Expand subclasses of kg:LearningResource reveals kg:Tutorial
+    useOntologyStore.getState().resetLensFilter();
+    const addedSubs = useOntologyStore.getState().expandSubclasses(`${KG}LearningResource`);
+    expect(addedSubs).toBe(1);
+    expect(useOntologyStore.getState().expandedIris).toContain(`${KG}Tutorial`);
+  });
+
+  it('never sets layoutDirty in public mode and never fabricates (0, 0) coordinates on toggle actions', () => {
+    hydrateTestStore('public');
+    useOntologyStore.getState().updateLayoutEntry(`${KG}Tutorial`, { x: 99, y: 88, pinned: true });
+    useOntologyStore.getState().toggleNodePin(`${KG}Concept`);
+    expect(useOntologyStore.getState().layoutDirty).toBe(false);
+
+    // Unpositioned node toggled without fallbackPos must NOT fabricate x: 0, y: 0
+    useOntologyStore.setState({ layoutMap: {} });
+    useOntologyStore.getState().toggleNodeCollapsed(`${KG}Concept`);
+    const entry = useOntologyStore.getState().layoutMap[`${KG}Concept`];
+    expect(entry.collapsed).toBe(true);
+    expect(entry.x).toBeUndefined();
+    expect(entry.y).toBeUndefined();
+
+    // serializeSafeViewportJson enforces the 1950-char CAP viewportJson ceiling
+    const hugeIris = Array.from({ length: 80 }, (_, i) => `${KG}VeryLongClassNameNumber${i}`);
+    const safeJson = serializeSafeViewportJson({ x: 0, y: 0, zoom: 1, visibleIris: hugeIris });
+    expect(safeJson.length).toBeLessThanOrEqual(1950);
+    expect(() => JSON.parse(safeJson)).not.toThrow();
   });
 });

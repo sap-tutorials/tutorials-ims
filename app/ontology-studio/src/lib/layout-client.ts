@@ -1,6 +1,7 @@
 import {
   computeD3ForceLayout,
   computeFallbackLayeredLayout,
+  resolvePinnedCollisions,
   type LayoutEdgeInput,
   type LayoutNodeInput,
   type LayoutPositionMap,
@@ -80,10 +81,11 @@ class OntologyLayoutClient {
     const payload: ElkLayoutWorkerRequest = { id, nodes, edges };
 
     try {
-      return await new Promise<LayoutPositionMap>((resolve, reject) => {
+      const rawPositions = await new Promise<LayoutPositionMap>((resolve, reject) => {
         this.pending.set(id, { resolve, reject });
         worker.postMessage(payload);
       });
+      return resolvePinnedCollisions(rawPositions, nodes);
     } catch {
       return computeFallbackLayeredLayout(nodes, edges);
     }
@@ -92,6 +94,10 @@ class OntologyLayoutClient {
   dispose(): void {
     this.worker?.terminate();
     this.worker = null;
+    this.workerFailed = false;
+    for (const [, resolver] of this.pending) {
+      resolver.reject(new Error('ELK layout worker disposed'));
+    }
     this.pending.clear();
   }
 }

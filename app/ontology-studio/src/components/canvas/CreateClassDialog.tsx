@@ -77,8 +77,32 @@ export default function CreateClassDialog({
       labelInput.trim() ||
       (curieOrIri.includes(':') ? curieOrIri.split(':').pop() || curieOrIri : curieOrIri);
 
-    // Record exact canvas (x, y) pinned coordinates BEFORE running applyCommand
-    // so the newly created card appears right where clicked and never jumps!
+    // Run semantic command FIRST and verify `rev` actually advanced before
+    // recording pinned coordinates so failed/no-op commands never leave orphan pins.
+    const prevRev = useOntologyStore.getState().rev;
+    try {
+      applyCommand({
+        type: 'CREATE_CLASS',
+        iri: expanded,
+        label: resolvedLabel,
+        isAbstract,
+        isNodeShape: true,
+        ...(superClassIri ? { superClassIri } : {}),
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      return;
+    }
+
+    const afterState = useOntologyStore.getState();
+    if (afterState.rev === prevRev) {
+      setErrorMsg(
+        afterState.notice?.text ||
+          'Could not create class right now (check editor mode, save status, or Turtle syntax errors).'
+      );
+      return;
+    }
+
     if (position) {
       updateLayoutEntry(expanded, {
         x: Math.round(position.x),
@@ -87,18 +111,8 @@ export default function CreateClassDialog({
       });
     }
 
-    applyCommand({
-      type: 'CREATE_CLASS',
-      iri: expanded,
-      label: resolvedLabel,
-      isAbstract,
-      isNodeShape: true,
-      ...(superClassIri ? { superClassIri } : {}),
-    });
-
     setSelectedIri(expanded);
-    const nextTurtle = useOntologyStore.getState().turtleSource;
-    const line = findSubjectLine(nextTurtle, curieOrIri, expanded);
+    const line = findSubjectLine(afterState.turtleSource, curieOrIri, expanded);
     requestRevealLine(line, 1);
     onClose();
   };

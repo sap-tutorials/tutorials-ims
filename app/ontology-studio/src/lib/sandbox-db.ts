@@ -5,8 +5,8 @@
  */
 
 export interface LayoutEntry {
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
   pinned?: boolean;
   collapsed?: boolean;
   showInherited?: boolean;
@@ -18,6 +18,7 @@ export interface SandboxRecord {
   prefixes: Record<string, string>;
   activeLensKey: string;
   layoutMap: Record<string, LayoutEntry>;
+  expandedIris?: string[];
   baseRevisionNumber: number;
   updatedAt: string;
 }

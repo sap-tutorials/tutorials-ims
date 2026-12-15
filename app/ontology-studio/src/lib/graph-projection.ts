@@ -74,10 +74,25 @@ export function parseViewportVisibleIris(diagram: OntologyDiagramDto | undefined
   return [];
 }
 
+export function resolveActiveDiagram(
+  diagrams: OntologyDiagramDto[],
+  activeLensKey: string
+): OntologyDiagramDto | undefined {
+  return diagrams.find((d) => d.lensKey === activeLensKey) || diagrams[0];
+}
+
+export function hasFiniteCoordinates(
+  entry: LayoutEntry | undefined
+): entry is LayoutEntry & { x: number; y: number } {
+  return Boolean(entry && Number.isFinite(entry.x) && Number.isFinite(entry.y));
+}
+
 /**
  * Compute the set of visible class IRIs given the active diagram lens and any
  * progressively disclosed / newly added IRIs (`expandedIris`).
- * Falls back to showing all classes if the lens filter matches none (e.g. imported custom RDF).
+ * The canonical `'full'` lens is ALWAYS unfiltered so newly created classes
+ * remain visible after reload, lens switch, or Reset Lens (#3473 PR 3).
+ * Falls back to showing all classes if a lens filter matches none (e.g. imported custom RDF).
  */
 export function computeVisibleClassIris(
   classes: OntologyClassInfo[],
@@ -85,6 +100,9 @@ export function computeVisibleClassIris(
   expandedIris: string[] = []
 ): Set<string> {
   const allIris = new Set(classes.map((c) => c.iri));
+  if (!activeDiagram || activeDiagram.lensKey === 'full') {
+    return allIris;
+  }
   const lensIris = parseViewportVisibleIris(activeDiagram);
   if (lensIris.length === 0) {
     return allIris;
@@ -215,9 +233,9 @@ export function placeNewClassesNearNeighbors(
   const nextMap: Record<string, LayoutEntry> = { ...prevLayoutMap };
   const addedIris: string[] = [];
 
-  const existingEntries = Object.entries(prevLayoutMap).filter(
-    ([, e]) => Number.isFinite(e?.x) && Number.isFinite(e?.y)
-  );
+  const existingEntries = Object.entries(prevLayoutMap).filter(([, e]) =>
+    hasFiniteCoordinates(e)
+  ) as Array<[string, LayoutEntry & { x: number; y: number }]>;
   // If the layoutMap is completely empty (initial cold load before first layout),
   // do not fabricate bogus coordinates — let the layout worker compute initial ELK layout.
   if (existingEntries.length === 0) {
@@ -238,39 +256,42 @@ export function placeNewClassesNearNeighbors(
   let orphanIdx = 0;
 
   for (const cls of classes) {
-    if (nextMap[cls.iri]) continue;
+    if (hasFiniteCoordinates(nextMap[cls.iri])) continue;
     addedIris.push(cls.iri);
+    const existingMeta = nextMap[cls.iri];
 
     // 1. Prefer direct superclass with existing coordinates (place below superclass)
     let anchorIri: string | null =
-      cls.superClasses.find((sup) => Boolean(nextMap[sup])) || null;
+      cls.superClasses.find((sup) => hasFiniteCoordinates(nextMap[sup])) || null;
     let preferredDy = 190;
     let preferredDx = 0;
 
     // 2. Otherwise check equivalent / disjoint / 1-hop object property neighbors
     if (!anchorIri) {
       const neighbors = computeOneHopNeighbors(cls.iri, classes, objectProperties);
-      anchorIri = neighbors.find((n) => Boolean(nextMap[n])) || null;
+      anchorIri = neighbors.find((n) => hasFiniteCoordinates(nextMap[n])) || null;
       preferredDx = 330;
       preferredDy = 0;
     }
 
-    if (anchorIri && nextMap[anchorIri]) {
-      const anchor = nextMap[anchorIri];
+    const anchor = anchorIri ? nextMap[anchorIri] : undefined;
+    if (anchorIri && hasFiniteCoordinates(anchor)) {
       const slot = anchorUsageCount.get(anchorIri) ?? 0;
       anchorUsageCount.set(anchorIri, slot + 1);
       // Fan multiple new children/neighbors horizontally/diagonally around the anchor
       const spread = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 310;
       nextMap[cls.iri] = {
+        ...existingMeta,
         x: Math.round(anchor.x + preferredDx + spread),
         y: Math.round(anchor.y + preferredDy + (preferredDy === 0 ? slot * 140 : 0)),
-        pinned: false,
+        pinned: existingMeta?.pinned ?? false,
       };
     } else {
       nextMap[cls.iri] = {
+        ...existingMeta,
         x: Math.round(maxX + 340),
         y: Math.round(minY + orphanIdx * 170),
-        pinned: false,
+        pinned: existingMeta?.pinned ?? false,
       };
       orphanIdx++;
     }
@@ -297,6 +318,7 @@ export interface ProjectedGraph {
   visibleIris: Set<string>;
   hiddenClassCount: number;
   needsInitialLayout: boolean;
+  unpositionedIris: string[];
 }
 
 /**
@@ -341,13 +363,13 @@ export function projectOntologyToGraph(input: ProjectGraphInput): ProjectedGraph
   addDiags(diagnostics.warnings, 'warnings');
   addDiags(diagnostics.infos, 'infos');
 
-  let missingPosCount = 0;
+  const unpositionedIris: string[] = [];
   const cols = Math.max(1, Math.ceil(Math.sqrt(visibleClasses.length)));
 
   const nodes: OntologyClassNode[] = visibleClasses.map((cls, idx) => {
     const entry = layoutMap[cls.iri];
-    const hasCoords = Boolean(entry && Number.isFinite(entry.x) && Number.isFinite(entry.y));
-    if (!hasCoords) missingPosCount++;
+    const hasCoords = hasFiniteCoordinates(entry);
+    if (!hasCoords) unpositionedIris.push(cls.iri);
 
     const fallbackX = (idx % cols) * 330;
     const fallbackY = Math.floor(idx / cols) * 220;
@@ -530,6 +552,8 @@ export function projectOntologyToGraph(input: ProjectGraphInput): ProjectedGraph
     edges,
     visibleIris,
     hiddenClassCount,
-    needsInitialLayout: visibleClasses.length > 0 && missingPosCount === visibleClasses.length,
+    needsInitialLayout:
+      visibleClasses.length > 0 && unpositionedIris.length === visibleClasses.length,
+    unpositionedIris,
   };
 }

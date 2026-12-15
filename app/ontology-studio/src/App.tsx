@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { BusyIndicator } from '@ui5/webcomponents-react/BusyIndicator';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
@@ -27,9 +27,16 @@ export default function App() {
   const canvasExportRef = useRef<OntologyCanvasExportHandle | null>(null);
   const draggingRef = useRef(false);
 
-  const handleExportCanvasImage = (format: CanvasExportFormat) => {
+  const handleRegisterExportHandle = useCallback(
+    (handle: OntologyCanvasExportHandle | null) => {
+      canvasExportRef.current = handle;
+    },
+    []
+  );
+
+  const handleExportCanvasImage = useCallback((format: CanvasExportFormat) => {
     void canvasExportRef.current?.exportImage(format);
-  };
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -90,11 +97,7 @@ export default function App() {
           )}
 
           <div className="split-left" style={{ width: `${splitPercent}%` }}>
-            <OntologyCanvas
-              onRegisterExportHandle={(handle) => {
-                canvasExportRef.current = handle;
-              }}
-            />
+            <OntologyCanvas onRegisterExportHandle={handleRegisterExportHandle} />
           </div>
 
           <div

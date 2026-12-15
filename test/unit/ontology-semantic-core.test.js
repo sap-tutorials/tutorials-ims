@@ -190,6 +190,72 @@ describe('@tutorials/ontology — inheritance BFS & semantic commands', () => {
     expect(tut?.equivalentClasses).not.toContain('https://developers.sap.com/kg/Mission');
     expect(tut?.disjointClasses).not.toContain('https://developers.sap.com/kg/Concept');
   });
+
+  it('validates missing IRIs, enforces symmetric idempotence, and removes reverse-direction equiv/disjoint triples', () => {
+    const { store, prefixes } = parseTurtleToModel(CORE_PORTAL_ONTOLOGY_TURTLE);
+
+    // Missing required IRIs throw TypeError
+    expect(() =>
+      applySemanticCommand(store, prefixes, { type: 'ADD_EQUIVALENT_CLASS', classIri: 'kg:Tutorial' })
+    ).toThrow(TypeError);
+    expect(() =>
+      applySemanticCommand(store, prefixes, { type: 'REMOVE_EQUIVALENT_CLASS', classIri: 'kg:Tutorial' })
+    ).toThrow(TypeError);
+    expect(() =>
+      applySemanticCommand(store, prefixes, { type: 'ADD_DISJOINT_CLASS', classIri: 'kg:Tutorial' })
+    ).toThrow(TypeError);
+    expect(() =>
+      applySemanticCommand(store, prefixes, { type: 'REMOVE_DISJOINT_CLASS', classIri: 'kg:Tutorial' })
+    ).toThrow(TypeError);
+
+    // Adding A ≡ B then reverse B ≡ A is idempotent (no duplicate reverse triple)
+    const beforeSize = store.size;
+    const add1 = applySemanticCommand(store, prefixes, {
+      type: 'ADD_EQUIVALENT_CLASS',
+      classIri: 'kg:Tutorial',
+      equivalentClassIri: 'kg:Mission',
+    });
+    expect(add1.mutated).toBe(true);
+    const addReverse = applySemanticCommand(store, prefixes, {
+      type: 'ADD_EQUIVALENT_CLASS',
+      classIri: 'kg:Mission',
+      equivalentClassIri: 'kg:Tutorial',
+    });
+    expect(addReverse.mutated).toBe(false);
+    expect(store.size).toBe(beforeSize + 1);
+
+    // Removing via reverse direction (Mission, Tutorial) removes (Tutorial, Mission)
+    const remReverse = applySemanticCommand(store, prefixes, {
+      type: 'REMOVE_EQUIVALENT_CLASS',
+      classIri: 'kg:Mission',
+      equivalentClassIri: 'kg:Tutorial',
+    });
+    expect(remReverse.mutated).toBe(true);
+    expect(store.size).toBe(beforeSize);
+
+    // Same symmetric idempotence + reverse removal for owl:disjointWith
+    const dj1 = applySemanticCommand(store, prefixes, {
+      type: 'ADD_DISJOINT_CLASS',
+      classIri: 'kg:Tutorial',
+      disjointClassIri: 'kg:Concept',
+    });
+    expect(dj1.mutated).toBe(true);
+    const djRev = applySemanticCommand(store, prefixes, {
+      type: 'ADD_DISJOINT_CLASS',
+      classIri: 'kg:Concept',
+      disjointClassIri: 'kg:Tutorial',
+    });
+    expect(djRev.mutated).toBe(false);
+    expect(store.size).toBe(beforeSize + 1);
+
+    const remDjRev = applySemanticCommand(store, prefixes, {
+      type: 'REMOVE_DISJOINT_CLASS',
+      classIri: 'kg:Concept',
+      disjointClassIri: 'kg:Tutorial',
+    });
+    expect(remDjRev.mutated).toBe(true);
+    expect(store.size).toBe(beforeSize);
+  });
 });
 
 describe('@tutorials/ontology — format converters (.ttl, .nt, .jsonld, .owl)', () => {

@@ -32,9 +32,13 @@ import { useOntologyStore } from '../store/useOntologyStore';
 import { useHorizonTheme } from '../lib/theme';
 import {
   estimateNodeDimensions,
+  hasFiniteCoordinates,
+  placeNewClassesNearNeighbors,
   projectOntologyToGraph,
+  resolveActiveDiagram,
   type OntologyClassNode,
 } from '../lib/graph-projection';
+import { resolvePinnedCollisions } from '../lib/d3-force-layout';
 import { ontologyLayoutClient, type LayoutAlgorithm } from '../lib/layout-client';
 import { exportOntologyCanvasImage, type CanvasExportFormat } from '../lib/canvas-export';
 import { findSubjectLine } from '../editor/turtle-language';
@@ -59,6 +63,29 @@ export interface OntologyCanvasExportHandle {
 
 export interface OntologyCanvasProps {
   onRegisterExportHandle?: (handle: OntologyCanvasExportHandle | null) => void;
+}
+
+/**
+ * Preserve React Flow v12 runtime measurement & drag fields (`measured`, `width`,
+ * `height`, `dragging`) across semantic/layout projection updates so handle bounds
+ * and card dimensions are never dropped (#3473 PR 3).
+ */
+export function mergeProjectedNodes(
+  prev: OntologyClassNode[],
+  next: OntologyClassNode[]
+): OntologyClassNode[] {
+  const prevById = new Map(prev.map((n) => [n.id, n]));
+  return next.map((node) => {
+    const existing = prevById.get(node.id);
+    if (!existing) return node;
+    return {
+      ...node,
+      ...(existing.measured !== undefined ? { measured: existing.measured } : {}),
+      ...(existing.width !== undefined ? { width: existing.width } : {}),
+      ...(existing.height !== undefined ? { height: existing.height } : {}),
+      ...(existing.dragging !== undefined ? { dragging: existing.dragging } : {}),
+    };
+  });
 }
 
 function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
@@ -87,7 +114,6 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
   const selectLens = useOntologyStore((s) => s.selectLens);
   const setSelectedIri = useOntologyStore((s) => s.setSelectedIri);
   const setLayoutAlgorithm = useOntologyStore((s) => s.setLayoutAlgorithm);
-  const updateLayoutEntry = useOntologyStore((s) => s.updateLayoutEntry);
   const batchUpdateLayout = useOntologyStore((s) => s.batchUpdateLayout);
   const toggleNodePin = useOntologyStore((s) => s.toggleNodePin);
   const expandNeighbors = useOntologyStore((s) => s.expandNeighbors);
@@ -98,6 +124,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const autoLayoutKeyRef = useRef<string | null>(null);
+  const pendingFocusRef = useRef<{ iri: string; nonce: number } | null>(null);
   const layoutRunSeqRef = useRef(0);
 
   const [isLayingOut, setIsLayingOut] = useState(false);
@@ -108,7 +135,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
   const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null);
 
   const activeDiagram = useMemo(
-    () => diagrams.find((d) => d.lensKey === activeLensKey) || diagrams[0],
+    () => resolveActiveDiagram(diagrams, activeLensKey),
     [diagrams, activeLensKey]
   );
 
@@ -138,29 +165,38 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
     ]
   );
 
-  // Local node state keeps 60fps drag smooth without mutating store on every drag frame
+  // Local node state keeps 60fps drag smooth while preserving xyflow v12 measured bounds
   const [rfNodes, setRfNodes] = useState<OntologyClassNode[]>(projected.nodes);
 
   useEffect(() => {
-    setRfNodes(projected.nodes);
+    setRfNodes((prev) => mergeProjectedNodes(prev, projected.nodes));
   }, [projected.nodes]);
 
   const handleNodesChange = useCallback((changes: NodeChange<OntologyClassNode>[]) => {
     setRfNodes((prev) => applyNodeChanges(changes, prev));
   }, []);
 
-  // Dragging updates layoutMap ONLY — never mutates quadStore or triggers Monaco sync!
+  // Multi-node drag updates layoutMap ONLY — never mutates quadStore or triggers Monaco sync!
   const handleNodeDragStop: OnNodeDrag<OntologyClassNode> = useCallback(
-    (_event, node) => {
-      const existing = useOntologyStore.getState().layoutMap[node.id];
-      updateLayoutEntry(node.id, {
-        ...existing,
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
-        pinned: true,
-      });
+    (_event, node, nodes) => {
+      const movedNodes = Array.isArray(nodes) && nodes.length > 0 ? nodes : [node];
+      const currentMap = useOntologyStore.getState().layoutMap;
+      const updates: Record<
+        string,
+        { x: number; y: number; pinned?: boolean; collapsed?: boolean; showInherited?: boolean }
+      > = {};
+      for (const moved of movedNodes) {
+        const existing = currentMap[moved.id];
+        updates[moved.id] = {
+          ...existing,
+          x: Math.round(moved.position.x),
+          y: Math.round(moved.position.y),
+          pinned: true,
+        };
+      }
+      batchUpdateLayout(updates);
     },
-    [updateLayoutEntry]
+    [batchUpdateLayout]
   );
 
   const handleNodeClick = useCallback(
@@ -173,7 +209,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
   const runLayout = useCallback(
     async (algorithm: LayoutAlgorithm, opts?: { markDirty?: boolean; fitAfter?: boolean }) => {
       const state = useOntologyStore.getState();
-      const diag = state.diagrams.find((d) => d.lensKey === state.activeLensKey) || state.diagrams[0];
+      const diag = resolveActiveDiagram(state.diagrams, state.activeLensKey);
       const graph = projectOntologyToGraph({
         quadStore: state.quadStore,
         classes: state.classes,
@@ -247,48 +283,128 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
     [batchUpdateLayout, reactFlow]
   );
 
-  // Run automatic initial layout when loading a lens with no saved coordinates
+  // Run automatic layout for completely unpositioned lenses, or place partial
+  // unpositioned nodes cleanly without overlapping already-positioned cards.
   useEffect(() => {
-    if (!projected.needsInitialLayout || projected.nodes.length === 0) return;
-    const key = `${activeSlug}::${activeLensKey}::${projected.nodes.length}`;
-    if (autoLayoutKeyRef.current === key) return;
-    autoLayoutKeyRef.current = key;
-    void runLayout(layoutAlgorithm, { markDirty: false, fitAfter: true });
-  }, [projected.needsInitialLayout, projected.nodes.length, activeSlug, activeLensKey, layoutAlgorithm, runLayout]);
+    if (projected.nodes.length === 0 || projected.unpositionedIris.length === 0) return;
 
-  // Smoothly focus viewport when Search-to-Focus (`⌘K`) selects a class or edge
+    if (projected.needsInitialLayout) {
+      const key = `full::${activeSlug}::${activeLensKey}::${projected.nodes.length}`;
+      if (autoLayoutKeyRef.current === key) return;
+      autoLayoutKeyRef.current = key;
+      void runLayout(layoutAlgorithm, { markDirty: false, fitAfter: true });
+      return;
+    }
+
+    // Partial layout: some visible classes already have saved positions and a subset
+    // lacks coordinates (e.g. newly added classes or lens with partial positionsJson).
+    const partialKey = `partial::${activeSlug}::${activeLensKey}::${projected.unpositionedIris.join(',')}`;
+    if (autoLayoutKeyRef.current === partialKey) return;
+    autoLayoutKeyRef.current = partialKey;
+
+    const state = useOntologyStore.getState();
+    const visibleClasses = projected.nodes.map((n) => n.data.classInfo);
+    const { layoutMap: placedMap } = placeNewClassesNearNeighbors(
+      state.layoutMap,
+      visibleClasses,
+      state.objectProperties
+    );
+
+    // Treat already-positioned nodes as pinned obstacles so newly placed nodes never overlap them
+    const rawPositions: Record<string, { x: number; y: number }> = {};
+    const collisionInputs = projected.nodes.map((n) => {
+      const entry = placedMap[n.id];
+      const wasPositioned = hasFiniteCoordinates(state.layoutMap[n.id]);
+      const dims = estimateNodeDimensions(
+        n.data.classInfo,
+        entry,
+        n.data.inheritedProperties.length
+      );
+      const px = hasFiniteCoordinates(entry) ? entry.x : n.position.x;
+      const py = hasFiniteCoordinates(entry) ? entry.y : n.position.y;
+      rawPositions[n.id] = { x: px, y: py };
+      return {
+        id: n.id,
+        width: dims.width,
+        height: dims.height,
+        x: px,
+        y: py,
+        pinned: wasPositioned,
+      };
+    });
+
+    const resolved = resolvePinnedCollisions(rawPositions, collisionInputs);
+    const updates: Record<
+      string,
+      { x: number; y: number; pinned?: boolean; collapsed?: boolean; showInherited?: boolean }
+    > = {};
+    for (const iri of projected.unpositionedIris) {
+      if (resolved[iri]) {
+        updates[iri] = {
+          ...state.layoutMap[iri],
+          x: resolved[iri].x,
+          y: resolved[iri].y,
+        };
+      }
+    }
+    if (Object.keys(updates).length > 0) {
+      batchUpdateLayout(updates, { markDirty: false });
+    }
+  }, [
+    projected.needsInitialLayout,
+    projected.unpositionedIris,
+    projected.nodes,
+    activeSlug,
+    activeLensKey,
+    layoutAlgorithm,
+    runLayout,
+    batchUpdateLayout,
+  ]);
+
+  // Deterministic focus-after-reveal without setTimeout race (#3473 PR 3):
+  // queue the focus request and resolve as soon as the target node appears in rfNodes.
   useEffect(() => {
-    if (!focusIriRequest) return;
-    const { iri } = focusIriRequest;
-    const timer = window.setTimeout(() => {
-      const state = useOntologyStore.getState();
-      const targetNode = reactFlow.getNode(iri);
-      if (targetNode) {
-        const w = targetNode.measured?.width || 272;
-        const h = targetNode.measured?.height || 130;
-        void reactFlow.setCenter(targetNode.position.x + w / 2, targetNode.position.y + h / 2, {
-          zoom: 1.02,
-          duration: 340,
-        });
-        return;
+    if (focusIriRequest) {
+      pendingFocusRef.current = focusIriRequest;
+    }
+  }, [focusIriRequest]);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    const { iri } = pending;
+
+    const targetNode = reactFlow.getNode(iri) || rfNodes.find((n) => n.id === iri);
+    if (targetNode) {
+      pendingFocusRef.current = null;
+      const w = targetNode.measured?.width || targetNode.width || 272;
+      const h = targetNode.measured?.height || targetNode.height || 130;
+      void reactFlow.setCenter(targetNode.position.x + w / 2, targetNode.position.y + h / 2, {
+        zoom: 1.02,
+        duration: 340,
+      });
+      return;
+    }
+
+    // If an objectProperty was selected, wait until at least one endpoint is in rfNodes
+    const state = useOntologyStore.getState();
+    const prop = state.objectProperties.find((p) => p.iri === iri);
+    if (prop) {
+      const endpoints = [...prop.domains, ...prop.ranges]
+        .map((eIri) => reactFlow.getNode(eIri) || rfNodes.find((n) => n.id === eIri))
+        .filter((n): n is OntologyClassNode => Boolean(n));
+      if (endpoints.length > 0) {
+        pendingFocusRef.current = null;
+        const avgX =
+          endpoints.reduce((sum, n) => sum + n.position.x + (n.measured?.width || 272) / 2, 0) /
+          endpoints.length;
+        const avgY =
+          endpoints.reduce((sum, n) => sum + n.position.y + (n.measured?.height || 130) / 2, 0) /
+          endpoints.length;
+        void reactFlow.setCenter(avgX, avgY, { zoom: 0.95, duration: 340 });
       }
-      // If an objectProperty was selected, center between its first domain & range nodes
-      const prop = state.objectProperties.find((p) => p.iri === iri);
-      if (prop) {
-        const endpoints = [...prop.domains, ...prop.ranges]
-          .map((eIri) => reactFlow.getNode(eIri))
-          .filter((n): n is OntologyClassNode => Boolean(n));
-        if (endpoints.length > 0) {
-          const avgX =
-            endpoints.reduce((sum, n) => sum + n.position.x + 136, 0) / endpoints.length;
-          const avgY =
-            endpoints.reduce((sum, n) => sum + n.position.y + 65, 0) / endpoints.length;
-          void reactFlow.setCenter(avgX, avgY, { zoom: 0.95, duration: 340 });
-        }
-      }
-    }, 40);
-    return () => window.clearTimeout(timer);
-  }, [focusIriRequest, reactFlow]);
+    }
+  }, [focusIriRequest, rfNodes, reactFlow]);
 
   // Global ⌘K / Ctrl+K Search-to-Focus shortcut
   useEffect(() => {
@@ -366,6 +482,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
     async (format: CanvasExportFormat) => {
       const host = canvasHostRef.current;
       const viewportEl = host?.querySelector<HTMLElement>('.react-flow__viewport');
+      const markersEl = host?.querySelector<SVGSVGElement>('.webvowl-defs-svg') ?? null;
       if (!viewportEl || rfNodes.length === 0) {
         useOntologyStore.setState({
           notice: {
@@ -385,6 +502,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
           format,
           filenameBase,
           backgroundColor: bg,
+          markersElement: markersEl,
         });
         useOntologyStore.setState({
           notice: {
@@ -545,6 +663,7 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
           }}
           fitView
           fitViewOptions={{ padding: 0.16 }}
+          zoomOnDoubleClick={false}
           minZoom={0.2}
           maxZoom={2.2}
           deleteKeyCode={null}
@@ -628,7 +747,10 @@ function OntologyCanvasInner({ onRegisterExportHandle }: OntologyCanvasProps) {
                   design="Transparent"
                   icon={selectedPinned ? pushpinOnIcon : pushpinOffIcon}
                   tooltip={selectedPinned ? 'Unpin selected class' : 'Pin selected class position'}
-                  onClick={() => toggleNodePin(selectedClass.iri)}
+                  onClick={() => {
+                    const liveNode = rfNodes.find((n) => n.id === selectedClass.iri);
+                    toggleNodePin(selectedClass.iri, liveNode?.position);
+                  }}
                 >
                   {selectedPinned ? 'Unpin' : 'Pin'}
                 </Button>
