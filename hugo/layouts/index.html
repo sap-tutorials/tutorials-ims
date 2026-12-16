@@ -3,7 +3,16 @@
        blogs, news) hydrates via Vue islands at /js/homepage-bands.js. Shelves
        come from hugo/data/homepage_shelves.json baked at build time. */ -}}
 {{- $shelves := (.Site.Data.homepage_shelves.shelves) | default slice -}}
+{{- $layoutFeed := .Site.Data.homepage_layouts -}}
+{{- $bakedHome := "" -}}
+{{- if and $layoutFeed $layoutFeed.layoutEngineEnabled (index $layoutFeed.pages "home") -}}
+  {{- $bakedHome = (index $layoutFeed.pages "home").renderedHtml | default "" -}}
+{{- end -}}
 
+{{- if $bakedHome -}}
+{{- /* security-reviewed: renderedHtml is emitted by packages/homepage-layout/ssr-renderer.js with strict escapeHtml + isSafeHref */ -}}
+{{ $bakedHome | safeHTML }}
+{{- else -}}
 <article class="developer-homepage">
   {{ partial "homepage/devtoberfest-banner.html" . }}
   {{ partial "homepage/teched-banner.html" . }}
@@ -18,6 +27,7 @@
   {{ partial "homepage/topic-clusters-band.html" . }}
   {{ partial "homepage/directory-footer.html" (dict "shelves" $shelves) }}
 </article>
+{{- end -}}
 
 {{ $css := resources.Get "css/homepage.css" | minify | fingerprint }}
 <link rel="stylesheet" href="{{ $css.RelPermalink }}">

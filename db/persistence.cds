@@ -129,3 +129,9 @@ annotate ext.TechEdSessionSpeakers with @cds.persistence.journal;
 annotate ims.NamingEntries with @cds.persistence.journal;
 annotate ims.NamingTermMappings with @cds.persistence.journal;
 annotate ims.NamingImportRuns with @cds.persistence.journal;
+
+// #3474 — WYSIWYG Homepage & Content Shelves Editor tables. Must be journaled
+// so HDI deploys them as .hdbmigrationtable under db/src/.hdiconfig.
+annotate ims.HomepageLayoutWorkspaces with @cds.persistence.journal;
+annotate ims.HomepageLayoutRevisions with @cds.persistence.journal;
+annotate ims.HomepagePreviewLinks with @cds.persistence.journal;

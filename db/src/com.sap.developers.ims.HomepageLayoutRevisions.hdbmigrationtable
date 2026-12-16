@@ -1,0 +1,16 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_HomepageLayoutRevisions (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  workspace_ID NVARCHAR(36),
+  revisionNumber INTEGER,
+  kind NVARCHAR(30),
+  layoutJson NCLOB,
+  contentHash NVARCHAR(64),
+  commitMessage NVARCHAR(500),
+  sectionCount INTEGER,
+  PRIMARY KEY(ID)
+)

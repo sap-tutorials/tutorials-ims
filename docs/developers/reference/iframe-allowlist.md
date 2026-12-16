@@ -19,6 +19,7 @@ providing defense-in-depth against the other two.
 
 | Host | Rationale |
 |---|---|
+| `'self'` *(CSP `frame-src` only)* | Same-origin preview iframe (`/homepage-editor-ui/canvas-frame.html`) used by the Visual Homepage & Content Shelves Studio (#3474) for responsive CSS `@media` isolation (`1440px` / `768px` / `375px`). **NOT** added to `ALLOWED_IFRAME_HOSTNAMES` in `scripts/parsers/sanitize-html.ts` — tutorial markdown `<iframe>` embeds remain strictly restricted to the external video hosts below (Layer 1 sanitizer strips any same-origin or unknown `<iframe>` from tutorial markdown at build time). |
 | `www.youtube.com` | YouTube embed - the most common video host in the catalog (~129 occurrences). |
 | `youtube.com` | YouTube bare-domain form - occasional author variant. |
 | `youtu.be` | YouTube short-link form. Browsers evaluate CSP against the original src URL *before* any redirect, so this needs its own entry. |
@@ -84,3 +85,8 @@ our defaults), `on*` event handlers (always stripped by sanitize-html).
   the matching CSP `frame-src` directive + a lint rule that warns
   authors at PR time. Surfaced when Tom noticed the missing "Video
   Version" embed on `/tutorials/hana-cloud-cap-create-project`.
+- **Issue #3474** (2026-12-16) - added `'self'` to CSP `frame-src` in
+  `approuter/xs-app.json` so the XSUAA-protected Visual Homepage Editor
+  (`/homepage-editor/`) can mount its same-origin responsive preview canvas
+  (`/homepage-editor-ui/canvas-frame.html`). Tutorial markdown sanitization
+  (`scripts/parsers/sanitize-html.ts` Layer 1) was intentionally NOT widened.

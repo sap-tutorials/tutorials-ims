@@ -32,6 +32,10 @@ import {
   type ViewportPreset,
 } from '../store/useEditorStore';
 import { useHorizonTheme } from '../lib/theme';
+import ValidationPopover from './ValidationPopover';
+import RevisionHistoryDrawer from './RevisionHistoryDrawer';
+import SchedulePublishDialog from './SchedulePublishDialog';
+import SharePreviewDialog from './SharePreviewDialog';
 
 const VIEWPORT_OPTIONS: ReadonlyArray<{
   key: ViewportPreset;
@@ -62,11 +66,15 @@ export default function EditorShellBar() {
   const setViewport = useEditorStore((s) => s.setViewport);
   const toggleCanvasTheme = useEditorStore((s) => s.toggleCanvasTheme);
   const setCanvasMode = useEditorStore((s) => s.setCanvasMode);
-  const saveDraftLocal = useEditorStore((s) => s.saveDraftLocal);
-  const setNotice = useEditorStore((s) => s.setNotice);
+  const saveDraft = useEditorStore((s) => s.saveDraft);
+  const isSaving = useEditorStore((s) => s.isSaving);
   const setEditorAllowAdminPublish = useEditorStore((s) => s.setEditorAllowAdminPublish);
 
   const [policyPopoverOpen, setPolicyPopoverOpen] = useState(false);
+  const [validationOpen, setValidationOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   const activeMeta = workspaceMetaBySlug[activePageSlug];
 
@@ -223,31 +231,40 @@ export default function EditorShellBar() {
 
         {/* Right: Guardrail Pill, Preview, History, Policy, Save, Publish */}
         <div className="hp-toolbar-group hp-toolbar-group--right">
-          <Tag
-            icon={validation.errorCount > 0 ? <span /> : undefined}
-            colorScheme={
-              validation.errorCount > 0 ? '2' : validation.warningCount > 0 ? '1' : '8'
-            }
-            data-testid="guardrail-status-pill"
+          <button
+            id="hp-guardrail-pill-btn"
+            type="button"
+            className="hp-guardrail-pill-btn"
+            aria-label="Open guardrail validation details"
+            onClick={() => setValidationOpen((v) => !v)}
           >
-            {validation.errorCount > 0
-              ? `${validation.errorCount} Error${validation.errorCount === 1 ? '' : 's'}`
-              : validation.warningCount > 0
-                ? `${validation.warningCount} Warning${validation.warningCount === 1 ? '' : 's'}`
-                : 'Guardrails OK'}
-          </Tag>
+            <Tag
+              icon={validation.errorCount > 0 ? <span /> : undefined}
+              colorScheme={
+                validation.errorCount > 0 ? '2' : validation.warningCount > 0 ? '1' : '8'
+              }
+              data-testid="guardrail-status-pill"
+            >
+              {validation.errorCount > 0
+                ? `${validation.errorCount} Error${validation.errorCount === 1 ? '' : 's'}`
+                : validation.warningCount > 0
+                  ? `${validation.warningCount} Warning${validation.warningCount === 1 ? '' : 's'}`
+                  : 'Guardrails OK'}
+            </Tag>
+          </button>
+
+          <ValidationPopover
+            opener="hp-guardrail-pill-btn"
+            open={validationOpen}
+            onClose={() => setValidationOpen(false)}
+          />
 
           <Button
             icon={shareIcon}
             design="Transparent"
             tooltip="Create a read-only shareable stakeholder preview link"
             data-testid="btn-share-preview"
-            onClick={() =>
-              setNotice({
-                design: 'Information',
-                text: 'Shareable preview links (/preview/pages/:token) wire to CAP in PR 4.',
-              })
-            }
+            onClick={() => setShareDialogOpen(true)}
           >
             Share Preview
           </Button>
@@ -257,12 +274,7 @@ export default function EditorShellBar() {
             design="Transparent"
             tooltip="Inspect revision history & 1-click rollback"
             data-testid="btn-version-history"
-            onClick={() =>
-              setNotice({
-                design: 'Information',
-                text: 'Revision history & rollback drawer wires to CAP in PR 4.',
-              })
-            }
+            onClick={() => setHistoryOpen(true)}
           >
             History
           </Button>
@@ -307,12 +319,14 @@ export default function EditorShellBar() {
           <Button
             icon={saveIcon}
             design="Default"
-            disabled={!capabilities.canSaveDraft}
+            disabled={!capabilities.canSaveDraft || isSaving}
             tooltip="Save working draft (Ctrl/Cmd+S)"
             data-testid="btn-save-draft"
-            onClick={saveDraftLocal}
+            onClick={() => {
+              void saveDraft();
+            }}
           >
-            Save Draft
+            {isSaving ? 'Saving...' : 'Save Draft'}
           </Button>
 
           <Button
@@ -321,17 +335,25 @@ export default function EditorShellBar() {
             disabled={!capabilities.canPublish || !validation.canPublish}
             tooltip={publishTooltip}
             data-testid="btn-publish-layout"
-            onClick={() =>
-              setNotice({
-                design: 'Positive',
-                text: `Publish pipeline for "${activePageSlug}" wires to CAP ContentCurrent in PR 4.`,
-              })
-            }
+            onClick={() => setPublishDialogOpen(true)}
           >
             {capabilities.canPublish ? 'Publish / Schedule' : 'Publish (SuperAdmin)'}
           </Button>
         </div>
       </div>
+
+      <RevisionHistoryDrawer
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+      />
+      <SchedulePublishDialog
+        open={publishDialogOpen}
+        onClose={() => setPublishDialogOpen(false)}
+      />
+      <SharePreviewDialog
+        open={shareDialogOpen}
+        onClose={() => setShareDialogOpen(false)}
+      />
     </header>
   );
 }

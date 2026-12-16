@@ -1281,6 +1281,17 @@ export function registerJobs() {
     fn: (logId) => import('./url-health-check-job.js').then(m => m.runUrlHealthCheck(logId)),
   });
 
+  // WYSIWYG Homepage & Verb Hub scheduled publish / auto-unpublish revert (#3474).
+  // Runs every minute at :17s (off-second) to promote due scheduled layouts and
+  // revert expired campaign windows back to revertToRevisionNumber.
+  registerJob({
+    jobName: 'homepage-layout-schedule',
+    schedule: '17 * * * * *',
+    ttlMs: 55000,
+    description: 'Promote due scheduled Homepage/Verb layouts and auto-unpublish expired windows (#3474)',
+    fn: (logId) => import('./homepage-layout-schedule-job.js').then(m => m.runHomepageLayoutSchedule(logId)),
+  });
+
   LOG.info('All scheduled jobs registered');
 
   // #756 (Task 1): pre-seed JobLastRun so the admin Cron health tile shows

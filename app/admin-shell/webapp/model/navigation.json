@@ -43,6 +43,7 @@
       "title": "Homepage",
       "icon": "sap-icon://home",
       "items": [
+        { "key": "homepageEditor",    "title": "Visual Homepage Editor", "href": "/homepage-editor/", "target": "_self" },
         { "key": "homepageShelves",   "title": "Shelf Entries (Links)" },
         { "key": "verbDefinitions",   "title": "Verb Explainers" },
         { "key": "shelfDefinitions",  "title": "Shelf Explainers" },
