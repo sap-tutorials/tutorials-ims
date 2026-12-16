@@ -41,6 +41,7 @@ const workspaceAliases = {
   '@tutorials/kg': path.join(packagesDir, 'kg'),
   '@tutorials/ontology': path.join(packagesDir, 'ontology'),
   '@tutorials/channels': path.join(packagesDir, 'channels'),
+  '@tutorials/homepage-layout': path.join(packagesDir, 'homepage-layout'),
 };
 
 // Shared minting engine: backend facade and standalone approuter both require
@@ -105,6 +106,10 @@ const targets = [
     out: path.join(outDir, 'channels.bundle.mjs'),
     // Mark the 4 channels .cjs files as external (CJS singletons, ship alongside).
     extraExternal: CHANNELS_CJS.map(f => `./${f}`),
+  },
+  {
+    entry: resolveWorkspacePkg('homepage-layout'),
+    out: path.join(outDir, 'homepage-layout.bundle.mjs'),
   },
 ];
 
