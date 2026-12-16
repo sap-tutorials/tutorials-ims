@@ -313,4 +313,213 @@ describe('buildExplorePayload', () => {
     const tutorial = payload.nodes.find((n) => n.id === 't:a');
     expect(tutorial.rank).toBeCloseTo(1, 5);
   });
+
+  it('resolves kg:title and rdfs:label when kg:name is absent and deduplicates edges (#3497)', async () => {
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({
+        response: JSON.stringify({
+          head: { vars: ['s', 'p', 'o', 'sName', 'oName', 'sTitle', 'oTitle', 'sLabel', 'oLabel'] },
+          results: {
+            bindings: [
+              {
+                s: { type: 'uri', value: `${KG}help-doc/cap-docs` },
+                p: { type: 'uri', value: `${KG}explains` },
+                o: { type: 'uri', value: `${KG}learning-journey/cap-lj` },
+                sTitle: { type: 'literal', value: 'CAP Documentation' },
+                oLabel: { type: 'literal', value: 'Develop Full-Stack CAP Apps' },
+              },
+              {
+                s: { type: 'uri', value: `${KG}help-doc/cap-docs` },
+                p: { type: 'uri', value: `${KG}explains` },
+                o: { type: 'uri', value: `${KG}learning-journey/cap-lj` },
+                sTitle: { type: 'literal', value: 'CAP Documentation' },
+                oLabel: { type: 'literal', value: 'Develop Full-Stack CAP Apps' },
+              },
+            ],
+          },
+        }),
+      }),
+    }));
+
+    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+    const payload = await buildExplorePayload({});
+    expect(payload.edges).toHaveLength(1);
+    expect(payload.nodes.find((n) => n.id === 'hd:cap-docs')?.label).toBe('CAP Documentation');
+    expect(payload.nodes.find((n) => n.id === 'lj:cap-lj')?.label).toBe('Develop Full-Stack CAP Apps');
+  });
+
+  it('propagates clusters deterministically by majority vote without cascading through tag/product hubs (#3497)', async () => {
+    // Edge order: hana concept first, then TWO cap concepts, plus a tag hub linking to another tutorial
+    const bindings = [
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/hana-1`, sName: 'T1', oName: 'H1' }),
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/cap-1`, sName: 'T1', oName: 'C1' }),
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/cap-2`, sName: 'T1', oName: 'C2' }),
+      row({ s: `${KG}concept/hana-1`, p: `${KG}taggedWith`, o: `${KG}tag/btp-tag`, sName: 'H1', oName: 'BTP' }),
+      row({ s: `${KG}tutorial/t2`, p: `${KG}taggedWith`, o: `${KG}tag/btp-tag`, sName: 'T2', oName: 'BTP' }),
+    ];
+
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => ({
+          where: () => ({ entity }),
+        }),
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({
+          TopicClusters: 'TopicClusters',
+          KgCommunity: 'KgCommunity',
+          Concepts: null,
+        }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn()
+        // TopicClusters
+        .mockResolvedValueOnce([
+          { fingerprint: 'fp-hana', slug: 'hana' },
+          { fingerprint: 'fp-cap', slug: 'cap' },
+        ])
+        // KgCommunity
+        .mockResolvedValueOnce([
+          { communityFingerprint: 'fp-hana', slug: 'hana-1', vertexType: 'concept' },
+          { communityFingerprint: 'fp-cap', slug: 'cap-1', vertexType: 'concept' },
+          { communityFingerprint: 'fp-cap', slug: 'cap-2', vertexType: 'concept' },
+        ]),
+    };
+
+    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+    const payload = await buildExplorePayload(db);
+
+    // t1 has 2 cap neighbors vs 1 hana neighbor -> majority vote picks 'cap' despite hana appearing first
+    expect(payload.nodes.find((n) => n.id === 't:t1')?.cluster).toBe('cap');
+    // Tag hub does NOT receive a propagated cluster, and t2 does NOT inherit hana via the tag hub
+    expect(payload.nodes.find((n) => n.id === 'x:btp-tag')?.cluster).toBeUndefined();
+    expect(payload.nodes.find((n) => n.id === 't:t2')?.cluster).toBeUndefined();
+  });
+
+  it('hydrates display labels for tutorials (LISTED only), missions, groups, products (software-product> prefix), tags, and categories without overwriting SPARQL labels (#3497)', async () => {
+    const bindings = [
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}partOf`, o: `${KG}mission/hana-quickstart` }),
+      row({ s: `${KG}tutorial/unlisted-tut`, p: `${KG}partOf`, o: `${KG}group/cap-group` }),
+      row({ s: `${KG}tutorial/already-named`, p: `${KG}aboutProduct`, o: `${KG}product/sap-btp`, sName: 'SPARQL Authoritative Title' }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/sap%20hana%20cloud` }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/topic%3Eml` }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}inCategory`, o: `${KG}category/abap-core` }),
+    ];
+
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => {
+          const q = { entity };
+          q.where = () => q;
+          return q;
+        },
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({
+          Tutorials: 'Tutorials',
+          Missions: 'Missions',
+          Groups: 'Groups',
+          Tags: 'Tags',
+          Categories: 'Categories',
+        }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn(async (q) => {
+        if (q.entity === 'Tutorials') {
+          return [
+            { slug: 'hana-cloud-setup', title: 'Set Up SAP HANA Cloud', visibility: 'LISTED' },
+            { slug: 'unlisted-tut', title: 'Secret Unlisted Title', visibility: 'UNLISTED' },
+            { slug: 'already-named', title: 'DB Title Should Not Overwrite', visibility: 'LISTED' },
+          ];
+        }
+        if (q.entity === 'Missions') return [{ slug: 'hana-quickstart', title: 'SAP HANA Cloud Quickstart' }];
+        if (q.entity === 'Groups') return [{ slug: 'cap-group', title: 'CAP Getting Started Group' }];
+        if (q.entity === 'Tags') {
+          return [
+            { name: 'topic>ml', label: 'Machine Learning' },
+            { name: 'software-product>sap-btp', label: 'SAP Business Technology Platform' },
+          ];
+        }
+        if (q.entity === 'Categories') return [{ slug: 'abap-core', label: 'ABAP Core' }];
+        return [];
+      }),
+    };
+
+    try {
+      const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+      const payload = await buildExplorePayload(db);
+
+      expect(payload.nodes.find((n) => n.id === 't:hana-cloud-setup')?.label).toBe('Set Up SAP HANA Cloud');
+      // UNLISTED tutorial title MUST NOT be exposed
+      expect(payload.nodes.find((n) => n.id === 't:unlisted-tut')?.label).toBe('unlisted-tut');
+      // Existing non-slug SPARQL label MUST NOT be overwritten
+      expect(payload.nodes.find((n) => n.id === 't:already-named')?.label).toBe('SPARQL Authoritative Title');
+      expect(payload.nodes.find((n) => n.id === 'm:hana-quickstart')?.label).toBe('SAP HANA Cloud Quickstart');
+      expect(payload.nodes.find((n) => n.id === 'g:cap-group')?.label).toBe('CAP Getting Started Group');
+      // Product node resolves via `software-product><slug>` in Tags
+      expect(payload.nodes.find((n) => n.id === 'p:sap-btp')?.label).toBe('SAP Business Technology Platform');
+      expect(payload.nodes.find((n) => n.id === 'x:topic%3Eml')?.label).toBe('Machine Learning');
+      // Tag without a DB row still decodes percent-encoding
+      expect(payload.nodes.find((n) => n.id === 'x:sap%20hana%20cloud')?.label).toBe('sap hana cloud');
+      expect(payload.nodes.find((n) => n.type === 'category' && n.slug === 'abap-core')?.label).toBe('ABAP Core');
+    } finally {
+      vi.doUnmock('@sap/cds');
+    }
+  });
+
+  it('fails open cleanly when db.run throws synchronously during label hydration (#3497)', async () => {
+    const bindings = [
+      row({ s: `${KG}tutorial/t1`, p: `${KG}partOf`, o: `${KG}mission/m1` }),
+    ];
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => {
+          const q = { entity };
+          q.where = () => q;
+          return q;
+        },
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({ Tutorials: 'Tutorials', Missions: 'Missions' }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn(() => {
+        throw new Error('sync DB failure');
+      }),
+    };
+
+    try {
+      const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+      const payload = await buildExplorePayload(db);
+      expect(payload.nodes).toHaveLength(2);
+      expect(payload.nodes.find((n) => n.id === 't:t1')?.label).toBe('t1');
+      expect(payload.nodes.find((n) => n.id === 'm:m1')?.label).toBe('m1');
+    } finally {
+      vi.doUnmock('@sap/cds');
+    }
+  });
 });

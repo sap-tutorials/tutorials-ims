@@ -1723,3 +1723,273 @@ annotate AdminService.ChannelSubmissions with @(UI: {
     { $Type: 'UI.DataFieldForAction', Action: 'AdminService.ChannelSubmissions/reject',  Label: '{i18n>reject}' }
   ]
 });
+
+// ── #3474: WYSIWYG Homepage & Content Shelves Editor RPC surfaces ───────────
+// All 3 persistence entities (HomepageLayoutWorkspaces, HomepageLayoutRevisions,
+// HomepagePreviewLinks) are `@cds.autoexpose: false` with NO `@odata.draft.enabled`
+// (preserving the 46/46 native draft cascade invariant). All reads and mutations
+// go through these explicit AdminService functions/actions; live publish,
+// schedule, rollback, and policy toggles additionally enforce SuperAdmin (or
+// HomepageConfig.editorAllowAdminPublish) in srv/lib/homepage-layout/layout-service-handlers.js.
+extend service AdminService with {
+  type HomepageEditorCapabilities {
+    isSuperAdmin            : Boolean;
+    editorAllowAdminPublish : Boolean;
+    layoutEngineEnabled     : Boolean;
+    canSaveDraft            : Boolean;
+    canSharePreview         : Boolean;
+    canPublish              : Boolean;
+  }
+
+  type HomepageWorkspaceSummary {
+    ID                       : UUID;
+    pageSlug                 : String;
+    title                    : String;
+    status                   : String;
+    draftRevision            : Integer;
+    draftContentHash         : String;
+    draftUpdatedBy           : String;
+    draftUpdatedAt           : Timestamp;
+    publishedRevisionNumber  : Integer;
+    publishedAt              : Timestamp;
+    publishedBy              : String;
+    scheduledRevisionNumber  : Integer;
+    scheduledPublishAt       : Timestamp;
+    scheduledUnpublishAt     : Timestamp;
+    revertToRevisionNumber   : Integer;
+    scheduledBy              : String;
+    isSystemSeeded           : Boolean;
+  }
+
+  type HomepageEditorBundle {
+    workspace             : HomepageWorkspaceSummary;
+    draftDocumentJson     : LargeString;
+    publishedDocumentJson : LargeString;
+    resolvedCardsMapJson  : LargeString;
+    verbDefinitionsJson   : LargeString;
+    shelfDefinitionsJson  : LargeString;
+    allShelfRowsJson      : LargeString;
+    capabilities          : HomepageEditorCapabilities;
+  }
+
+  type HomepageValidationDiagnostic {
+    code      : String;
+    severity  : String;
+    sectionId : String;
+    slotId    : String;
+    fieldPath : String;
+    message   : String;
+  }
+
+  type HomepageValidationResponse {
+    valid                     : Boolean;
+    canPublish                : Boolean;
+    errorCount                : Integer;
+    warningCount              : Integer;
+    diagnostics               : array of HomepageValidationDiagnostic;
+    resolvedPreviewCountsJson : LargeString;
+  }
+
+  type HomepageDraftSaveResult {
+    pageSlug               : String;
+    draftRevision          : Integer;
+    draftContentHash       : String;
+    draftUpdatedAt         : Timestamp;
+    draftUpdatedBy         : String;
+    snapshotRevisionNumber : Integer;
+  }
+
+  type HomepagePublishResult {
+    pageSlug                : String;
+    pageKey                 : String;
+    status                  : String;
+    publishedRevisionNumber : Integer;
+    publishedAt             : Timestamp;
+    publishedBy             : String;
+    draftRevision           : Integer;
+    contentHash             : String;
+    sizeBytes               : Integer;
+    shelfSyncOps            : Integer;
+  }
+
+  type HomepageScheduleResult {
+    pageSlug                : String;
+    status                  : String;
+    scheduledRevisionNumber : Integer;
+    scheduledPublishAt      : Timestamp;
+    scheduledUnpublishAt    : Timestamp;
+    revertToRevisionNumber  : Integer;
+    scheduledBy             : String;
+  }
+
+  type HomepageRevisionSummary {
+    ID             : UUID;
+    revisionNumber : Integer;
+    kind           : String;
+    contentHash    : String;
+    commitMessage  : String;
+    sectionCount   : Integer;
+    createdAt      : Timestamp;
+    createdBy      : String;
+  }
+
+  type HomepageRevisionDetail {
+    ID             : UUID;
+    revisionNumber : Integer;
+    kind           : String;
+    layoutJson     : LargeString;
+    contentHash    : String;
+    commitMessage  : String;
+    sectionCount   : Integer;
+    createdAt      : Timestamp;
+    createdBy      : String;
+  }
+
+  type HomepagePreviewLinkSummary {
+    ID             : UUID;
+    pageSlug       : String;
+    revisionNumber : Integer;
+    tokenPrefix    : String;
+    label          : String;
+    expiresAt      : Timestamp;
+    revokedAt      : Timestamp;
+    revokedBy      : String;
+    createdAt      : Timestamp;
+    createdBy      : String;
+    isExpired      : Boolean;
+    isRevoked      : Boolean;
+  }
+
+  type HomepagePreviewLinkCreated {
+    ID             : UUID;
+    pageSlug       : String;
+    revisionNumber : Integer;
+    token          : String;
+    tokenPrefix    : String;
+    previewUrl     : String;
+    label          : String;
+    expiresAt      : Timestamp;
+  }
+
+  type HomepageCuratableItem {
+    kind            : String;
+    refSlugOrId     : String;
+    title           : String;
+    summary         : String;
+    href            : String;
+    badge           : String;
+    thumbnail       : String;
+    imageAlt        : String;
+    isExternal      : Boolean;
+    requiresLogin   : Boolean;
+    verb            : String;
+    experienceLevel : String;
+    kgConceptSlugs  : array of String;
+    kgCommunityId   : Integer;
+    tags            : array of String;
+    pagerank        : Double;
+    completions     : Integer;
+    velocity        : Double;
+    publishedAt     : String;
+  }
+
+  type HomepageDynamicShelfPreview {
+    itemsJson    : LargeString;
+    totalMatched : Integer;
+    usedFallback : Boolean;
+    executionMs  : Integer;
+  }
+
+  @(requires: 'Admin')
+  function listHomepageWorkspaces() returns array of HomepageWorkspaceSummary;
+
+  @(requires: 'Admin')
+  function getHomepageEditorBundle(pageSlug : String) returns HomepageEditorBundle;
+
+  @(requires: 'Admin')
+  action saveHomepageDraft(
+    pageSlug              : String,
+    layoutJson            : LargeString,
+    expectedDraftRevision : Integer,
+    createSnapshot        : Boolean,
+    commitMessage         : String
+  ) returns HomepageDraftSaveResult;
+
+  @(requires: 'Admin')
+  action validateHomepageLayout(
+    pageSlug   : String,
+    layoutJson : LargeString
+  ) returns HomepageValidationResponse;
+
+  @(requires: 'Admin')
+  action publishHomepageLayout(
+    pageSlug              : String,
+    expectedDraftRevision : Integer,
+    commitMessage         : String
+  ) returns HomepagePublishResult;
+
+  @(requires: 'Admin')
+  action scheduleHomepageLayout(
+    pageSlug              : String,
+    expectedDraftRevision : Integer,
+    publishAt             : Timestamp,
+    unpublishAt           : Timestamp,
+    commitMessage         : String
+  ) returns HomepageScheduleResult;
+
+  @(requires: 'Admin')
+  action cancelHomepageSchedule(pageSlug : String) returns HomepageWorkspaceSummary;
+
+  @(requires: 'Admin')
+  function listHomepageRevisions(
+    pageSlug : String,
+    limit    : Integer
+  ) returns array of HomepageRevisionSummary;
+
+  @(requires: 'Admin')
+  function getHomepageRevision(
+    pageSlug       : String,
+    revisionNumber : Integer
+  ) returns HomepageRevisionDetail;
+
+  @(requires: 'Admin')
+  action rollbackHomepageLayout(
+    pageSlug             : String,
+    targetRevisionNumber : Integer,
+    commitMessage        : String
+  ) returns HomepagePublishResult;
+
+  @(requires: 'Admin')
+  action setEditorPublishPolicy(allowAdminPublish : Boolean) returns HomepageEditorCapabilities;
+
+  @(requires: 'Admin')
+  action searchCuratableContent(
+    query         : String,
+    kinds         : array of String,
+    kgConceptSlug : String,
+    verb          : String,
+    tags          : array of String,
+    limit         : Integer
+  ) returns array of HomepageCuratableItem;
+
+  @(requires: 'Admin')
+  action previewDynamicShelf(ruleJson : LargeString) returns HomepageDynamicShelfPreview;
+
+  @(requires: 'Admin')
+  action createHomepagePreviewLink(
+    pageSlug       : String,
+    revisionNumber : Integer,
+    label          : String,
+    ttlHours       : Integer
+  ) returns HomepagePreviewLinkCreated;
+
+  @(requires: 'Admin')
+  action revokeHomepagePreviewLink(linkId : UUID) returns {
+    ID        : UUID;
+    revokedAt : Timestamp;
+    revokedBy : String;
+  };
+
+  @(requires: 'Admin')
+  function listHomepagePreviewLinks(pageSlug : String) returns array of HomepagePreviewLinkSummary;
+}

@@ -59,6 +59,10 @@ import { VERB_DEFAULTS, SHELF_DEFAULTS } from './lib/homepage/verb-shelf-default
 import { computeKgCommunityFingerprint } from './lib/kg-community-fingerprint.js';
 import * as mcpAdmin from './lib/mcp-admin-tools.js';   // #1106 Phase 3 (WS2) admin MCP tools
 import * as adminCuration from './lib/admin-curation-tools.js'; // #3393 batch curation tools
+import {
+  registerHomepageLayoutHandlers,
+  guardHomepageConfigAdminPublish,
+} from './lib/homepage-layout/layout-service-handlers.js'; // #3474 WYSIWYG homepage editor
 import { computeCoverage, resolveThreshold } from './lib/kg-community-coverage.js'; // #1172
 import { normalizeSageVersion, removeSageReleaseAsset } from './lib/sage-release-store.js'; // #3344
 import { bustSageVersionCache } from './lib/sage-version.js'; // #3448
@@ -1141,10 +1145,19 @@ export default class AdminService extends cds.ApplicationService {
           videoBandEnabled: true,
           eventsBandEnabled: true,
           communityLaneEnabled: true,
-          personalizationEnabled: false
+          personalizationEnabled: false,
+          editorAllowAdminPublish: false,
+          layoutEngineEnabled: true,
         });
       }
     });
+
+    // #3474: Mandatory Privilege-Escalation Guard — only SuperAdmin can modify
+    // HomepageConfig.editorAllowAdminPublish via direct OData UPDATE/PATCH.
+    this.before(['UPDATE', 'PATCH'], 'HomepageConfig', guardHomepageConfigAdminPublish);
+    if (this.entities.HomepageConfig?.drafts) {
+      this.before(['UPDATE', 'PATCH'], this.entities.HomepageConfig.drafts, guardHomepageConfigAdminPublish);
+    }
 
     // #759: VerbDefinitions auto-init. Cardinality is exactly 7 (#1029) —
     // one per HomepageVerb enum value. Seed CSV in
@@ -4762,6 +4775,9 @@ export default class AdminService extends cds.ApplicationService {
     this.on('list_homepage_shelves', adminCuration.handleListHomepageShelves);
     this.on('list_for_you_candidates', adminCuration.handleListForYouCandidates);
     this.on('get_mission_or_group_detail', adminCuration.handleGetMissionOrGroupDetail);
+
+    // #3474 — WYSIWYG Homepage & Content Shelves Editor RPC handlers
+    registerHomepageLayoutHandlers(this, curationCtx);
 
     // ── Freshness detector actions (task-7) ──────────────────────────────────
     // checkFreshness: per-tutorial trigger — runs detection+persist INLINE (v1).

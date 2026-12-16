@@ -1,179 +1,172 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { ref, nextTick, computed, defineComponent } from 'vue'
-import { _resetFilters, useFilters } from '../composables/useFilters'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 
-// ---------------------------------------------------------------------------
-// Stub ThreeDGraph so mounting never touches WebGL
-// For async components, return all module exports to avoid vue-test-utils stubs
-// ---------------------------------------------------------------------------
-vi.mock('../components/ThreeDGraph.vue', async (importOriginal) => {
-  const actual = await importOriginal() as any
-  return {
-    ...actual,
-    default: defineComponent({ name: 'ThreeDGraph', render: () => null }),
-  }
-})
-
-// ---------------------------------------------------------------------------
-// Stub ExploreGraph — the real one imports sigma/graphology which require DOM
-// canvas methods unavailable in happy-dom.
-// ---------------------------------------------------------------------------
-vi.mock('../components/ExploreGraph.vue', () => ({
-  default: { name: 'ExploreGraph', render: () => null },
-}))
-
-// ---------------------------------------------------------------------------
-// Stub ExploreHeader
-// ---------------------------------------------------------------------------
-vi.mock('../components/ExploreHeader.vue', () => ({
-  default: { name: 'ExploreHeader', render: () => null },
-}))
-
-// ---------------------------------------------------------------------------
-// Stub NodeDetailPanel
-// ---------------------------------------------------------------------------
-vi.mock('../components/NodeDetailPanel.vue', () => ({
-  default: { name: 'NodeDetailPanel', render: () => null },
-}))
-
-// ---------------------------------------------------------------------------
-// Stub MobileTypedList
-// ---------------------------------------------------------------------------
-vi.mock('../components/MobileTypedList.vue', () => ({
-  default: { name: 'MobileTypedList', render: () => null },
-}))
-
-// ---------------------------------------------------------------------------
-// Stub fetchPath so no real HTTP requests are made
-// ---------------------------------------------------------------------------
-vi.mock('../api/path', () => ({
-  fetchPath: vi.fn(),
-}))
-
-// ---------------------------------------------------------------------------
-// Mocks for composables — defined with module-level payloadRef / isMobileRef
-// so individual tests can mutate the reactive values.
-// ---------------------------------------------------------------------------
-const payloadRef = ref<null | { nodes: any[]; edges: any[]; features?: { threeD: boolean } }>(null)
-const isMobileRef = ref(false)
-
-vi.mock('../composables/useGraphData', () => ({
-  useGraphData: () => ({
-    payload: payloadRef,
-    hasData: computed(() => !!payloadRef.value),
-    error: ref(null),
+vi.mock('sigma', () => ({
+  default: vi.fn(function MockSigma() {
+    return {
+      kill: vi.fn(),
+      refresh: vi.fn(),
+      setSetting: vi.fn(),
+      on: vi.fn(),
+      getCamera: () => ({
+        animate: vi.fn(),
+        animatedZoom: vi.fn(),
+        animatedUnzoom: vi.fn(),
+        animatedReset: vi.fn(),
+      }),
+      getNodeDisplayData: () => ({ x: 0.5, y: 0.5 }),
+      graphToViewport: () => ({ x: 100, y: 100 }),
+    }
   }),
 }))
 
-vi.mock('../composables/useViewport', () => ({
-  useViewport: () => ({ isMobile: isMobileRef }),
-}))
+import App from '../App.vue'
 
-vi.mock('../composables/useTelemetry', () => ({
-  useTelemetry: vi.fn(),
-  dispatchPathDrawn: vi.fn(),
-}))
-
-vi.mock('../composables/useSelectedNode', () => ({
-  useSelectedNode: () => ({
-    selectedNode: ref(null),
-    selectNode: vi.fn(),
-  }),
-}))
-
-// ---------------------------------------------------------------------------
-// Helper to mount App with a given payload and isMobile setting
-// ---------------------------------------------------------------------------
-async function mountApp(opts: {
-  threeD?: boolean
-  mobile?: boolean
-}) {
-  const { default: App } = await import('../App.vue')
-
-  // Set the mocked reactive values before mounting
-  isMobileRef.value = opts.mobile ?? false
-  payloadRef.value = {
-    nodes: [],
-    edges: [],
-    features: { threeD: opts.threeD ?? false },
-  }
-
-  const wrapper = mount(App)
-  await nextTick()
-  return wrapper
+function mockFetchRoutes(routes: Record<string, { status?: number; body: unknown }>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    for (const [prefix, cfg] of Object.entries(routes)) {
+      if (url.startsWith(prefix)) {
+        const status = cfg.status ?? 200
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          json: async () => cfg.body,
+        } as Response
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not found' }) } as Response
+  })
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-describe('App.vue — 2D/3D toggle visibility', () => {
+describe('App.vue (#3497)', () => {
   beforeEach(() => {
-    _resetFilters()
+    window.history.replaceState(null, '', '/explore/')
   })
 
-  it('case A: features.threeD=false, desktop → 0 toggle buttons', async () => {
-    const wrapper = await mountApp({ threeD: false, mobile: false })
-    expect(wrapper.findAll('.explore__viewbtn').length).toBe(0)
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
-  it('case B: features.threeD=true, desktop → 2 toggle buttons (2D and 3D)', async () => {
-    const wrapper = await mountApp({ threeD: true, mobile: false })
-    expect(wrapper.findAll('.explore__viewbtn').length).toBe(2)
+  it('starts in Topic Galaxies mode when /graph/clusters-data has active clusters', async () => {
+    mockFetchRoutes({
+      '/graph/clusters-data': {
+        body: {
+          nodes: [{ id: 'c:cap', type: 'cluster', slug: 'cap', label: 'CAP Galaxy', size: 12, tutorialCount: 30 }],
+          edges: [],
+          generatedAt: '2026-12-16T00:00:00Z',
+        },
+      },
+      '/graph/explore-data': {
+        body: {
+          nodes: [{ id: 'c:cap', type: 'concept', slug: 'cap', label: 'CAP', cluster: 'cap' }],
+          edges: [],
+          generatedAt: '2026-12-16T00:00:00Z',
+          features: { threeD: true },
+        },
+      },
+    })
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.find('[data-graph-id="explore-graph-galaxies"]').exists()).toBe(true)
+    // 3D button is visible when features.threeD is true on desktop
+    expect(wrapper.findAll('.explore__viewbtn').some((b) => b.text().trim() === '3D')).toBe(true)
   })
 
-  it('case C: features.threeD=true, mobile → 0 toggle buttons (MobileTypedList only)', async () => {
-    const wrapper = await mountApp({ threeD: true, mobile: true })
-    expect(wrapper.findAll('.explore__viewbtn').length).toBe(0)
+  it('fails open automatically to Core Learning 2D when 0 active TopicClusters exist', async () => {
+    mockFetchRoutes({
+      '/graph/clusters-data': {
+        body: { nodes: [], edges: [], generatedAt: '2026-12-16T00:00:00Z' },
+      },
+      '/graph/explore-data': {
+        body: {
+          nodes: [
+            { id: 'c:cap', type: 'concept', slug: 'cap', label: 'CAP' },
+            { id: 't:cap-1', type: 'tutorial', slug: 'cap-1', label: 'CAP 1' },
+          ],
+          edges: [{ s: 't:cap-1', p: 'teaches', o: 'c:cap' }],
+          generatedAt: '2026-12-16T00:00:00Z',
+          features: { threeD: false },
+        },
+      },
+    })
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.find('[data-graph-id="explore-graph-2d"]').exists()).toBe(true)
   })
 
-  it('case D: clicking 3D button when filters are all-on narrows enabledNodeTypes to THREED_DEFAULT_TYPES (size 2)', async () => {
-    _resetFilters()
-    const { enabledNodeTypes } = useFilters()
-    const wrapper = await mountApp({ threeD: true, mobile: false })
+  it('auto-zooms to node-level graph and opens Inspector on ?focus=c:cap', async () => {
+    window.history.replaceState(null, '', '/explore/?focus=c:cap')
+    mockFetchRoutes({
+      '/graph/clusters-data': {
+        body: {
+          nodes: [{ id: 'c:cap', type: 'cluster', slug: 'cap', label: 'CAP Galaxy', size: 12 }],
+          edges: [],
+          generatedAt: '2026-12-16T00:00:00Z',
+        },
+      },
+      '/graph/explore-data': {
+        body: {
+          nodes: [{ id: 'c:cap', type: 'concept', slug: 'cap', label: 'SAP CAP', cluster: 'cap' }],
+          edges: [],
+          generatedAt: '2026-12-16T00:00:00Z',
+          features: { threeD: false },
+        },
+      },
+      '/graph/node-detail': {
+        body: {
+          id: 'c:cap',
+          type: 'concept',
+          typeLabel: 'Concept',
+          slug: 'cap',
+          label: 'SAP CAP',
+          summary: 'CAP summary',
+          url: '/concepts/cap/',
+          isExternalUrl: false,
+          aliases: ['CAP'],
+          cluster: { slug: 'cap', label: 'CAP Galaxy' },
+          naming: null,
+          meta: {},
+          ontology: { classIri: 'kg:Concept', lens: 'core-learning', studioUrl: '/ontology/', sparqlUrl: '/ontology/' },
+        },
+      },
+    })
 
-    // Filters should start at all-on
-    const allOnSize = enabledNodeTypes.value.size
-    expect(allOnSize).toBeGreaterThan(2)
+    const wrapper = mount(App)
+    await flushPromises()
 
-    // Click the 3D button
-    const btns = wrapper.findAll('.explore__viewbtn')
-    expect(btns.length).toBe(2)
-    // Second button is '3D'
-    const btn3d = btns.find(b => b.text() === '3D')
-    expect(btn3d).toBeDefined()
-    await btn3d!.trigger('click')
-    await nextTick()
-
-    // Should have narrowed to tutorial, mission = 2 types
-    expect(enabledNodeTypes.value.size).toBe(2)
-    expect(enabledNodeTypes.value.has('tutorial')).toBe(true)
-    expect(enabledNodeTypes.value.has('mission')).toBe(true)
-    expect(enabledNodeTypes.value.has('concept')).toBe(false)
+    expect(wrapper.find('[data-graph-id="explore-graph-2d"]').exists()).toBe(true)
+    expect(wrapper.find('[data-panel-id="explore-inspector"]').exists()).toBe(true)
+    expect(wrapper.find('[data-panel-id="explore-inspector"]').text()).toContain('SAP CAP')
   })
 
-  it('case E: 2D→3D→2D round-trip clears pathNodeIds (stale overlay fix)', async () => {
-    const wrapper = await mountApp({ threeD: true, mobile: false })
-    const vm = wrapper.vm as any
+  it('probes /auth/user without redirect when switching Color-By to My Learning Coverage', async () => {
+    const fetchSpy = mockFetchRoutes({
+      '/graph/clusters-data': { body: { nodes: [], edges: [], generatedAt: '2026-12-16T00:00:00Z' } },
+      '/graph/explore-data': {
+        body: {
+          nodes: [{ id: 'c:cap', type: 'concept', slug: 'cap', label: 'CAP' }],
+          edges: [],
+          generatedAt: '2026-12-16T00:00:00Z',
+          features: { threeD: false },
+        },
+      },
+      '/auth/user': { status: 401, body: { authenticated: false } },
+    })
 
-    // Simulate a path having been drawn in 2D
-    vm.pathNodeIds = ['t:foo', 't:bar']
-    await nextTick()
-    expect(vm.pathNodeIds).not.toBeNull()
+    const wrapper = mount(App)
+    await flushPromises()
 
-    // Switch to 3D — watcher should clear the path
-    vm.view3d = true
-    await nextTick()
-    expect(vm.pathNodeIds).toBeNull()
+    const colorSelect = wrapper.find('select[aria-label="Color nodes by"]')
+    await colorSelect.setValue('coverage')
+    await flushPromises()
 
-    // Simulate a path drawn in 3D (edge case: shouldn't survive the return trip)
-    vm.pathNodeIds = ['t:baz', 't:qux']
-    await nextTick()
-
-    // Switch back to 2D — watcher should clear again
-    vm.view3d = false
-    await nextTick()
-    expect(vm.pathNodeIds).toBeNull()
+    expect(fetchSpy).toHaveBeenCalledWith('/auth/user', expect.objectContaining({ credentials: 'include' }))
+    expect(wrapper.text()).toContain('Sign in via the SAP Developers shell bar')
   })
 })

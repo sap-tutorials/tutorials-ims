@@ -159,6 +159,7 @@ export default defineConfig({
           { text: 'Homepage',                         link: '/developers/architecture/homepage' },
           { text: 'Homepage explainer popovers',      link: '/developers/architecture/homepage-explainers' },
           { text: 'Homepage personalization',         link: '/developers/architecture/homepage-personalization' },
+          { text: 'Visual Homepage Editor',           link: '/developers/architecture/homepage-editor' },
           { text: 'Joule chat',                       link: '/developers/architecture/joule' },
           { text: 'Joule aurora background',          link: '/developers/architecture/joule-aurora' },
           { text: '@PersonalData cascade',            link: '/developers/architecture/anonymization-cascade' },
@@ -173,6 +174,7 @@ export default defineConfig({
           { text: 'Khoros community link',            link: '/developers/architecture/khoros-link' },
           { text: 'Knowledge graph',                  link: '/developers/architecture/knowledge-graph' },
           { text: 'Ontology Studio',                  link: '/developers/architecture/ontology-studio' },
+          { text: 'Prompt Optimizer',                 link: '/developers/architecture/prompt-optimizer' },
           { text: 'Observability',                    link: '/developers/architecture/observability' },
           { text: 'Scaling playbook',                 link: '/developers/architecture/scaling-playbook' },
           { text: 'MCP server',                       link: '/developers/architecture/mcp-server' }

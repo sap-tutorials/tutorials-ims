@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Homepage Canvas Preview</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        font-family: var(--sapFontFamily, '72', '72full', Arial, Helvetica, sans-serif);
+        background: var(--sapBackgroundColor, #f5f6f7);
+        color: var(--sapTextColor, #1d2d3e);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #hp-canvas-root {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="hp-canvas-root"></div>
+  </body>
+</html>

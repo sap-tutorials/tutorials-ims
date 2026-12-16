@@ -272,18 +272,20 @@ BEGIN
     -- derives the type from the IRI prefix; this query just returns
     -- (s, p, o) with optional names.
     --
-    -- Filter: skip the literal-emitting predicates (kg:slug, kg:name) and
-    -- the rdf:type triple — those carry no graph-shape information that the
-    -- explore UI needs. Keep only the 13 edge predicates (9 core +
-    -- kg:presents / kg:aboutTutorial for Devtoberfest sessions, #2311 +
-    -- kg:inTrack / kg:presentedBy for TechEd sessions, #2312).
+    -- Filter: skip the literal-emitting predicates (kg:slug, kg:name, kg:title,
+    -- rdfs:label) and rdf:type — those carry no graph-shape information. Keep
+    -- all 21 public relationship predicates emitted by packages/kg/kg-projection.js
+    -- (9 core + 6 external-corpus + 2 Devtoberfest + 2 TechEd + 2 Naming Center).
+    -- Also resolve optional kg:name, kg:title, and rdfs:label so all 19 entity
+    -- types carry human-readable display labels instead of raw slugs (#3497).
     --
     -- p1/p2/p3 are unused for this query name. No validation needed beyond
     -- the dispatch — the body has no caller-supplied substitution.
     sparql :=
       'PREFIX kg: <https://developers.sap.com/kg/>' || CHAR(10) ||
       'PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>' || CHAR(10) ||
-      'SELECT ?s ?p ?o ?sName ?oName' || CHAR(10) ||
+      'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>' || CHAR(10) ||
+      'SELECT ?s ?p ?o ?sName ?oName ?sTitle ?oTitle ?sLabel ?oLabel' || CHAR(10) ||
       from_clause || CHAR(10) ||
       'WHERE {' || CHAR(10) ||
       '  ?s ?p ?o .' || CHAR(10) ||
@@ -291,11 +293,18 @@ BEGIN
       '    kg:teaches, kg:requires, kg:relatedTo, kg:extends,' || CHAR(10) ||
       '    kg:partOf, kg:taggedWith, kg:aboutProduct,' || CHAR(10) ||
       '    kg:inCategory, kg:coCompletedWith,' || CHAR(10) ||
+      '    kg:covers, kg:journeyPrerequisite, kg:discusses,' || CHAR(10) ||
+      '    kg:officialReferenceFor, kg:embodies, kg:explains,' || CHAR(10) ||
       '    kg:presents, kg:aboutTutorial,' || CHAR(10) ||
-      '    kg:inTrack, kg:presentedBy' || CHAR(10) ||
+      '    kg:inTrack, kg:presentedBy,' || CHAR(10) ||
+      '    kg:partOfPortfolio, kg:canonicalConcept' || CHAR(10) ||
       '  ))' || CHAR(10) ||
       '  OPTIONAL { ?s kg:name ?sName }' || CHAR(10) ||
       '  OPTIONAL { ?o kg:name ?oName }' || CHAR(10) ||
+      '  OPTIONAL { ?s kg:title ?sTitle }' || CHAR(10) ||
+      '  OPTIONAL { ?o kg:title ?oTitle }' || CHAR(10) ||
+      '  OPTIONAL { ?s rdfs:label ?sLabel }' || CHAR(10) ||
+      '  OPTIONAL { ?o rdfs:label ?oLabel }' || CHAR(10) ||
       '}';
 
   ELSE

@@ -240,6 +240,148 @@
 }
 @media (max-width: 768px) { .kg-overview__corpus { grid-template-columns: 1fr; } }
 
+/* Ontology & Ontology Studio section (#3498) */
+.kg-overview__ontology-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+.kg-overview__ontology-header h2 {
+  font-size: 1.5rem;
+  margin: 0 0 .5rem;
+  font-weight: 600;
+}
+.kg-overview__ontology-intro {
+  max-width: 48rem;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--sapContent_LabelColor);
+}
+.kg-overview__ontology-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.kg-overview__ontology-actions a.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  background: var(--sapBrandColor, #0a6ed1);
+  color: #fff;
+  padding: .625rem 1.25rem;
+  border-radius: .25rem;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kg-overview__ontology-actions a.primary:hover {
+  filter: brightness(0.95);
+}
+
+.kg-overview__graph-split {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.25rem;
+  margin-bottom: 1.5rem;
+}
+.kg-overview__graph-card {
+  background: var(--sapTile_Background);
+  border: 1px solid var(--sapList_BorderColor);
+  border-radius: .5rem;
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+.kg-overview__graph-card.is-tbox {
+  border-color: var(--sapBrandColor, #0a6ed1);
+  box-shadow: 0 0 0 1px var(--sapBrandColor, #0a6ed1);
+}
+.kg-overview__graph-pill {
+  align-self: flex-start;
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: var(--kg-box-build-bg);
+  color: var(--kg-box-build-text);
+  border: 1px solid var(--kg-box-build-border);
+}
+.kg-overview__graph-card h3 {
+  margin: .35rem 0 0;
+  font-size: 1.125rem;
+}
+.kg-overview__graph-iri {
+  display: inline-block;
+  font-size: .8125rem;
+  word-break: break-all;
+  color: var(--sapContent_LabelColor);
+}
+.kg-overview__graph-card p {
+  margin: .35rem 0 0;
+  font-size: .9375rem;
+  line-height: 1.55;
+  color: var(--sapContent_LabelColor);
+}
+
+.kg-overview__ontology-features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+}
+.kg-overview__ontology-feature {
+  background: var(--sapTile_Background);
+  border: 1px solid var(--sapList_BorderColor);
+  border-radius: .5rem;
+  padding: 1.125rem 1.25rem;
+}
+.kg-overview__ontology-feature h3 {
+  margin: 0 0 .35rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.kg-overview__ontology-feature p {
+  margin: 0;
+  font-size: .875rem;
+  line-height: 1.55;
+  color: var(--sapContent_LabelColor);
+}
+.kg-overview__ontology-feature code,
+.kg-overview__graph-card code,
+.kg-overview__ontology-footnote code {
+  font-size: .88em;
+}
+.kg-overview__ontology-footnote {
+  margin: 1.25rem 0 0;
+  font-size: .875rem;
+  line-height: 1.55;
+  color: var(--sapContent_LabelColor);
+}
+.kg-overview__ontology-footnote a {
+  color: var(--sapLinkColor, #0a6ed1);
+  text-decoration: none;
+  font-weight: 500;
+}
+.kg-overview__ontology-footnote a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 900px) {
+  .kg-overview__ontology-features { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+  .kg-overview__graph-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .kg-overview__ontology-features { grid-template-columns: 1fr; }
+}
+
 /* Tech badge grid */
 .kg-overview__tech {
   display: grid;

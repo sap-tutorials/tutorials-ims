@@ -57,4 +57,76 @@ describe('buildClustersDataPayload', () => {
     expect(typeof generatedAt).toBe('string');
     expect(() => new Date(generatedAt)).not.toThrow();
   });
+
+  it('includes additive rationale, tutorialCount, topConcepts, concepts, and peers (#3497)', async () => {
+    const { nodes } = await buildClustersDataPayload({});
+    const hana = nodes.find((n) => n.id === 'c:hana');
+    expect(hana.tutorialCount).toBe(5);
+    expect(typeof hana.rationale).toBe('string');
+    expect(Array.isArray(hana.topConcepts)).toBe(true);
+    expect(Array.isArray(hana.concepts)).toBe(true);
+    expect(Array.isArray(hana.peers)).toBe(true);
+    expect(hana.peers[0]).toEqual({ slug: 'cap', label: 'CAP', weight: 3 });
+  });
+
+  it('filters out empty/singleton clusters while preserving clusters with live concepts (#3497)', async () => {
+    const { buildTopicsGalleryPayload } = await import('../../../srv/lib/build-topics-gallery.js');
+    buildTopicsGalleryPayload.mockResolvedValueOnce({
+      gallery: [
+        { slug: 'hana', label: 'HANA', memberCount: 10, tutorialCount: 5, topConcepts: [] },
+        { slug: 'dead-singleton', label: 'Dead Singleton', memberCount: 1, tutorialCount: 0, topConcepts: [] },
+        { slug: 'live-concepts-only', label: 'Live Concepts', memberCount: 0, tutorialCount: 0, topConcepts: [] },
+      ],
+      clusters: {
+        hana: {
+          slug: 'hana', label: 'HANA', memberCount: 10, tutorialCount: 5,
+          peers: [
+            { slug: 'dead-singleton', label: 'Dead Singleton', weight: 1 },
+            { slug: 'live-concepts-only', label: 'Live Concepts', weight: 4 },
+          ],
+          concepts: [],
+        },
+        'dead-singleton': {
+          slug: 'dead-singleton', label: 'Dead Singleton', memberCount: 1, tutorialCount: 0,
+          peers: [{ slug: 'hana', label: 'HANA', weight: 1 }],
+          concepts: [],
+        },
+        'live-concepts-only': {
+          slug: 'live-concepts-only', label: 'Live Concepts', memberCount: 0, tutorialCount: 0,
+          peers: [{ slug: 'hana', label: 'HANA', weight: 4 }],
+          concepts: [{ slug: 'c1', name: 'C1' }, { slug: 'c2', name: 'C2' }, { slug: 'c3', name: 'C3' }],
+        },
+      },
+      buildAt: 'now', error: null,
+    });
+
+    const { nodes, edges } = await buildClustersDataPayload({});
+    expect(nodes.map((n) => n.id).sort()).toEqual(['c:hana', 'c:live-concepts-only']);
+    expect(nodes.find((n) => n.id === 'c:live-concepts-only').size).toBe(3);
+    // Dead singleton pruned from both edges and peer lists
+    expect(edges).toEqual([{ s: 'c:hana', o: 'c:live-concepts-only', weight: 4 }]);
+    expect(nodes.find((n) => n.id === 'c:hana').peers).toEqual([
+      { slug: 'live-concepts-only', label: 'Live Concepts', weight: 4 },
+    ]);
+  });
+
+  it('keeps boundary clusters with size === 2 (0 tutorials) or tutorialCount === 1 (size === 1) (#3497)', async () => {
+    const { buildTopicsGalleryPayload } = await import('../../../srv/lib/build-topics-gallery.js');
+    buildTopicsGalleryPayload.mockResolvedValueOnce({
+      gallery: [
+        { slug: 'two-members-zero-tuts', label: 'Two Members', memberCount: 2, tutorialCount: 0, topConcepts: [] },
+        { slug: 'one-member-one-tut', label: 'One Tut', memberCount: 1, tutorialCount: 1, topConcepts: [] },
+        { slug: 'one-member-zero-tuts', label: 'Dead', memberCount: 1, tutorialCount: 0, topConcepts: [] },
+      ],
+      clusters: {
+        'two-members-zero-tuts': { slug: 'two-members-zero-tuts', label: 'Two Members', memberCount: 2, tutorialCount: 0, peers: [], concepts: [] },
+        'one-member-one-tut': { slug: 'one-member-one-tut', label: 'One Tut', memberCount: 1, tutorialCount: 1, peers: [], concepts: [] },
+        'one-member-zero-tuts': { slug: 'one-member-zero-tuts', label: 'Dead', memberCount: 1, tutorialCount: 0, peers: [], concepts: [] },
+      },
+      buildAt: 'now', error: null,
+    });
+
+    const { nodes } = await buildClustersDataPayload({});
+    expect(nodes.map((n) => n.slug).sort()).toEqual(['one-member-one-tut', 'two-members-zero-tuts']);
+  });
 });

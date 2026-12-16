@@ -19,7 +19,7 @@ Three CDS services are mounted under `/mcp/*` using `@cap-js/mcp@1.1.1` over the
 
 | Service | Mount | Curated tools |
 | --- | --- | --- |
-| SearchService | `/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term` |
+| SearchService | `/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term`, `analyze_and_ground_sap_prompt` |
 | HomepageService | `/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
 | KnowledgeGraphService | `/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_learning_path` (plus `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community`) |
 
@@ -35,6 +35,7 @@ One-liners:
 - **`search_channels`** - search the public external-channels catalog (SAP and community YouTube channels, blogs, podcasts, feeds) by text, category, platform, and owner scope.
 - **`semantic_search`** - meaning-based search over tutorials, concepts, and external content (you send text only; may be switched off by the operators).
 - **`lookup_sap_term`** - look up the current official SAP product or service name, abbreviation, and rename history from the SAP Naming Center, even from an outdated name.
+- **`analyze_and_ground_sap_prompt`** - analyze and ground a rough SAP developer prompt with canonical SAP Naming Center fixes, Knowledge Graph prerequisites, Clean Core constraints, verified tutorial links, and a structured Markdown/XML or Joule Studio blueprint (0 LLM tokens, no sign-in required).
 - **`get_recent_news`** - recent SAP Developer News episodes shown on the homepage.
 - **`get_recent_videos`** - recent SAP Developers YouTube videos shown on the homepage.
 - **`get_news_detail`** - full article body for one news item, fetched by its URL (complements `get_recent_news`).
@@ -259,6 +260,7 @@ On first connection `mcp-remote` opens a browser tab for consent (PKCE, no clien
 | `get_my_tutorial_feedback` | Learner ratings and comments for a tutorial you own (authors; no learner identity) |
 | `check_slug_available` | Check whether a new tutorial slug is free (authors) |
 | `search_taxonomy_tags` | Look up valid tag values for tutorial frontmatter (authors) |
+| `optimize_sap_prompt` | Full AI-synthesized, SAP-grounded, post-verified prompt + Joule Studio dual bundle (read or write PAT / OAuth; 30/hr) |
 
 The four author tools only return data for tutorials you own; asking for someone else's tutorial feedback is rejected.
 

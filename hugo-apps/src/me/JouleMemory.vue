@@ -128,7 +128,7 @@
           id="me-memory-add-input"
           class="joule-mem__input"
           :value="newContent"
-          maxlength="240"
+          :maxlength="240"
           placeholder="e.g., Uses CAP with TypeScript on macOS"
           accessible-name="Memory content"
           data-testid="memory-add-input"
@@ -220,7 +220,7 @@
                 <ui5-input
                   class="joule-mem__input"
                   :value="editContent"
-                  maxlength="240"
+                  :maxlength="240"
                   accessible-name="Edit memory content"
                   data-testid="memory-edit-input"
                   :disabled="savingEdit || undefined"

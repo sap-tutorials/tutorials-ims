@@ -7986,6 +7986,326 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_EXTERNAL_DEVTOBERFESTSESSIONCONCEPTLINKS"
     },
+    "com.sap.developers.ims.HomepageLayoutWorkspaces": {
+      "kind": "entity",
+      "doc": "WYSIWYG Homepage & Content Shelves Editor persistence model (#3474).\n\nStores the 8 portal gateway workspaces ('home' + 7 'verb-*' hubs), immutable\nlayout revisions (SEED / DRAFT_SAVE / PUBLISHED / SCHEDULED_PUBLISH /\nAUTO_UNPUBLISH / ROLLBACK), and hashed one-time-display stakeholder preview\ntokens.\n\nAll entities carry `@cds.autoexpose: false` and intentionally omit\n`@odata.draft.enabled` to preserve the 46/46 native draft cascade invariant\n(`test/draft-cascade-build.test.js`). Access goes strictly through explicit\nRPC actions and functions on `AdminService`.",
+      "@cds.autoexpose": false,
+      "@assert.unique.pageSlug": [
+        {
+          "=": "pageSlug"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "pageSlug": {
+          "type": "cds.String",
+          "length": 40,
+          "@cds.persistence.name": "PAGESLUG"
+        },
+        "title": {
+          "type": "cds.String",
+          "length": 120,
+          "@cds.persistence.name": "TITLE"
+        },
+        "status": {
+          "type": "cds.String",
+          "length": 20,
+          "default": {
+            "val": "DRAFT_ONLY"
+          },
+          "@cds.persistence.name": "STATUS"
+        },
+        "draftRevision": {
+          "type": "cds.Integer",
+          "default": {
+            "val": 1
+          },
+          "@cds.persistence.name": "DRAFTREVISION"
+        },
+        "draftLayoutJson": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "DRAFTLAYOUTJSON"
+        },
+        "draftContentHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "DRAFTCONTENTHASH"
+        },
+        "draftUpdatedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "DRAFTUPDATEDBY"
+        },
+        "draftUpdatedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "DRAFTUPDATEDAT"
+        },
+        "publishedRevisionNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "PUBLISHEDREVISIONNUMBER"
+        },
+        "publishedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "PUBLISHEDAT"
+        },
+        "publishedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "PUBLISHEDBY"
+        },
+        "scheduledRevisionNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "SCHEDULEDREVISIONNUMBER"
+        },
+        "scheduledPublishAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "SCHEDULEDPUBLISHAT"
+        },
+        "scheduledUnpublishAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "SCHEDULEDUNPUBLISHAT"
+        },
+        "revertToRevisionNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "REVERTTOREVISIONNUMBER"
+        },
+        "scheduledBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "SCHEDULEDBY"
+        },
+        "isSystemSeeded": {
+          "type": "cds.Boolean",
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISSYSTEMSEEDED"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "pageSlug": {
+            "paths": [
+              {
+                "ref": [
+                  "pageSlug"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.HomepageLayoutWorkspaces"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_HOMEPAGELAYOUTWORKSPACES"
+    },
+    "com.sap.developers.ims.HomepageLayoutRevisions": {
+      "kind": "entity",
+      "@cds.autoexpose": false,
+      "@assert.unique.workspaceRevision": [
+        {
+          "=": "workspace"
+        },
+        {
+          "=": "revisionNumber"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "workspace_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "workspace",
+          "@cds.persistence.name": "WORKSPACE_ID"
+        },
+        "revisionNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "REVISIONNUMBER"
+        },
+        "kind": {
+          "type": "cds.String",
+          "length": 30,
+          "@cds.persistence.name": "KIND"
+        },
+        "layoutJson": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "LAYOUTJSON"
+        },
+        "contentHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "CONTENTHASH"
+        },
+        "commitMessage": {
+          "type": "cds.String",
+          "length": 500,
+          "@cds.persistence.name": "COMMITMESSAGE"
+        },
+        "sectionCount": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "SECTIONCOUNT"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "workspaceRevision": {
+            "paths": [
+              {
+                "ref": [
+                  "workspace_ID"
+                ]
+              },
+              {
+                "ref": [
+                  "revisionNumber"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.HomepageLayoutRevisions"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_HOMEPAGELAYOUTREVISIONS"
+    },
+    "com.sap.developers.ims.HomepagePreviewLinks": {
+      "kind": "entity",
+      "@cds.autoexpose": false,
+      "@assert.unique.tokenHash": [
+        {
+          "=": "tokenHash"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "workspace_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "workspace",
+          "@cds.persistence.name": "WORKSPACE_ID"
+        },
+        "revisionNumber": {
+          "type": "cds.Integer",
+          "@cds.persistence.name": "REVISIONNUMBER"
+        },
+        "tokenHash": {
+          "type": "cds.String",
+          "length": 64,
+          "@cds.persistence.name": "TOKENHASH"
+        },
+        "tokenPrefix": {
+          "type": "cds.String",
+          "length": 12,
+          "@cds.persistence.name": "TOKENPREFIX"
+        },
+        "label": {
+          "type": "cds.String",
+          "length": 120,
+          "@cds.persistence.name": "LABEL"
+        },
+        "expiresAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "EXPIRESAT"
+        },
+        "revokedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "REVOKEDAT"
+        },
+        "revokedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "REVOKEDBY"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "tokenHash": {
+            "paths": [
+              {
+                "ref": [
+                  "tokenHash"
+                ],
+                "isChecked": true
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.HomepagePreviewLinks"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_HOMEPAGEPREVIEWLINKS"
+    },
     "com.sap.developers.ims.GraphMetadata": {
       "kind": "entity",
       "doc": "Single-row projection metadata. Updated at the end of every graphRebuild.\nRead by the query-layer cache to mint a graphVersion cache key.\n\nPredicate-count fields (#526): populated by graphRebuild() from the\nin-memory tally maintained during projection. Cheap signal for\n\"did the last rebuild emit roughly the predicate cardinalities I expected?\"\n— useful for catching extractor regressions before the next deploy.\nSource-of-truth for what predicates ARE projected is in\nsrv/lib/kg-projection.js; the 9 fields below mirror that list 1:1.",

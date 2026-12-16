@@ -40,10 +40,25 @@ const useScopedUnitProjects =
 
 function createUnitProject(name: string, include: string[], exclude: string[]) {
   return {
-    // Vue plugin needed for component tests under app/analytics-explorer/ and
-    // hugo-apps/. Cheap when no .vue file is imported, so safe to apply across
-    // all unit projects.
-    plugins: [vue()],
+    // Vue plugin needed for component tests under app/analytics-explorer/,
+    // app/explore/, and hugo-apps/. Cheap when no .vue file is imported, so
+    // safe to apply across all unit projects.
+    // Scope `isCustomElement` for `ui5-*` strictly to `unit-explore`:
+    // hugo-apps tests (`Validation.test.ts`, `CalibrationOverlay.test.ts`,
+    // `TutorialPrefsPopover.test.ts`) rely on `@vue/test-utils` stubbing
+    // `ui5-*` tags into `<ui5-*-stub>`, which Vue skips when a tag is marked
+    // as a native custom element.
+    plugins: [
+      name === 'unit-explore'
+        ? vue({
+            template: {
+              compilerOptions: {
+                isCustomElement: (tag) => tag.startsWith('ui5-'),
+              },
+            },
+          })
+        : vue(),
+    ],
     test: {
       name,
       globals: true,
@@ -75,6 +90,13 @@ function createUnitProject(name: string, include: string[], exclude: string[]) {
       // that would have turned every recent intermittent red green —
       // without masking a deterministic failure (which fails both tries).
       pool: 'forks',
+      server: {
+        deps: {
+          // Inline vue + @vue/test-utils so sub-apps with their own node_modules/vue
+          // (like app/explore) share one single Vue runtime instance with @vue/test-utils (#3497).
+          inline: ['@vue/test-utils', 'vue'],
+        },
+      },
       maxWorkers: process.env.CI ? 4 : undefined,
       retry: process.env.CI ? 1 : 0,
       // Stamp a stable in-memory cds-caching config for every unit worker
@@ -101,28 +123,42 @@ function createUnitProject(name: string, include: string[], exclude: string[]) {
       },
     },
     resolve: {
-      alias: {
+      dedupe: ['vue'],
+      alias: [
+        // Unify Vue + @vue/test-utils onto a single ESM-bundler runtime instance
+        // across root and sub-app node_modules (eliminates dual CJS/ESM reactivity mismatch, #3497).
+        // Exact regex match so subpath imports like `vue/server-renderer` still resolve cleanly.
+        {
+          find: /^vue$/,
+          replacement: fileURLToPath(new URL('./node_modules/vue/dist/vue.esm-bundler.js', import.meta.url)),
+        },
+        {
+          find: /^@vue\/test-utils$/,
+          replacement: fileURLToPath(
+            new URL('./node_modules/@vue/test-utils/dist/vue-test-utils.esm-bundler.mjs', import.meta.url),
+          ),
+        },
         // Phase 2: same alias as app/analytics-explorer/vite.config.ts so the
         // analytics-explorer SPA's tests can import the isomorphic Phase 1
         // modules. The Vitest unit project does NOT import vite.config.ts, so
         // this alias has to be declared here independently.
-        '@srv-lib': fileURLToPath(new URL('./srv/lib', import.meta.url)),
+        { find: '@srv-lib', replacement: fileURLToPath(new URL('./srv/lib', import.meta.url)) },
         // Mirror of hugo-apps/vite.config.ts and hugo-apps/tsconfig.json
         // `@shared/*` path. Required by hugo-apps unit tests that mount
         // .vue components which transitively import @shared/Skeleton.vue,
         // @shared/ProgressRing.vue, etc. The unit project doesn't load
         // hugo-apps/vite.config.ts so the alias is redeclared here.
-        '@shared': fileURLToPath(new URL('./hugo-apps/src/shared', import.meta.url)),
+        { find: '@shared', replacement: fileURLToPath(new URL('./hugo-apps/src/shared', import.meta.url)) },
         // Worktree isolation (#2990): force @tutorials/* workspace packages to
         // resolve from this worktree's packages/* directories rather than the
         // parent repo's npm-workspace symlinks, which still point to the parent's
         // unmodified source when running tests from a git worktree.
-        '@tutorials/content': fileURLToPath(new URL('./packages/content', import.meta.url)),
-        '@tutorials/core': fileURLToPath(new URL('./packages/core', import.meta.url)),
-        '@tutorials/mcp': fileURLToPath(new URL('./packages/mcp', import.meta.url)),
-        '@tutorials/kg': fileURLToPath(new URL('./packages/kg', import.meta.url)),
-        '@tutorials/channels': fileURLToPath(new URL('./packages/channels', import.meta.url)),
-      },
+        { find: '@tutorials/content', replacement: fileURLToPath(new URL('./packages/content', import.meta.url)) },
+        { find: '@tutorials/core', replacement: fileURLToPath(new URL('./packages/core', import.meta.url)) },
+        { find: '@tutorials/mcp', replacement: fileURLToPath(new URL('./packages/mcp', import.meta.url)) },
+        { find: '@tutorials/kg', replacement: fileURLToPath(new URL('./packages/kg', import.meta.url)) },
+        { find: '@tutorials/channels', replacement: fileURLToPath(new URL('./packages/channels', import.meta.url)) },
+      ],
     },
   };
 }

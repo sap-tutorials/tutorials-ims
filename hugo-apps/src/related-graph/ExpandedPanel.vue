@@ -31,6 +31,11 @@
           <p class="kg-expanded__subtitle">From {{ tutorialTitle }}</p>
         </div>
         <div class="kg-expanded__actions">
+          <a
+            v-if="slug"
+            class="kg-expanded__explore-link"
+            :href="`/explore/?focus=t:${encodeURIComponent(slug)}`"
+          >Explore in Graph →</a>
           <button
             type="button"
             class="kg-expanded__widen"

@@ -74,7 +74,9 @@ describe('/graph/clusters-data (HTTP)', () => {
   });
 
   it('?cluster=<bad-slug> returns 400', async () => {
-    const r = await project.get('/graph/clusters-data?cluster=BAD SLUG!!');
+    const r = await project.get('/graph/clusters-data?cluster=BAD SLUG!!', {
+      validateStatus: () => true,
+    });
     expect(r.status).toBe(400);
     expect(r.data).toHaveProperty('error');
   });

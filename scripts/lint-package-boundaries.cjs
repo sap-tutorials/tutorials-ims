@@ -6,14 +6,14 @@
 // content render pipeline + one mcp arg-validator).
 const fs = require('node:fs'), path = require('node:path')
 const root = path.join(__dirname, '..', 'packages')
-const FEATURES = new Set(['content', 'mcp', 'kg', 'ontology', 'channels'])
+const FEATURES = new Set(['content', 'mcp', 'kg', 'ontology', 'channels', 'homepage-layout'])
 // Approved feature->feature edges (source pkg -> allowed target features).
 const ALLOWED = { channels: new Set(['content', 'mcp']) }
 // Match ESM static import/export-from, dynamic import(), AND require() of a
 // @tutorials/<pkg> specifier. The repo is ESM ("type":"module"), so nearly all
 // edges are `import ... from` — matching only require() (the prior bug) made
 // this lint vacuous.
-const rx = /(?:require\(\s*|(?:import|export)\b[^'"]*?\bfrom\s*|import\(\s*)['"]@tutorials\/(core|content|mcp|kg|ontology|channels)(?:\/[^'"]*)?['"]/g
+const rx = /(?:require\(\s*|(?:import|export)\b[^'"]*?\bfrom\s*|import\(\s*)['"]@tutorials\/(core|content|mcp|kg|ontology|channels|homepage-layout)(?:\/[^'"]*)?['"]/g
 let errors = []
 function walk(dir, pkg) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

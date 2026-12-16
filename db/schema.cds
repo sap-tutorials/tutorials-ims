@@ -6,6 +6,7 @@ using { com.sap.developers.ims.shared } from './_content-shape';
 using from './advocates';
 using from './devtoberfest';
 using from './homepage';
+using from './homepage-layout';
 using from './channels';
 using from './ktt';
 using from './credential-rotation';
