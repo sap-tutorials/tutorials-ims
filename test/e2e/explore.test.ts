@@ -47,7 +47,9 @@ describe.skipIf(!hasBaseUrl())('e2e: /explore/ Knowledge Graph Explorer (#3497)'
       await dismissConsent(page);
 
       // Ontology Studio deep-link is wired to /ontology/?lens=...
-      const ontHref = await page.locator('.explore-header__ontology-link').getAttribute('href');
+      const ontHref = await page
+        .locator('a.explore-header__ontology-link[href^="/ontology/"]')
+        .getAttribute('href');
       expect(ontHref).toMatch(/^\/ontology\/\?lens=/);
 
       // Switch to Core Learning lens -> 2D node graph
