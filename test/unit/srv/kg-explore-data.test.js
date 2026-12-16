@@ -313,4 +313,38 @@ describe('buildExplorePayload', () => {
     const tutorial = payload.nodes.find((n) => n.id === 't:a');
     expect(tutorial.rank).toBeCloseTo(1, 5);
   });
+
+  it('resolves kg:title and rdfs:label when kg:name is absent and deduplicates edges (#3497)', async () => {
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({
+        response: JSON.stringify({
+          head: { vars: ['s', 'p', 'o', 'sName', 'oName', 'sTitle', 'oTitle', 'sLabel', 'oLabel'] },
+          results: {
+            bindings: [
+              {
+                s: { type: 'uri', value: `${KG}help-doc/cap-docs` },
+                p: { type: 'uri', value: `${KG}explains` },
+                o: { type: 'uri', value: `${KG}learning-journey/cap-lj` },
+                sTitle: { type: 'literal', value: 'CAP Documentation' },
+                oLabel: { type: 'literal', value: 'Develop Full-Stack CAP Apps' },
+              },
+              {
+                s: { type: 'uri', value: `${KG}help-doc/cap-docs` },
+                p: { type: 'uri', value: `${KG}explains` },
+                o: { type: 'uri', value: `${KG}learning-journey/cap-lj` },
+                sTitle: { type: 'literal', value: 'CAP Documentation' },
+                oLabel: { type: 'literal', value: 'Develop Full-Stack CAP Apps' },
+              },
+            ],
+          },
+        }),
+      }),
+    }));
+
+    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+    const payload = await buildExplorePayload({});
+    expect(payload.edges).toHaveLength(1);
+    expect(payload.nodes.find((n) => n.id === 'hd:cap-docs')?.label).toBe('CAP Documentation');
+    expect(payload.nodes.find((n) => n.id === 'lj:cap-lj')?.label).toBe('Develop Full-Stack CAP Apps');
+  });
 });

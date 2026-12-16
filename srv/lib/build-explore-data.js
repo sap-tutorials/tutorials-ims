@@ -86,6 +86,22 @@ export async function exploreDataHandler(req, res) {
   }
 }
 
+export async function getExplorePayloadCached(db) {
+  const now = Date.now();
+  if (cached && now - cachedAt < TTL_MS) {
+    return cached;
+  }
+  const targetDb = db || await cds.connect.to('db');
+  let rankMaps;
+  try {
+    if (isFlagEnabled('KG_PAGERANK_ENABLED')) rankMaps = await loadRankMaps();
+  } catch { /* fail-open: no rank */ }
+  const payload = await buildExplorePayload(targetDb, { rankMaps });
+  cached = payload;
+  cachedAt = now;
+  return payload;
+}
+
 /**
  * Test-only: clear the cache between requests in unit tests / between
  * runs in hybrid tests. Not part of the public API.

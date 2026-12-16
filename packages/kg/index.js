@@ -29,6 +29,7 @@ export * from './kg-community-coverage.js';
 export * from './kg-community-fingerprint.js';
 export * from './kg-concept-loader.js';
 export * from './kg-cycles.js';
+export * from './kg-explore-registry.js';
 export * from './kg-explore-data.js';
 export * from './kg-extract.js';
 export * from './kg-graph-rebuild.js';
