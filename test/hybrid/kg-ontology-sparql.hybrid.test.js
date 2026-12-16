@@ -13,7 +13,7 @@ import {
   kgGraphInsert,
   kgOntologySparql,
 } from '../../srv/lib/kg-sparql-client.js';
-import { BOOTSTRAP_TRIPLE } from '../../srv/lib/kg-graph-rebuild.js';
+import { bootstrapKgeNamedGraph } from '../../srv/lib/ontology/kge-sync.js';
 
 const RUN_ID = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const TEST_TBOX_GRAPH = `urn:test:kg-ontology-sparql:${RUN_ID}`;
@@ -30,7 +30,7 @@ describe('KG_ONTOLOGY_SPARQL DEFINER procedure (issue #3473)', () => {
     }
 
     // Bootstrap + clear + seed a minimal OWL class triple under #OO ownership
-    await kgGraphInsert({ db, graphIri: TEST_TBOX_GRAPH, triples: BOOTSTRAP_TRIPLE });
+    await bootstrapKgeNamedGraph({ db, graphIri: TEST_TBOX_GRAPH });
     await kgGraphClear({ db, graphIri: TEST_TBOX_GRAPH });
     await kgGraphInsert({
       db,
