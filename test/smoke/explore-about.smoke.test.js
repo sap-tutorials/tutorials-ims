@@ -14,12 +14,14 @@ describe('smoke: /explore/about/', () => {
     expect(res.headers.get('content-type')).toMatch(/text\/html/);
   });
 
-  it('HTML body contains the expected hero title and counter mount node', async () => {
+  it('HTML body contains the expected hero title, counter mount node, and Ontology Studio link', async () => {
     const res = await fetchWithRetry(`${BASE_URL}/explore/about/`, { redirect: 'follow' });
     const html = await res.text();
     expect(html).toContain('The SAP Developer Knowledge Graph');
     // Hugo's production minifier strips quotes from safe attribute values,
     // so the counter mount ships as id=kg-stats-counter (unquoted).
     expect(html).toMatch(/id=["']?kg-stats-counter["']?/);
+    expect(html).toContain('Ontology Studio');
+    expect(html).toMatch(/href=["']?\/ontology\/["']?/);
   });
 });

@@ -131,4 +131,4 @@ The collapsible bottom SPARQL 1.1 Scratchpad (`Alt+Shift+Q`, or 1-click **Query 
   - `package.json`: `build:ontology-studio` wired into `setup` and `build:all`.
   - `mta.yaml` & `.deploy/mta.yaml`: copies `app/ontology-studio/dist/.` into `approuter/static/ontology-ui/`.
   - `approuter/xs-app.json`: serves `/ontology/` and `/ontology-ui/*` anonymously (`authenticationType: "none"`), allowlists public read endpoints under `/graph/`, routes `/graph/ontologySession` and admin `/graph/*` endpoints through XSUAA.
-- **Portal Links:** Linked from `/admin-ui/` (`System → Ontology Studio` in `app/admin-shell/webapp/model/navigation.json`) and `/explore/` (**View Ontology** in `app/explore/src/components/ExploreHeader.vue`).
+- **Portal Links:** Linked from `/admin-ui/` (`System → Ontology Studio` in `app/admin-shell/webapp/model/navigation.json`), `/explore/` (**View Ontology** in `app/explore/src/components/ExploreHeader.vue`), and `/explore/about/` (Ontology & Ontology Studio section and CTA strip in `hugo/layouts/explore/about.html`).
