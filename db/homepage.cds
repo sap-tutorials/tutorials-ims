@@ -124,6 +124,13 @@ entity HomepageConfig : cuid, managed {
   // the job falls back to https://developers.sap.com. Set per-space (e.g. the
   // DEV approuter URL) via /admin-ui/#homepage.
   publicBaseUrl           : String(500);
+  // (#3474) Two-tier WYSIWYG Homepage Editor publish policy.
+  // Default false: only SuperAdmin may publish/schedule/rollback live layouts.
+  // SuperAdmin write-guard enforced in srv/admin-service.js.
+  editorAllowAdminPublish : Boolean default false;
+  // (#3474) Runtime kill switch for WYSIWYG layout engine rendering.
+  // When false, Hugo and CAP fall back cleanly to legacy partials.
+  layoutEngineEnabled     : Boolean default true;
 }
 
 // (#759) Per-verb explainer content. Cardinality is fixed (6 rows, one

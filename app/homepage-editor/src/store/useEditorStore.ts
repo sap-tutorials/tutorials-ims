@@ -17,6 +17,20 @@ import {
   type SeoMeta,
   type ValidationResult,
 } from '@tutorials/homepage-layout';
+import {
+  cancelHomepageSchedule,
+  ConflictError,
+  createCapCurationAdapter,
+  getHomepageEditorBundle,
+  listHomepageWorkspaces,
+  publishHomepageLayout,
+  rollbackHomepageLayout,
+  saveHomepageDraft,
+  scheduleHomepageLayout,
+  setEditorPublishPolicy,
+  validateHomepageLayout,
+} from '../api/editorApi';
+import { setCurationClientAdapter } from '../lib/curation-client';
 
 export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
 export type CanvasTheme = 'light' | 'dark';
@@ -71,11 +85,20 @@ export interface CommitOptions {
   now?: number;
 }
 
+export interface EditorConflictState {
+  pageSlug: PageSlug;
+  message: string;
+}
+
 export interface EditorStoreState {
   activePageSlug: PageSlug;
   documentsBySlug: Record<PageSlug, HomepageLayoutDocument>;
   savedDocumentsBySlug: Record<PageSlug, HomepageLayoutDocument>;
   workspaceMetaBySlug: Record<PageSlug, WorkspaceMetadata>;
+
+  // Live CAP server connection + 409 conflict state
+  serverConnected: boolean;
+  conflict: EditorConflictState | null;
 
   // Undo / Redo stacks for the active workspace (max 100 entries)
   past: HomepageLayoutDocument[];
@@ -217,6 +240,22 @@ export interface EditorStoreState {
 
   setCapabilities: (caps: Partial<EditorCapabilities>) => void;
   setEditorAllowAdminPublish: (allow: boolean) => void;
+
+  // Live CAP backend integration (PR 4)
+  bootstrapFromServer: (initialSlug?: PageSlug) => Promise<void>;
+  loadWorkspaceFromServer: (slug: PageSlug) => Promise<void>;
+  reloadActiveWorkspaceFromServer: () => Promise<void>;
+  saveDraft: (options?: { createSnapshot?: boolean; commitMessage?: string }) => Promise<boolean>;
+  runServerValidation: () => Promise<void>;
+  publishActiveWorkspace: (commitMessage?: string) => Promise<boolean>;
+  scheduleActiveWorkspace: (params: {
+    publishAt: string;
+    unpublishAt?: string | null;
+    commitMessage?: string;
+  }) => Promise<boolean>;
+  cancelActiveSchedule: () => Promise<void>;
+  rollbackToRevision: (targetRevisionNumber: number, commitMessage?: string) => Promise<boolean>;
+  dismissConflict: () => void;
 
   saveDraftLocal: () => void;
   markDraftPersisted: (draftRevision?: number, savedAt?: string) => void;
@@ -426,6 +465,8 @@ function createInitialState(initialSlug: PageSlug = 'home') {
     documentsBySlug,
     savedDocumentsBySlug,
     workspaceMetaBySlug,
+    serverConnected: false,
+    conflict: null as EditorConflictState | null,
     past: [] as HomepageLayoutDocument[],
     present,
     future: [] as HomepageLayoutDocument[],
@@ -463,6 +504,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       validation: computeValidation(nextDoc, state.previewContextOverrides),
       notice: null,
     });
+    if (state.serverConnected && !state.workspaceMetaBySlug[slug]?.isDirty) {
+      void get().loadWorkspaceFromServer(slug).catch(() => {
+        // fail-open to cached document
+      });
+    }
   },
 
   commitDocumentChange: (updater, options = {}) => {
@@ -1069,31 +1115,400 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       return { capabilities: merged };
     }),
 
-  setEditorAllowAdminPublish: (allow) =>
-    set((s) => {
-      if (!s.capabilities.isSuperAdmin) {
-        return {
-          notice: {
-            design: 'Negative',
-            text: 'Only a SuperAdmin can modify the Admin publish policy.',
-          },
-        };
-      }
-      const nextCaps: EditorCapabilities = {
-        ...s.capabilities,
-        editorAllowAdminPublish: allow,
-        canPublish: s.capabilities.isSuperAdmin || allow,
-      };
-      return {
-        capabilities: nextCaps,
+  setEditorAllowAdminPublish: (allow) => {
+    const state = get();
+    if (!state.capabilities.isSuperAdmin) {
+      set({
+        notice: {
+          design: 'Negative',
+          text: 'Only a SuperAdmin can modify the Admin publish policy.',
+        },
+      });
+      return;
+    }
+
+    const applyLocal = (nextAllow: boolean) =>
+      set((s) => ({
+        capabilities: {
+          ...s.capabilities,
+          editorAllowAdminPublish: nextAllow,
+          canPublish: s.capabilities.isSuperAdmin || nextAllow,
+        },
         notice: {
           design: 'Positive',
-          text: allow
+          text: nextAllow
             ? 'Direct publishing unlocked for all Admin users.'
             : 'Direct publishing restricted to SuperAdmin only.',
         },
+      }));
+
+    if (!state.serverConnected) {
+      applyLocal(allow);
+      return;
+    }
+
+    void setEditorPublishPolicy(allow)
+      .then((caps) => {
+        set({
+          capabilities: {
+            ...caps,
+            canPublish: caps.isSuperAdmin || caps.editorAllowAdminPublish,
+          },
+          notice: {
+            design: 'Positive',
+            text: caps.editorAllowAdminPublish
+              ? 'Direct publishing unlocked for all Admin users.'
+              : 'Direct publishing restricted to SuperAdmin only.',
+          },
+        });
+      })
+      .catch((err) => {
+        set({
+          notice: {
+            design: 'Negative',
+            text: err instanceof Error ? err.message : String(err),
+          },
+        });
+      });
+  },
+
+  bootstrapFromServer: async (initialSlug) => {
+    try {
+      const summaries = await listHomepageWorkspaces();
+      if (!Array.isArray(summaries) || summaries.length === 0) return;
+
+      const metaPatch: Record<PageSlug, WorkspaceMetadata> = {
+        ...get().workspaceMetaBySlug,
       };
-    }),
+      for (const s of summaries) {
+        if (!PAGE_SLUGS.includes(s.pageSlug)) continue;
+        metaPatch[s.pageSlug] = {
+          pageSlug: s.pageSlug,
+          status: s.status,
+          draftRevision: s.draftRevision,
+          publishedRevisionNumber: s.publishedRevisionNumber,
+          scheduledPublishAt: s.scheduledPublishAt,
+          isDirty: false,
+          lastSavedAt: s.draftUpdatedAt,
+        };
+      }
+
+      set({
+        serverConnected: true,
+        workspaceMetaBySlug: metaPatch,
+      });
+
+      setCurationClientAdapter(createCapCurationAdapter());
+
+      const targetSlug = initialSlug ?? get().activePageSlug;
+      await get().loadWorkspaceFromServer(targetSlug);
+    } catch {
+      // Fail-open cleanly in standalone Vite dev / offline unit tests
+    }
+  },
+
+  loadWorkspaceFromServer: async (slug) => {
+    const bundle = await getHomepageEditorBundle(slug);
+    const state = get();
+    const nextOverrides: Record<string, unknown> = {
+      ...(state.previewContextOverrides ?? {}),
+      resolvedCardsMap: bundle.resolvedCardsMap,
+      verbDefinitions: bundle.verbDefinitions,
+      shelfDefinitions: bundle.shelfDefinitions,
+      allShelfRows: bundle.allShelfRows,
+    };
+
+    const nextMeta: WorkspaceMetadata = {
+      pageSlug: slug,
+      status: bundle.workspace.status,
+      draftRevision: bundle.workspace.draftRevision,
+      publishedRevisionNumber: bundle.workspace.publishedRevisionNumber,
+      scheduledPublishAt: bundle.workspace.scheduledPublishAt,
+      isDirty: false,
+      lastSavedAt: bundle.workspace.draftUpdatedAt,
+    };
+
+    const isTargetActive = state.activePageSlug === slug;
+    set({
+      serverConnected: true,
+      conflict: null,
+      capabilities: {
+        isSuperAdmin: Boolean(bundle.capabilities.isSuperAdmin),
+        editorAllowAdminPublish: Boolean(bundle.capabilities.editorAllowAdminPublish),
+        canSaveDraft: bundle.capabilities.canSaveDraft !== false,
+        canSharePreview: bundle.capabilities.canSharePreview !== false,
+        canPublish: Boolean(
+          bundle.capabilities.isSuperAdmin || bundle.capabilities.editorAllowAdminPublish,
+        ),
+      },
+      documentsBySlug: {
+        ...state.documentsBySlug,
+        [slug]: bundle.draftDocument,
+      },
+      savedDocumentsBySlug: {
+        ...state.savedDocumentsBySlug,
+        [slug]: bundle.draftDocument,
+      },
+      workspaceMetaBySlug: {
+        ...state.workspaceMetaBySlug,
+        [slug]: nextMeta,
+      },
+      previewContextOverrides: nextOverrides,
+      ...(isTargetActive
+        ? {
+            past: [],
+            present: bundle.draftDocument,
+            future: [],
+            selectedSectionId: bundle.draftDocument.sections[0]?.id ?? null,
+            selectedSlotId: null,
+            validation: computeValidation(bundle.draftDocument, nextOverrides),
+          }
+        : {}),
+    });
+  },
+
+  reloadActiveWorkspaceFromServer: async () => {
+    const slug = get().activePageSlug;
+    try {
+      await get().loadWorkspaceFromServer(slug);
+      set({
+        conflict: null,
+        notice: {
+          design: 'Information',
+          text: `Reloaded latest server draft for "${slug}".`,
+        },
+      });
+    } catch (err) {
+      set({
+        conflict: null,
+        notice: {
+          design: 'Negative',
+          text: `Failed to reload server draft: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      });
+    }
+  },
+
+  saveDraft: async (options = {}) => {
+    const state = get();
+    const slug = state.activePageSlug;
+    if (!state.serverConnected) {
+      state.saveDraftLocal();
+      return true;
+    }
+
+    const meta = state.workspaceMetaBySlug[slug];
+    set({ isSaving: true });
+    try {
+      const res = await saveHomepageDraft({
+        pageSlug: slug,
+        document: state.present,
+        expectedDraftRevision: meta.draftRevision,
+        createSnapshot: Boolean(options.createSnapshot),
+        commitMessage: options.commitMessage,
+      });
+      get().markDraftPersisted(res.draftRevision, res.draftUpdatedAt);
+      set({
+        isSaving: false,
+        notice: {
+          design: 'Positive',
+          text: `Saved draft revision r${res.draftRevision} for "${slug}".`,
+        },
+      });
+      return true;
+    } catch (err) {
+      set({ isSaving: false });
+      if (err instanceof ConflictError) {
+        set({
+          conflict: { pageSlug: slug, message: err.message },
+        });
+        return false;
+      }
+      set({
+        notice: {
+          design: 'Negative',
+          text: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      });
+      return false;
+    }
+  },
+
+  runServerValidation: async () => {
+    const state = get();
+    if (!state.serverConnected) return;
+    try {
+      const res = await validateHomepageLayout(state.activePageSlug, state.present);
+      set({
+        validation: {
+          valid: res.valid,
+          canPublish: res.canPublish,
+          errorCount: res.errorCount,
+          warningCount: res.warningCount,
+          diagnostics: res.diagnostics,
+        },
+        notice: {
+          design: res.canPublish ? 'Positive' : 'Negative',
+          text: res.canPublish
+            ? 'Server link and guardrail verification passed.'
+            : `Server validation found ${res.errorCount} blocking error(s).`,
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          design: 'Negative',
+          text: `Server validation failed: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      });
+    }
+  },
+
+  publishActiveWorkspace: async (commitMessage) => {
+    const state = get();
+    const slug = state.activePageSlug;
+    if (!state.serverConnected) {
+      set({
+        notice: {
+          design: 'Positive',
+          text: `Workspace "${slug}" validated locally (connect to CAP backend to publish live).`,
+        },
+      });
+      return true;
+    }
+
+    // Save dirty edits first so the server publishes the exact canvas document
+    if (state.workspaceMetaBySlug[slug]?.isDirty) {
+      const saved = await get().saveDraft({ commitMessage });
+      if (!saved) return false;
+    }
+
+    const latestMeta = get().workspaceMetaBySlug[slug];
+    try {
+      const res = await publishHomepageLayout({
+        pageSlug: slug,
+        expectedDraftRevision: latestMeta.draftRevision,
+        commitMessage,
+      });
+      set((s) => ({
+        workspaceMetaBySlug: {
+          ...s.workspaceMetaBySlug,
+          [slug]: {
+            ...s.workspaceMetaBySlug[slug],
+            status: 'PUBLISHED',
+            publishedRevisionNumber: res.publishedRevisionNumber,
+            scheduledPublishAt: null,
+            isDirty: false,
+          },
+        },
+        notice: {
+          design: 'Positive',
+          text: `Published "${slug}" live as revision #${res.publishedRevisionNumber} (${res.pageKey}).`,
+        },
+      }));
+      return true;
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        set({ conflict: { pageSlug: slug, message: err.message } });
+        return false;
+      }
+      throw err;
+    }
+  },
+
+  scheduleActiveWorkspace: async ({ publishAt, unpublishAt, commitMessage }) => {
+    const state = get();
+    const slug = state.activePageSlug;
+    if (!state.serverConnected) {
+      set({
+        notice: {
+          design: 'Information',
+          text: `Scheduled "${slug}" locally for ${publishAt}.`,
+        },
+      });
+      return true;
+    }
+
+    if (state.workspaceMetaBySlug[slug]?.isDirty) {
+      const saved = await get().saveDraft({ commitMessage });
+      if (!saved) return false;
+    }
+
+    const latestMeta = get().workspaceMetaBySlug[slug];
+    try {
+      const res = await scheduleHomepageLayout({
+        pageSlug: slug,
+        expectedDraftRevision: latestMeta.draftRevision,
+        publishAt,
+        unpublishAt,
+        commitMessage,
+      });
+      set((s) => ({
+        workspaceMetaBySlug: {
+          ...s.workspaceMetaBySlug,
+          [slug]: {
+            ...s.workspaceMetaBySlug[slug],
+            status: 'SCHEDULED',
+            scheduledPublishAt: res.scheduledPublishAt,
+          },
+        },
+        notice: {
+          design: 'Positive',
+          text: `Scheduled "${slug}" (revision #${res.scheduledRevisionNumber}) for ${res.scheduledPublishAt}.`,
+        },
+      }));
+      return true;
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        set({ conflict: { pageSlug: slug, message: err.message } });
+        return false;
+      }
+      throw err;
+    }
+  },
+
+  cancelActiveSchedule: async () => {
+    const state = get();
+    const slug = state.activePageSlug;
+    if (!state.serverConnected) return;
+    const summary = await cancelHomepageSchedule(slug);
+    set((s) => ({
+      workspaceMetaBySlug: {
+        ...s.workspaceMetaBySlug,
+        [slug]: {
+          ...s.workspaceMetaBySlug[slug],
+          status: summary.status,
+          scheduledPublishAt: summary.scheduledPublishAt,
+        },
+      },
+      notice: {
+        design: 'Information',
+        text: `Cancelled scheduled launch for "${slug}".`,
+      },
+    }));
+  },
+
+  rollbackToRevision: async (targetRevisionNumber, commitMessage) => {
+    const state = get();
+    const slug = state.activePageSlug;
+    if (!state.serverConnected) return false;
+
+    const res = await rollbackHomepageLayout({
+      pageSlug: slug,
+      targetRevisionNumber,
+      commitMessage,
+    });
+    await get().loadWorkspaceFromServer(slug);
+    set({
+      notice: {
+        design: 'Positive',
+        text: `Rolled back "${slug}" to revision #${targetRevisionNumber} (live as #${res.publishedRevisionNumber}).`,
+      },
+    });
+    return true;
+  },
+
+  dismissConflict: () => set({ conflict: null }),
 
   saveDraftLocal: () => {
     const state = get();
@@ -1101,7 +1516,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     set({
       notice: {
         design: 'Information',
-        text: `Draft changes for "${slug}" are held in session memory. Backend CAP persistence (saveHomepageDraft) wires in PR 4.`,
+        text: `Draft changes for "${slug}" are held in session memory (offline mode).`,
       },
     });
   },

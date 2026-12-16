@@ -1,0 +1,17 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_HomepagePreviewLinks (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  workspace_ID NVARCHAR(36),
+  revisionNumber INTEGER,
+  tokenHash NVARCHAR(64),
+  tokenPrefix NVARCHAR(12),
+  label NVARCHAR(120),
+  expiresAt TIMESTAMP,
+  revokedAt TIMESTAMP,
+  revokedBy NVARCHAR(255),
+  PRIMARY KEY(ID)
+)

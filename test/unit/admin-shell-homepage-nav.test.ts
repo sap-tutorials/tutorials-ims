@@ -17,16 +17,19 @@ describe('admin-shell homepage nav surfaces Shelves + Redirects + Config (#734)'
     it('has a top-level "homepageGroup" group with the expected children in the right order', () => {
       const group = nav.groups.find((g: any) => g.key === 'homepageGroup')
       expect(group, 'homepageGroup must exist at top level').toBeTruthy()
-      // Order matters: Shelves first, then the two explainer apps (#759),
-      // then For-you candidates (#763), then Redirects and Config, and
-      // finally the two video admin surfaces (#1031). Any reorder here is
-      // a UI regression.
+      // Order matters: Visual Homepage Editor (#3474) first, then Shelves,
+      // then the two explainer apps (#759), then For-you candidates (#763),
+      // then Redirects and Config, and finally the two video admin surfaces (#1031).
+      // Any reorder here is a UI regression.
       expect(group.items.map((i: any) => i.key)).toEqual([
+        'homepageEditor',
         'homepageShelves', 'verbDefinitions', 'shelfDefinitions',
         'forYou',
         'homepageRedirects', 'homepageConfig',
         'videos', 'videoRotation',
       ])
+      const editorItem = group.items.find((i: any) => i.key === 'homepageEditor')
+      expect(editorItem?.href).toBe('/homepage-editor/')
     })
 
     it('homepageGroup has a home icon and the Homepage title', () => {

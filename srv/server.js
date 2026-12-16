@@ -14,6 +14,7 @@ import { bustPublishedConceptsCache } from './lib/kg-published-concepts-cache.js
 import { autoPurgeOnce } from './lib/purge-stale-changelog.js';
 import { resolveDeployEnvironment } from './lib/deploy-environment.js';
 import { versionHandler } from './lib/version-handler.js';
+import { homepagePreviewHandler } from './routes/homepage-preview.js';
 import { qrcodeHandler } from './lib/qrcode-handler.js';
 import { prizeBarcodeHandler } from './lib/prize-barcode-handler.js';
 import { buildCatalogHandler } from './lib/build-catalog.js';
@@ -363,6 +364,12 @@ cds.on('bootstrap', (app) => {
   // docs/superpowers/specs/2026-07-25-mta-versioning-design.md.
   app.get('/version', versionHandler);
 
+  // (#3474) Shareable read-only stakeholder preview for WYSIWYG Homepage & Verb Hub
+  // workspaces. Registered BEFORE basicAuthMiddleware because stakeholders open
+  // tokenized URLs anonymously; token is SHA-256 verified against HomepagePreviewLinks
+  // with per-IP rate limiting and Cache-Control: private, no-store + X-Robots-Tag: noindex.
+  app.get('/preview/pages/:token', homepagePreviewHandler);
+
   app.use(basicAuthMiddleware);
   app.get('/api/qrcode', qrcodeHandler);
   // #2861 follow-up — /api/my-prize-barcode mints an identity-bearing QR for the
@@ -501,6 +508,80 @@ cds.on('bootstrap', (app) => {
       res.json({ shelves, buildAt: new Date().toISOString() });
     } catch (err) {
       console.error('[build/homepage-shelves]', err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // (#3474) Build-time WYSIWYG homepage & verb hub layouts feed — consumed by
+  // scripts/fetch-homepage-layouts.ts during build:all to write hugo/data/homepage_layouts.json.
+  // Public, unauthenticated, 60s Cache-Control (mirrors /build/homepage-shelves).
+  app.get('/build/homepage-layouts', async (_req, res) => {
+    try {
+      const db = await cds.connect.to('db');
+      const { ensureHomepageConfigRow } = await import('./lib/homepage-layout/layout-service-handlers.js');
+      const { seedHomepageLayoutWorkspaces } = await import('./lib/homepage-layout/seed-homepage-layout.js');
+      const { renderFullWorkspacePageHtml } = await import('./lib/homepage-layout/publish-page-layout.js');
+
+      const cfg = await ensureHomepageConfigRow(db);
+      const layoutEngineEnabled = cfg?.layoutEngineEnabled !== false;
+
+      const { HomepageLayoutWorkspaces, HomepageLayoutRevisions } = cds.entities('com.sap.developers.ims');
+      let workspaces = await db.run(
+        SELECT.from(HomepageLayoutWorkspaces).columns(
+          'ID',
+          'pageSlug',
+          'publishedRevisionNumber',
+          'publishedAt',
+        ),
+      );
+      if (workspaces.length === 0) {
+        await seedHomepageLayoutWorkspaces(db);
+        workspaces = await db.run(
+          SELECT.from(HomepageLayoutWorkspaces).columns(
+            'ID',
+            'pageSlug',
+            'publishedRevisionNumber',
+            'publishedAt',
+          ),
+        );
+      }
+
+      const pages = {};
+      for (const ws of workspaces) {
+        if (ws.publishedRevisionNumber == null) continue;
+        const rev = await db.run(
+          SELECT.one
+            .from(HomepageLayoutRevisions)
+            .columns('layoutJson', 'revisionNumber')
+            .where({ workspace_ID: ws.ID, revisionNumber: ws.publishedRevisionNumber }),
+        );
+        if (!rev?.layoutJson) continue;
+        try {
+          const doc = JSON.parse(rev.layoutJson);
+          const rendered = await renderFullWorkspacePageHtml(db, doc, {
+            includeHidden: false,
+            skipShellLookup: true,
+          });
+          pages[ws.pageSlug] = {
+            document: doc,
+            renderedHtml: rendered.articleHtml,
+            resolvedCardsMap: rendered.resolvedCardsMap,
+            publishedRevisionNumber: ws.publishedRevisionNumber,
+            publishedAt: ws.publishedAt || null,
+          };
+        } catch (pageErr) {
+          console.warn(`[build/homepage-layouts] skipping ${ws.pageSlug}: ${pageErr?.message ?? pageErr}`);
+        }
+      }
+
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({
+        layoutEngineEnabled,
+        pages,
+        buildAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('[build/homepage-layouts]', err.message);
       res.status(500).json({ error: err.message });
     }
   });
@@ -2359,6 +2440,22 @@ cds.on('served', async () => {
       }
     } catch (err) {
       console.warn('[homepage-shelves] seed failed (non-fatal):', err.message);
+    }
+  }
+
+  // Seed the 8 WYSIWYG Homepage & Verb Hub layout workspaces (#3474).
+  // Cold-start fixture rule (#3393): inserts only missing pageSlug rows; never
+  // overwrites saved admin drafts or published revisions. Non-fatal.
+  if (!globalThis.__homepageLayoutWorkspacesSeeded) {
+    globalThis.__homepageLayoutWorkspacesSeeded = true;
+    try {
+      const { seedHomepageLayoutWorkspaces } = await import('./lib/homepage-layout/seed-homepage-layout.js');
+      const result = await seedHomepageLayoutWorkspaces(cds.db);
+      if (result.seeded > 0) {
+        console.log(`[homepage-layout] seeded ${result.seeded}/${result.total} cold-start workspaces (${result.seededSlugs.join(', ')})`);
+      }
+    } catch (err) {
+      console.warn('[homepage-layout] seed failed (non-fatal):', err.message);
     }
   }
 

@@ -159,6 +159,7 @@ export default defineConfig({
           { text: 'Homepage',                         link: '/developers/architecture/homepage' },
           { text: 'Homepage explainer popovers',      link: '/developers/architecture/homepage-explainers' },
           { text: 'Homepage personalization',         link: '/developers/architecture/homepage-personalization' },
+          { text: 'Visual Homepage Editor',           link: '/developers/architecture/homepage-editor' },
           { text: 'Joule chat',                       link: '/developers/architecture/joule' },
           { text: 'Joule aurora background',          link: '/developers/architecture/joule-aurora' },
           { text: '@PersonalData cascade',            link: '/developers/architecture/anonymization-cascade' },

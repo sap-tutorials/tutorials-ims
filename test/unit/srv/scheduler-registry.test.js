@@ -40,7 +40,7 @@ describe('scheduler — JOB_REGISTRY chassis', () => {
     expect(() => registerJob({ jobName: 'dup', schedule: '0 1 * * *', ttlMs: 1000, description: 'x', fn: async () => 'b' })).toThrow(/Duplicate jobName/);
   });
 
-  it('registerJobs() registers exactly 58 jobs (lockstep)', async () => {
+  it('registerJobs() registers exactly 59 jobs (lockstep)', async () => {
     // The full registerJobs() schedules crons against node-cron. We run it
     // in a fresh test context; the test isolates by resetting the registry
     // in beforeEach and again in afterAll (below).
@@ -71,8 +71,10 @@ describe('scheduler — JOB_REGISTRY chassis', () => {
     // #2787 adds url-health-check                   (55 -> 56)
     // #3446 adds naming-embedding-backfill          (56 -> 57)
     // #3476 adds joule-memory-deleted-cleanup       (57 -> 58)
-    expect(_getJobRegistry().size).toBe(58);
+    // #3474 adds homepage-layout-schedule           (58 -> 59)
+    expect(_getJobRegistry().size).toBe(59);
     const names = [..._getJobRegistry().keys()];
+    expect(names).toContain('homepage-layout-schedule');
     expect(names).toContain('joule-memory-deleted-cleanup');
     expect(names).toContain('naming-embedding-backfill');
     expect(names).toContain('fetch-help-docs');

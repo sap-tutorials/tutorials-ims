@@ -33,7 +33,17 @@
 {{- $verbDef := index (where $bakedVerbs "verbKey" $verbKey) 0 -}}
 {{- $verbWhy := "" -}}
 {{- with $verbDef }}{{ $verbWhy = .whyItMatters | default "" }}{{ end -}}
+{{- $layoutFeed := .Site.Data.homepage_layouts -}}
+{{- $verbPageSlug := printf "verb-%s" ($verbKey | lower) -}}
+{{- $bakedVerb := "" -}}
+{{- if and $layoutFeed $layoutFeed.layoutEngineEnabled (index $layoutFeed.pages $verbPageSlug) -}}
+  {{- $bakedVerb = (index $layoutFeed.pages $verbPageSlug).renderedHtml | default "" -}}
+{{- end -}}
 
+{{- if $bakedVerb -}}
+{{- /* security-reviewed: renderedHtml is emitted by packages/homepage-layout/ssr-renderer.js with strict escapeHtml + isSafeHref */ -}}
+{{ $bakedVerb | safeHTML }}
+{{- else -}}
 <article class="verb-page" data-verb="{{ $verbKey | lower }}">
   <header class="verb-page__hero">
     <h1>{{ .Title }}</h1>
@@ -128,6 +138,7 @@
     {{ partial (printf "verb-extras/%s.html" .) (dict "ctx" $) }}
   {{- end -}}
 </article>
+{{- end -}}
 
 {{ $css := resources.Get "css/homepage.css" | fingerprint }}
 <link rel="stylesheet" href="{{ $css.RelPermalink }}">

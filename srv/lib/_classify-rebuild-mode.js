@@ -61,6 +61,9 @@ const CATALOG_ONLY_ENTITIES = new Set([
   // served from /build/featured-topics, not tutorial-page HTML. catalog-only
   // mode rebuilds the full set in ~1 min wall-clock.
   'FeaturedTopics',
+  // #3474: WYSIWYG Homepage & Verb Hub layout workspaces rebuild
+  // hugo/data/homepage_layouts.json via /build/homepage-layouts.
+  'HomepageLayoutWorkspaces',
 ]);
 
 // Entities whose CRUD targets a specific tutorial. Re-fetch one markdown,
@@ -99,6 +102,9 @@ const CATALOG_ONLY_ACTIONS = new Set([
   // and the /build/concepts payload.
   'publishConcept',
   'unpublishConcept',
+  // #3474: WYSIWYG Homepage & Verb Hub layout publish/rollback actions
+  'publishHomepageLayout',
+  'rollbackHomepageLayout',
 ]);
 
 const FULL_FORCE_CAP_REFETCH_ACTIONS = new Set([

@@ -1,0 +1,26 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_HomepageLayoutWorkspaces (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  pageSlug NVARCHAR(40),
+  title NVARCHAR(120),
+  status NVARCHAR(20) DEFAULT 'DRAFT_ONLY',
+  draftRevision INTEGER DEFAULT 1,
+  draftLayoutJson NCLOB,
+  draftContentHash NVARCHAR(64),
+  draftUpdatedBy NVARCHAR(255),
+  draftUpdatedAt TIMESTAMP,
+  publishedRevisionNumber INTEGER,
+  publishedAt TIMESTAMP,
+  publishedBy NVARCHAR(255),
+  scheduledRevisionNumber INTEGER,
+  scheduledPublishAt TIMESTAMP,
+  scheduledUnpublishAt TIMESTAMP,
+  revertToRevisionNumber INTEGER,
+  scheduledBy NVARCHAR(255),
+  isSystemSeeded BOOLEAN DEFAULT FALSE,
+  PRIMARY KEY(ID)
+)

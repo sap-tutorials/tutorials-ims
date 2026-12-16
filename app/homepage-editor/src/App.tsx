@@ -5,6 +5,7 @@ import EditorShellBar from './components/EditorShellBar';
 import SectionOutlineTree from './components/SectionOutlineTree';
 import CanvasIframeStage from './components/CanvasIframeStage';
 import PropertyInspectorPane from './components/PropertyInspectorPane';
+import ConflictRecoveryDialog from './components/ConflictRecoveryDialog';
 import { useEditorStore } from './store/useEditorStore';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -20,19 +21,25 @@ export default function App() {
   const notice = useEditorStore((s) => s.notice);
   const clearNotice = useEditorStore((s) => s.clearNotice);
   const selectWorkspace = useEditorStore((s) => s.selectWorkspace);
+  const bootstrapFromServer = useEditorStore((s) => s.bootstrapFromServer);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
-  const saveDraftLocal = useEditorStore((s) => s.saveDraftLocal);
+  const saveDraft = useEditorStore((s) => s.saveDraft);
   const workspaceMetaBySlug = useEditorStore((s) => s.workspaceMetaBySlug);
 
-  // Sync optional ?page=<pageSlug> query parameter on initial mount
+  // Sync optional ?page=<pageSlug> query parameter and bootstrap from CAP backend
+  // (gracefully fails open to local default documents in standalone dev / unit tests)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initial = params.get('page') as PageSlug | null;
-    if (initial && PAGE_SLUGS.includes(initial)) {
-      selectWorkspace(initial);
+    const validInitial = initial && PAGE_SLUGS.includes(initial) ? initial : undefined;
+    if (validInitial) {
+      selectWorkspace(validInitial);
     }
-  }, [selectWorkspace]);
+    if (typeof window !== 'undefined' && !import.meta.env.VITEST) {
+      void bootstrapFromServer(validInitial);
+    }
+  }, [selectWorkspace, bootstrapFromServer]);
 
   // Global keyboard shortcuts: Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), Save (Ctrl/Cmd+S)
   useEffect(() => {
@@ -43,7 +50,7 @@ export default function App() {
 
       if (key === 's') {
         e.preventDefault();
-        saveDraftLocal();
+        void saveDraft();
         return;
       }
 
@@ -62,7 +69,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, saveDraftLocal]);
+  }, [undo, redo, saveDraft]);
 
   // Unsaved-changes browser navigation guard
   useEffect(() => {
@@ -93,6 +100,8 @@ export default function App() {
         <CanvasIframeStage />
         <PropertyInspectorPane />
       </div>
+
+      <ConflictRecoveryDialog />
     </div>
   );
 }

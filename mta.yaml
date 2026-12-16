@@ -118,6 +118,12 @@ build-parameters:
         - rm -rf approuter/static/ontology-ui
         - mkdir -p approuter/static/ontology-ui
         - cp -r app/ontology-studio/dist/. approuter/static/ontology-ui/
+        # Visual Homepage & Shelf Studio (#3474) — standalone React 19 + UI5 Web Components + Vite 6 SPA, base '/homepage-editor-ui/'.
+        - npm --prefix app/homepage-editor install --no-audit --no-fund
+        - npm --prefix app/homepage-editor run build
+        - rm -rf approuter/static/homepage-editor-ui
+        - mkdir -p approuter/static/homepage-editor-ui
+        - cp -r app/homepage-editor/dist/. approuter/static/homepage-editor-ui/
         # Prompt Optimizer (#3477) — standalone React 19 + UI5 Web Components + Vite 6 SPA, base '/prompt-optimizer-ui/'.
         - npm --prefix app/prompt-optimizer install --no-audit --no-fund
         - npm --prefix app/prompt-optimizer run build
