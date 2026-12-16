@@ -31,7 +31,8 @@ describe('Homepage & Shelf Studio — Three-Pane UI5 Horizon Shell', () => {
 
     expect(screen.getByTestId('pane-canvas').textContent).toContain('Extend with AI');
     expect(screen.getByTestId('pane-canvas').textContent).toContain('/ai/');
-    expect(screen.getByTestId('pane-canvas').textContent).toContain(
+    const iframe = screen.getByTestId('canvas-iframe') as HTMLIFrameElement;
+    expect(iframe.contentDocument?.body.textContent).toContain(
       'Featured: Building AI Agents with Joule Studio',
     );
   });

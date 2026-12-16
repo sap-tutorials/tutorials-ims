@@ -18,7 +18,8 @@
     "baseUrl": ".",
     "paths": {
       "@tutorials/homepage-layout": ["../../packages/homepage-layout/index.d.ts"],
-      "@tutorials/homepage-layout/*": ["../../packages/homepage-layout/*"]
+      "@tutorials/homepage-layout/*": ["../../packages/homepage-layout/*"],
+      "@portal-css/*": ["../../hugo/assets/css/*"]
     }
   },
   "include": ["src"]

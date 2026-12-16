@@ -10,6 +10,7 @@ export default defineConfig({
       '@tutorials/homepage-layout': fileURLToPath(
         new URL('../../packages/homepage-layout', import.meta.url),
       ),
+      '@portal-css': fileURLToPath(new URL('../../hugo/assets/css', import.meta.url)),
       zod: fileURLToPath(new URL('./node_modules/zod', import.meta.url)),
     },
   },
