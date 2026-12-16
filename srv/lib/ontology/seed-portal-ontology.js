@@ -18,7 +18,8 @@ import {
   computeModelStats,
   validateOntology,
 } from './core.js';
-import { syncTboxToHanaKge } from './kge-sync.js';
+import { isHanaDb, syncTboxToHanaKge } from './kge-sync.js';
+import { kgOntologySparql } from '../kg-sparql-client.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 
@@ -908,9 +909,54 @@ export async function seedPortalOntology(dbOverride) {
 
   const existing = await db.run(
     // slug-canonical: sentinel
-    SELECT.one.from(OntologyWorkspaces).columns('ID').where({ slug: 'core' })
+    SELECT.one.from(OntologyWorkspaces).columns('ID', 'tboxGraphIri').where({ slug: 'core' })
   );
   if (existing) {
+    // Non-destructive KGE self-heal (#3503): if CDS was previously seeded when
+    // HANA KGE bootstrap failed (e.g. AUTOCOMMIT DDL ON), restore the missing
+    // TBox named graph from the latest persisted OntologyRevisions snapshot.
+    // Never overwrites an existing TBox graph or any CDS rows.
+    const tboxIri = existing.tboxGraphIri || CORE_ONTOLOGY_IRI;
+    if (isHanaDb(db) && tboxIri) {
+      const log = cds.log('portal-ontology');
+      try {
+        await kgOntologySparql({
+          db,
+          sparql: `ASK { GRAPH <${tboxIri}> { ?s ?p ?o } }`,
+          acceptMime: 'application/sparql-results+json',
+          isUpdate: false,
+        });
+      } catch (probeErr) {
+        if (/Object does not exist or is inaccessible/i.test(probeErr?.message || '')) {
+          const latestRev = await db.run(
+            SELECT.one
+              .from(OntologyRevisions)
+              .columns('revisionNumber', 'turtleSource')
+              .where({ workspace_ID: existing.ID })
+              .orderBy('revisionNumber desc')
+          );
+          if (latestRev?.turtleSource) {
+            const parsed = parseTurtleToModel(latestRev.turtleSource);
+            if (!parsed.parseError && parsed.store) {
+              const healRes = await syncTboxToHanaKge({
+                db,
+                graphIri: tboxIri,
+                store: parsed.store,
+                log,
+              });
+              return {
+                seeded: false,
+                skipped: true,
+                healedKge: healRes.synced,
+                workspaceId: existing.ID,
+              };
+            }
+          }
+        } else {
+          log.warn(`[portal-ontology] KGE TBox existence probe failed (non-fatal): ${probeErr?.message || probeErr}`);
+        }
+      }
+    }
     return { seeded: false, skipped: true, workspaceId: existing.ID };
   }
 

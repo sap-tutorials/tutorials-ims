@@ -2372,6 +2372,8 @@ cds.on('served', async () => {
         console.log(
           `[portal-ontology] seeded canonical core ontology (${result.stats?.classCount ?? 0} classes, ${result.stats?.tripleCount ?? 0} triples)`
         );
+      } else if (result.healedKge) {
+        console.log('[portal-ontology] healed missing HANA KGE TBox graph for canonical core ontology');
       }
     } catch (err) {
       console.warn('[portal-ontology] seed failed (non-fatal):', err.message);

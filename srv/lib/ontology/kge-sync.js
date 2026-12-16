@@ -25,9 +25,32 @@ export function isHanaDb(db) {
   );
 }
 
+/**
+ * Ensure a HANA Cloud KGE named graph exists under the HDI object-owner (#OO).
+ *
+ * HANA Cloud KGE rejects implicit graph creation via `INSERT DATA` under
+ * `@cap-js/hana`'s default session settings (`AUTOCOMMIT = OFF`,
+ * `AUTOCOMMIT DDL = ON`) with:
+ *   "Implicit graph creation is not allowed when AUTOCOMMIT is OFF and AUTOCOMMIT DDL is ON"
+ *
+ * Running the bootstrap `KG_GRAPH_INSERT` inside an isolated `db.tx(...)` after
+ * `SET TRANSACTION AUTOCOMMIT DDL OFF` allows implicit graph creation while
+ * preserving `SQL SECURITY DEFINER` (#OO) graph ownership (#3503).
+ */
+export async function bootstrapKgeNamedGraph({ db, graphIri }) {
+  if (typeof db?.tx === 'function') {
+    await db.tx(async (tx) => {
+      await tx.run('SET TRANSACTION AUTOCOMMIT DDL OFF');
+      await kgGraphInsert({ db: tx, graphIri, triples: BOOTSTRAP_TRIPLE });
+    });
+    return;
+  }
+  await kgGraphInsert({ db, graphIri, triples: BOOTSTRAP_TRIPLE });
+}
+
 async function runSyncOnce({ db, graphIri, lines }) {
   // 1) Bootstrap triple guarantees named graph exists before CLEAR GRAPH
-  await kgGraphInsert({ db, graphIri, triples: BOOTSTRAP_TRIPLE });
+  await bootstrapKgeNamedGraph({ db, graphIri });
   // 2) Clear prior TBox triples
   await kgGraphClear({ db, graphIri });
   // 3) Insert fresh skolemized N-Triples in bounded batches
