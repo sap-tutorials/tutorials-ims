@@ -165,6 +165,7 @@ const ANON_URL_ALLOWLIST = [
   '/graph/clusters-data',
   '/graph/path',
   '/graph/node-detail',
+  '/prompt-optimizer-api/analyze', // POST /prompt-optimizer-api/analyze — anon 0-LLM grounding (#3477)
   '/tutorials/',     // reader endpoints, anon
   '/concepts/',      // anon
 ];

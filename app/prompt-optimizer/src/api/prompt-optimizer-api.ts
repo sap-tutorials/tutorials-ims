@@ -288,8 +288,11 @@ export async function fetchCatalog(): Promise<CatalogResponse> {
 }
 
 export async function analyzePrompt(payload: AnalyzeRequestPayload): Promise<PromptOptimizationResult> {
-  const res = await csrfFetch('/prompt-optimizer-api/analyze', {
+  // csrf-exempt-anon: /prompt-optimizer-api/analyze — authenticationType: "none" route (0 LLM tokens);
+  // using csrfFetch here would hit GET /auth/user (401 for anon) and force an XSUAA login redirect.
+  const res = await fetch('/prompt-optimizer-api/analyze', {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload),
   });
