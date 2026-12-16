@@ -404,9 +404,11 @@ describe('buildExplorePayload', () => {
     expect(payload.nodes.find((n) => n.id === 't:t2')?.cluster).toBeUndefined();
   });
 
-  it('hydrates display labels for tutorials, missions, tags (with percent-decoding), and categories from DB (#3497)', async () => {
+  it('hydrates display labels for tutorials (LISTED only), missions, groups, products (software-product> prefix), tags, and categories without overwriting SPARQL labels (#3497)', async () => {
     const bindings = [
       row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}partOf`, o: `${KG}mission/hana-quickstart` }),
+      row({ s: `${KG}tutorial/unlisted-tut`, p: `${KG}partOf`, o: `${KG}group/cap-group` }),
+      row({ s: `${KG}tutorial/already-named`, p: `${KG}aboutProduct`, o: `${KG}product/sap-btp`, sName: 'SPARQL Authoritative Title' }),
       row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/sap%20hana%20cloud` }),
       row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/topic%3Eml` }),
       row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}inCategory`, o: `${KG}category/abap-core` }),
@@ -430,6 +432,7 @@ describe('buildExplorePayload', () => {
         entities: () => ({
           Tutorials: 'Tutorials',
           Missions: 'Missions',
+          Groups: 'Groups',
           Tags: 'Tags',
           Categories: 'Categories',
         }),
@@ -438,22 +441,85 @@ describe('buildExplorePayload', () => {
 
     const db = {
       run: vi.fn(async (q) => {
-        if (q.entity === 'Tutorials') return [{ slug: 'hana-cloud-setup', title: 'Set Up SAP HANA Cloud' }];
+        if (q.entity === 'Tutorials') {
+          return [
+            { slug: 'hana-cloud-setup', title: 'Set Up SAP HANA Cloud', visibility: 'LISTED' },
+            { slug: 'unlisted-tut', title: 'Secret Unlisted Title', visibility: 'UNLISTED' },
+            { slug: 'already-named', title: 'DB Title Should Not Overwrite', visibility: 'LISTED' },
+          ];
+        }
         if (q.entity === 'Missions') return [{ slug: 'hana-quickstart', title: 'SAP HANA Cloud Quickstart' }];
-        if (q.entity === 'Tags') return [{ name: 'topic>ml', label: 'Machine Learning' }];
+        if (q.entity === 'Groups') return [{ slug: 'cap-group', title: 'CAP Getting Started Group' }];
+        if (q.entity === 'Tags') {
+          return [
+            { name: 'topic>ml', label: 'Machine Learning' },
+            { name: 'software-product>sap-btp', label: 'SAP Business Technology Platform' },
+          ];
+        }
         if (q.entity === 'Categories') return [{ slug: 'abap-core', label: 'ABAP Core' }];
         return [];
       }),
     };
 
-    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
-    const payload = await buildExplorePayload(db);
+    try {
+      const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+      const payload = await buildExplorePayload(db);
 
-    expect(payload.nodes.find((n) => n.id === 't:hana-cloud-setup')?.label).toBe('Set Up SAP HANA Cloud');
-    expect(payload.nodes.find((n) => n.id === 'm:hana-quickstart')?.label).toBe('SAP HANA Cloud Quickstart');
-    expect(payload.nodes.find((n) => n.id === 'x:topic%3Eml')?.label).toBe('Machine Learning');
-    // Tag without a DB row still decodes percent-encoding
-    expect(payload.nodes.find((n) => n.id === 'x:sap%20hana%20cloud')?.label).toBe('sap hana cloud');
-    expect(payload.nodes.find((n) => n.type === 'category' && n.slug === 'abap-core')?.label).toBe('ABAP Core');
+      expect(payload.nodes.find((n) => n.id === 't:hana-cloud-setup')?.label).toBe('Set Up SAP HANA Cloud');
+      // UNLISTED tutorial title MUST NOT be exposed
+      expect(payload.nodes.find((n) => n.id === 't:unlisted-tut')?.label).toBe('unlisted-tut');
+      // Existing non-slug SPARQL label MUST NOT be overwritten
+      expect(payload.nodes.find((n) => n.id === 't:already-named')?.label).toBe('SPARQL Authoritative Title');
+      expect(payload.nodes.find((n) => n.id === 'm:hana-quickstart')?.label).toBe('SAP HANA Cloud Quickstart');
+      expect(payload.nodes.find((n) => n.id === 'g:cap-group')?.label).toBe('CAP Getting Started Group');
+      // Product node resolves via `software-product><slug>` in Tags
+      expect(payload.nodes.find((n) => n.id === 'p:sap-btp')?.label).toBe('SAP Business Technology Platform');
+      expect(payload.nodes.find((n) => n.id === 'x:topic%3Eml')?.label).toBe('Machine Learning');
+      // Tag without a DB row still decodes percent-encoding
+      expect(payload.nodes.find((n) => n.id === 'x:sap%20hana%20cloud')?.label).toBe('sap hana cloud');
+      expect(payload.nodes.find((n) => n.type === 'category' && n.slug === 'abap-core')?.label).toBe('ABAP Core');
+    } finally {
+      vi.doUnmock('@sap/cds');
+    }
+  });
+
+  it('fails open cleanly when db.run throws synchronously during label hydration (#3497)', async () => {
+    const bindings = [
+      row({ s: `${KG}tutorial/t1`, p: `${KG}partOf`, o: `${KG}mission/m1` }),
+    ];
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => {
+          const q = { entity };
+          q.where = () => q;
+          return q;
+        },
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({ Tutorials: 'Tutorials', Missions: 'Missions' }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn(() => {
+        throw new Error('sync DB failure');
+      }),
+    };
+
+    try {
+      const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+      const payload = await buildExplorePayload(db);
+      expect(payload.nodes).toHaveLength(2);
+      expect(payload.nodes.find((n) => n.id === 't:t1')?.label).toBe('t1');
+      expect(payload.nodes.find((n) => n.id === 'm:m1')?.label).toBe('m1');
+    } finally {
+      vi.doUnmock('@sap/cds');
+    }
   });
 });

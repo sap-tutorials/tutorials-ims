@@ -109,4 +109,24 @@ describe('buildClustersDataPayload', () => {
       { slug: 'live-concepts-only', label: 'Live Concepts', weight: 4 },
     ]);
   });
+
+  it('keeps boundary clusters with size === 2 (0 tutorials) or tutorialCount === 1 (size === 1) (#3497)', async () => {
+    const { buildTopicsGalleryPayload } = await import('../../../srv/lib/build-topics-gallery.js');
+    buildTopicsGalleryPayload.mockResolvedValueOnce({
+      gallery: [
+        { slug: 'two-members-zero-tuts', label: 'Two Members', memberCount: 2, tutorialCount: 0, topConcepts: [] },
+        { slug: 'one-member-one-tut', label: 'One Tut', memberCount: 1, tutorialCount: 1, topConcepts: [] },
+        { slug: 'one-member-zero-tuts', label: 'Dead', memberCount: 1, tutorialCount: 0, topConcepts: [] },
+      ],
+      clusters: {
+        'two-members-zero-tuts': { slug: 'two-members-zero-tuts', label: 'Two Members', memberCount: 2, tutorialCount: 0, peers: [], concepts: [] },
+        'one-member-one-tut': { slug: 'one-member-one-tut', label: 'One Tut', memberCount: 1, tutorialCount: 1, peers: [], concepts: [] },
+        'one-member-zero-tuts': { slug: 'one-member-zero-tuts', label: 'Dead', memberCount: 1, tutorialCount: 0, peers: [], concepts: [] },
+      },
+      buildAt: 'now', error: null,
+    });
+
+    const { nodes } = await buildClustersDataPayload({});
+    expect(nodes.map((n) => n.slug).sort()).toEqual(['one-member-one-tut', 'two-members-zero-tuts']);
+  });
 });

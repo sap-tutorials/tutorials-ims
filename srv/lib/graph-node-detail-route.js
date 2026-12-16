@@ -303,7 +303,13 @@ export async function buildNodeDetailPayload(db, rawId) {
       const row = await db.run(SELECT.one.from(core.Categories).columns('slug', 'label').where({ slug: decodedName.toLowerCase() }));
       if (row) label = row.label || row.slug;
     } else if (type === 'product' && core.Tags) {
-      const row = await db.run(SELECT.one.from(core.Tags).columns('name', 'label').where({ name: decodedName }));
+      const candidates = decodedName.startsWith('software-product>')
+        ? [decodedName]
+        : [`software-product>${decodedName}`, decodedName];
+      const rows = (await db.run(
+        SELECT.from(core.Tags).columns('name', 'label').where({ name: { in: candidates } }),
+      )) || [];
+      const row = rows.find((r) => r.name === candidates[0]) || rows[0];
       if (row) label = row.label || row.name;
     }
     const url = buildEntityUrl(type, decodedName);
