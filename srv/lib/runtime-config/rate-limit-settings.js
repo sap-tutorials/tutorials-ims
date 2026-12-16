@@ -35,6 +35,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     api: 60, // anon /api/*
     feedback: 30, // /feedback/* — writes
     homepage: 120, // /homepage/*
+    promptOptimizer: 30, // /prompt-optimizer-api/* — anonymous analyze (30/min/IP)
     agentic: 120, // /mcp/*, /mcp-pat/*, /a2a, /chat/stream, /graphql/public
     default: 120,
   }),

@@ -568,6 +568,7 @@ Declared in `srv/search-service-mcp.cds` and `srv/knowledge-graph-service-mcp.cd
 | `search_teched` | `/mcp/search` | `query?`, `venue?` (`BERLIN`\|`VIRTUAL`), `track?`, `limit?` (max 50) | TechEd 2026 session catalog (see [TechEd Sessions](teched.md)), soonest first |
 | `semantic_search` | `/mcp/search` | `query`, `corpus?` (`tutorials` default \| `concepts` \| `external` \| `teched` \| `all`), `topK?`, `minScore?` | Text-only: the server embeds the query and returns scored references (`slug`, `title`, `stepNumber`, `snippet`, `score`, `url`, `contentType`); never raw vectors, never accepts a caller vector. Returns 503 unless `ChatSettings.semanticSearchEnabled`; fails open (`[]`) on retrieval errors |
 | `lookup_sap_term` | `/mcp/search` | `query`, `limit?` (max 50, default 10) | SAP Naming Center lookup (#3384): canonical name, approved abbreviation, public definition, and `formerlyKnownAs` history, resolving outdated names (e.g. "SAP CPI"). Returns only public-safe fields — never author-only brand guidance. The same catalog drives `/build/glossary`, Joule RAG, and the author naming actions on `AuthorService` |
+| `analyze_and_ground_sap_prompt` | `/mcp/search` | `prompt`, `targetRuntime?`, `domains?`, `pillars?`, `guardrails?`, `jouleSolutionType?` | Anonymous 0-LLM SAP prompt grounding & deterministic blueprint (#3477): public-safe SAP Naming Center fixes (zero excluded columns), KG concepts & prerequisites, verified `developers.sap.com` tutorial citations, structured Markdown/XML, optional Joule Studio dual bundle, `{{VARIABLE}}` list, and 0–100 quality score (30 req/min/IP; gated by `PROMPT_OPTIMIZER_ENABLED`) |
 | `kg_learning_path` | `/mcp/graph` | `goal`, `goal_type` (`tutorial`\|`mission`\|`group`\|`next-best`) | Ordered prerequisite chain toward a goal; `personalized` is true when the caller's completions were used |
 
 ---
@@ -883,6 +884,28 @@ Delegates to the existing `completeStep` action — the same audit trail fires f
 
 ---
 
+### 24. `optimize_sap_prompt` (Prompt Optimizer AI Synthesis, #3477)
+
+**Purpose.** Runs the full 5-stage SAP Prompt Optimizer pipeline — secret redaction, public-safe SAP Naming Center + Tranches 1 & 2 resolution, HANA DB-native `TUTORIALS_AICORE` KG & tutorial retrieval, optional signed-in Developer Memory (`#3476`) injection, forced tool-call AI synthesis, and deterministic Stage 5 post-verification (auto-fixing any leaked deprecated term and stripping any citation slug not in the DB allowlist).
+
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`; **both `read` and `write` PAT scopes** (as well as JWT/IAS OAuth) are allowed because zero DB rows are mutated (accepted bounded AI Core cost tradeoff, strictly capped at 30 req/hr/user via shared `kg:rl:*`). On `/mcp-auth/api` (`srv-mcp`), forwards to `tutorials-srv` via `MainDeveloperService.optimizeSapPromptFor` (`@(requires: 'InternalWrite')`) since `tutorials-srv-mcp` intentionally does not bind `tutorials-aicore`.
+
+**Feature flag.** Returns `503` when `PROMPT_OPTIMIZER_ENABLED` (`ImsConfig` `flag.promptOptimizer.enabled`) is `false`.
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `prompt` | `LargeString` | yes | Rough SAP developer prompt (1–8,000 chars; secrets redacted). |
+| `targetRuntime` | `String` | no | `'coding-agent'` (default) \| `'joule-studio'` \| `'architecture-qa'`. |
+| `domains` | `String[]` | no | SAP domain IDs (e.g. `['finance','cx']`). Auto-detected if omitted. |
+| `pillars` | `String[]` | no | SAP tech pillar IDs (e.g. `['cap-node','ui5-fe']`). Auto-detected if omitted. |
+| `guardrails` | `String[]` | no | Clean Core & governance guardrails (`clean-core-tier1`, `btp-destination-pp`, `cap-security`, `multitenancy-mtx`). |
+| `includeDeveloperMemory` | `Boolean` | no | When `true` and Joule Memory is enabled, injects saved stack preferences. |
+| `jouleWizardJson` | `LargeString` | no | Optional JSON string of the 4-step Joule Studio Wizard specification. |
+
+**Return shape.** `{ synthesisMode, modelName, warning, targetRuntime, optimizedPromptMarkdown, optimizedPromptXml, jouleBundle, variables, rationales, namingFixes, concepts, prerequisites, groundedFrom, qualityScore, developerMemoriesApplied }`.
+
+---
+
 ---
 
 ## Phase 3 KG deep-dive tools (anonymous, `/mcp/graph`)
@@ -964,6 +987,7 @@ Four reusable prompt templates, discoverable via `prompts/list` on any Phase-3-e
 | `generate_lab_exercise` | `tutorial_slug`, `step?` | Hands-on lab from a tutorial step |
 | `explain_concept` | `concept_id` | Explains a KG concept and its tutorials |
 | `suggest_learning_path` | `from_slug`, `to_slug` | Ordered path between two tutorials |
+| `optimize_sap_prompt` | `prompt`, `target_runtime?`, `clean_core?` | Grounds & optimizes an SAP prompt via `analyze_and_ground_sap_prompt`, `lookup_sap_term`, and `kg_prerequisites` (#3477) |
 
 Invoke with `prompts/get`; the client fills in the arguments.
 

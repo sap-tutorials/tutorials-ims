@@ -10,6 +10,10 @@ import { filterServableSlugs } from './lib/servable-slugs.js';
 import { resolveSearchSettings } from './lib/runtime-config/search-settings.js';
 import { createIpRateLimiter, IpRateLimitError } from './lib/ip-rate-limit.js';
 import { lookupNamingTerms, expandQueryWithNaming } from './lib/naming/naming-queries.js'; // #3384 Phase 4, #3446
+import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
+import { checkRateLimit as checkSharedRateLimit, clientIpFrom } from './lib/rate-limit/shared-limiter.js';
+import { ANALYZE_RATE_LIMIT_PER_MIN } from './lib/prompt-optimizer/constants.js';
+import { runAnalyzePipeline } from './lib/prompt-optimizer/pipeline.js';
 
 const LOG = cds.log('search-service');
 
@@ -780,6 +784,61 @@ export default class SearchService extends cds.ApplicationService {
       } catch (err) {
         LOG.warn('lookup_sap_term failed, returning []:', err.message);
         return [];
+      }
+    });
+
+    // #3477 Step 5 — Anonymous MCP prompt grounding & deterministic blueprint (0 LLM tokens).
+    this.on('analyze_and_ground_sap_prompt', async (req) => {
+      if (!isFlagEnabled('PROMPT_OPTIMIZER_ENABLED')) {
+        return req.reject(503, 'Prompt Optimizer is currently disabled.');
+      }
+
+      const ip = clientIpFrom(req?._?.req || req);
+      const rl = await checkSharedRateLimit({
+        tier: 'anon',
+        clientKey: ip,
+        routeClass: 'promptOptimizerAnalyze',
+        windowMs: 60_000,
+        max: ANALYZE_RATE_LIMIT_PER_MIN,
+      });
+      if (!rl.allowed) {
+        return req.reject(429, `Rate limit exceeded for analyze_and_ground_sap_prompt. Retry after ${rl.retryAfterSec}s.`);
+      }
+
+      try {
+        const res = await runAnalyzePipeline(req.data || {});
+        return {
+          targetRuntime: res.targetRuntime,
+          synthesisMode: res.synthesisMode,
+          namingFixes: res.namingFixes.map((f) => ({
+            kind: f.kind,
+            confidence: f.confidence,
+            matchedText: f.matchedText,
+            replacementText: f.replacementText,
+            firstMentionText: f.firstMentionText,
+            canonicalName: f.canonicalName,
+            requestId: f.requestId,
+            line: f.line,
+            column: f.column,
+            source: f.source,
+            applied: Boolean(f.applied),
+          })),
+          detectedFacets: res.detectedFacets,
+          appliedFacets: res.appliedFacets,
+          concepts: res.concepts,
+          prerequisites: res.prerequisites,
+          groundedFrom: res.groundedFrom,
+          structuredBlueprintMarkdown: res.optimizedPromptMarkdown,
+          structuredBlueprintXml: res.optimizedPromptXml,
+          jouleBundle: res.jouleBundle,
+          variables: res.variables,
+          rationales: res.rationales,
+          qualityScore: res.qualityScore,
+        };
+      } catch (err) {
+        if (err?.status === 400) return req.reject(400, err.message);
+        LOG.warn('analyze_and_ground_sap_prompt failed:', err?.message || err);
+        return req.reject(500, 'Prompt grounding failed.');
       }
     });
 

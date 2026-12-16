@@ -156,6 +156,18 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/prompt-optimizer/?(\\?.*)?$",
+      "target": "/prompt-optimizer-ui/index.html$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
+      "source": "^/prompt-optimizer-ui/(.*)$",
+      "target": "/prompt-optimizer-ui/$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
       "source": "^/admin-ui/(.*)$",
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
@@ -465,6 +477,18 @@
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
+    },
+    {
+      "source": "^/prompt-optimizer-api/(session|catalog|analyze)(\\(.*\\))?(\\?.*)?$",
+      "target": "/prompt-optimizer-api/$1$2$3",
+      "destination": "srv-api",
+      "authenticationType": "none"
+    },
+    {
+      "source": "^/prompt-optimizer-api/(.*)$",
+      "target": "/prompt-optimizer-api/$1",
+      "destination": "srv-api",
+      "authenticationType": "xsuaa"
     },
     {
       "source": "^/display/(.*)$",

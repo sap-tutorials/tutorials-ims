@@ -53,6 +53,12 @@ sections:
         driftMarkers:
           - "/graph/explore-data"
           - "/graph/path"
+      - path: "/prompt-optimizer-api/*"
+        auth: "None (analyze) / XSUAA (optimize)"
+        purpose: '<code>PromptOptimizerService</code> — SAP Naming Center + Knowledge Graph prompt grounding, Clean Core linting, and 4-step Joule Studio builder. Interactive workbench: <a href="/prompt-optimizer/">/prompt-optimizer/</a>.'
+        driftMarkers:
+          - "/prompt-optimizer-api/analyze"
+          - "/prompt-optimizer-api/optimize"
       - path: "/content/tutorials/{slug}"
         auth: "None"
         purpose: 'Dynamic tutorial HTML — served from HANA (gzip BLOBs), not the filesystem. AppRouter routes <code>/tutorials/*</code> here.'

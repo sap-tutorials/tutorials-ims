@@ -50,6 +50,10 @@ describe('ExploreToolbar (#3497)', () => {
     const ontLink = wrapper.find('.explore-header__ontology-link')
     expect(ontLink.attributes('href')).toBe('/ontology/?lens=naming-portfolio')
 
+    // Prompt Optimizer Workbench link is present
+    const poLink = wrapper.find('.explore-header__prompt-optimizer-link')
+    expect(poLink.attributes('href')).toBe('/prompt-optimizer/')
+
     // Omnibox finds Naming Center alias and emits selectSearchHit
     const input = wrapper.find('.explore-omnibox__input')
     Object.defineProperty(input.element, 'value', { value: '@sap/cds', writable: true })

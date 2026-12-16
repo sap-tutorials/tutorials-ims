@@ -20,6 +20,9 @@ import { renderMarkdown } from './lib/markdown.js';
 import { buildTaskMap, effectiveLegacyId, expandGroupTutorials, buildPathItems, buildPathSegments, fetchGroupTitles, groupChildLegacyIds, buildRecordMap } from './lib/path-item-task-resolver.js';
 import { annotateUnlocked } from './lib/app-space-segments.js';
 import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
+import { checkRateLimit as checkSharedRateLimit } from './lib/rate-limit/shared-limiter.js';
+import { OPTIMIZE_RATE_LIMIT_PER_HOUR } from './lib/prompt-optimizer/constants.js';
+import { runOptimizePipeline } from './lib/prompt-optimizer/pipeline.js';
 import { handleRequestAccountMerge, handleConfirmAccountMerge } from './lib/account-merge-request.js';
 import {
   getMemoryRuntimeConfig,
@@ -1643,6 +1646,103 @@ export default class DeveloperService extends cds.ApplicationService {
     this.on('search_taxonomy_tags',     mcpDev.handleSearchTaxonomyTags);
     this.on('get_my_memories',          mcpDev.handleGetMyMemories);
     this.on('manage_my_memories',       (req) => mcpDev.handleManageMyMemories(req, this._executeManageMyMemories));
+
+    // #3477 Step 5 — Authenticated AI Prompt Optimizer MCP tool (/mcp-pat/api & internal forward).
+    // Performs zero DB mutations: allows BOTH `read` and `write` PAT scopes as well as JWT/OAuth.
+    const executeOptimizeSapPrompt = async (req, { rateLimitKey, dbUserId }) => {
+      if (!isFlagEnabled('PROMPT_OPTIMIZER_ENABLED')) {
+        return req.reject(503, 'Prompt Optimizer is currently disabled.');
+      }
+      const rl = await checkSharedRateLimit({
+        tier: 'auth',
+        clientKey: rateLimitKey,
+        routeClass: 'promptOptimizerOptimize',
+        windowMs: 60 * 60 * 1000,
+        max: OPTIMIZE_RATE_LIMIT_PER_HOUR,
+      });
+      if (!rl.allowed) {
+        return req.reject(429, `AI optimization quota reached (${OPTIMIZE_RATE_LIMIT_PER_HOUR}/hour). Retry after ${rl.retryAfterSec}s.`);
+      }
+      try {
+        const res = await runOptimizePipeline(req.data || {}, { dbUserId });
+        return {
+          synthesisMode: res.synthesisMode,
+          modelName: res.modelName,
+          warning: res.warning,
+          targetRuntime: res.targetRuntime,
+          optimizedPromptMarkdown: res.optimizedPromptMarkdown,
+          optimizedPromptXml: res.optimizedPromptXml,
+          jouleBundle: res.jouleBundle,
+          variables: res.variables,
+          rationales: res.rationales,
+          namingFixes: res.namingFixes.map((f) => ({
+            kind: f.kind,
+            confidence: f.confidence,
+            matchedText: f.matchedText,
+            replacementText: f.replacementText,
+            firstMentionText: f.firstMentionText,
+            canonicalName: f.canonicalName,
+            requestId: f.requestId,
+            line: f.line,
+            column: f.column,
+            source: f.source,
+            applied: Boolean(f.applied),
+          })),
+          concepts: res.concepts,
+          prerequisites: res.prerequisites,
+          groundedFrom: res.groundedFrom,
+          qualityScore: res.qualityScore,
+          developerMemoriesApplied: res.developerMemoriesApplied,
+        };
+      } catch (err) {
+        if (err?.status === 400) return req.reject(400, err.message);
+        throw err;
+      }
+    };
+
+    this.on('optimize_sap_prompt', async (req) => {
+      const uid = req.user?.id;
+      if (!uid || uid === 'anonymous') {
+        return req.reject(401, 'Authentication required for optimize_sap_prompt.');
+      }
+      const sapId = resolveUserSapId(req.user) || uid;
+      let dbUserId = null;
+      if (req.data?.includeDeveloperMemory) {
+        try {
+          const dbUser = await resolveDbUserScoped(req, ['ID']);
+          dbUserId = dbUser?.ID ?? null;
+        } catch {
+          dbUserId = null;
+        }
+      }
+      return executeOptimizeSapPrompt(req, { rateLimitKey: sapId, dbUserId });
+    });
+
+    this.on('optimizeSapPromptFor', async (req) => {
+      if (!isFlagEnabled('PROMPT_OPTIMIZER_ENABLED')) {
+        return req.reject(503, 'Prompt Optimizer is currently disabled.');
+      }
+
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actor = await resolveActingPrincipal(req);
+        return executeOptimizeSapPrompt(req, {
+          rateLimitKey: actor.owner.ID,
+          dbUserId: req.data?.includeDeveloperMemory ? actor.owner.ID : null,
+        });
+      }
+
+      const { actingSapId } = req.data || {};
+      if (!actingSapId || actingSapId === 'anonymous') {
+        return req.reject(400, 'actingSapId is required — must be a real developer SAP ID');
+      }
+
+      let dbUserId = null;
+      if (req.data?.includeDeveloperMemory) {
+        const dbUser = await SELECT.one.from(dbUsers).columns('ID').where({ sapId: actingSapId });
+        dbUserId = dbUser?.ID ?? null;
+      }
+      return executeOptimizeSapPrompt(req, { rateLimitKey: actingSapId, dbUserId });
+    });
 
     await super.init();
   }

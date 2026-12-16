@@ -310,6 +310,14 @@ function hitTypeLabel(hit: SearchHit): string {
         Ontology ↗
       </a>
 
+      <a
+        class="explore-header__ontology-link explore-header__prompt-optimizer-link"
+        href="/prompt-optimizer/"
+        title="Open SAP Prompt Optimizer Workbench"
+      >
+        Prompt Optimizer
+      </a>
+
       <div class="explore-toolbar__help-wrap">
         <ui5-button
           design="Transparent"

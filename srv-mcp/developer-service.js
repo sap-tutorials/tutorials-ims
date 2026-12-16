@@ -58,10 +58,12 @@ import {
 // Do NOT import from both sources (split-module-state).
 let resolveUserSapId;
 let pinResolvedUser;
+let isFlagEnabled;
 try {
   ({ resolveUserSapId, pinResolvedUser } = await import('@tutorials/core/resolve-db-user.js'));
+  ({ isFlagEnabled } = await import('@tutorials/core/feature-flags/db-flags.js'));
 } catch {
-  ({ resolveUserSapId, pinResolvedUser } = await import('./lib/_shared/core.bundle.mjs'));
+  ({ resolveUserSapId, pinResolvedUser, isFlagEnabled } = await import('./lib/_shared/core.bundle.mjs'));
 }
 
 const LOG = cds.log('srv-mcp');
@@ -201,6 +203,53 @@ export default class McpDeveloperService extends cds.ApplicationService {
         memoryId: parsed.memoryId ?? null,
       }, r, { serviceLabel: 'memory', passClientErrors: true });
     }));
+
+    // #3477 Step 5 — Prompt Optimizer AI synthesis forward via MainDeveloperService.optimizeSapPromptFor.
+    // tutorials-srv-mcp intentionally does not bind tutorials-aicore.
+    this.on('optimize_sap_prompt', async (req) => {
+      if (!isFlagEnabled('PROMPT_OPTIMIZER_ENABLED')) {
+        return req.reject(503, 'Prompt Optimizer is currently disabled.');
+      }
+
+      const rawPrompt = String(req.data?.prompt || '').trim();
+      if (!rawPrompt) {
+        return req.reject(400, 'Prompt cannot be empty.');
+      }
+
+      const basePayload = {
+        prompt: req.data.prompt,
+        targetRuntime: req.data.targetRuntime ?? 'coding-agent',
+        domains: req.data.domains ?? null,
+        pillars: req.data.pillars ?? null,
+        guardrails: req.data.guardrails ?? null,
+        includeDeveloperMemory: Boolean(req.data.includeDeveloperMemory),
+        jouleWizardJson: req.data.jouleWizardJson ?? null,
+      };
+
+      if (['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE)) {
+        const actorToken = req.user.authInfo?.token?.jwt;
+        const actingOwnerId = req.user.attr?.dbUserId;
+        if (!actorToken || !actingOwnerId) return req.reject(403, 'Verified actor required.');
+        return forwardWriteToMainSrv(
+          'optimizeSapPromptFor',
+          { actingOwnerId, actorToken, ...basePayload },
+          req,
+          { serviceLabel: 'prompt-optimizer', passClientErrors: true },
+        );
+      }
+
+      const actingSapId = resolveUserSapId(req.user);
+      if (!actingSapId || actingSapId === 'anonymous') {
+        return req.reject(401, 'Unauthenticated — cannot resolve developer SAP ID from MCP token');
+      }
+
+      return forwardWriteToMainSrv(
+        'optimizeSapPromptFor',
+        { actingSapId, ...basePayload },
+        req,
+        { serviceLabel: 'prompt-optimizer', passClientErrors: true },
+      );
+    });
 
     await super.init();
   }
