@@ -122,14 +122,118 @@
   </section>
 
   <!-- ============================================================
-       4. TECH BADGE GRID
+       4. ONTOLOGY & ONTOLOGY STUDIO (#3498)
+       ============================================================ -->
+  <section class="kg-overview__section kg-overview__ontology" aria-labelledby="kg-ontology">
+    <div class="kg-overview__ontology-header">
+      <div>
+        <h2 id="kg-ontology">The ontology &amp; Ontology Studio</h2>
+        <p class="kg-overview__ontology-intro">
+          The Knowledge Graph separates its schema from its live instance data across two
+          named graphs in <strong>SAP HANA Cloud Knowledge Graph Engine</strong>.
+          You can explore the full OWL 2 / SHACL model — and query it live with SPARQL 1.1 —
+          in <strong>Ontology Studio</strong> with no sign-in required.
+        </p>
+      </div>
+      <div class="kg-overview__ontology-actions">
+        <a class="primary" href="/ontology/">Open Ontology Studio →</a>
+      </div>
+    </div>
+
+    <div class="kg-overview__graph-split" aria-label="TBox and ABox named graph separation">
+      <article class="kg-overview__graph-card is-tbox">
+        <span class="kg-overview__graph-pill">TBox · Schema &amp; SHACL</span>
+        <h3>Canonical Ontology Graph</h3>
+        <code class="kg-overview__graph-iri">&lt;https://developers.sap.com/kg/ontology/core&gt;</code>
+        <p>
+          Defines the OWL 2 classes (<code>kg:Tutorial</code>, <code>kg:Mission</code>,
+          <code>kg:Group</code>, <code>kg:Concept</code>, external corpora, events),
+          object and datatype properties, SHACL validation shapes, and SAP Naming Center
+          terminology predicates (<code>kg:altLabel</code>, <code>kg:partOfPortfolio</code>,
+          <code>kg:canonicalConcept</code>).
+        </p>
+      </article>
+      <article class="kg-overview__graph-card is-abox">
+        <span class="kg-overview__graph-pill">ABox · Live Instance Data</span>
+        <h3>Portal Instance Graph</h3>
+        <code class="kg-overview__graph-iri">&lt;https://developers.sap.com/kg/tutorials-v3&gt;</code>
+        <p>
+          Stores the nightly-rebuilt instance triples for every tutorial, mission, concept,
+          help doc, sample, and event. Keeping the TBox in its own named graph guarantees
+          that nightly ABox rebuilds never overwrite ontology or SHACL axioms.
+        </p>
+      </article>
+    </div>
+
+    <div class="kg-overview__ontology-features">
+      <article class="kg-overview__ontology-feature">
+        <h3>Visual class &amp; property graph</h3>
+        <p>
+          Inspect collapsible UML/SHACL class cards, toggle <em>Show Inherited</em>,
+          expand neighbors or subclasses on demand, and jump straight to any term with
+          search-to-focus.
+        </p>
+      </article>
+      <article class="kg-overview__ontology-feature">
+        <h3>Five curated diagram lenses</h3>
+        <p>
+          Switch between the Full Knowledge Graph, Core Learning, External Corpora,
+          Events &amp; SAP TechEd, and Terminology &amp; SAP Portfolio Hierarchy views.
+        </p>
+      </article>
+      <article class="kg-overview__ontology-feature">
+        <h3>Turtle editor &amp; SHACL inspector</h3>
+        <p>
+          Read canonical Turtle 1.1 in a split-pane Monaco editor synced with the visual
+          canvas, inspect SHACL property shapes, and trace public-safe HANA CDS table-to-KG
+          lineage mappings.
+        </p>
+      </article>
+      <article class="kg-overview__ontology-feature">
+        <h3>Live ABox sample instances</h3>
+        <p>
+          Select any class card to preview real public instance records queried live from
+          <code>&lt;https://developers.sap.com/kg/tutorials-v3&gt;</code> right beside
+          its schema definition.
+        </p>
+      </article>
+      <article class="kg-overview__ontology-feature">
+        <h3>Read-only SPARQL 1.1 scratchpad</h3>
+        <p>
+          Run AST-guarded <code>SELECT</code>, <code>ASK</code>, and
+          <code>CONSTRUCT</code> queries across TBox and ABox graphs (via
+          <code>KG_ONTOLOGY_SPARQL</code>) with autocomplete, preset queries, clickable
+          IRI results, and a <code>CONSTRUCT</code> mini-graph preview.
+        </p>
+      </article>
+      <article class="kg-overview__ontology-feature">
+        <h3>Local browser sandbox &amp; export</h3>
+        <p>
+          Click <strong>Fork to Sandbox</strong> to edit in your browser's
+          <code>IndexedDB</code> — add classes, drag edges, tweak SHACL or Turtle, import
+          RDF, and export <code>.ttl</code>, <code>.owl</code>, <code>.jsonld</code>,
+          <code>.nt</code>, <code>.svg</code>, or <code>.png</code> with zero server writes.
+        </p>
+      </article>
+    </div>
+
+    <p class="kg-overview__ontology-footnote">
+      Anonymous visitors get full <strong>Public Viewer</strong> and <strong>Local Sandbox</strong>
+      access at <a href="/ontology/"><code>/ontology/</code></a>; Knowledge Graph curators with
+      <code>KnowledgeGraph.Admin</code> can also save live TBox revisions, diff history, and
+      roll back changes.
+    </p>
+  </section>
+
+  <!-- ============================================================
+       5. TECH BADGE GRID
        ============================================================ -->
   <section class="kg-overview__section" aria-labelledby="kg-tech">
     <h2 id="kg-tech">The tech behind it</h2>
     <div class="kg-overview__tech">
       <a class="kg-overview__tech-badge is-hana" href="https://help.sap.com/docs/hana-cloud-database/sap-hana-cloud-sap-hana-database-administration-guide/knowledge-graph-engine" target="_blank" rel="noopener">
         <h3>SAP HANA Cloud Knowledge Graph Engine</h3>
-        <p>RDF triple store; SPARQL via <code>SYS.SPARQL_EXECUTE</code>.</p>
+        <p>RDF triple store with separate TBox/ABox named graphs; SPARQL via <code>SYS.SPARQL_EXECUTE</code>.</p>
       </a>
       <a class="kg-overview__tech-badge is-hana" href="https://help.sap.com/docs/hana-cloud-database/sap-hana-cloud-sap-hana-database-graph-reference/sap-hana-cloud-sap-hana-database-graph-reference" target="_blank" rel="noopener">
         <h3>SAP HANA Cloud Property Graph</h3>
@@ -162,7 +266,7 @@
   </section>
 
   <!-- ============================================================
-       5. SURFACES GRID
+       6. SURFACES GRID
        Real product screenshots of each surface. See issue #1015.
        ============================================================ -->
   <section class="kg-overview__section" aria-labelledby="kg-surfaces">
@@ -212,11 +316,12 @@
   </section>
 
   <!-- ============================================================
-       6. CTA STRIP
+       7. CTA STRIP
        ============================================================ -->
   <section class="kg-overview__cta-strip" aria-label="Try the knowledge graph">
     <div class="kg-overview__cta-strip-inner">
       <a class="primary" href="/explore/">Explore the live graph →</a>
+      <a class="secondary" href="/ontology/">Open Ontology Studio →</a>
       <a class="secondary" href="/topics/">Browse topic clusters →</a>
       <ul>
         <li><a href="https://help.sap.com/docs/hana-cloud-database/sap-hana-cloud-sap-hana-database-administration-guide/knowledge-graph-engine" target="_blank" rel="noopener">Read the SAP HANA Cloud KG docs →</a></li>

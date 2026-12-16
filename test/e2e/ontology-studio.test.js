@@ -52,4 +52,39 @@ describe.skipIf(!hasBaseUrl())('e2e: Ontology Studio public viewer (#3473)', () 
       await context.close();
     }
   });
+
+  it('documents Ontology Studio on /explore/about/ and navigates cleanly to /ontology/ (#3498)', async () => {
+    const { context, page } = await newPage(browser, { authenticated: false });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message || String(err)));
+
+    try {
+      const response = await page.goto('/explore/about/', { waitUntil: 'domcontentloaded' });
+      expect(response, 'no response received for /explore/about/').not.toBeNull();
+      expect(response.status(), `unexpected status ${response.status()} for /explore/about/`).toBe(200);
+
+      const ontologySection = page.locator('section.kg-overview__ontology').first();
+      await ontologySection.waitFor({ state: 'visible', timeout: 15_000 });
+      const sectionText = await ontologySection.textContent();
+      expect(sectionText).toContain('Ontology Studio');
+      expect(sectionText).toContain('https://developers.sap.com/kg/ontology/core');
+      expect(sectionText).toContain('https://developers.sap.com/kg/tutorials-v3');
+      expect(sectionText).toContain('SPARQL 1.1');
+
+      const ctaLink = ontologySection.locator('a[href="/ontology/"]').first();
+      await ctaLink.waitFor({ state: 'visible', timeout: 10_000 });
+      await Promise.all([
+        page.waitForURL(/\/ontology\/?$/, { timeout: 20_000 }),
+        ctaLink.click(),
+      ]);
+
+      const modeTag = page.locator('[data-testid="mode-indicator"]').first();
+      await modeTag.waitFor({ state: 'visible', timeout: 20_000 });
+      expect(await modeTag.textContent()).toContain('Public Viewer');
+
+      expect(pageErrors, `uncaught page errors on /explore/about/ → /ontology/: ${pageErrors.join('; ')}`).toHaveLength(0);
+    } finally {
+      await context.close();
+    }
+  });
 });
