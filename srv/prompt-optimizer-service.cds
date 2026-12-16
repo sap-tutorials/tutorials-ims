@@ -3,7 +3,12 @@
 // Dual-tier access:
 //   - Anonymous (0 LLM tokens, IP-rate-limited): session(), catalog(), analyze()
 //   - Authenticated (XSUAA, 30/hr/user):         optimize()
+//
+// Service-level `@requires: 'any'` is required because `.cdsrc.json` sets
+// `restrict_all_services: false` on xsuaa profiles; `optimize()` enforces the
+// stricter `@(requires: 'authenticated-user')` gate on its own declaration.
 
+@requires: 'any'
 @path    : '/prompt-optimizer-api'
 @protocol: ['odata']
 service PromptOptimizerService {
