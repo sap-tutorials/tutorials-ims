@@ -37,6 +37,10 @@ describe('Hosted MCP Server — Prompt Optimizer (#3477 Step 5)', () => {
 
   beforeEach(async () => {
     _resetFallbackForTest();
+    try {
+      const c = await cds.connect.to('caching');
+      await c.clear?.();
+    } catch { /* ignore */ }
     _setTestPromptOptimizerModel(null);
     __setFlagForTest('PROMPT_OPTIMIZER_ENABLED', true);
 
@@ -91,7 +95,10 @@ describe('Hosted MCP Server — Prompt Optimizer (#3477 Step 5)', () => {
       expect(res.synthesisMode).toBe('blueprint');
       expect(res.targetRuntime).toBe('joule-studio');
       expect(res.structuredBlueprintMarkdown).toContain('SAP Business Technology Platform (SAP BTP)');
-      expect(res.structuredBlueprintMarkdown).not.toContain('SAP Cloud Platform');
+      // Section 1 replaced deprecated term; Section 2 preserves backticked explanatory note
+      const section1 = res.structuredBlueprintMarkdown.split('## 2. SAP Naming')[0];
+      expect(section1).not.toContain('SAP Cloud Platform');
+      expect(res.structuredBlueprintMarkdown).toContain('(replaces deprecated `SAP Cloud Platform`)');
       expect(res.structuredBlueprintXml).toContain('<sap_prompt>');
       expect(res.jouleBundle).toBeTruthy();
       expect(res.jouleBundle.intentBuildPrompt).toContain('# Intent Statement');
@@ -281,6 +288,86 @@ describe('Hosted MCP Server — Prompt Optimizer (#3477 Step 5)', () => {
       } finally {
         failSpy.mockRestore();
       }
+
+      // PROVIDER_PRINCIPAL_MODE='strict': missing actorToken -> 403; present -> forwards actingOwnerId + actorToken
+      const prevMode = process.env.PROVIDER_PRINCIPAL_MODE;
+      process.env.PROVIDER_PRINCIPAL_MODE = 'strict';
+      try {
+        const reqNoToken = {
+          data: { prompt: 'Build a CAP service', targetRuntime: 'coding-agent' },
+          user: asUser(ALICE_SAPID),
+          reject: vi.fn((code, msg) => ({ code, msg })),
+        };
+        await handler(reqNoToken);
+        expect(reqNoToken.reject).toHaveBeenCalledWith(403, 'Verified actor required.');
+
+        const strictSend = vi.fn().mockResolvedValue({ synthesisMode: 'ai' });
+        const strictSpy = vi.spyOn(cds, 'connect', 'get').mockReturnValue({
+          ...cds.connect,
+          to: vi.fn(async () => ({ send: strictSend })),
+        });
+        try {
+          const strictUser = asUser(ALICE_SAPID, ['authenticated-user'], {
+            authInfo: { token: { jwt: 'eyJhbGciOiJSUzI1NiJ9.payload.sig' } },
+          });
+          strictUser.attr.dbUserId = '11111111-1111-1111-1111-111111111111';
+          const reqStrictOk = {
+            data: { prompt: 'Build a CAP service', targetRuntime: 'coding-agent' },
+            user: strictUser,
+            reject: vi.fn(),
+          };
+          const strictOut = await handler(reqStrictOk);
+          expect(strictOut.synthesisMode).toBe('ai');
+          expect(strictSend).toHaveBeenCalledWith(
+            'optimizeSapPromptFor',
+            expect.objectContaining({
+              actingOwnerId: '11111111-1111-1111-1111-111111111111',
+              actorToken: 'eyJhbGciOiJSUzI1NiJ9.payload.sig',
+              prompt: 'Build a CAP service',
+            }),
+          );
+        } finally {
+          strictSpy.mockRestore();
+        }
+      } finally {
+        if (prevMode === undefined) delete process.env.PROVIDER_PRINCIPAL_MODE;
+        else process.env.PROVIDER_PRINCIPAL_MODE = prevMode;
+      }
+    });
+
+    it('enforces 429 rate limits on analyze_and_ground_sap_prompt and optimize_sap_prompt', async () => {
+      for (let i = 0; i < 30; i++) {
+        await searchSrv.send('analyze_and_ground_sap_prompt', {
+          prompt: 'Build CAP app',
+          targetRuntime: 'coding-agent',
+        });
+      }
+      await expect(
+        searchSrv.send('analyze_and_ground_sap_prompt', {
+          prompt: 'Build CAP app',
+          targetRuntime: 'coding-agent',
+        }),
+      ).rejects.toMatchObject({ code: 429 });
+
+      _setTestPromptOptimizerModel(async () => ({
+        modelName: 'test-model',
+        payload: {
+          contextAndArchitecture: 'CAP',
+          sapNamingAndGrounding: 'SAP BTP',
+          technicalConstraints: 'Clean Core',
+          deliverables: '1. schema',
+          verificationAndEdgeCases: '401',
+          rationales: [{ category: 'RUNTIME_CONVENTION', title: 't', detail: 'd' }],
+          citedSlugs: [],
+        },
+      }));
+      const rlUser = asUser('I949999', ['authenticated-user', 'pat-read']);
+      for (let i = 0; i < 30; i++) {
+        await sendAs(devSrv, rlUser, 'optimize_sap_prompt', { prompt: 'Build CAP app' });
+      }
+      await expect(
+        sendAs(devSrv, rlUser, 'optimize_sap_prompt', { prompt: 'Build CAP app' }),
+      ).rejects.toMatchObject({ code: 429 });
     });
   });
 

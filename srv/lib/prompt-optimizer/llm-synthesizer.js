@@ -14,8 +14,18 @@ import { lintJouleRoutingDescription, toJouleIdentifier } from './joule-studio-t
 
 const LOG = cds.log('prompt-optimizer-llm');
 const TOOL_NAME = 'submitOptimizedPrompt';
-const MAX_TOKENS = 2200;
+const MAX_TOKENS = 3500;
 const TEMPERATURE = 0.2;
+const LLM_TIMEOUT_MS = 25_000;
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Prompt Optimizer LLM timed out after ${ms}ms`)), ms);
+    timer?.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 // Shared state on globalThis so Windows Vitest module-instance splits between
 // cds.serve() and direct test imports see the same injected test model.
@@ -188,9 +198,12 @@ async function callOrchestrationModel({ system, user }) {
     { deploymentId },
   );
 
-  const response = await client.chatCompletion({
-    messagesHistory: [{ role: 'user', content: user }],
-  });
+  const response = await withTimeout(
+    client.chatCompletion({
+      messagesHistory: [{ role: 'user', content: user }],
+    }),
+    LLM_TIMEOUT_MS,
+  );
 
   const toolCalls = response.getToolCalls?.();
   if (!Array.isArray(toolCalls) || toolCalls.length === 0) {

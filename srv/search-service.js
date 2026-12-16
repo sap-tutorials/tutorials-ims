@@ -821,6 +821,7 @@ export default class SearchService extends cds.ApplicationService {
             line: f.line,
             column: f.column,
             source: f.source,
+            applied: Boolean(f.applied),
           })),
           detectedFacets: res.detectedFacets,
           appliedFacets: res.appliedFacets,

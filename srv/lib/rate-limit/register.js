@@ -112,7 +112,7 @@ const MOUNTS = [
   { prefix: '/graph', routeClass: 'graph' },
   { prefix: '/feedback', routeClass: 'feedback' },
   { prefix: '/homepage', routeClass: 'homepage' },
-  { prefix: '/prompt-optimizer-api', routeClass: 'promptOptimizer' },
+  { prefix: '/prompt-optimizer-api', routeClass: 'promptOptimizer', exclude: /^\/(session|catalog|\$metadata)\b/ },
   { prefix: '/api', routeClass: 'api' },
   // Agentic endpoints — anonymous AND CSRF-disabled, the sharpest exposure.
   { prefix: '/mcp', routeClass: 'agentic' },

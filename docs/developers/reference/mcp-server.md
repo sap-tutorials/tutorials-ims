@@ -888,7 +888,7 @@ Delegates to the existing `completeStep` action — the same audit trail fires f
 
 **Purpose.** Runs the full 5-stage SAP Prompt Optimizer pipeline — secret redaction, public-safe SAP Naming Center + Tranches 1 & 2 resolution, HANA DB-native `TUTORIALS_AICORE` KG & tutorial retrieval, optional signed-in Developer Memory (`#3476`) injection, forced tool-call AI synthesis, and deterministic Stage 5 post-verification (auto-fixing any leaked deprecated term and stripping any citation slug not in the DB allowlist).
 
-**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`; **both `read` and `write` PAT scopes** (as well as JWT/IAS OAuth) are allowed because zero DB rows are mutated. Rate-limited to 30 req/hr/user via shared `kg:rl:*`. On `/mcp-auth/api` (`srv-mcp`), forwards to `tutorials-srv` via `MainDeveloperService.optimizeSapPromptFor` (`@(requires: 'InternalWrite')`) since `tutorials-srv-mcp` intentionally does not bind `tutorials-aicore`.
+**Endpoint.** `/mcp-auth/api` or `/mcp-pat/api`  **Auth.** `@requires: 'authenticated-user'`; **both `read` and `write` PAT scopes** (as well as JWT/IAS OAuth) are allowed because zero DB rows are mutated (accepted bounded AI Core cost tradeoff, strictly capped at 30 req/hr/user via shared `kg:rl:*`). On `/mcp-auth/api` (`srv-mcp`), forwards to `tutorials-srv` via `MainDeveloperService.optimizeSapPromptFor` (`@(requires: 'InternalWrite')`) since `tutorials-srv-mcp` intentionally does not bind `tutorials-aicore`.
 
 **Feature flag.** Returns `503` when `PROMPT_OPTIMIZER_ENABLED` (`ImsConfig` `flag.promptOptimizer.enabled`) is `false`.
 

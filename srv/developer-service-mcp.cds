@@ -310,6 +310,7 @@ extend service DeveloperService {
       line             : Integer;
       column           : Integer;
       source           : String;
+      applied          : Boolean;
     };
     concepts                 : array of {
       slug        : String;

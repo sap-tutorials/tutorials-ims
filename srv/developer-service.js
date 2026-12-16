@@ -1686,6 +1686,7 @@ export default class DeveloperService extends cds.ApplicationService {
             line: f.line,
             column: f.column,
             source: f.source,
+            applied: Boolean(f.applied),
           })),
           concepts: res.concepts,
           prerequisites: res.prerequisites,

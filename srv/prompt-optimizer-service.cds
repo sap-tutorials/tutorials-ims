@@ -28,6 +28,7 @@ service PromptOptimizerService {
     startOffset      : Integer;
     endOffset        : Integer;
     source           : String;
+    applied          : Boolean;
   }
 
   type GroundedConcept {
@@ -156,13 +157,14 @@ service PromptOptimizerService {
   }
 
   type SessionInfo {
-    featureEnabled       : Boolean;
-    authenticated        : Boolean;
-    aiSynthesisAvailable : Boolean;
-    memoryAvailable      : Boolean;
-    userId               : String;
-    analyzeLimitPerMin   : Integer;
-    optimizeLimitPerHour : Integer;
+    featureEnabled        : Boolean;
+    authenticated         : Boolean;
+    aiSynthesisAvailable  : Boolean;
+    memoryAvailable       : Boolean;
+    memoryPlatformEnabled : Boolean;
+    userId                : String;
+    analyzeLimitPerMin    : Integer;
+    optimizeLimitPerHour  : Integer;
   }
 
   type FacetOption {

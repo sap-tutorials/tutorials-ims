@@ -192,11 +192,14 @@ export function compileDeterministicBlueprint({
   }
 
   // 2. SAP Naming & SDK Grounding
+  // Wrap deprecated source terms in inline code spans (`...`) so the Stage 5
+  // post-LLM verifier treats the explanatory reference as protected code and
+  // never rewrites it into "replaces deprecated 'ABAP SQL'".
   const groundingParts = [];
   if (namingFixes.length > 0) {
     groundingParts.push(
       '**Canonical SAP Terminology Applied (do not revert to deprecated terms):**',
-      ...namingFixes.map((f) => `- Use **${f.replacementText}** (replaces deprecated "${f.matchedText}").`),
+      ...namingFixes.map((f) => `- Use **${f.replacementText}** (replaces deprecated \`${f.matchedText}\`).`),
     );
   } else {
     groundingParts.push(

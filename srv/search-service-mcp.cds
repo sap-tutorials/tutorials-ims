@@ -211,6 +211,7 @@ extend service SearchService {
       line             : Integer;
       column           : Integer;
       source           : String;
+      applied          : Boolean;
     };
     detectedFacets            : {
       domains               : array of String;

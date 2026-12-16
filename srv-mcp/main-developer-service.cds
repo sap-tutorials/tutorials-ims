@@ -115,6 +115,7 @@ service MainDeveloperService @(path: '/api') {
       line             : Integer;
       column           : Integer;
       source           : String;
+      applied          : Boolean;
     };
     concepts                 : array of {
       slug        : String;

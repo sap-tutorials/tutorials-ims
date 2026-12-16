@@ -30,17 +30,20 @@ export default class PromptOptimizerService extends cds.ApplicationService {
       const featureEnabled = isFlagEnabled('PROMPT_OPTIMIZER_ENABLED');
       const uid = req.user?.id;
       const authenticated = Boolean(uid && uid !== 'anonymous');
-      let memoryAvailable = false;
+      let memoryPlatformEnabled = false;
 
-      if (authenticated && featureEnabled) {
+      // Platform-level boolean (zero user PII) — always returned so the SPA
+      // behind AppRouter (where anonymous routes omit JWT forwarding) can
+      // combine `/auth/user` authentication state with platform memory availability.
+      if (featureEnabled) {
         try {
           const { ChatSettings } = cds.entities('com.sap.developers.ims') || {};
           if (ChatSettings) {
             const cfg = await SELECT.one.from(ChatSettings).columns('memoryEnabled');
-            memoryAvailable = Boolean(cfg?.memoryEnabled);
+            memoryPlatformEnabled = Boolean(cfg?.memoryEnabled);
           }
         } catch {
-          memoryAvailable = false;
+          memoryPlatformEnabled = false;
         }
       }
 
@@ -48,7 +51,8 @@ export default class PromptOptimizerService extends cds.ApplicationService {
         featureEnabled,
         authenticated,
         aiSynthesisAvailable: featureEnabled && authenticated,
-        memoryAvailable,
+        memoryAvailable: authenticated && memoryPlatformEnabled,
+        memoryPlatformEnabled,
         userId: authenticated ? uid : null,
         analyzeLimitPerMin: ANALYZE_RATE_LIMIT_PER_MIN,
         optimizeLimitPerHour: OPTIMIZE_RATE_LIMIT_PER_HOUR,

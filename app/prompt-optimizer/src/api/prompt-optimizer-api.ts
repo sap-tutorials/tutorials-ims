@@ -18,6 +18,7 @@ export interface NamingDiagnostic {
   startOffset: number;
   endOffset: number;
   source: string;
+  applied?: boolean;
 }
 
 export interface GroundedConcept {
@@ -144,6 +145,7 @@ export interface SessionInfo {
   authenticated: boolean;
   aiSynthesisAvailable: boolean;
   memoryAvailable: boolean;
+  memoryPlatformEnabled?: boolean;
   userId: string | null;
   analyzeLimitPerMin: number;
   optimizeLimitPerHour: number;
@@ -272,6 +274,7 @@ export async function fetchSession(): Promise<SessionInfo> {
     ...sess,
     authenticated,
     aiSynthesisAvailable: Boolean(sess.featureEnabled && authenticated),
+    memoryAvailable: Boolean(sess.featureEnabled && authenticated && (sess.memoryAvailable || sess.memoryPlatformEnabled)),
     userId: sess.userId ?? authUser?.email ?? authUser?.id ?? null,
   };
 }

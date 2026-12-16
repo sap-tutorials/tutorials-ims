@@ -12,7 +12,7 @@ import {
   GOVERNANCE_GUARDRAILS,
   detectFacetsFromPrompt,
 } from './constants.js';
-import { guardPromptInput } from './input-guard.js';
+import { guardPromptInput, guardJouleWizardInput, mergeRedactions } from './input-guard.js';
 import { auditPromptNaming, applyNamingFixes } from './naming-grounder.js';
 import { retrieveKnowledgeGrounding } from './kg-retriever.js';
 import { compileDeterministicBlueprint } from './blueprint-compiler.js';
@@ -43,10 +43,11 @@ function normalizeFacets(input, detected) {
 }
 
 /**
- * Shared Stages 1–3 + Stage 4 Blueprint + Stage 5 Verifier (0 LLM tokens).
+ * Shared Stages 1–3 + Deterministic Blueprint preparation used by BOTH
+ * runAnalyzePipeline (0 LLM) and runOptimizePipeline (AI Synthesis).
  */
-export async function runAnalyzePipeline(input = {}, ctx = {}) {
-  // Stage 1: Input Guard & Secret Redactor
+async function prepareGroundedContext(input = {}, ctx = {}) {
+  // Stage 1a: Prompt Input Guard & Secret Redactor
   const guarded = guardPromptInput(input.prompt);
   if (!guarded.ok) {
     const err = new Error(guarded.error);
@@ -58,33 +59,51 @@ export async function runAnalyzePipeline(input = {}, ctx = {}) {
     ? input.targetRuntime
     : 'coding-agent';
 
+  // Stage 1b: Guard & redact optional Joule Studio Wizard input (bounds + secret redaction)
+  let redactions = [...guarded.redactions];
+  let jouleWizard = null;
+  if (targetRuntime === 'joule-studio') {
+    const rawWizard =
+      input.jouleWizard ??
+      input.jouleWizardJson ??
+      (input.jouleSolutionType ? { solutionType: input.jouleSolutionType } : null);
+    const guardedWizard = guardJouleWizardInput(rawWizard);
+    if (!guardedWizard.ok) {
+      const err = new Error(guardedWizard.error);
+      err.status = 400;
+      throw err;
+    }
+    redactions = mergeRedactions(redactions, guardedWizard.redactions);
+    jouleWizard = normalizeJouleWizardSpec(guardedWizard.sanitizedWizard, guarded.sanitizedPrompt);
+  }
+
   const detectedFacets = detectFacetsFromPrompt(guarded.sanitizedPrompt);
   const facets = normalizeFacets(input, detectedFacets);
 
-  // If caller passed jouleSolutionType or jouleWizardJson, normalize the wizard spec
-  let jouleWizard = null;
-  if (targetRuntime === 'joule-studio') {
-    const rawWizard = input.jouleWizard ?? input.jouleWizardJson ?? (input.jouleSolutionType ? { solutionType: input.jouleSolutionType } : null);
-    jouleWizard = normalizeJouleWizardSpec(rawWizard, guarded.sanitizedPrompt);
-  }
-
   // Stage 2: Public-Safe SAP Naming Center + Registry Linter
   const stage2Diagnostics = await auditPromptNaming(guarded.sanitizedPrompt);
-  const { text: correctedPrompt, appliedFixes: stage2Fixes } = applyNamingFixes(
+  const { text: correctedPrompt, appliedFixes: stage2AppliedFixes } = applyNamingFixes(
     guarded.sanitizedPrompt,
     stage2Diagnostics,
     { includeAbbreviations: false },
   );
+  const stage2AppliedSet = new Set(
+    stage2AppliedFixes.map(
+      (f) => `${String(f.matchedText || '').toLowerCase()}->${String(f.replacementText || '').toLowerCase()}`,
+    ),
+  );
 
-  // Stage 3: HANA DB-Native TUTORIALS_AICORE Vector + KG + Tutorial Retrieval
+  // Stage 3: HANA DB-Native TUTORIALS_AICORE Vector + KG + Tutorial/Mission Retrieval
   const grounding = await retrieveKnowledgeGrounding({
     prompt: correctedPrompt,
     facets,
     dbUserId: ctx.dbUserId ?? null,
     includeDeveloperMemory: Boolean(input.includeDeveloperMemory && ctx.dbUserId),
+    db: ctx.db ?? null,
+    ...(ctx.embedClient ? { embedClient: ctx.embedClient } : {}),
   });
 
-  // Stage 4 (Blueprint Mode — 0 LLM)
+  // Stage 4a: Deterministic 5-section Blueprint (used directly in analyze, and as anchor/fallback in optimize)
   const blueprint = compileDeterministicBlueprint({
     correctedPrompt,
     rawPrompt: guarded.sanitizedPrompt,
@@ -95,107 +114,86 @@ export async function runAnalyzePipeline(input = {}, ctx = {}) {
     jouleWizard,
   });
 
-  // Stage 5: Deterministic Post-Verifier & 0–100 Scorer
-  const verified = await verifyAndScoreOptimizedPrompt({
-    compiled: blueprint,
-    stage2NamingFixes: stage2Diagnostics,
-    grounding,
-    facets,
-    targetRuntime,
-  });
-
   return {
-    ...verified,
     targetRuntime,
     sanitizedPrompt: guarded.sanitizedPrompt,
     correctedPrompt,
-    redactions: guarded.redactions,
+    redactions,
     detectedFacets,
-    appliedFacets: facets,
-    appliedNamingFixCount: stage2Fixes.length,
-    developerMemoriesApplied: (grounding.developerMemories || []).length,
+    facets,
+    jouleWizard,
+    stage2Diagnostics,
+    stage2AppliedFixes,
+    stage2AppliedSet,
+    grounding,
+    blueprint,
   };
 }
 
 /**
- * Full Authenticated Pipeline: Stages 1–3 + Stage 4 AI Synthesis + Stage 5 Post-Verifier.
+ * Anonymous Tier: Stages 1–3 + Deterministic Stage 4 Blueprint + Stage 5 Verifier (0 LLM tokens).
  */
-export async function runOptimizePipeline(input = {}, ctx = {}) {
-  // Stage 1
-  const guarded = guardPromptInput(input.prompt);
-  if (!guarded.ok) {
-    const err = new Error(guarded.error);
-    err.status = 400;
-    throw err;
-  }
+export async function runAnalyzePipeline(input = {}, ctx = {}) {
+  const prep = await prepareGroundedContext(input, ctx);
 
-  const targetRuntime = VALID_RUNTIME_IDS.has(input.targetRuntime)
-    ? input.targetRuntime
-    : 'coding-agent';
-
-  const detectedFacets = detectFacetsFromPrompt(guarded.sanitizedPrompt);
-  const facets = normalizeFacets(input, detectedFacets);
-
-  let jouleWizard = null;
-  if (targetRuntime === 'joule-studio') {
-    const rawWizard = input.jouleWizard ?? input.jouleWizardJson ?? (input.jouleSolutionType ? { solutionType: input.jouleSolutionType } : null);
-    jouleWizard = normalizeJouleWizardSpec(rawWizard, guarded.sanitizedPrompt);
-  }
-
-  // Stage 2
-  const stage2Diagnostics = await auditPromptNaming(guarded.sanitizedPrompt);
-  const { text: correctedPrompt } = applyNamingFixes(guarded.sanitizedPrompt, stage2Diagnostics, {
-    includeAbbreviations: false,
-  });
-
-  // Stage 3
-  const grounding = await retrieveKnowledgeGrounding({
-    prompt: correctedPrompt,
-    facets,
-    dbUserId: ctx.dbUserId ?? null,
-    includeDeveloperMemory: Boolean(input.includeDeveloperMemory && ctx.dbUserId),
-  });
-
-  // Build deterministic blueprint first as structural anchor & fail-open fallback
-  const blueprint = compileDeterministicBlueprint({
-    correctedPrompt,
-    rawPrompt: guarded.sanitizedPrompt,
-    targetRuntime,
-    facets,
-    namingFixes: stage2Diagnostics,
-    grounding,
-    jouleWizard,
-  });
-
-  // Stage 4: AI Synthesis Mode (forced tool-call JSON)
-  const synthesized = await synthesizeOptimizedPrompt({
-    correctedPrompt,
-    rawPrompt: guarded.sanitizedPrompt,
-    targetRuntime,
-    facets,
-    namingFixes: stage2Diagnostics,
-    grounding,
-    blueprint,
-    jouleWizard,
-  });
-
-  // Stage 5: Post-LLM Verifier & Scorer
   const verified = await verifyAndScoreOptimizedPrompt({
-    compiled: synthesized,
-    stage2NamingFixes: stage2Diagnostics,
-    grounding,
-    facets,
-    targetRuntime,
+    compiled: prep.blueprint,
+    stage2NamingFixes: prep.stage2Diagnostics,
+    stage2AppliedSet: prep.stage2AppliedSet,
+    grounding: prep.grounding,
+    facets: prep.facets,
+    targetRuntime: prep.targetRuntime,
+    jouleWizard: prep.jouleWizard,
   });
 
   return {
     ...verified,
-    targetRuntime,
-    sanitizedPrompt: guarded.sanitizedPrompt,
-    correctedPrompt,
-    redactions: guarded.redactions,
-    detectedFacets,
-    appliedFacets: facets,
-    developerMemoriesApplied: (grounding.developerMemories || []).length,
+    targetRuntime: prep.targetRuntime,
+    sanitizedPrompt: prep.sanitizedPrompt,
+    correctedPrompt: prep.correctedPrompt,
+    redactions: prep.redactions,
+    detectedFacets: prep.detectedFacets,
+    appliedFacets: prep.facets,
+    appliedNamingFixCount: prep.stage2AppliedFixes.length,
+    developerMemoriesApplied: (prep.grounding.developerMemories || []).length,
+  };
+}
+
+/**
+ * Authenticated Tier: Stages 1–3 + Stage 4 AI Synthesis + Stage 5 Post-Verifier.
+ */
+export async function runOptimizePipeline(input = {}, ctx = {}) {
+  const prep = await prepareGroundedContext(input, ctx);
+
+  const synthesized = await synthesizeOptimizedPrompt({
+    correctedPrompt: prep.correctedPrompt,
+    rawPrompt: prep.sanitizedPrompt,
+    targetRuntime: prep.targetRuntime,
+    facets: prep.facets,
+    namingFixes: prep.stage2Diagnostics,
+    grounding: prep.grounding,
+    blueprint: prep.blueprint,
+    jouleWizard: prep.jouleWizard,
+  });
+
+  const verified = await verifyAndScoreOptimizedPrompt({
+    compiled: synthesized,
+    stage2NamingFixes: prep.stage2Diagnostics,
+    stage2AppliedSet: prep.stage2AppliedSet,
+    grounding: prep.grounding,
+    facets: prep.facets,
+    targetRuntime: prep.targetRuntime,
+    jouleWizard: prep.jouleWizard,
+  });
+
+  return {
+    ...verified,
+    targetRuntime: prep.targetRuntime,
+    sanitizedPrompt: prep.sanitizedPrompt,
+    correctedPrompt: prep.correctedPrompt,
+    redactions: prep.redactions,
+    detectedFacets: prep.detectedFacets,
+    appliedFacets: prep.facets,
+    developerMemoriesApplied: (prep.grounding.developerMemories || []).length,
   };
 }

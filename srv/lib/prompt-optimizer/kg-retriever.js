@@ -4,13 +4,16 @@
 //
 // Follows #2810 forward rule:
 //   - On HANA: DB-native VECTOR_EMBEDDING(..., 'QUERY', 'text-embedding-3-small.1', TUTORIALS_AICORE)
-//     + COSINE_SIMILARITY via raw parameterized db.run() (never mixing BLOBs in CDS QL).
-//   - On SQLite / fail-open fallback: computeKgSignal() + lexical + JS-cosine.
+//     + COSINE_SIMILARITY via raw parameterized db.run() (never mixing BLOBs in CDS QL),
+//     plus published Missions retrieval in parallel.
+//   - On SQLite / fail-open fallback: computeKgSignal() (real topConcepts/slugScores
+//     shape; zero-cost Naming/Alias mode unless embedClient is provided) + SQL-filtered
+//     lexical queries over published Concepts, Tutorials, and Missions.
 //
 // Strict visibility invariants:
-//   - Concepts MUST satisfy status = 'ACTIVE' AND publishedAt IS NOT NULL (no VETOED/RETIRED).
-//   - Tutorials MUST exclude UNLISTED, ROLE_GATED, DELETED, and INACTIVE.
-//   - Missions MUST be ACTIVE and published = true.
+//   - Concepts:  status = 'ACTIVE' AND publishedAt IS NOT NULL (no VETOED/RETIRED/MERGED).
+//   - Tutorials: status = 'ACTIVE' (or null legacy) AND visibility NOT IN ('UNLISTED', 'ROLE_GATED').
+//   - Missions:  status = 'ACTIVE' AND published = true (rejects null/false/INACTIVE).
 
 import cds from '@sap/cds';
 import { computeKgSignal } from '../search-kg-signal.js';
@@ -30,7 +33,16 @@ const EXCLUDED_TUTORIAL_STATUSES = new Set(['INACTIVE', 'DELETED', 'ARCHIVED']);
 const EXCLUDED_TUTORIAL_VISIBILITIES = new Set(['UNLISTED', 'ROLE_GATED']);
 const MIN_VECTOR_SCORE = 0.25;
 
-function isHanaDb(db) {
+// Zero-cost embedClient returning null so computeKgSignal runs its deterministic
+// Naming/Alias concept-seed path without making an external Node AI Core
+// embedding call (and without emitting embed-failure warning noise).
+const NO_EXTERNAL_EMBED_CLIENT = Object.freeze({
+  async embed() {
+    return null;
+  },
+});
+
+export function isHanaDb(db) {
   return (
     db?.kind === 'hana' ||
     db?.options?.kind === 'hana' ||
@@ -54,6 +66,14 @@ function isPublishedConcept(row) {
   return status === 'ACTIVE' && Boolean(publishedAt);
 }
 
+function isPublicMission(row) {
+  if (!row) return false;
+  const status = String(row.status ?? row.STATUS ?? '').toUpperCase();
+  const pub = row.published ?? row.PUBLISHED;
+  const isPublished = pub === true || pub === 1 || pub === 'true';
+  return status === 'ACTIVE' && isPublished && Boolean(row.slug ?? row.SLUG);
+}
+
 function extractQueryTokens(queryText, facets = {}) {
   const parts = [String(queryText || '')];
   for (const dId of facets.domains || []) {
@@ -74,7 +94,7 @@ function extractQueryTokens(queryText, facets = {}) {
     .replace(/[^a-z0-9/+-]+/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 3 && !stopwords.has(t));
-  return [...new Set(tokens)].slice(0, 12);
+  return [...new Set(tokens)].slice(0, 10);
 }
 
 function buildSearchPhrase(promptText, facets = {}) {
@@ -92,10 +112,29 @@ function buildSearchPhrase(promptText, facets = {}) {
 }
 
 /**
+ * Build a CQN OR-chain of `contains(LOWER(col), token)` predicates so visibility
+ * and lexical filtering execute inside SQL rather than scanning arbitrary rows in JS.
+ */
+function buildTokenOrWhere(columns, tokens) {
+  const expr = [];
+  for (const token of tokens) {
+    for (const col of columns) {
+      if (expr.length > 0) expr.push('or');
+      expr.push({
+        func: 'contains',
+        args: [{ func: 'LOWER', args: [{ ref: [col] }] }, { val: token }],
+      });
+    }
+  }
+  return expr;
+}
+
+/**
  * HANA DB-native single-round-trip vector retrieval via TUTORIALS_AICORE (#2810).
  * Never selects BLOBs via CDS QL; uses parameterized raw db.run().
+ * Exported for unit testing of SQL query shape and merge/fallback logic.
  */
-async function retrieveViaHanaNativeVector(db, phrase, { conceptLimit = 8, tutorialLimit = 8 } = {}) {
+export async function retrieveViaHanaNativeVector(db, phrase, { conceptLimit = 8, tutorialLimit = 8 } = {}) {
   const conceptSql = `
     SELECT TOP ${conceptLimit}
       "ID", "SLUG", "NAME", "DESCRIPTION",
@@ -163,50 +202,126 @@ async function retrieveViaHanaNativeVector(db, phrase, { conceptLimit = 8, tutor
 }
 
 /**
- * Lexical + computeKgSignal() retrieval (primary on SQLite, fail-open fallback on HANA).
+ * Retrieve public published ACTIVE Missions matching query tokens.
+ * Runs on BOTH HANA and SQLite so missions are never dropped when HANA vector hits >= 3.
+ * Enforces strict visibility: status = 'ACTIVE' AND published = true (rejects null/false/INACTIVE).
  */
-async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, tutorialLimit = 8 } = {}) {
+async function retrievePublicMissions(tokens, limit = 3) {
+  const { Missions } = cds.entities('com.sap.developers.ims') || {};
+  if (!Missions || tokens.length === 0) return [];
+
+  try {
+    const tokenFilter = buildTokenOrWhere(['title', 'slug', 'description'], tokens.slice(0, 6));
+    const whereClause = [
+      { ref: ['status'] }, '=', { val: 'ACTIVE' },
+      'and',
+      { ref: ['published'] }, '=', { val: true },
+      'and',
+      { xpr: tokenFilter },
+    ];
+    const mRows = await SELECT.from(Missions)
+      .columns('ID', 'slug', 'title', 'description', 'status', 'published')
+      .where(whereClause)
+      .orderBy('slug asc')
+      .limit(50);
+
+    const missions = [];
+    for (const r of mRows || []) {
+      if (!isPublicMission(r)) continue;
+      const slug = String(r.slug).toLowerCase();
+      const hay = `${r.title || ''} ${slug} ${r.description || ''}`.toLowerCase();
+      let hits = 0;
+      for (const t of tokens) {
+        if (hay.includes(t)) hits += 1;
+      }
+      if (hits > 0) {
+        missions.push({
+          ID: r.ID,
+          slug,
+          title: r.title,
+          description: r.description ?? null,
+          score: Number(Math.min(0.9, 0.32 + hits * 0.14).toFixed(3)),
+          contentType: 'mission',
+          url: `/mission.${slug}.html`,
+        });
+      }
+    }
+    missions.sort((a, b) => b.score - a.score);
+    return missions.slice(0, limit);
+  } catch (err) {
+    LOG.warn('retrievePublicMissions error:', err?.message || err);
+    return [];
+  }
+}
+
+/**
+ * Lexical + computeKgSignal() retrieval (primary on SQLite, fail-open supplement on HANA).
+ * Uses the real KgSignal shape (`topConcepts`, `slugScores` keyed by lowercase slug)
+ * and SQL-filtered visibility + token predicates instead of arbitrary unscoped samples.
+ */
+async function retrieveViaLexicalAndKg(
+  db,
+  phrase,
+  tokens,
+  { conceptLimit = 8, tutorialLimit = 8, embedClient = NO_EXTERNAL_EMBED_CLIENT } = {},
+) {
   const entities = cds.entities('com.sap.developers.ims') || {};
-  const { Concepts, Tutorials, Missions, TutorialConceptLinks } = entities;
+  const { Concepts, Tutorials, TutorialConceptLinks } = entities;
 
   const conceptBySlug = new Map();
   const tutorialBySlug = new Map();
 
-  // 1) Try computeKgSignal when available (uses naming aliases + cosine seeds)
+  // 1) computeKgSignal — uses real `topConcepts` & `slugScores` (Map<slug, score>).
+  //    By default passes NO_EXTERNAL_EMBED_CLIENT so anonymous 0-LLM analyze runs
+  //    deterministic Naming/Alias KG seeds without burning AI Core Node embed tokens.
   try {
     if (phrase && db) {
-      const sig = await computeKgSignal({ phrase: phrase.slice(0, 250), db, enabled: true, timeoutMs: 2500 });
-      if (sig?.matchedConcepts?.length && Concepts) {
-        const slugs = [...new Set(sig.matchedConcepts.map((c) => String(c.slug || '').toLowerCase()).filter(Boolean))];
+      const sig = await computeKgSignal({
+        phrase: phrase.slice(0, 250),
+        db,
+        embedClient,
+        enabled: true,
+        timeoutMs: 2500,
+      });
+
+      if (Array.isArray(sig?.topConcepts) && sig.topConcepts.length > 0 && Concepts) {
+        const slugs = [...new Set(sig.topConcepts.map((c) => String(c.slug || '').toLowerCase()).filter(Boolean))];
+        const scoreBySlug = new Map(sig.topConcepts.map((c) => [String(c.slug || '').toLowerCase(), Number(c.score || 0.75)]));
         if (slugs.length > 0) {
           const rows = await SELECT.from(Concepts)
             .columns('ID', 'slug', 'name', 'description', 'status', 'publishedAt')
-            .where({ slug: { in: slugs } });
+            .where({ slug: { in: slugs }, status: 'ACTIVE' })
+            .and('publishedAt is not null');
           for (const r of rows || []) {
             if (!isPublishedConcept(r)) continue;
             const slug = String(r.slug).toLowerCase();
+            const raw = scoreBySlug.get(slug) ?? 0.75;
             conceptBySlug.set(slug, {
               ID: r.ID,
               slug,
               name: r.name,
               category: null,
               description: r.description ?? null,
-              score: 0.85,
+              score: Number(Math.min(0.99, Math.max(0.35, raw)).toFixed(3)),
               url: `/concepts/${slug}/`,
             });
           }
         }
       }
-      if (sig?.tutorialScores?.size && Tutorials) {
-        const tIds = [...sig.tutorialScores.keys()].slice(0, tutorialLimit * 2);
-        if (tIds.length > 0) {
+
+      if (sig?.slugScores instanceof Map && sig.slugScores.size > 0 && Tutorials) {
+        const tSlugs = [...sig.slugScores.keys()]
+          .map((s) => String(s || '').toLowerCase())
+          .filter(Boolean)
+          .slice(0, tutorialLimit * 2);
+        if (tSlugs.length > 0) {
           const tRows = await SELECT.from(Tutorials)
             .columns('ID', 'slug', 'title', 'description', 'primaryTag', 'averageTimeToComplete', 'status', 'visibility')
-            .where({ ID: { in: tIds } });
+            .where({ slug: { in: tSlugs } });
           for (const r of tRows || []) {
             if (!isPublicTutorial(r)) continue;
             const slug = String(r.slug).toLowerCase();
-            const rawScore = Number(sig.tutorialScores.get(r.ID) || 0.5);
+            const rawScore = Number(sig.slugScores.get(slug) ?? sig.slugScores.get(r.slug) ?? 0.5);
             tutorialBySlug.set(slug, {
               ID: r.ID,
               slug,
@@ -214,7 +329,7 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
               description: r.description ?? null,
               primaryTag: r.primaryTag ?? null,
               time: r.averageTimeToComplete ?? null,
-              score: Number(Math.min(0.99, Math.max(0.3, rawScore)).toFixed(3)),
+              score: Number(Math.min(0.99, Math.max(0.35, rawScore)).toFixed(3)),
               contentType: 'tutorial',
               url: `/tutorials/${slug}`,
             });
@@ -226,14 +341,23 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
     LOG.debug('computeKgSignal fallback skipped:', err?.message || err);
   }
 
-  // 2) Lexical match over published ACTIVE Concepts
+  // 2) SQL-filtered lexical match over published ACTIVE Concepts
   if (Concepts && tokens.length > 0 && conceptBySlug.size < conceptLimit) {
     try {
-      const allConcepts = await SELECT.from(Concepts)
+      const tokenFilter = buildTokenOrWhere(['name', 'slug', 'description'], tokens.slice(0, 6));
+      const whereClause = [
+        { ref: ['status'] }, '=', { val: 'ACTIVE' },
+        'and',
+        { ref: ['publishedAt'] }, 'is not', { val: null },
+        'and',
+        { xpr: tokenFilter },
+      ];
+      const conceptRows = await SELECT.from(Concepts)
         .columns('ID', 'slug', 'name', 'description', 'status', 'publishedAt')
-        .where`status = 'ACTIVE' and publishedAt is not null`
-        .limit(400);
-      for (const r of allConcepts || []) {
+        .where(whereClause)
+        .orderBy('extractionCount desc', 'slug asc')
+        .limit(80);
+      for (const r of conceptRows || []) {
         if (!isPublishedConcept(r)) continue;
         const slug = String(r.slug || '').toLowerCase();
         if (!slug || conceptBySlug.has(slug)) continue;
@@ -267,6 +391,7 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
       const links = await SELECT.from(TutorialConceptLinks)
         .columns('tutorial_ID', 'concept_ID', 'predicate', 'confidence')
         .where({ concept_ID: { in: matchedConceptIds } })
+        .orderBy('confidence desc')
         .limit(80);
       const tIds = [...new Set((links || []).map((l) => l.tutorial_ID).filter(Boolean))];
       if (tIds.length > 0) {
@@ -295,12 +420,22 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
     }
   }
 
-  // 4) Direct lexical match over public Tutorials + Missions
+  // 4) SQL-filtered lexical match over public Tutorials (visibility + token WHERE in SQL)
   if (Tutorials && tokens.length > 0 && tutorialBySlug.size < tutorialLimit) {
     try {
+      const tokenFilter = buildTokenOrWhere(['title', 'slug', 'description', 'primaryTag'], tokens.slice(0, 6));
+      const whereClause = [
+        { xpr: [{ ref: ['status'] }, 'is', { val: null }, 'or', { ref: ['status'] }, '=', { val: 'ACTIVE' }] },
+        'and',
+        { xpr: [{ ref: ['visibility'] }, 'is', { val: null }, 'or', { ref: ['visibility'] }, '=', { val: 'LISTED' }] },
+        'and',
+        { xpr: tokenFilter },
+      ];
       const tRows = await SELECT.from(Tutorials)
         .columns('ID', 'slug', 'title', 'description', 'primaryTag', 'averageTimeToComplete', 'status', 'visibility')
-        .limit(400);
+        .where(whereClause)
+        .orderBy('slug asc')
+        .limit(80);
       for (const r of tRows || []) {
         if (!isPublicTutorial(r)) continue;
         const slug = String(r.slug).toLowerCase();
@@ -330,40 +465,6 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
     }
   }
 
-  const missions = [];
-  if (Missions && tokens.length > 0) {
-    try {
-      const mRows = await SELECT.from(Missions)
-        .columns('ID', 'slug', 'title', 'description', 'status', 'published')
-        .limit(200);
-      for (const r of mRows || []) {
-        const st = String(r.status || '').toUpperCase();
-        if (EXCLUDED_TUTORIAL_STATUSES.has(st)) continue;
-        if (r.published === false) continue;
-        const slug = String(r.slug || '').toLowerCase();
-        if (!slug) continue;
-        const hay = `${r.title || ''} ${slug} ${r.description || ''}`.toLowerCase();
-        let hits = 0;
-        for (const t of tokens) {
-          if (hay.includes(t)) hits += 1;
-        }
-        if (hits > 0) {
-          missions.push({
-            ID: r.ID,
-            slug,
-            title: r.title,
-            description: r.description ?? null,
-            score: Number(Math.min(0.9, 0.32 + hits * 0.14).toFixed(3)),
-            contentType: 'mission',
-            url: `/mission.${slug}.html`,
-          });
-        }
-      }
-    } catch (err) {
-      LOG.warn('lexical mission retrieval error:', err?.message || err);
-    }
-  }
-
   const concepts = [...conceptBySlug.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, conceptLimit);
@@ -372,9 +473,7 @@ async function retrieveViaLexicalAndKg(db, phrase, tokens, { conceptLimit = 8, t
     .sort((a, b) => b.score - a.score)
     .slice(0, tutorialLimit);
 
-  missions.sort((a, b) => b.score - a.score);
-
-  return { concepts, tutorials, missions: missions.slice(0, 3) };
+  return { concepts, tutorials };
 }
 
 /**
@@ -477,15 +576,20 @@ export async function retrieveKnowledgeGrounding({
   facets = {},
   dbUserId = null,
   includeDeveloperMemory = false,
+  db: dbOverride = null,
+  embedClient = NO_EXTERNAL_EMBED_CLIENT,
 } = {}) {
-  const db = cds.db;
+  const db = dbOverride || cds.db;
   const phrase = buildSearchPhrase(prompt, facets);
   const tokens = extractQueryTokens(prompt, facets);
 
   let retrievalMode = 'sqlite-lexical-kg';
   let concepts = [];
   let tutorials = [];
-  let missions = [];
+
+  // Missions always run in parallel on both HANA and SQLite so well-matched HANA
+  // vector results never starve mission grounding.
+  const missionsPromise = retrievePublicMissions(tokens, 3);
 
   if (db && isHanaDb(db)) {
     try {
@@ -494,7 +598,7 @@ export async function retrieveKnowledgeGrounding({
       tutorials = hanaRes.tutorials;
       retrievalMode = 'hana-native-vector';
       if (concepts.length < 3 || tutorials.length < 3) {
-        const lex = await retrieveViaLexicalAndKg(db, phrase, tokens);
+        const lex = await retrieveViaLexicalAndKg(db, phrase, tokens, { embedClient });
         const cSeen = new Set(concepts.map((c) => c.slug));
         for (const c of lex.concepts) {
           if (!cSeen.has(c.slug)) {
@@ -509,24 +613,22 @@ export async function retrieveKnowledgeGrounding({
             tutorials.push(t);
           }
         }
-        missions = lex.missions;
       }
     } catch (err) {
       LOG.warn('HANA DB-native TUTORIALS_AICORE retrieval failed, falling back to lexical KG:', err?.message || err);
       retrievalMode = 'lexical-fallback';
-      const lex = await retrieveViaLexicalAndKg(db, phrase, tokens);
+      const lex = await retrieveViaLexicalAndKg(db, phrase, tokens, { embedClient });
       concepts = lex.concepts;
       tutorials = lex.tutorials;
-      missions = lex.missions;
     }
   } else {
-    const lex = await retrieveViaLexicalAndKg(db, phrase, tokens);
+    const lex = await retrieveViaLexicalAndKg(db, phrase, tokens, { embedClient });
     concepts = lex.concepts;
     tutorials = lex.tutorials;
-    missions = lex.missions;
   }
 
-  const [prerequisites, developerMemories] = await Promise.all([
+  const [missions, prerequisites, developerMemories] = await Promise.all([
+    missionsPromise,
     loadConceptPrerequisites(concepts),
     loadDeveloperMemories(dbUserId, includeDeveloperMemory),
   ]);
@@ -558,8 +660,12 @@ export async function retrieveKnowledgeGrounding({
     })),
   ];
 
-  // Strict DB allowlist for Stage 5 anti-hallucination citation verifier
-  const allowedSlugs = new Set(groundedFrom.map((g) => g.slug.toLowerCase()));
+  // Strict DB allowlist for Stage 5 anti-hallucination citation + URL verifier
+  const allowedSlugs = new Set([
+    ...groundedFrom.map((g) => g.slug.toLowerCase()),
+    ...concepts.map((c) => c.slug.toLowerCase()),
+    ...prerequisites.map((p) => p.slug.toLowerCase()),
+  ]);
 
   return {
     retrievalMode,
