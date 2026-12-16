@@ -374,8 +374,8 @@ jobs:
       - name: Commit sanitized rules.vr back to PR branch
         if: ${{ steps.sanitize.outputs.modified != '' && steps.sanitize.outputs.modified != '0' }}
         run: |
-          git config user.name "sap-tutorials-bot"
-          git config user.email "sap-tutorials-bot@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add 'tutorials/*/rules.vr'
           git commit -m "chore(rules): sync quiz answers to HANA and strip cleartext (#1729)"
           git push origin HEAD:${{ github.event.pull_request.head.ref }}
@@ -472,7 +472,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          CAP_BASE_URL: ${{ vars.CAP_BASE_URL || 'https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com' }}
+          CAP_BASE_URL: ${{ secrets.CAP_BASE_URL || vars.CAP_BASE_URL || 'https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com' }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
         run: |
           if [ -z "$CONTENT_API_KEY" ]; then

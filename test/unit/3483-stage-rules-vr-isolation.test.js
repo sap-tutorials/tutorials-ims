@@ -965,16 +965,25 @@ entity E { key ID : Integer; }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
 
-    // 2. Verify workflow cleanup job uses head.sha ref, three-dot diff, and no silent || true
+    // 2. Verify workflow uses attributed github-actions[bot] identity and safe cleanup-staged-rules
     const tplRaw = fs.readFileSync(
       path.join(process.cwd(), '.github', 'workflows', 'tutorial-pr.yml.template'),
       'utf8',
     );
+    expect(tplRaw).toContain('git config user.name "github-actions[bot]"');
+    expect(tplRaw).toContain(
+      'git config user.email "41898282+github-actions[bot]@users.noreply.github.com"',
+    );
+    expect(tplRaw).not.toContain('sap-tutorials-bot@users.noreply.github.com');
+
     const cleanupSection = tplRaw.slice(
       tplRaw.indexOf('cleanup-staged-rules:'),
       tplRaw.indexOf('fork-rules-guard:'),
     );
     expect(cleanupSection).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+    expect(cleanupSection).toContain(
+      "CAP_BASE_URL: ${{ secrets.CAP_BASE_URL || vars.CAP_BASE_URL || 'https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com' }}",
+    );
     expect(cleanupSection).toContain('git diff --name-only "$BASE_SHA...$HEAD_SHA"');
     expect(cleanupSection).not.toContain('|| true');
 
