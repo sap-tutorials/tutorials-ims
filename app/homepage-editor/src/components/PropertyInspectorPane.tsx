@@ -54,9 +54,16 @@ export default function PropertyInspectorPane() {
             <Button
               icon={duplicateIcon}
               design="Transparent"
-              tooltip="Duplicate section"
+              tooltip={
+                BLOCK_REGISTRY[selected.type]?.singleton
+                  ? 'Singleton system band cannot be duplicated'
+                  : 'Duplicate section'
+              }
               accessibleName="Duplicate section"
-              disabled={present.sections.length >= 30}
+              disabled={
+                present.sections.length >= 30 ||
+                Boolean(BLOCK_REGISTRY[selected.type]?.singleton)
+              }
               data-testid="btn-duplicate-section"
               onClick={() => duplicateSection(selected.id)}
             />

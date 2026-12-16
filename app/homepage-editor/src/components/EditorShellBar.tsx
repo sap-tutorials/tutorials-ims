@@ -73,16 +73,8 @@ export default function EditorShellBar() {
   const handleWorkspaceChange: SelectPropTypes['onChange'] = (e) => {
     const nextSlug = e.detail.selectedOption?.dataset.slug as PageSlug | undefined;
     if (!nextSlug || nextSlug === activePageSlug) return;
-    if (
-      activeMeta?.isDirty &&
-      typeof window !== 'undefined' &&
-      !window.confirm(
-        'You have unsaved draft changes on this workspace. Switch workspace anyway? (Local edits stay in session memory.)',
-      )
-    ) {
-      e.preventDefault();
-      return;
-    }
+    // Unsaved edits for every workspace remain preserved in session memory
+    // (`documentsBySlug`), so switching workspaces never discards work.
     selectWorkspace(nextSlug);
   };
 

@@ -7,6 +7,15 @@ import CanvasStagePane from './components/CanvasStagePane';
 import PropertyInspectorPane from './components/PropertyInspectorPane';
 import { useEditorStore } from './store/useEditorStore';
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'ui5-input' || tag === 'ui5-textarea') {
+    return true;
+  }
+  return target.isContentEditable;
+}
+
 export default function App() {
   const notice = useEditorStore((s) => s.notice);
   const clearNotice = useEditorStore((s) => s.clearNotice);
@@ -32,15 +41,23 @@ export default function App() {
       if (!mod) return;
       const key = e.key.toLowerCase();
 
+      if (key === 's') {
+        e.preventDefault();
+        saveDraftLocal();
+        return;
+      }
+
+      // Preserve native text undo/redo when focus is inside an editable input
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) {
+        return;
+      }
+
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if ((key === 'z' && e.shiftKey) || key === 'y') {
         e.preventDefault();
         redo();
-      } else if (key === 's') {
-        e.preventDefault();
-        saveDraftLocal();
       }
     };
     window.addEventListener('keydown', onKeyDown);

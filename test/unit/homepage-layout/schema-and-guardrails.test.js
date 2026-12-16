@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   BLOCK_REGISTRY,
   CARD_BADGES,
@@ -118,7 +119,11 @@ describe('@tutorials/homepage-layout — schema, palettes, 8-workspace defaults 
         'vbscript:msgbox(1)',
         '//evil.example.com/phish',
         '/../../etc/passwd',
+        '/%2e%2e/etc/passwd',
+        '/foo/%2e%2e/bar',
+        '/%5cevil',
         '/foo\\bar',
+        'https://user:pass@example.com/secret',
         'relative/path',
         '',
       ];
@@ -251,6 +256,44 @@ describe('@tutorials/homepage-layout — schema, palettes, 8-workspace defaults 
 
       const res = validateHomepageLayoutDocument(learnDoc);
       expect(res.valid).toBe(true);
+    });
+
+    it('sanitizes and skips invalid legacy shelfRows without throwing during cold-start seed', () => {
+      const skipped = [];
+      const doc = createDefaultWorkspaceDocument('verb-build', {
+        shelfRows: [
+          {
+            ID: 'bad-http',
+            verb: 'BUILD',
+            shelf: 'START_HERE',
+            title: 'Legacy HTTP Link',
+            url: 'http://legacy.example.com',
+            isActive: true,
+          },
+          {
+            ID: 'good-sanitized',
+            verb: 'BUILD',
+            shelf: 'START_HERE',
+            title: 'T'.repeat(150),
+            url: 'https://cap.cloud.sap',
+            badge: 'UNKNOWN_LEGACY_BADGE',
+            personaTags: ['role:developer', 'cloud:aws'],
+            isActive: true,
+          },
+        ],
+        onSkippedRow: (info) => skipped.push(info),
+      });
+
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0].reason).toContain('unsafe url');
+      const startHere = doc.sections.find(
+        (s) => s.type === 'verb-canonical-shelf' && s.shelfKey === 'START_HERE',
+      );
+      expect(startHere.items).toHaveLength(1);
+      expect(startHere.items[0].title).toHaveLength(120);
+      expect(startHere.items[0].personaTags).toEqual(['role:developer']);
+      expect(startHere.items[0].badge).toBeUndefined();
+      expect(validateHomepageLayoutDocument(doc).valid).toBe(true);
     });
   });
 
@@ -441,6 +484,106 @@ describe('@tutorials/homepage-layout — schema, palettes, 8-workspace defaults 
         errRes.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.INVALID_SCHEDULE_WINDOW),
       ).toBe(true);
     });
+
+    it('applies Zod defaults before semantic checks when optional fields like dataMode/variant are omitted', () => {
+      const doc = createDefaultWorkspaceDocument('home');
+      doc.sections.push({
+        id: generateUuid(),
+        type: 'custom-shelf',
+        title: 'Omitted Defaults Shelf',
+      });
+
+      const res = validateHomepageLayoutDocument(doc);
+      expect(res.canPublish).toBe(false);
+      expect(res.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.EMPTY_MANUAL_SHELF)).toBe(
+        true,
+      );
+
+      // Omitting dynamicRule on a dynamic shelf also blocks with EMPTY_DYNAMIC_SHELF
+      const doc2 = createDefaultWorkspaceDocument('home');
+      doc2.sections.push({
+        id: generateUuid(),
+        type: 'custom-shelf',
+        title: 'Missing Dynamic Rule',
+        dataMode: 'dynamic',
+      });
+      const res2 = validateHomepageLayoutDocument(doc2);
+      expect(res2.canPublish).toBe(false);
+      expect(res2.diagnostics.some((d) => d.code === DIAGNOSTIC_CODES.EMPTY_DYNAMIC_SHELF)).toBe(
+        true,
+      );
+    });
+
+    it('rejects duplicate section IDs, duplicate slotIds, and BLOCK_REGISTRY allowedPages/singleton violations', () => {
+      const doc = createDefaultWorkspaceDocument('home');
+      const hero = doc.sections.find((s) => s.type === 'hero-banner');
+      const shelf1 = createDefaultSection('custom-shelf');
+      const shelf2 = createDefaultSection('custom-shelf');
+      // Duplicate slotId across two shelves
+      shelf2.manualItems[0].slotId = shelf1.manualItems[0].slotId;
+      // Duplicate section id
+      const dupHero = { ...hero };
+      // Second singleton verb-spine + verb-only block on home
+      const secondSpine = createDefaultSection('verb-spine');
+      const illegalVerbShelf = createDefaultSection('verb-canonical-shelf');
+
+      doc.sections.push(shelf1, shelf2, dupHero, secondSpine, illegalVerbShelf);
+      const res = validateHomepageLayoutDocument(doc);
+      expect(res.canPublish).toBe(false);
+
+      const schemaMsgs = res.diagnostics
+        .filter((d) => d.code === DIAGNOSTIC_CODES.SCHEMA_INVALID)
+        .map((d) => d.message);
+      expect(schemaMsgs.some((m) => m.includes('Duplicate section id'))).toBe(true);
+      expect(schemaMsgs.some((m) => m.includes('Duplicate card slotId'))).toBe(true);
+      expect(schemaMsgs.some((m) => m.includes('Singleton section type "verb-spine"'))).toBe(true);
+      expect(schemaMsgs.some((m) => m.includes('only allowed on verb-*'))).toBe(true);
+    });
+
+    it('validates internal links against plain arrays, mixed-case Sets, unknown static routes, campaignWindow, and invalid schedule clock', () => {
+      const doc = createDefaultWorkspaceDocument('home');
+      const hero = doc.sections.find((s) => s.type === 'hero-banner');
+      hero.primaryCta = { label: 'OK', href: '/tutorials/CAP-Node-Quickstart/' };
+      hero.secondaryCta = { label: 'Typo', href: '/typo-page/' };
+      hero.campaignWindow = {
+        startsAt: '2026-12-20T12:00:00Z',
+        endsAt: '2026-12-19T12:00:00Z',
+      };
+
+      const res = validateHomepageLayoutDocument(doc, {
+        knownInternalSlugs: {
+          tutorials: new Set(['CAP-Node-Quickstart']),
+          missions: ['intro-mission'],
+        },
+        scheduleWindow: {
+          now: 'not-a-valid-date',
+          publishAt: '2026-12-25T00:00:00Z',
+        },
+      });
+
+      expect(res.canPublish).toBe(false);
+      // Mixed-case tutorial slug matched case-insensitively (NOT flagged)
+      expect(
+        res.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.BROKEN_INTERNAL_LINK &&
+            d.fieldPath.includes('primaryCta'),
+        ),
+      ).toBe(false);
+      // Unknown static route /typo-page/ IS flagged
+      expect(
+        res.diagnostics.some(
+          (d) =>
+            d.code === DIAGNOSTIC_CODES.BROKEN_INTERNAL_LINK &&
+            d.fieldPath.includes('secondaryCta'),
+        ),
+      ).toBe(true);
+      // Both campaignWindow and invalid schedule clock emit INVALID_SCHEDULE_WINDOW
+      const schedErrors = res.diagnostics.filter(
+        (d) => d.code === DIAGNOSTIC_CODES.INVALID_SCHEDULE_WINDOW,
+      );
+      expect(schedErrors.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   describe('Shared bundle packaging (srv only)', () => {
@@ -455,7 +598,7 @@ describe('@tutorials/homepage-layout — schema, palettes, 8-workspace defaults 
         false,
       );
 
-      const mod = await import(`file://${srvBundle.replace(/\\/g, '/')}`);
+      const mod = await import(pathToFileURL(srvBundle).href);
       expect(typeof mod.validateHomepageLayoutDocument).toBe('function');
       expect(typeof mod.createDefaultWorkspaceDocument).toBe('function');
       expect(mod.PAGE_SLUGS).toHaveLength(8);

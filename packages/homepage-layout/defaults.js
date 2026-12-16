@@ -14,11 +14,26 @@
 // revisions on restart/redeploy.
 
 import {
+  CARD_BADGES,
+  HOMEPAGE_LINK_STATUSES,
   HOMEPAGE_SHELF_KEYS,
   HomepageLayoutDocumentSchema,
+  isSafeHref,
+  KNOWN_PERSONA_TAGS,
   PAGE_SLUGS,
   PAGE_WORKSPACE_BY_SLUG,
 } from './schema.js';
+
+const VALID_BADGE_SET = new Set(CARD_BADGES);
+const VALID_LINK_STATUS_SET = new Set(HOMEPAGE_LINK_STATUSES);
+const VALID_PERSONA_TAG_SET = new Set(KNOWN_PERSONA_TAGS);
+
+function clampStr(value, max) {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
 
 /**
  * Deterministic UUID generator scoped to seed fixtures so cold-start seeding
@@ -518,31 +533,77 @@ export function createAiEditorialCalloutSection() {
 
 /**
  * Maps a raw HomepageShelves row (from DB or starter defaults) into a valid
- * CanonicalShelfSlot object.
+ * CanonicalShelfSlot object. Sanitizes legacy string lengths / persona tags
+ * and returns `null` (never throwing) if a legacy row has an unusable URL or
+ * missing title so a single bad DB row cannot crash cold-start seeding.
+ *
  * @param {object} row
  * @param {number} pageIdx
  * @param {number} sectionIdx
  * @param {number} slotIdx
+ * @param {(info: { reason: string, row: object }) => void} [onSkippedRow]
  */
-function mapShelfRowToCanonicalSlot(row, pageIdx, sectionIdx, slotIdx) {
+function mapShelfRowToCanonicalSlot(row, pageIdx, sectionIdx, slotIdx, onSkippedRow) {
+  if (!row || typeof row !== 'object') {
+    onSkippedRow?.({ reason: 'non-object row', row });
+    return null;
+  }
+  const title = clampStr(row.title, 120);
+  if (!title) {
+    onSkippedRow?.({ reason: 'missing title', row });
+    return null;
+  }
+  const url = typeof row.url === 'string' ? row.url.trim() : '';
+  if (!isSafeHref(url)) {
+    onSkippedRow?.({ reason: `unsafe url "${url}"`, row });
+    return null;
+  }
+
+  const description = clampStr(row.description, 280);
+  const tagline = clampStr(row.tagline, 140);
+  const whyItMatters = clampStr(row.whyItMatters, 800);
+  const badge =
+    row.badge === null
+      ? null
+      : typeof row.badge === 'string' && VALID_BADGE_SET.has(row.badge)
+        ? row.badge
+        : undefined;
+  const linkStatus =
+    typeof row.linkStatus === 'string' && VALID_LINK_STATUS_SET.has(row.linkStatus)
+      ? row.linkStatus
+      : 'UNKNOWN';
+  const linkStatusOverride =
+    row.linkStatusOverride === null
+      ? null
+      : typeof row.linkStatusOverride === 'string' &&
+          VALID_LINK_STATUS_SET.has(row.linkStatusOverride)
+        ? row.linkStatusOverride
+        : undefined;
+  const personaTags = Array.isArray(row.personaTags)
+    ? row.personaTags.filter((t) => typeof t === 'string' && VALID_PERSONA_TAG_SET.has(t))
+    : [];
+  const personaHidden = Array.isArray(row.personaHidden)
+    ? row.personaHidden.filter((t) => typeof t === 'string' && VALID_PERSONA_TAG_SET.has(t))
+    : [];
+
   return {
     slotId: seedUuid(pageIdx, sectionIdx, slotIdx + 1),
-    ...(row.ID ? { shelfEntryId: String(row.ID) } : {}),
-    title: row.title,
-    url: row.url,
-    ...(row.description ? { description: row.description } : {}),
-    ...(row.badge !== undefined ? { badge: row.badge } : {}),
-    isExternal: row.isExternal !== undefined ? Boolean(row.isExternal) : row.url.startsWith('https://'),
+    ...(row.ID ? { shelfEntryId: String(row.ID).slice(0, 64) } : {}),
+    title,
+    url,
+    ...(description ? { description } : {}),
+    ...(badge !== undefined ? { badge } : {}),
+    isExternal: row.isExternal !== undefined ? Boolean(row.isExternal) : url.startsWith('https://'),
     isActive: row.isActive !== undefined ? Boolean(row.isActive) : true,
     requiresLogin: Boolean(row.requiresLogin),
-    sortOrder: typeof row.sortOrder === 'number' ? row.sortOrder : (slotIdx + 1) * 10,
-    ...(row.tagline ? { tagline: row.tagline } : {}),
-    ...(row.whyItMatters ? { whyItMatters: row.whyItMatters } : {}),
-    linkStatus: row.linkStatus || 'UNKNOWN',
-    ...(row.linkStatusOverride !== undefined ? { linkStatusOverride: row.linkStatusOverride } : {}),
-    personaTags: Array.isArray(row.personaTags) ? row.personaTags : [],
-    personaWeight: typeof row.personaWeight === 'number' ? row.personaWeight : 0,
-    personaHidden: Array.isArray(row.personaHidden) ? row.personaHidden : [],
+    sortOrder: Number.isInteger(row.sortOrder) ? row.sortOrder : (slotIdx + 1) * 10,
+    ...(tagline ? { tagline } : {}),
+    ...(whyItMatters ? { whyItMatters } : {}),
+    linkStatus,
+    ...(linkStatusOverride !== undefined ? { linkStatusOverride } : {}),
+    personaTags,
+    personaWeight: Number.isInteger(row.personaWeight) ? row.personaWeight : 0,
+    personaHidden,
     overrides: {},
   };
 }
@@ -568,7 +629,7 @@ export function createDefaultHomeDocument() {
         personaHidden: [],
         theme: 'sap-blue-deep',
         badgeText: 'EVENT',
-        message: 'Devtoberfest live status banner — hydrated automatically from event config.',
+        message: 'Join SAP Devtoberfest for hands-on tutorials, talks, and coding challenges.',
         ctaLabel: 'Explore Devtoberfest',
         ctaHref: '/devtoberfest/',
         dismissible: true,
@@ -582,7 +643,7 @@ export function createDefaultHomeDocument() {
         personaHidden: [],
         theme: 'sap-sapphire-blue-pink',
         badgeText: 'SAP TECHED',
-        message: 'SAP TechEd live status banner — hydrated automatically from event config.',
+        message: 'Explore SAP TechEd sessions, hands-on workshops, and live schedules.',
         ctaLabel: 'View Schedule',
         ctaHref: '/teched/',
         dismissible: true,
@@ -728,9 +789,11 @@ export function createDefaultVerbDocument(pageSlug, options = {}) {
       shelfKey,
       variant: 'compact-link-list',
       density: 'comfortable',
-      items: rawRows.map((row, idx) =>
-        mapShelfRowToCanonicalSlot(row, meta.pageIdx, thisSectionIdx, idx),
-      ),
+      items: rawRows
+        .map((row, idx) =>
+          mapShelfRowToCanonicalSlot(row, meta.pageIdx, thisSectionIdx, idx, options.onSkippedRow),
+        )
+        .filter(Boolean),
     });
   }
 

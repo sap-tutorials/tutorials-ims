@@ -26,6 +26,7 @@ import {
   isLegacyDisallowedTheme,
 } from './palettes.js';
 import {
+  BLOCK_REGISTRY,
   HomepageLayoutDocumentSchema,
   isSafeHref,
   isValidIsoDatetime,
@@ -92,7 +93,36 @@ const KNOWN_STATIC_INTERNAL_ROUTES = new Set([
   '/teched/schedule/',
   '/teched/calendar/',
   '/whats-new/',
+  '/ontology/',
+  '/explore/',
 ]);
+
+// Multi-segment dynamic route prefixes whose slugs are not enumerated in
+// knownInternalSlugs (e.g. /topics/cap/, /authors/octocat/, /channels/slug/).
+const DYNAMIC_UNCHECKED_PREFIXES = new Set([
+  'topics',
+  'authors',
+  'channels',
+  'developer-advocates',
+  'puzzles',
+  'images',
+  'img',
+]);
+
+function normalizeSlugSet(input) {
+  if (!input) return null;
+  if (input instanceof Set) {
+    const out = new Set();
+    for (const s of input) {
+      if (typeof s === 'string') out.add(s.toLowerCase());
+    }
+    return out;
+  }
+  if (Array.isArray(input)) {
+    return new Set(input.filter((s) => typeof s === 'string').map((s) => s.toLowerCase()));
+  }
+  return null;
+}
 
 /**
  * Resolve an internal link against optional knownInternalSlugs or resolver callback.
@@ -123,24 +153,36 @@ function checkInternalHrefExists(href, options) {
   const normalized = cleanPath.endsWith('/') ? cleanPath : `${cleanPath}/`;
   if (KNOWN_STATIC_INTERNAL_ROUTES.has(normalized)) return true;
 
-  const toSet = (v) => (v instanceof Set ? v : Array.isArray(v) ? new Set(v.map((s) => s.toLowerCase())) : null);
-
-  const matchEntity = /^\/(tutorials|missions|groups|concepts)\/([a-z0-9][a-z0-9._-]*)\/?$/i.exec(cleanPath);
+  const matchEntity =
+    /^\/(tutorials|missions|groups|concepts)\/([a-z0-9][a-z0-9._-]*)\/?$/i.exec(cleanPath);
   if (matchEntity) {
     const kind = matchEntity[1].toLowerCase();
     const slug = matchEntity[2].toLowerCase();
-    const set = toSet(slugs[kind]);
+    const set = normalizeSlugSet(slugs[kind]);
     if (set) {
       return set.has(slug);
     }
+    return true;
   }
 
-  return true;
+  const firstSeg = cleanPath.replace(/^\/+/, '').split('/')[0];
+  if (DYNAMIC_UNCHECKED_PREFIXES.has(firstSeg)) {
+    return true;
+  }
+
+  // Unknown static route not in KNOWN_STATIC_INTERNAL_ROUTES (e.g. /typo-page/)
+  return false;
 }
 
 /**
  * Validate a HomepageLayoutDocument with both client-side and optional
  * server-backed guardrails.
+ *
+ * Runs Zod `safeParse` FIRST so omitted schema defaults (`dataMode: 'manual'`,
+ * `variant: 'highlight-grid-3'`, `visible: true`, `fallbackMode`, etc.) are
+ * always materialized before semantic guardrails execute. When the document
+ * fails schema parsing, semantic guardrails still run against the raw object
+ * with explicit default fallbacks so targeted diagnostic codes surface clearly.
  *
  * @param {unknown} doc
  * @param {{
@@ -212,7 +254,11 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     checkHardLength(overrides.ctaLabelOverride, HARD_LIMITS.ctaLabel, `${basePath}.ctaLabelOverride`, 'Card CTA label override', sectionId, slotId);
     checkHardLength(overrides.imageAlt, HARD_LIMITS.imageAlt, `${basePath}.imageAlt`, 'Image alt text', sectionId, slotId);
 
-    if (typeof overrides.titleOverride === 'string' && overrides.titleOverride.length > SOFT_CARD_TITLE_MAX && overrides.titleOverride.length <= HARD_LIMITS.cardTitle) {
+    if (
+      typeof overrides.titleOverride === 'string' &&
+      overrides.titleOverride.length > SOFT_CARD_TITLE_MAX &&
+      overrides.titleOverride.length <= HARD_LIMITS.cardTitle
+    ) {
       pushDiag({
         code: DIAGNOSTIC_CODES.CHAR_TRUNCATION_SOFT,
         severity: 'warning',
@@ -246,7 +292,14 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
         ? new Date(options.scheduleWindow.now).getTime()
         : Date.now();
 
-    if (!publishAt || !isValidIsoDatetime(publishAt)) {
+    if (Number.isNaN(nowMs)) {
+      pushDiag({
+        code: DIAGNOSTIC_CODES.INVALID_SCHEDULE_WINDOW,
+        severity: 'error',
+        fieldPath: 'scheduleWindow.now',
+        message: 'Schedule reference clock (now) is invalid.',
+      });
+    } else if (!publishAt || !isValidIsoDatetime(publishAt)) {
       pushDiag({
         code: DIAGNOSTIC_CODES.INVALID_SCHEDULE_WINDOW,
         severity: 'error',
@@ -276,7 +329,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     }
   }
 
-  // 2. Basic root guard
+  // 2. Basic root guard + Zod parse first (so defaults are materialized!)
   if (!doc || typeof doc !== 'object') {
     pushDiag({
       code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
@@ -287,7 +340,8 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     return finalizeResult(diagnostics);
   }
 
-  const d = /** @type {Record<string, any>} */ (doc);
+  const parsed = HomepageLayoutDocumentSchema.safeParse(doc);
+  const d = /** @type {Record<string, any>} */ (parsed.success ? parsed.data : doc);
 
   // SEO meta checks
   if (d.seoMeta && typeof d.seoMeta === 'object') {
@@ -296,15 +350,87 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
   }
 
   const sections = Array.isArray(d.sections) ? d.sections : [];
+  const isHomePage = d.pageSlug === 'home';
+  const isVerbPage = typeof d.pageSlug === 'string' && d.pageSlug.startsWith('verb-');
+  const seenSectionIds = new Set();
+  const seenSlotIds = new Set();
+  const singletonCounts = new Map();
   let verbCanonicalActiveCount = 0;
 
-  // 3. Semantic per-section checks (emit targeted guardrail codes before Zod fallback)
+  const trackSlotId = (slotId, fieldPath, sectionId) => {
+    if (typeof slotId !== 'string' || !slotId) return;
+    if (seenSlotIds.has(slotId)) {
+      pushDiag({
+        code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
+        severity: 'error',
+        sectionId,
+        slotId,
+        fieldPath,
+        message: `Duplicate card slotId "${slotId}" detected across layout document.`,
+      });
+    } else {
+      seenSlotIds.add(slotId);
+    }
+  };
+
+  // 3. Semantic per-section checks (on Zod-defaulted document when valid, or raw with fallbacks)
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i];
     if (!sec || typeof sec !== 'object') continue;
     const sectionId = typeof sec.id === 'string' ? sec.id : undefined;
     const base = `sections[${i}]`;
     const isVisible = sec.visible !== false;
+
+    // Section ID uniqueness
+    if (sectionId) {
+      if (seenSectionIds.has(sectionId)) {
+        pushDiag({
+          code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
+          severity: 'error',
+          sectionId,
+          fieldPath: `${base}.id`,
+          message: `Duplicate section id "${sectionId}" detected in layout document.`,
+        });
+      } else {
+        seenSectionIds.add(sectionId);
+      }
+    }
+
+    // BLOCK_REGISTRY allowedPages & singleton enforcement
+    const reg = typeof sec.type === 'string' ? BLOCK_REGISTRY[sec.type] : undefined;
+    if (reg) {
+      if (isHomePage && reg.allowedPages === 'verb') {
+        pushDiag({
+          code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
+          severity: 'error',
+          sectionId,
+          fieldPath: `${base}.type`,
+          message: `Section type "${sec.type}" is only allowed on verb-* workspaces, not "home".`,
+        });
+      } else if (isVerbPage && reg.allowedPages === 'home') {
+        pushDiag({
+          code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
+          severity: 'error',
+          sectionId,
+          fieldPath: `${base}.type`,
+          message: `Section type "${sec.type}" is only allowed on the "home" workspace, not "${d.pageSlug}".`,
+        });
+      }
+
+      if (reg.singleton) {
+        const count = (singletonCounts.get(sec.type) || 0) + 1;
+        singletonCounts.set(sec.type, count);
+        if (count > 1) {
+          pushDiag({
+            code: DIAGNOSTIC_CODES.SCHEMA_INVALID,
+            severity: 'error',
+            sectionId,
+            fieldPath: `${base}.type`,
+            message: `Singleton section type "${sec.type}" may appear at most once per workspace.`,
+          });
+        }
+      }
+    }
 
     // Campaign window check on any section
     if (sec.campaignWindow && typeof sec.campaignWindow === 'object') {
@@ -393,6 +519,9 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     }
 
     if (sec.type === 'custom-shelf') {
+      const dataMode = sec.dataMode ?? 'manual';
+      const variant = sec.variant ?? 'highlight-grid-3';
+
       checkHardLength(sec.title, HARD_LIMITS.shelfTitle, `${base}.title`, 'Shelf title', sectionId);
       checkHardLength(sec.subtitle, HARD_LIMITS.shelfSubtitle, `${base}.subtitle`, 'Shelf subtitle', sectionId);
       if (sec.viewAll) {
@@ -404,6 +533,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
       for (let j = 0; j < manualItems.length; j++) {
         const slot = manualItems[j];
         const slotId = typeof slot?.slotId === 'string' ? slot.slotId : undefined;
+        trackSlotId(slotId, `${base}.manualItems[${j}].slotId`, sectionId);
         checkHref(slot?.customUrl, `${base}.manualItems[${j}].customUrl`, sectionId, slotId);
         checkCardOverrides(slot?.overrides, `${base}.manualItems[${j}].overrides`, sectionId, slotId);
       }
@@ -414,12 +544,13 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
       for (let j = 0; j < fallbackItems.length; j++) {
         const slot = fallbackItems[j];
         const slotId = typeof slot?.slotId === 'string' ? slot.slotId : undefined;
+        trackSlotId(slotId, `${base}.dynamicRule.fallbackItems[${j}].slotId`, sectionId);
         checkHref(slot?.customUrl, `${base}.dynamicRule.fallbackItems[${j}].customUrl`, sectionId, slotId);
         checkCardOverrides(slot?.overrides, `${base}.dynamicRule.fallbackItems[${j}].overrides`, sectionId, slotId);
       }
 
       let resolvedCount = 0;
-      if (sec.dataMode === 'manual') {
+      if (dataMode === 'manual') {
         resolvedCount = manualItems.length;
         if (isVisible && resolvedCount === 0) {
           pushDiag({
@@ -430,7 +561,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
             message: `Visible manual shelf "${sec.title || sectionId || 'Untitled'}" has 0 curated items.`,
           });
         }
-      } else if (sec.dataMode === 'dynamic') {
+      } else if (dataMode === 'dynamic') {
         const hasResolvedCount =
           options.dynamicShelfCounts &&
           sectionId &&
@@ -465,7 +596,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
         }
       }
 
-      if (isVisible && sec.variant === 'highlight-grid-3' && resolvedCount > 0 && resolvedCount < 3) {
+      if (isVisible && variant === 'highlight-grid-3' && resolvedCount > 0 && resolvedCount < 3) {
         pushDiag({
           code: DIAGNOSTIC_CODES.UNDERFILLED_GRID,
           severity: 'warning',
@@ -477,6 +608,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     }
 
     if (sec.type === 'verb-canonical-shelf') {
+      const variant = sec.variant ?? 'compact-link-list';
       checkHardLength(sec.titleOverride, HARD_LIMITS.shelfTitle, `${base}.titleOverride`, 'Shelf title override', sectionId);
       checkHardLength(sec.subtitleOverride, HARD_LIMITS.shelfSubtitle, `${base}.subtitleOverride`, 'Shelf subtitle override', sectionId);
 
@@ -489,6 +621,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
         const slotId = typeof slot.slotId === 'string' ? slot.slotId : undefined;
         const slotPath = `${base}.items[${j}]`;
 
+        trackSlotId(slotId, `${slotPath}.slotId`, sectionId);
         checkHardLength(slot.title, HARD_LIMITS.cardTitle, `${slotPath}.title`, 'Shelf link title', sectionId, slotId);
         checkHref(slot.url, `${slotPath}.url`, sectionId, slotId);
         checkCardOverrides(slot.overrides, `${slotPath}.overrides`, sectionId, slotId);
@@ -540,7 +673,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
         }
       }
 
-      if (isVisible && sec.variant === 'highlight-grid-3' && shelfActiveCount > 0 && shelfActiveCount < 3) {
+      if (isVisible && variant === 'highlight-grid-3' && shelfActiveCount > 0 && shelfActiveCount < 3) {
         pushDiag({
           code: DIAGNOSTIC_CODES.UNDERFILLED_GRID,
           severity: 'warning',
@@ -577,7 +710,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
   }
 
   // 4. Verb page canonical shelf invariant (mirrors scripts/check-verb-shelves.cjs: >= 1 active row per verb)
-  if (typeof d.pageSlug === 'string' && d.pageSlug.startsWith('verb-') && verbCanonicalActiveCount === 0) {
+  if (isVerbPage && verbCanonicalActiveCount === 0) {
     pushDiag({
       code: DIAGNOSTIC_CODES.VERB_CANONICAL_EMPTY,
       severity: 'error',
@@ -586,8 +719,7 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
     });
   }
 
-  // 5. Run full Zod structural validation to catch any remaining schema issues
-  const parsed = HomepageLayoutDocumentSchema.safeParse(doc);
+  // 5. Append any remaining Zod structural validation issues not already reported
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       const pathStr = formatZodPath(issue.path);
@@ -600,7 +732,6 @@ export function validateHomepageLayoutDocument(doc, options = {}) {
           ? sections[secIdx].id
           : undefined;
 
-      // Avoid duplicating diagnostics already emitted with a more specific code
       const alreadyReported = diagnostics.some(
         (existing) => existing.severity === 'error' && existing.fieldPath === pathStr,
       );

@@ -271,8 +271,9 @@ export const IsoDatetimeSchema = z
 /**
  * Strict safe URL / href check:
  * - Root-relative internal paths starting with `/` (rejects protocol-relative `//`,
- *   directory traversal `..`, backslashes, and control characters).
- * - Absolute `https://` URLs with a valid hostname.
+ *   directory traversal `..` including percent-encoded `%2e%2e`, backslashes / `%5c`,
+ *   and control characters).
+ * - Absolute `https://` URLs with a valid hostname and no embedded credentials.
  * - Rejects `http://`, `javascript:`, `data:`, `vbscript:`, etc.
  *
  * @param {unknown} value
@@ -287,15 +288,25 @@ export function isSafeHref(value) {
   if (trimmed.startsWith('/')) {
     if (trimmed.startsWith('//')) return false;
     if (trimmed.includes('\\')) return false;
-    // Reject path traversal segments
+    // Reject literal and percent-encoded path traversal or backslashes
     const pathOnly = trimmed.split(/[?#]/, 1)[0];
+    let decoded;
+    try {
+      decoded = decodeURIComponent(pathOnly);
+    } catch {
+      return false;
+    }
+    if (decoded.includes('\\') || decoded.startsWith('//')) return false;
     if (pathOnly.split('/').some((seg) => seg === '..')) return false;
+    if (decoded.split('/').some((seg) => seg === '..')) return false;
     return true;
   }
   if (trimmed.startsWith('https://')) {
     try {
       const parsed = new URL(trimmed);
-      return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+      if (parsed.protocol !== 'https:' || !parsed.hostname) return false;
+      if (parsed.username || parsed.password) return false;
+      return true;
     } catch {
       return false;
     }

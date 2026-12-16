@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  BLOCK_REGISTRY,
   createAllDefaultWorkspaceDocuments,
   createDefaultSection,
   createDefaultWorkspaceDocument,
@@ -64,6 +65,7 @@ export interface CommitOptions {
 export interface EditorStoreState {
   activePageSlug: PageSlug;
   documentsBySlug: Record<PageSlug, HomepageLayoutDocument>;
+  savedDocumentsBySlug: Record<PageSlug, HomepageLayoutDocument>;
   workspaceMetaBySlug: Record<PageSlug, WorkspaceMetadata>;
 
   // Undo / Redo stacks for the active workspace (max 100 entries)
@@ -124,7 +126,18 @@ export interface EditorStoreState {
   setCapabilities: (caps: Partial<EditorCapabilities>) => void;
   setEditorAllowAdminPublish: (allow: boolean) => void;
 
+  /**
+   * PR 1 shell placeholder for Save Draft: informs the editor that CAP
+   * persistence wires in PR 4 without falsely clearing `isDirty` (preserving
+   * the `beforeunload` unsaved-changes guard).
+   */
   saveDraftLocal: () => void;
+  /**
+   * Records a persisted draft checkpoint (invoked by PR 4 CAP `saveHomepageDraft`
+   * on HTTP 200) and updates `savedDocumentsBySlug` so subsequent Undo/Redo
+   * accurately recomputes `isDirty`.
+   */
+  markDraftPersisted: (draftRevision?: number, savedAt?: string) => void;
   setNotice: (notice: EditorNotice | null) => void;
   clearNotice: () => void;
   resetActiveWorkspaceToDefault: () => void;
@@ -157,13 +170,55 @@ function defaultCapabilities(): EditorCapabilities {
   };
 }
 
+function isBlockAllowedOnPage(type: LayoutSection['type'], pageSlug: PageSlug): boolean {
+  const reg = BLOCK_REGISTRY[type];
+  if (!reg) return false;
+  if (reg.allowedPages === 'all') return true;
+  if (reg.allowedPages === 'home') return pageSlug === 'home';
+  return pageSlug.startsWith('verb-');
+}
+
+/**
+ * Deep-clone a section with a fresh section `id` AND freshly generated `slotId`s
+ * for every nested card slot (manualItems, dynamicRule.fallbackItems, canonical items).
+ */
+function cloneSectionWithFreshIds(section: LayoutSection): LayoutSection {
+  const cloned = structuredClone(section);
+  cloned.id = generateUuid();
+
+  if (cloned.type === 'custom-shelf') {
+    cloned.manualItems = cloned.manualItems.map((slot) => ({
+      ...slot,
+      slotId: generateUuid(),
+    }));
+    if (cloned.dynamicRule) {
+      cloned.dynamicRule = {
+        ...cloned.dynamicRule,
+        fallbackItems: cloned.dynamicRule.fallbackItems.map((slot) => ({
+          ...slot,
+          slotId: generateUuid(),
+        })),
+      };
+    }
+  } else if (cloned.type === 'verb-canonical-shelf') {
+    cloned.items = cloned.items.map((slot) => ({
+      ...slot,
+      slotId: generateUuid(),
+    }));
+  }
+
+  return cloned;
+}
+
 function createInitialState(initialSlug: PageSlug = 'home') {
   const documentsBySlug = createAllDefaultWorkspaceDocuments();
+  const savedDocumentsBySlug = { ...documentsBySlug };
   const present = documentsBySlug[initialSlug];
   const workspaceMetaBySlug = buildInitialWorkspaceMeta();
   return {
     activePageSlug: initialSlug,
     documentsBySlug,
+    savedDocumentsBySlug,
     workspaceMetaBySlug,
     past: [] as HomepageLayoutDocument[],
     present,
@@ -229,6 +284,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
+    const isDirty = nextDoc !== state.savedDocumentsBySlug[slug];
 
     set({
       past: nextPast,
@@ -244,7 +300,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         ...state.workspaceMetaBySlug,
         [slug]: {
           ...prevMeta,
-          isDirty: true,
+          isDirty,
         },
       },
       validation: validateHomepageLayoutDocument(nextDoc),
@@ -300,19 +356,21 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   duplicateSection: (sectionId) => {
-    const newId = generateUuid();
-    get().commitDocumentChange((doc) => {
-      const idx = doc.sections.findIndex((s) => s.id === sectionId);
-      if (idx === -1 || doc.sections.length >= 30) return doc;
-      const clone: LayoutSection = {
-        ...structuredClone(doc.sections[idx]),
-        id: newId,
-      };
+    const state = get();
+    if (state.present.sections.length >= 30) return;
+    const idx = state.present.sections.findIndex((s) => s.id === sectionId);
+    if (idx === -1) return;
+
+    const source = state.present.sections[idx];
+    if (BLOCK_REGISTRY[source.type]?.singleton) return;
+
+    const clone = cloneSectionWithFreshIds(source);
+    state.commitDocumentChange((doc) => {
       const sections = [...doc.sections];
       sections.splice(idx + 1, 0, clone);
       return { ...doc, sections };
     });
-    set({ selectedSectionId: newId, selectedSlotId: null });
+    set({ selectedSectionId: clone.id, selectedSlotId: null });
   },
 
   removeSection: (sectionId) => {
@@ -337,6 +395,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   addSection: (type, insertAfterId) => {
     const state = get();
     if (state.present.sections.length >= 30) return;
+    if (!isBlockAllowedOnPage(type, state.activePageSlug)) return;
+    const reg = BLOCK_REGISTRY[type];
+    if (reg?.singleton && state.present.sections.some((s) => s.type === type)) {
+      return;
+    }
+
     const newSection = createDefaultSection(type);
     state.commitDocumentChange((doc) => {
       const sections = [...doc.sections];
@@ -360,6 +424,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const nextPast = state.past.slice(0, -1);
     const nextFuture = [state.present, ...state.future].slice(0, MAX_UNDO_HISTORY);
     const slug = state.activePageSlug;
+    const prevMeta = state.workspaceMetaBySlug[slug];
+    const isDirty = previous !== state.savedDocumentsBySlug[slug];
 
     set({
       past: nextPast,
@@ -370,6 +436,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       documentsBySlug: {
         ...state.documentsBySlug,
         [slug]: previous,
+      },
+      workspaceMetaBySlug: {
+        ...state.workspaceMetaBySlug,
+        [slug]: {
+          ...prevMeta,
+          isDirty,
+        },
       },
       selectedSectionId: previous.sections.some((s) => s.id === state.selectedSectionId)
         ? state.selectedSectionId
@@ -384,6 +457,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const [next, ...restFuture] = state.future;
     const nextPast = [...state.past, state.present].slice(-MAX_UNDO_HISTORY);
     const slug = state.activePageSlug;
+    const prevMeta = state.workspaceMetaBySlug[slug];
+    const isDirty = next !== state.savedDocumentsBySlug[slug];
 
     set({
       past: nextPast,
@@ -394,6 +469,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       documentsBySlug: {
         ...state.documentsBySlug,
         [slug]: next,
+      },
+      workspaceMetaBySlug: {
+        ...state.workspaceMetaBySlug,
+        [slug]: {
+          ...prevMeta,
+          isDirty,
+        },
       },
       selectedSectionId: next.sections.some((s) => s.id === state.selectedSectionId)
         ? state.selectedSectionId
@@ -455,20 +537,33 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   saveDraftLocal: () => {
     const state = get();
     const slug = state.activePageSlug;
+    // Do NOT clear `isDirty` until real CAP persistence lands in PR 4 so the
+    // browser `beforeunload` guard still protects unsaved edits on reload.
+    set({
+      notice: {
+        design: 'Information',
+        text: `Draft changes for "${slug}" are held in session memory. Backend CAP persistence (saveHomepageDraft) wires in PR 4.`,
+      },
+    });
+  },
+
+  markDraftPersisted: (draftRevision, savedAt) => {
+    const state = get();
+    const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
     set({
+      savedDocumentsBySlug: {
+        ...state.savedDocumentsBySlug,
+        [slug]: state.present,
+      },
       workspaceMetaBySlug: {
         ...state.workspaceMetaBySlug,
         [slug]: {
           ...prevMeta,
-          draftRevision: prevMeta.draftRevision + 1,
+          draftRevision: draftRevision ?? prevMeta.draftRevision + 1,
           isDirty: false,
-          lastSavedAt: new Date().toISOString(),
+          lastSavedAt: savedAt ?? new Date().toISOString(),
         },
-      },
-      notice: {
-        design: 'Positive',
-        text: `Draft saved locally for "${slug}" (rev ${prevMeta.draftRevision + 1}). Backend persistence wires in PR 4.`,
       },
     });
   },

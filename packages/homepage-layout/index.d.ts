@@ -439,19 +439,24 @@ export declare function safeParseLayoutDocument(
 // Defaults
 // ---------------------------------------------------------------------------
 
+export interface DefaultWorkspaceOptions {
+  shelfRows?: Array<Record<string, unknown>>;
+  onSkippedRow?: (info: { reason: string; row: Record<string, unknown> }) => void;
+}
+
 export declare function createAiEditorialCalloutSection(): EditorialCalloutSection;
 export declare function createDefaultHomeDocument(): HomepageLayoutDocument;
 export declare function createDefaultVerbDocument(
   pageSlug: Exclude<PageSlug, 'home'>,
-  options?: { shelfRows?: Array<Record<string, unknown>> },
+  options?: DefaultWorkspaceOptions,
 ): HomepageLayoutDocument;
 export declare function createDefaultWorkspaceDocument(
   pageSlug: PageSlug,
-  options?: { shelfRows?: Array<Record<string, unknown>> },
+  options?: DefaultWorkspaceOptions,
 ): HomepageLayoutDocument;
-export declare function createAllDefaultWorkspaceDocuments(options?: {
-  shelfRows?: Array<Record<string, unknown>>;
-}): Record<PageSlug, HomepageLayoutDocument>;
+export declare function createAllDefaultWorkspaceDocuments(
+  options?: DefaultWorkspaceOptions,
+): Record<PageSlug, HomepageLayoutDocument>;
 
 // ---------------------------------------------------------------------------
 // Validator
