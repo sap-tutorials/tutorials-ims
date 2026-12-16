@@ -64,6 +64,7 @@ export function renderTopicDetail(topic) {
     <header class="topic-detail__header">
       <h1 class="topic-detail__title">${esc(topic.label)}</h1>
       <p class="topic-detail__facet">${esc(topic.facet)}</p>
+      <p class="topic-detail__graph-link"><a href="/explore/?cluster=${esc(encodeURIComponent(topic.slug))}">Explore in Knowledge Graph →</a></p>
     </header>
     <section class="topic-tutorials" aria-labelledby="topic-tutorials-h">
       <h2 id="topic-tutorials-h">Tutorials</h2>

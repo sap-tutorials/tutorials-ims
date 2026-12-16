@@ -1,41 +1,23 @@
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+// app/explore/src/composables/useViewport.ts
 
-/**
- * Reactive viewport-mode tracker. Returns `isMobile` (true when viewport
- * matches `(max-width: 768px)`).
- *
- * Falls back to false in SSR / non-DOM contexts.
- */
+import { ref, onMounted, onUnmounted } from 'vue'
+
+const MOBILE_MAX = 768
+
 export function useViewport() {
-  const isMobile = ref(false)
+  const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < MOBILE_MAX : false)
 
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return { isMobile }
-  }
-
-  const mql = window.matchMedia('(max-width: 768px)')
-  isMobile.value = mql.matches
-
-  function onChange(e: MediaQueryListEvent) {
-    isMobile.value = e.matches
+  function update() {
+    isMobile.value = window.innerWidth < MOBILE_MAX
   }
 
   onMounted(() => {
-    // Browser API: addEventListener('change', cb) is the modern shape;
-    // addListener(cb) is the deprecated fallback for older Safari.
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onChange)
-    } else if (typeof (mql as any).addListener === 'function') {
-      (mql as any).addListener(onChange)
-    }
+    update()
+    window.addEventListener('resize', update, { passive: true })
   })
 
-  onBeforeUnmount(() => {
-    if (typeof mql.removeEventListener === 'function') {
-      mql.removeEventListener('change', onChange)
-    } else if (typeof (mql as any).removeListener === 'function') {
-      (mql as any).removeListener(onChange)
-    }
+  onUnmounted(() => {
+    window.removeEventListener('resize', update)
   })
 
   return { isMobile }

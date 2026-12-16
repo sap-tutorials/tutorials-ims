@@ -110,6 +110,12 @@ groups:
         icon: org-chart
         paletteLabel: Knowledge Graph Explorer
         keywords: [knowledge graph, kg, graph, concepts, map, network, explore, visualization]
+      - id: explore-ontology-studio
+        label: Ontology Studio
+        href: /ontology/
+        icon: database
+        paletteLabel: Ontology Studio — TBox OWL/SHACL schema viewer, sandbox & SPARQL scratchpad
+        keywords: [ontology, studio, owl, shacl, turtle, sparql, tbox, schema, kg, knowledge graph]
       - id: nav-explore-about
         label: About the Knowledge Graph
         href: /explore/about/

@@ -28,6 +28,7 @@
   <template v-if="state === 'ready' && data">
     <SidebarPanel
       :data="data"
+      :slug="slug"
       :data-dimmed="expanded ? 'true' : 'false'"
       @open-expanded="onOpen"
       @item-click="onItemClick"

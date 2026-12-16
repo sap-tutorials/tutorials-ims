@@ -1,73 +1,35 @@
-// srv/lib/kg-explore-data.js
+// packages/kg/kg-explore-data.js
 //
-// Pure helper that builds the /graph/explore-data payload — the same
-// JSON shape inlined into the /explore/ Hugo page for first-paint
-// hydration of the Sigma.js graph.
-//
-// Issue #446, Phase 3 Track 3-B PR 4/9.
-// Spec: docs/superpowers/specs/2026-06-27-446-knowledge-graph-phase3-design.md
+// Pure helper that builds the /graph/explore-data payload — the JSON shape
+// consumed by the /explore/ Knowledge Graph Explorer (#446, #3497).
 //
 // Why a separate helper from build-explore-data.js:
 // - kg-explore-data.js is the PURE function: input = a CDS db service,
-//   output = { nodes, edges, generatedAt }. No Express, no cache, no
-//   logging side-effects. Trivially unit-testable by mocking kgQuery().
+//   output = { nodes, edges, generatedAt, droppedBindings }. No Express, no
+//   cache, no HTTP side-effects. Trivially unit-testable by mocking kgQuery().
 // - build-explore-data.js is the Express handler wrapper: TTL cache,
-//   500 response on error, response logging.
-//
-// Entity type derivation:
-// The projection in srv/lib/kg-projection.js emits explicit rdf:type only
-// for Concepts. Tutorials/Missions/Groups/Products/Categories/Tags carry
-// no type triple — their entity-type is encoded in the IRI prefix (e.g.
-// .../tutorial/X → Tutorial). This helper derives type from the IRI prefix.
+//   feature-flag injection, 500 response on error, response logging.
 
 import { kgQuery } from './kg-sparql-client.js';
 import { KG_IRI_PREFIXES } from './kg-projection.js';
+import { EXPLORE_SHORT_BY_TYPE } from './kg-explore-registry.js';
 
 const KG_PREFIX = 'https://developers.sap.com/kg/';
 
-// Short node-id prefixes used to disambiguate the per-type graph nodes
-// in {id} (e.g. 't:cap-handlers' vs 'c:cap-handlers'). Kept here because
-// they're a presentation concern of the explore endpoint, not part of the
-// canonical IRI registry in kg-projection.js.
-//
-// Exported so a lockstep test in kg-explore-data-iri-types.test.js can
-// assert this map stays in sync with KG_IRI_PREFIXES.
-export const SHORT_BY_TYPE = Object.freeze({
-  tutorial: 't',
-  concept:  'c',
-  mission:  'm',
-  group:    'g',
-  product:  'p',
-  category: 'k',
-  tag:      'x',
-  'learning-journey': 'lj',  // Phase 4.1 (#447). Without this entry,
-  // parseEntityIri() would return id 'undefined:slug' once the projection
-  // starts emitting learning-journey triples — caught by Task 2 lockstep.
-  'blog-post': 'bp',  // Phase 4.2 (#447).
-  'discovery-mission': 'dm',  // Phase 4.3 (#447).
-  'video': 'vd',  // Phase 4.4 (#447).
-  'api-doc': 'ad',  // Phase 4.5 (#746).
-  'sample': 'sa',  // Phase 4.6 (#747).
-  'help-doc': 'hd',  // Phase 4.7 (#748).
-  'community-event': 'ce',   // Phase 4.8 (#765)
-  'devtoberfest-session': 'dtf',   // #2311
-  'teched-session': 'tes',   // #2312
-  'teched-speaker': 'tsp',   // #2312
-  'teched-track':   'ttr',   // #2312
-});
+// Re-export canonical short node-id prefixes so existing callers and lockstep
+// tests (kg-explore-data-iri-types.test.js) stay in sync with kg-explore-registry.
+export const SHORT_BY_TYPE = EXPLORE_SHORT_BY_TYPE;
 
 // IRI tail-segment → (entity type, short node-id prefix). Derived from
 // KG_IRI_PREFIXES in kg-projection.js — single source of truth, no manual
-// duplication. If a new entity type lands in the projection, this map
-// picks it up automatically; the matching SHORT_BY_TYPE entry must be
-// added by hand (caught by the lockstep test).
+// duplication.
 const IRI_TYPE_MAP = Object.freeze(
   Object.fromEntries(
     Object.entries(KG_IRI_PREFIXES).map(([type, fullPrefix]) => {
       const segment = fullPrefix.slice(KG_PREFIX.length); // e.g. 'tutorial/'
       return [segment, { type, short: SHORT_BY_TYPE[type] }];
-    })
-  )
+    }),
+  ),
 );
 
 /**
@@ -76,7 +38,7 @@ const IRI_TYPE_MAP = Object.freeze(
  * graph-node identity. Returns null for IRIs that don't match the kg/ prefix
  * or any known entity segment.
  */
-function parseEntityIri(iri) {
+export function parseEntityIri(iri) {
   if (typeof iri !== 'string') return null;
   if (!iri.startsWith(KG_PREFIX)) return null;
   const tail = iri.slice(KG_PREFIX.length);
@@ -92,9 +54,7 @@ function parseEntityIri(iri) {
 
 /**
  * Strip the kg: predicate prefix to get the short edge label, e.g.
- * https://developers.sap.com/kg/teaches → "teaches". Falls back to the
- * raw IRI if it doesn't match the prefix (shouldn't happen — the
- * EXPLORE_GRAPH_BULK SPARQL filters to the 9 known predicates).
+ * https://developers.sap.com/kg/teaches → "teaches".
  */
 function shortPredicate(iri) {
   if (typeof iri !== 'string') return '';
@@ -113,14 +73,11 @@ function bindingValue(binding, name) {
 
 /**
  * Parse the EXPLORE_GRAPH_BULK SPARQL JSON response into rows of
- * { s, p, o, sName, oName } (raw strings).
+ * { s, p, o, sName, oName } (raw strings). Resolves display names across
+ * kg:name, kg:title, and rdfs:label (#3497) so all 19 entity types carry
+ * human-readable labels instead of raw slugs.
  *
- * Returns [] for any non-JSON response — including XML, which is what
- * HANA SPARQL_EXECUTE emits if the DEFINER procedure forgets the
- * Accept: application/sparql-results+json header (caught 2026-06-28, see
- * db/src/procedures/KG_QUERY.hdbprocedure). The build-explore-data.js
- * wrapper logs a warn when the resulting payload has 0 nodes despite
- * a populated GraphMetadata.tripleCount — the canary for that regression.
+ * Returns [] for any non-JSON response — including XML.
  */
 function parseExploreBindings(responseJson) {
   if (typeof responseJson !== 'string' || responseJson.length === 0) return [];
@@ -134,17 +91,215 @@ function parseExploreBindings(responseJson) {
     ? parsed.results.bindings
     : [];
   return bindings.map((b) => ({
-    s:     bindingValue(b, 's'),
-    p:     bindingValue(b, 'p'),
-    o:     bindingValue(b, 'o'),
-    sName: bindingValue(b, 'sName'),
-    oName: bindingValue(b, 'oName'),
+    s: bindingValue(b, 's'),
+    p: bindingValue(b, 'p'),
+    o: bindingValue(b, 'o'),
+    sName: bindingValue(b, 'sName') || bindingValue(b, 'sTitle') || bindingValue(b, 'sLabel'),
+    oName: bindingValue(b, 'oName') || bindingValue(b, 'oTitle') || bindingValue(b, 'oLabel'),
   }));
+}
+
+function parseJsonStringArraySafe(raw) {
+  if (Array.isArray(raw)) return raw.filter((v) => typeof v === 'string' && v.trim());
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((v) => typeof v === 'string' && v.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Best-effort DB hydration for cluster memberships, public concept aliases
+ * (ConceptAliases + approved NamingEntries abbreviations/formerlyKnownAs), and
+ * fallback display labels when SPARQL rows lacked a label literal.
+ * Strictly fail-open: unit tests passing `{}` or a mock DB without CDS entities
+ * skip silently without altering core SPARQL output.
+ */
+async function hydrateFromDb(db, nodesById, edges) {
+  if (!db || typeof db.run !== 'function') return;
+
+  let cds;
+  try {
+    const mod = await import('@sap/cds');
+    cds = mod.default || mod;
+  } catch {
+    return;
+  }
+  if (!cds || typeof cds.entities !== 'function') return;
+  const SELECT = cds.ql?.SELECT || globalThis.SELECT;
+  if (!SELECT) return;
+
+  const coreEntities = cds.entities('com.sap.developers.ims') || {};
+  const {
+    TopicClusters, KgCommunity, Concepts, ConceptAliases, NamingEntries,
+  } = coreEntities;
+  if (!Concepts && !TopicClusters) return;
+
+  // 1. Cluster memberships (ACTIVE, non-hidden TopicClusters only; concept/tutorial rows only)
+  const directClusterById = new Map();
+  if (TopicClusters && KgCommunity) {
+    try {
+      const [clusters, members] = await Promise.all([
+        db.run(
+          SELECT.from(TopicClusters)
+            .columns('fingerprint', 'slug')
+            .where({ status: 'ACTIVE', hidden: false }),
+        ),
+        db.run(
+          SELECT.from(KgCommunity)
+            .columns('communityFingerprint', 'slug', 'vertexType')
+            .where({ vertexType: { in: ['concept', 'tutorial'] } }),
+        ),
+      ]);
+      const slugByFp = new Map((clusters || []).map((c) => [c.fingerprint, c.slug]));
+      for (const m of members || []) {
+        const clusterSlug = slugByFp.get(m.communityFingerprint);
+        if (!clusterSlug || !m.slug) continue;
+        const mSlug = String(m.slug).toLowerCase();
+        const nodeId = m.vertexType === 'concept' ? `c:${mSlug}`
+          : m.vertexType === 'tutorial' ? `t:${mSlug}` : null;
+        if (!nodeId) continue;
+        const node = nodesById.get(nodeId);
+        if (node) {
+          node.cluster = clusterSlug;
+          directClusterById.set(nodeId, clusterSlug);
+        }
+      }
+    } catch {
+      /* fail-open: clusters remain unset */
+    }
+  }
+
+  // Deterministic, non-cascading cluster propagation for layout seeding:
+  // Only propagate from nodes with a REAL KgCommunity membership (`directClusterById`)
+  // onto unclustered non-hub nodes (never tags, products, categories, tracks, or speakers),
+  // using a majority vote with lexicographical slug tie-break so edge order never matters.
+  const HUB_TYPES = new Set(['tag', 'product', 'category', 'teched-track', 'teched-speaker']);
+  if (directClusterById.size > 0) {
+    const votesByNodeId = new Map(); // nodeId -> Map<clusterSlug, count>
+    const castVote = (targetId, clusterSlug) => {
+      const target = nodesById.get(targetId);
+      if (!target || directClusterById.has(targetId) || HUB_TYPES.has(target.type)) return;
+      let counts = votesByNodeId.get(targetId);
+      if (!counts) {
+        counts = new Map();
+        votesByNodeId.set(targetId, counts);
+      }
+      counts.set(clusterSlug, (counts.get(clusterSlug) || 0) + 1);
+    };
+
+    for (const e of edges) {
+      const sDirect = directClusterById.get(e.s);
+      const oDirect = directClusterById.get(e.o);
+      if (sDirect && !oDirect) castVote(e.o, sDirect);
+      if (oDirect && !sDirect) castVote(e.s, oDirect);
+    }
+
+    for (const [nodeId, counts] of votesByNodeId.entries()) {
+      let bestSlug = null;
+      let bestCount = -1;
+      for (const [clSlug, cnt] of counts.entries()) {
+        if (cnt > bestCount || (cnt === bestCount && (bestSlug === null || clSlug < bestSlug))) {
+          bestSlug = clSlug;
+          bestCount = cnt;
+        }
+      }
+      if (bestSlug) {
+        const node = nodesById.get(nodeId);
+        if (node) node.cluster = bestSlug;
+      }
+    }
+  }
+
+  // 2. Public Concept aliases (ACTIVE concepts only; strictly public-safe Naming Center columns)
+  if (Concepts && (ConceptAliases || NamingEntries)) {
+    try {
+      const activeConcepts = (await db.run(
+        SELECT.from(Concepts).columns('ID', 'slug', 'name').where({ status: 'ACTIVE' }),
+      )) || [];
+      const slugById = new Map();
+      for (const c of activeConcepts) {
+        if (!c.slug) continue;
+        const lower = String(c.slug).toLowerCase();
+        slugById.set(c.ID, lower);
+        const node = nodesById.get(`c:${lower}`);
+        if (node && c.name && node.label === node.slug) {
+          node.label = c.name;
+        }
+      }
+
+      const aliasMap = new Map(); // conceptSlug -> Set<string>
+      const addAlias = (cSlug, val) => {
+        if (!cSlug || typeof val !== 'string') return;
+        const trimmed = val.trim();
+        if (!trimmed) return;
+        let set = aliasMap.get(cSlug);
+        if (!set) {
+          set = new Set();
+          aliasMap.set(cSlug, set);
+        }
+        set.add(trimmed);
+      };
+
+      if (ConceptAliases) {
+        const aliasRows = (await db.run(
+          SELECT.from(ConceptAliases).columns('concept_ID', 'alias'),
+        )) || [];
+        for (const a of aliasRows) {
+          const cSlug = slugById.get(a.concept_ID);
+          if (cSlug) addAlias(cSlug, a.alias);
+        }
+      }
+
+      if (NamingEntries) {
+        const isHanaDb = db?.kind === 'hana'
+          || db?.options?.kind === 'hana'
+          || db?.constructor?.name === 'HANAService';
+        let namingRows = [];
+        if (isHanaDb) {
+          namingRows = (await db.run(
+            `SELECT "CONCEPT_ID" AS "concept_ID", "CANONICALNAME" AS "canonicalName",
+                    "APPROVEDABBREVIATION" AS "approvedAbbreviation",
+                    TO_NVARCHAR(SUBSTRING("FORMERLYKNOWNAS", 1, 4000)) AS "formerlyKnownAs"
+             FROM "COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES"
+             WHERE "CONCEPT_ID" IS NOT NULL AND ("STATUS" IS NULL OR "STATUS" = 'Approved')`,
+          )) || [];
+        } else {
+          namingRows = (await db.run(
+            SELECT.from(NamingEntries)
+              .columns('concept_ID', 'canonicalName', 'approvedAbbreviation', 'formerlyKnownAs')
+              .where`concept_ID is not null and (status is null or status = 'Approved')`,
+          )) || [];
+        }
+        for (const n of namingRows) {
+          const cSlug = slugById.get(n.concept_ID);
+          if (!cSlug) continue;
+          addAlias(cSlug, n.approvedAbbreviation);
+          if (n.canonicalName) addAlias(cSlug, n.canonicalName);
+          for (const prev of parseJsonStringArraySafe(n.formerlyKnownAs)) {
+            addAlias(cSlug, prev);
+          }
+        }
+      }
+
+      for (const [cSlug, set] of aliasMap.entries()) {
+        const node = nodesById.get(`c:${cSlug}`);
+        if (!node) continue;
+        // Drop exact duplicates of node.label to keep payload compact
+        const list = [...set].filter((a) => a.toLowerCase() !== String(node.label).toLowerCase());
+        if (list.length > 0) node.aliases = list.slice(0, 12);
+      }
+    } catch {
+      /* fail-open: aliases remain unset */
+    }
+  }
 }
 
 /**
  * Build the /graph/explore-data payload. Dispatches to EXPLORE_GRAPH_BULK
- * via kgQuery() and assembles a deduped {nodes, edges, generatedAt} shape.
+ * via kgQuery() and assembles a deduped {nodes, edges, generatedAt, droppedBindings} shape.
  *
  * @param {object} db — CAP db service (from cds.connect.to('db')).
  * @param {object} [opts]
@@ -152,11 +307,7 @@ function parseExploreBindings(responseJson) {
  *   graph instead of the production default. Used by hybrid tests.
  * @param {{ tutorialRank?: Map<string,number>, conceptRank?: Map<string,number> }} [opts.rankMaps]
  *   — optional per-slug PageRank maps (from ConceptRank/TutorialRank sidecars,
- *   injected by the Express wrapper). When supplied, each tutorial/concept node
- *   gets a `rank` (normalized 0–1 within its own map). Nodes absent from their
- *   map, and all other node types, receive no `rank` key. When absent or both
- *   maps empty, no node gets a `rank` key. Additive/optional — never required.
- *   (#2517)
+ *   injected by the Express wrapper).
  * @returns {Promise<{nodes: Array, edges: Array, generatedAt: string, droppedBindings: number}>}
  */
 export async function buildExplorePayload(db, opts = {}) {
@@ -172,52 +323,55 @@ export async function buildExplorePayload(db, opts = {}) {
 
   const nodesById = new Map();
   const edges = [];
-  // Track bindings that arrived from SPARQL but failed to parse into an
-  // entity IRI. A non-zero count signals schema drift (a new entity type
-  // was added to the projection but IRI_TYPE_MAP wasn't updated) — see
-  // memory [[feedback_silent_swallow_hides_dead_code]]. The Express
-  // wrapper in build-explore-data.js logs a warn when this is > 0.
+  const seenEdges = new Set();
   let droppedBindings = 0;
 
   for (const r of rows) {
     const sParsed = parseEntityIri(r.s);
     const oParsed = parseEntityIri(r.o);
     if (!sParsed || !oParsed) {
-      // Only count as "dropped" if the binding was actually present (the
-      // raw IRI was non-empty). Vacuous rows from a degenerate SPARQL
-      // response shouldn't inflate the counter.
       if (r.s || r.o) droppedBindings++;
       continue;
     }
 
-    if (!nodesById.has(sParsed.id)) {
+    const existingS = nodesById.get(sParsed.id);
+    if (!existingS) {
       nodesById.set(sParsed.id, {
-        id:    sParsed.id,
-        type:  sParsed.type,
-        slug:  sParsed.slug,
+        id: sParsed.id,
+        type: sParsed.type,
+        slug: sParsed.slug,
         label: r.sName || sParsed.slug,
       });
-    }
-    if (!nodesById.has(oParsed.id)) {
-      nodesById.set(oParsed.id, {
-        id:    oParsed.id,
-        type:  oParsed.type,
-        slug:  oParsed.slug,
-        label: r.oName || oParsed.slug,
-      });
+    } else if (r.sName && existingS.label === existingS.slug) {
+      existingS.label = r.sName;
     }
 
-    edges.push({
-      s: sParsed.id,
-      p: shortPredicate(r.p),
-      o: oParsed.id,
-    });
+    const existingO = nodesById.get(oParsed.id);
+    if (!existingO) {
+      nodesById.set(oParsed.id, {
+        id: oParsed.id,
+        type: oParsed.type,
+        slug: oParsed.slug,
+        label: r.oName || oParsed.slug,
+      });
+    } else if (r.oName && existingO.label === existingO.slug) {
+      existingO.label = r.oName;
+    }
+
+    const pred = shortPredicate(r.p);
+    const edgeKey = `${sParsed.id}|${pred}|${oParsed.id}`;
+    if (!seenEdges.has(edgeKey)) {
+      seenEdges.add(edgeKey);
+      edges.push({
+        s: sParsed.id,
+        p: pred,
+        o: oParsed.id,
+      });
+    }
   }
 
   // Stamp optional per-node rank (PageRank, normalized 0–1) when the caller
-  // supplies rank maps (#2517). Only tutorial/concept nodes are ranked; all
-  // other types and nodes absent from their map receive no `rank` key.
-  // Normalization is per-map (max-normalized within each type's own map).
+  // supplies rank maps (#2517).
   const rankMaps = opts.rankMaps;
   if (rankMaps && (rankMaps.tutorialRank?.size || rankMaps.conceptRank?.size)) {
     const maxOf = (m) => { let mx = 0; for (const v of m.values()) if (v > mx) mx = v; return mx || 1; };
@@ -232,6 +386,9 @@ export async function buildExplorePayload(db, opts = {}) {
       node.rank = raw / (node.type === 'tutorial' ? tMax : cMax);
     }
   }
+
+  // Hydrate additive cluster memberships + public concept aliases from DB (fail-open).
+  await hydrateFromDb(db, nodesById, edges);
 
   return {
     nodes: Array.from(nodesById.values()),

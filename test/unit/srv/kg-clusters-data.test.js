@@ -57,4 +57,15 @@ describe('buildClustersDataPayload', () => {
     expect(typeof generatedAt).toBe('string');
     expect(() => new Date(generatedAt)).not.toThrow();
   });
+
+  it('includes additive rationale, tutorialCount, topConcepts, concepts, and peers (#3497)', async () => {
+    const { nodes } = await buildClustersDataPayload({});
+    const hana = nodes.find((n) => n.id === 'c:hana');
+    expect(hana.tutorialCount).toBe(5);
+    expect(typeof hana.rationale).toBe('string');
+    expect(Array.isArray(hana.topConcepts)).toBe(true);
+    expect(Array.isArray(hana.concepts)).toBe(true);
+    expect(Array.isArray(hana.peers)).toBe(true);
+    expect(hana.peers[0]).toEqual({ slug: 'cap', label: 'CAP', weight: 3 });
+  });
 });
