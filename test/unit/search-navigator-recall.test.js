@@ -14,7 +14,7 @@
 //   5. Semantic Embedding recall (TutorialEmbedding) in SearchableItems,
 //      getFacets, and search_tutorials with min-score noise rejection & HANA-safe SQL
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import cds from '@sap/cds';
 import { syncNamingCatalog } from '../../srv/lib/naming/naming-sync.js';
 import {
@@ -29,9 +29,11 @@ import {
 } from '../../srv/lib/semantic-search.js';
 import {
   _resetForTest as resetSearchService,
+  _setSemanticRecallTimeoutForTest,
   tokenizeSearchPhrase,
   buildSemanticRankFragment,
 } from '../../srv/search-service.js';
+import { _resetCacheForTests as resetSearchSettings } from '../../srv/lib/runtime-config/search-settings.js';
 
 const { test } = cds;
 test.in(__dirname, '..', '..');
@@ -152,7 +154,13 @@ const TUTORIAL_SLUGS = [
 ];
 
 const MISSION_IDS = ['m-3517-authoring', 'm-3517-authz'];
-const CONCEPT_IDS = ['c-3517-steampunk'];
+const CONCEPT_IDS = [
+  'c-3517-steampunk',
+  'c-3517-btp',
+  'c-3517-ambig-1',
+  'c-3517-ambig-2',
+  'c-3517-ambig-3',
+];
 
 describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#3517)', () => {
   beforeEach(async () => {
@@ -169,6 +177,7 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
       TutorialEmbedding,
       ContentCurrent,
       ChatSettings,
+      SearchSettings,
     } = cds.entities('com.sap.developers.ims');
 
     await DELETE.from(TutorialConceptLinks).where({ concept_ID: { in: CONCEPT_IDS } });
@@ -182,9 +191,11 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
     await DELETE.from(Missions).where({ ID: { in: MISSION_IDS } });
     await DELETE.from(ContentCurrent).where({ slug: { in: TUTORIAL_SLUGS } });
     await DELETE.from(ChatSettings);
+    if (SearchSettings) await DELETE.from(SearchSettings);
 
     invalidateNamingBundleCache();
     resetSearchService();
+    resetSearchSettings();
     resetKgSignal();
     await resetSemantic();
 
@@ -374,6 +385,7 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
   afterEach(async () => {
     invalidateNamingBundleCache();
     resetSearchService();
+    resetSearchSettings();
     resetKgSignal();
     await resetSemantic();
   });
@@ -381,12 +393,25 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
   describe('1. Separator parity between _padCol() and tokenizeSearchPhrase()', () => {
     it('tokenizes punctuated SAP names identically to _padCol() and deduplicates repeated tokens', () => {
       expect(tokenizeSearchPhrase('S/4HANA')).toEqual(['4hana']);
+      expect(tokenizeSearchPhrase('S/4')).toEqual(['s 4']);
+      expect(tokenizeSearchPhrase('x/y')).toEqual(['x y']);
+      expect(tokenizeSearchPhrase('in')).toEqual([]);
       expect(tokenizeSearchPhrase('Node.js')).toEqual(['node', 'js']);
       expect(tokenizeSearchPhrase('fiori-elements')).toEqual(['fiori', 'elements']);
       expect(tokenizeSearchPhrase('SAP BTP, ABAP environment')).toEqual(['sap', 'btp', 'abap', 'environment']);
       expect(tokenizeSearchPhrase('SAP alert notification service on SAP platform')).toEqual([
         'sap', 'alert', 'notification', 'service', 'platform',
       ]);
+    });
+
+    it('handles separator-only 1-char queries like S/4 and x/y without returning the entire catalog', async () => {
+      const s4Partial = await GET("/search/SearchableItems?$search=S/4&$filter=taskType eq 'TUTORIAL'");
+      const s4Slugs = s4Partial.data.value.map((r) => r.slug);
+      expect(s4Slugs).toContain('abap-s4-cloud-env');
+      expect(s4Slugs).not.toContain('node-js-express-app');
+
+      const xy = await GET("/search/SearchableItems?$search=x/y&$filter=taskType eq 'TUTORIAL'");
+      expect(xy.data.value).toEqual([]);
     });
 
     it('matches S/4HANA, Node.js, fiori-elements, and comma-containing product queries in SearchableItems', async () => {
@@ -489,18 +514,112 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
       expect(build.replacements).toEqual([]);
     });
 
-    it('matches reverse rules even when the user omits a comma in the canonical name', async () => {
-      const exp = await expandQueryWithNaming('SAP Business AI Platform ABAP environment');
-      expect(exp.queryVariants).toContain('SAP BTP ABAP environment');
+    it('matches comma-tolerant rules bidirectionally (with or without comma in rule or query)', async () => {
+      // Rule has comma ("SAP Business AI Platform, ABAP environment"), query omits comma
+      const expNoComma = await expandQueryWithNaming('SAP Business AI Platform ABAP environment');
+      expect(expNoComma.queryVariants).toContain('SAP BTP ABAP environment');
+
+      // Rule omits comma ("SAP BTP ABAP environment"), query includes comma
+      const expWithComma = await expandQueryWithNaming('SAP BTP, ABAP environment');
+      expect(expWithComma.queryVariants).toContain('SAP Business AI Platform, ABAP environment');
 
       const res = await GET(
         "/search/SearchableItems?$search=SAP%20Business%20AI%20Platform%20ABAP%20environment&$filter=taskType eq 'TUTORIAL'",
       );
       expect(res.data.value.map((r) => r.slug)).toContain('btp-abap-console-app');
     });
+
+    it('preserves HIGH-confidence rules (no stopword regression) and honors HIGH caseSensitive: true', async () => {
+      const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
+      const [btpEntry] = await SELECT.from(NamingEntries).columns('ID').where({ requestId: '10022' });
+
+      await INSERT.into(NamingTermMappings).entries([
+        {
+          ID: cds.utils.uuid(),
+          entry_ID: btpEntry.ID,
+          term: 'workflow',
+          termLower: 'workflow',
+          kind: 'DEPRECATED_NAME',
+          replacementText: 'SAP Build Process Automation',
+          confidence: 'HIGH',
+          caseSensitive: false,
+        },
+        {
+          ID: cds.utils.uuid(),
+          entry_ID: btpEntry.ID,
+          term: 'FAST',
+          termLower: 'fast',
+          kind: 'INCORRECT_TERM',
+          replacementText: 'SAP Fast Analytics Engine',
+          confidence: 'HIGH',
+          caseSensitive: true,
+        },
+      ]);
+      invalidateNamingBundleCache();
+
+      // HIGH rule whose term is in SEARCH_EXPANSION_STOPWORDS still expands
+      const wf = await expandQueryWithNaming('workflow tutorial');
+      expect(wf.queryVariants).toContain('SAP Build Process Automation tutorial');
+
+      // HIGH caseSensitive: true all-caps acronym does NOT hijack lowercase prose,
+      // but DOES expand when typed in uppercase
+      const lowerFast = await expandQueryWithNaming('how to build a fast app');
+      expect(lowerFast.replacements).toEqual([]);
+      const upperFast = await expandQueryWithNaming('configure FAST integration');
+      expect(upperFast.queryVariants).toContain('configure SAP Fast Analytics Engine integration');
+    });
   });
 
   describe('4. Knowledge Graph deterministic CONTEXTUAL naming seeds & KG recall', () => {
+    it('rejects CONTEXTUAL stopwords and ambiguous 3-char abbreviations in resolveNamingConceptSeeds', async () => {
+      const db = await cds.connect.to('db');
+      const { Concepts, NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
+      const now = new Date().toISOString();
+
+      await INSERT.into(Concepts).entries([
+        { ID: 'c-3517-btp', slug: 'sap-btp', name: 'SAP Business Technology Platform', status: 'ACTIVE', publishedAt: now, mergedInto_ID: null },
+        { ID: 'c-3517-ambig-1', slug: 'ambig-one', name: 'Ambiguous One', status: 'ACTIVE', publishedAt: now, mergedInto_ID: null },
+        { ID: 'c-3517-ambig-2', slug: 'ambig-two', name: 'Ambiguous Two', status: 'ACTIVE', publishedAt: now, mergedInto_ID: null },
+        { ID: 'c-3517-ambig-3', slug: 'ambig-three', name: 'Ambiguous Three', status: 'ACTIVE', publishedAt: now, mergedInto_ID: null },
+      ]);
+      // Link BTP NamingEntry (which has CONTEXTUAL INCORRECT_TERM "Cloud; Build") to c-3517-btp
+      await UPDATE(NamingEntries).set({ concept_ID: 'c-3517-btp' }).where({ requestId: '10022' });
+
+      // Insert 3 distinct NamingEntries sharing the ambiguous 3-char CONTEXTUAL abbreviation "XYZ"
+      for (let i = 1; i <= 3; i++) {
+        const nid = `n-3517-ambig-${i}`;
+        await INSERT.into(NamingEntries).entries([{
+          ID: nid,
+          requestId: `AMBIG-${i}`,
+          slug: `ambig-entry-${i}`,
+          canonicalName: `Ambiguous Product ${i}`,
+          status: 'Approved',
+          approvedAbbreviation: 'XYZ',
+          concept_ID: `c-3517-ambig-${i}`,
+        }]);
+        await INSERT.into(NamingTermMappings).entries([{
+          ID: cds.utils.uuid(),
+          entry_ID: nid,
+          term: 'XYZ',
+          termLower: 'xyz',
+          kind: 'APPROVED_ABBR',
+          replacementText: 'XYZ',
+          confidence: 'CONTEXTUAL',
+          caseSensitive: true,
+        }]);
+      }
+
+      // Plain-English stopwords ("cloud", "build") must NOT seed via CONTEXTUAL INCORRECT_TERM
+      expect(await resolveNamingConceptSeeds(db, 'cloud', 5)).toEqual([]);
+      expect(await resolveNamingConceptSeeds(db, 'build a service', 5)).toEqual([]);
+
+      // Ambiguous 3-char abbreviation shared across 3 concepts must NOT seed
+      expect(await resolveNamingConceptSeeds(db, 'XYZ', 5)).toEqual([]);
+
+      // Unambiguous approved abbreviation ("BTP") DOES seed
+      const btpSeeds = await resolveNamingConceptSeeds(db, 'BTP', 5);
+      expect(btpSeeds.some((s) => s.slug === 'sap-btp')).toBe(true);
+    });
     it('recalls KG-linked tutorials for "steampunk", keeps getFacets in lock-step, and isolates MISSION filters', async () => {
       const db = await cds.connect.to('db');
       const {
@@ -632,6 +751,93 @@ describe('Tutorial Navigator search recall & Naming/KG/Semantic integration (#35
       );
       expect(noise.data.value).toEqual([]);
       expect(noise.data['@odata.count']).toBe(0);
+    });
+
+    it('skips semantic recall for 2-char queries, fails open on rate limit, timeout (no cache poison), and embed errors', async () => {
+      const { TutorialEmbedding, ChatSettings, SearchSettings } = cds.entities('com.sap.developers.ims');
+
+      await INSERT.into(TutorialEmbedding).entries([
+        {
+          ID: cds.utils.uuid(),
+          tutorial_ID: 't-3517-sem-only',
+          stepNumber: 1,
+          stepText: 'Step 1 — Steampunk Git repository transport.',
+          embeddingModel: 'text-embedding-3-small',
+          embedding: encodeVec(unitVec(7)),
+        },
+      ]);
+
+      await INSERT.into(ChatSettings).entries([
+        {
+          ID: 'default',
+          searchKgRerankEnabled: false,
+          semanticSearchEnabled: true,
+          embeddingModel: 'text-embedding-3-small',
+          embeddingMinScore: 0.25,
+        },
+      ]);
+      resetSearchService();
+
+      // 1) 2-char query ("ab") must NOT invoke embedder at all
+      const embedSpy = vi.fn(async (inputs) => inputs.map(() => unitVec(7)));
+      setSemanticEmbed(embedSpy);
+      await GET("/search/SearchableItems?$search=ab&$filter=taskType eq 'TUTORIAL'");
+      expect(embedSpy).not.toHaveBeenCalled();
+
+      // 2) Timeout fails open AND does NOT poison cache — next fast call succeeds
+      resetSearchService();
+      _setSemanticRecallTimeoutForTest(25);
+      let shouldHang = true;
+      setSemanticEmbed(async (inputs) => {
+        if (shouldHang) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        return inputs.map(() => unitVec(7));
+      });
+      const timedOut = await GET(
+        "/search/SearchableItems?$search=steampunk&$filter=taskType eq 'TUTORIAL'",
+      );
+      expect(timedOut.data.value.map((r) => r.slug)).not.toContain('abap-environment-gcts-byog');
+      // Now make embedder fast again — must NOT be stuck on a cached empty Map
+      shouldHang = false;
+      _setSemanticRecallTimeoutForTest(null);
+      const recovered = await GET(
+        "/search/SearchableItems?$search=steampunk&$filter=taskType eq 'TUTORIAL'",
+      );
+      expect(recovered.data.value.map((r) => r.slug)).toContain('abap-environment-gcts-byog');
+
+      // 3) Embed error fails open to lexical search (no 500)
+      resetSearchService();
+      await resetSemantic();
+      setSemanticEmbed(async () => { throw new Error('AI Core transient 503'); });
+      const onError = await GET(
+        "/search/SearchableItems?$search=steampunk&$filter=taskType eq 'TUTORIAL'",
+      );
+      expect(onError.status).toBe(200);
+      expect(onError.data.value.map((r) => r.slug)).toContain('abap-s4-cloud-env');
+
+      // 4) Per-IP rate limit exhaustion fails open to lexical search (never 429s Navigator)
+      if (SearchSettings) {
+        await INSERT.into(SearchSettings).entries([
+          { ID: 'default', rateLimitMax: 1, rateLimitWindowMs: 60_000 },
+        ]);
+      }
+      resetSearchSettings();
+      resetSearchService();
+      await resetSemantic();
+      const limSpy = vi.fn(async (inputs) => inputs.map(() => unitVec(7)));
+      setSemanticEmbed(limSpy);
+
+      // 1st distinct phrase consumes the single IP token
+      const first = await GET("/search/SearchableItems?$search=firstphrase&$filter=taskType eq 'TUTORIAL'");
+      expect(first.status).toBe(200);
+      expect(first.data.value.map((r) => r.slug)).toContain('abap-environment-gcts-byog');
+
+      // 2nd distinct phrase hits rate limit -> still 200 OK (gracefully skips semantic recall)
+      const second = await GET("/search/SearchableItems?$search=secondphrase&$filter=taskType eq 'TUTORIAL'");
+      expect(second.status).toBe(200);
+      expect(second.data.value.map((r) => r.slug)).not.toContain('abap-environment-gcts-byog');
+      expect(limSpy).toHaveBeenCalledTimes(1);
     });
 
     it('buildSemanticRankFragment emits HANA-safe searched-CASE SQL and strips unsafe slugs', () => {

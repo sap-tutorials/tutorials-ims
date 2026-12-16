@@ -576,10 +576,9 @@ export async function lookupNamingTerms({
 
 // #3517: Plain-English / generic tech tokens that must never trigger automatic
 // search query expansion on their own when coming from CONTEXTUAL mappings or
-// abbreviations. Keeps codenames ("Steampunk"), product acronyms ("BTP", "CAP",
-// "CPI", "SAC", "BDC"), and multi-word legacy names expanding cleanly without
-// letting generic words hijack unrelated searches.
-const SEARCH_EXPANSION_STOPWORDS = new Set([
+// abbreviations. Exported so `@tutorials/kg/_search-fetches.js` shares the exact
+// same stopword guard for deterministic KG concept seeding.
+export const SEARCH_EXPANSION_STOPWORDS = new Set([
   'a', 'an', 'and', 'api', 'app', 'apps', 'agent', 'agents', 'author', 'build',
   'cloud', 'code', 'connect', 'core', 'data', 'database', 'deploy', 'developer',
   'developers', 'edition', 'environment', 'event', 'events', 'extension', 'feature',
@@ -613,9 +612,12 @@ function normalizeCommaSpacing(str) {
   return String(str || '').toLowerCase().replace(/,\s+/g, ' ');
 }
 
-function buildFlexiblePhraseRegex(phrase) {
-  const escaped = escapeRegExp(String(phrase || '')).replace(/,\\\s\+|,\s+/g, ',?\\s+');
-  return new RegExp(`(?<![A-Za-z0-9_])(${escaped})(?![A-Za-z0-9_])`, 'i');
+// Bidirectional comma-tolerant phrase regex: matches whether the comma appears
+// in the rule, in the user query, in both, or in neither.
+function buildFlexiblePhraseRegex(phrase, { caseSensitive = false } = {}) {
+  const parts = String(phrase || '').trim().split(/,?\s+/).filter(Boolean).map(escapeRegExp);
+  const pattern = parts.length > 1 ? parts.join(',?\\s+') : escapeRegExp(String(phrase || ''));
+  return new RegExp(`(?<![A-Za-z0-9_])(${pattern})(?![A-Za-z0-9_])`, caseSensitive ? '' : 'i');
 }
 
 function splitAbbreviations(raw) {
@@ -635,8 +637,9 @@ async function loadExpansionIndex() {
   // #3517: Search query expansion is decoupled from SAGE's strict `confidence = 'HIGH'`
   // 1-click prose-linter gate. Single-word codenames like "Steampunk" and approved
   // abbreviations ("CAP", "BTP", "SAC") are classified as CONTEXTUAL for the linter,
-  // but are high-value search synonyms. Plain-English stopwords and ambiguous short
-  // acronyms are filtered below so generic words never hijack search.
+  // but are high-value search synonyms. HIGH rules keep their exact prior eligibility
+  // (no stopword regression, case-sensitivity preserved); CONTEXTUAL rules and
+  // abbreviations are filtered by SEARCH_EXPANSION_STOPWORDS + ambiguity checks.
   const [mappingRows, entryRows] = await Promise.all([
     SELECT.from(NamingTermMappings)
       .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'confidence', 'caseSensitive')
@@ -680,22 +683,26 @@ async function loadExpansionIndex() {
   for (const c of mappingRows || []) {
     if (!c.termLower || !c.replacementText) continue;
     const tLower = c.termLower.trim().toLowerCase();
-    if (!tLower || SEARCH_EXPANSION_STOPWORDS.has(tLower)) continue;
-    const isMultiWord = tLower.includes(' ');
+    if (!tLower) continue;
+    // Preserve all existing HIGH-confidence rules unchanged (never blocked by stopwords;
+    // honors caseSensitive so all-caps HIGH acronyms like "FAST" don't hijack lowercase prose).
     if (c.confidence === 'HIGH') {
       if (tLower.length < 4) continue;
       addForwardRule(c);
       continue;
     }
-    // CONTEXTUAL mapping (e.g. single-word codename "Steampunk" or 3-4 char acronym "CPI")
+    // CONTEXTUAL mapping (e.g. single-word codename "Steampunk" or 3-4 char acronym "CPI"):
+    // guard against plain-English stopwords and match case-insensitively for search.
+    if (SEARCH_EXPANSION_STOPWORDS.has(tLower)) continue;
+    const isMultiWord = tLower.includes(' ');
     if (isMultiWord) {
-      if (tLower.length >= 4) addForwardRule(c);
+      if (tLower.length >= 4) addForwardRule({ ...c, caseSensitive: false });
     } else if (tLower.length >= 5) {
-      addForwardRule(c);
+      addForwardRule({ ...c, caseSensitive: false });
     } else if (tLower.length >= 3 && /^[A-Z0-9-]{3,4}$/.test(String(c.term || '').trim())) {
       const targets = targetsByShortTerm.get(tLower);
       if (targets && targets.size <= 2) {
-        addForwardRule(c);
+        addForwardRule({ ...c, caseSensitive: false });
       }
     }
   }
@@ -863,11 +870,12 @@ export async function expandQueryWithNaming(query) {
     }
 
     // 1) Forward expansion: old / unapproved term / codename / abbr → canonical name
-    //    Always case-insensitive for search queries (users type lowercase "steampunk", "cap").
+    //    Honors `rule.caseSensitive` on HIGH rules (e.g. all-caps acronyms) while
+    //    CONTEXTUAL codenames and abbreviations match case-insensitively.
     const matchedForward = forwardRules.filter((c) => qNorm.includes(c.termNorm || c.termLower));
     const seenCanonical = new Set();
     for (const rule of matchedForward) {
-      const rx = buildFlexiblePhraseRegex(rule.term);
+      const rx = buildFlexiblePhraseRegex(rule.term, { caseSensitive: Boolean(rule.caseSensitive) });
       if (!rx.test(raw)) continue;
       const canonical = rule.replacementText;
       if (!canonical || canonical.toLowerCase() === rule.termLower) continue;

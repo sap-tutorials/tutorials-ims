@@ -35,10 +35,12 @@ const _cacheStore = (globalThis[Symbol.for('ims.searchService.caches')] ??= {
   semLimiterAt: 0,
   semanticRecallCache: new Map(),
   semanticRecallInFlight: new Map(),
+  semanticRecallTimeoutMs: null,
 });
 // Backfill fields if an earlier module load initialized _cacheStore before #3517.
 _cacheStore.semanticRecallCache ??= new Map();
 _cacheStore.semanticRecallInFlight ??= new Map();
+if (_cacheStore.semanticRecallTimeoutMs === undefined) _cacheStore.semanticRecallTimeoutMs = null;
 
 async function readChatSettings() {
   const now = Date.now();
@@ -58,6 +60,11 @@ async function readChatSettings() {
   }
 }
 
+/** Test-only seam: override the semantic recall timeout (ms) for fast unit tests. */
+export function _setSemanticRecallTimeoutForTest(ms) {
+  _cacheStore.semanticRecallTimeoutMs = typeof ms === 'number' && ms > 0 ? ms : null;
+}
+
 /** Reset internal caches — test-only. */
 export function _resetForTest() {
   _cacheStore.chatSettings = null;
@@ -66,6 +73,7 @@ export function _resetForTest() {
   _cacheStore.semLimiterAt = 0;
   _cacheStore.semanticRecallCache.clear();
   _cacheStore.semanticRecallInFlight.clear();
+  _cacheStore.semanticRecallTimeoutMs = null;
 }
 
 // #2246: dedicated per-IP rate limiter for semantic_search — the one anon tool
@@ -159,6 +167,7 @@ const SAFE_SLUG_RE = /^[a-z0-9-]+$/;
 const KG_RECALL_MIN_SCORE = 0.34;
 const KG_RECALL_MAX_SLUGS = 30;
 const SEMANTIC_WEIGHT = 1.5;
+const SEMANTIC_RECALL_MIN_CHARS = 3;
 const SEMANTIC_RECALL_MIN_SCORE = 0.35;
 const SEMANTIC_RECALL_MAX_SLUGS = 20;
 const SEMANTIC_RECALL_TIMEOUT_MS = 3500;
@@ -166,19 +175,36 @@ const SEMANTIC_RECALL_CACHE_MAX = 500;
 const SEMANTIC_RECALL_TTL_MS = 5 * 60 * 1000;
 const SEMANTIC_RECALL_EMPTY_TTL_MS = 60 * 1000;
 const MAX_COMBINED_RECALL_SLUGS = 40;
+const SEM_TIMEOUT = Symbol('semantic-recall:timeout');
 
 export function tokenizeSearchPhrase(term) {
-  const tokens = String(term ?? '')
+  const segments = String(term ?? '')
     .toLowerCase()
     .replace(SEPARATOR_RE, ' ')
     .trim()
     .split(/\s+/)
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
-  return [...new Set(tokens)];
+    .filter(Boolean);
+  const tokens = segments.filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+  if (tokens.length > 0) return [...new Set(tokens)];
+  // #3517: Separator-split queries made only of 1-char non-stopword pieces
+  // (e.g. "S/4" while typing "S/4HANA", or "C/4", or "x/y") must NOT collapse
+  // to an empty WHERE that returns the entire catalog. Preserve the joined
+  // normalized phrase ("s 4") so prefix LIKE '% s 4%' matches "SAP S/4HANA"
+  // and "x/y" cleanly returns 0 results. Pure-stopword queries ("in", "the")
+  // still return [] as before.
+  if (segments.length >= 2 && segments.some((s) => !STOPWORDS.has(s))) {
+    return [segments.join(' ')];
+  }
+  return [];
 }
 
 function _safeToken(tok) {
   return String(tok).replace(/[%_'\\"]/g, '');
+}
+
+function _isPrefixToken(tok) {
+  const safe = _safeToken(tok);
+  return safe.length >= PREFIX_MIN_LEN || safe.includes(' ');
 }
 
 // Build the per-column LIKE literal. Tokens are sanitized to remove %/_/'/\\/"
@@ -190,7 +216,9 @@ function _safeExactLiteral(tok) {
 
 function _safeMatchLiteral(tok) {
   const safe = _safeToken(tok);
-  return safe.length >= PREFIX_MIN_LEN ? `'% ${safe}%'` : `'% ${safe} %'`;
+  return (safe.length >= PREFIX_MIN_LEN || safe.includes(' '))
+    ? `'% ${safe}%'`
+    : `'% ${safe} %'`;
 }
 
 function _tokenAnyColumnSQL(tok) {
@@ -241,13 +269,19 @@ function _semCachePut(key, map, ttlMs) {
   }
 }
 
-// #3517: Cached, single-flight semantic tutorial-slug recall over TutorialEmbedding.
-// Coalesces parallel SearchableItems + getFacets requests onto one embed + cosine scan,
-// enforces a tight wall-clock cap, and always fails open to an empty Map.
-async function computeSemanticRecall(phrase, settings) {
+// #3517: Cached, single-flight, rate-limited semantic tutorial-slug recall over
+// TutorialEmbedding. Coalesces parallel SearchableItems + getFacets requests onto
+// one embed + cosine scan, gates uncached anonymous calls behind the shared per-IP
+// semantic rate limiter (fail-open to lexical search on 429 — never rejects the
+// search), never caches transient timeouts/errors, and always fails open.
+async function computeSemanticRecall(phrase, settings, { req } = {}) {
   if (!settings?.semanticSearchEnabled) return new Map();
-  const key = String(phrase || '').trim().toLowerCase();
-  if (key.length < 2) return new Map();
+  const phraseLower = String(phrase || '').trim().toLowerCase();
+  if (phraseLower.length < SEMANTIC_RECALL_MIN_CHARS) return new Map();
+
+  const model = settings.embeddingModel || 'text-embedding-3-small';
+  const minScore = Math.max(SEMANTIC_RECALL_MIN_SCORE, Number(settings.embeddingMinScore) || 0);
+  const key = `${model}::${minScore.toFixed(4)}::${phraseLower}`;
 
   const cached = _semCacheGet(key);
   if (cached) return cached;
@@ -256,12 +290,25 @@ async function computeSemanticRecall(phrase, settings) {
     return _cacheStore.semanticRecallInFlight.get(key);
   }
 
-  const minScore = Math.max(SEMANTIC_RECALL_MIN_SCORE, Number(settings.embeddingMinScore) || 0);
+  // Gate uncached embeds behind the per-IP semantic limiter (fail-open to lexical
+  // search when exhausted — never 429 the Navigator or cache the rate-limited skip).
+  try {
+    const limiter = await getSemanticLimiter();
+    limiter.check(clientIpOf(req || {}));
+  } catch (err) {
+    if (err instanceof IpRateLimitError) {
+      return new Map();
+    }
+    LOG.warn('semantic recall rate limiter check failed; skipping semantic recall:', err.message);
+    return new Map();
+  }
+
+  const timeoutMs = _cacheStore.semanticRecallTimeoutMs ?? SEMANTIC_RECALL_TIMEOUT_MS;
   const promise = (async () => {
     let timer;
     try {
       const timeoutPromise = new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), SEMANTIC_RECALL_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(SEM_TIMEOUT), timeoutMs);
         timer?.unref?.();
       });
       const rows = await Promise.race([
@@ -274,6 +321,11 @@ async function computeSemanticRecall(phrase, settings) {
         }),
         timeoutPromise,
       ]);
+      // Never poison the cache with an empty map on transient timeout.
+      if (rows === SEM_TIMEOUT) {
+        LOG.warn('semantic recall timed out; falling back to lexical/KG search');
+        return new Map();
+      }
       const slugScores = new Map();
       if (Array.isArray(rows)) {
         for (const r of rows) {
@@ -322,7 +374,7 @@ function _isHanaDb(db) {
 // #3517: Resolve KG + Semantic recall slugs and rank fragments once per search phrase.
 // Shared across SearchableItems, getFacets, and search_tutorials so card counts,
 // facet counts, and MCP results stay in lock-step. Always fails open.
-async function resolveSearchEnhancements(phrase, effectiveKgPhrase, { includeCommunity = false } = {}) {
+async function resolveSearchEnhancements(phrase, effectiveKgPhrase, { req, includeCommunity = false } = {}) {
   let kgFragment = '';
   let communityFragment = '';
   let semanticFragment = '';
@@ -363,7 +415,7 @@ async function resolveSearchEnhancements(phrase, effectiveKgPhrase, { includeCom
 
     const runSemantic = async () => {
       if (!settings?.semanticSearchEnabled) return;
-      semMap = await computeSemanticRecall(phrase, settings);
+      semMap = await computeSemanticRecall(phrase, settings, { req });
       semanticFragment = buildSemanticRankFragment(semMap);
     };
 
@@ -409,13 +461,13 @@ function applyWordBoundarySearch(query, term, variants = null, recallSlugs = [])
   const rawVariants = Array.isArray(variants) && variants.length > 1 ? variants : [term];
   const variantTokenSets = [];
   const seenKeys = new Set();
-  for (const v of rawVariants) {
-    const toks = tokenizeSearchPhrase(v);
+  for (let i = 0; i < rawVariants.length; i++) {
+    const toks = tokenizeSearchPhrase(rawVariants[i]);
     if (!toks.length) continue;
     const key = [...toks].sort().join(' ');
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
-    variantTokenSets.push(toks);
+    variantTokenSets.push({ toks, isPrimary: i === 0 });
   }
 
   const safeRecall = (Array.isArray(recallSlugs) ? recallSlugs : [])
@@ -433,14 +485,13 @@ function applyWordBoundarySearch(query, term, variants = null, recallSlugs = [])
   const variantTokens = [];
   const seenVariantTok = new Set();
 
-  for (let vi = 0; vi < variantTokenSets.length; vi++) {
-    const toks = variantTokenSets[vi];
+  for (const { toks, isPrimary } of variantTokenSets) {
     const tokenClauses = [];
     for (const tok of toks) {
       const safe = _safeToken(tok);
       if (!safe) continue;
       tokenClauses.push(_tokenAnyColumnSQL(safe));
-      if (vi === 0) {
+      if (isPrimary) {
         if (!primarySet.has(safe)) {
           primarySet.add(safe);
           primaryTokens.push(safe);
@@ -473,7 +524,7 @@ function applyWordBoundarySearch(query, term, variants = null, recallSlugs = [])
 // recall + word-boundary/prefix filter. Used identically by OData SearchableItems
 // ($search), MCP search_tutorials, and getFacets so result rows and facet chip
 // counts always stay in lock-step.
-async function applyNamingAwareSearch(query, phrase, { includeCommunity = false } = {}) {
+async function applyNamingAwareSearch(query, phrase, { req, includeCommunity = false } = {}) {
   let queryVariants = [phrase];
   let effectiveKgPhrase = phrase;
   try {
@@ -488,7 +539,7 @@ async function applyNamingAwareSearch(query, phrase, { includeCommunity = false 
     // fail-open to raw phrase
   }
 
-  const enhancements = await resolveSearchEnhancements(phrase, effectiveKgPhrase, { includeCommunity });
+  const enhancements = await resolveSearchEnhancements(phrase, effectiveKgPhrase, { req, includeCommunity });
   const { primaryTokens, variantTokens } = applyWordBoundarySearch(
     query,
     phrase,
@@ -549,7 +600,7 @@ function attachSearchRank(
 
   const parts = [];
   if (hasPrimary) {
-    const hasPrefix = tokens.some((t) => _safeToken(t).length >= PREFIX_MIN_LEN);
+    const hasPrefix = tokens.some(_isPrefixToken);
     parts.push(_columnTierCaseSQL('title', tokens, 3, 2.5, hasPrefix));
     parts.push(_columnTierCaseSQL('description', tokens, 2, 1.5, hasPrefix));
 
@@ -687,7 +738,7 @@ export default class SearchService extends cds.ApplicationService {
         kgFragment,
         communityFragment,
         semanticFragment,
-      } = await applyNamingAwareSearch(req.query, phrase, { includeCommunity: true });
+      } = await applyNamingAwareSearch(req.query, phrase, { req, includeCommunity: true });
 
       attachSearchRank(req.query, tokens, kgFragment, communityFragment, {
         variantTokens,
@@ -724,7 +775,7 @@ export default class SearchService extends cds.ApplicationService {
           variantTokens,
           kgFragment,
           semanticFragment,
-        } = await applyNamingAwareSearch(q, query);
+        } = await applyNamingAwareSearch(q, query, { req });
         attachSearchRank(q, tokens, kgFragment, '', {
           variantTokens,
           semanticFragment,
@@ -940,7 +991,10 @@ export default class SearchService extends cds.ApplicationService {
       // already capped by the search predicate and we only need three small
       // dimensions, so this is cheap and avoids the broken composition.
       let q = SELECT.from(SearchableItems).columns('taskType', 'experienceTag', 'primaryTag');
-      if (search) await applyNamingAwareSearch(q, search);
+      // Shares the cached, single-flight KG + semantic recall signals with
+      // SearchableItems so facet chip counts stay in lock-step with the cards
+      // without paying a duplicate embed or cosine scan.
+      if (search) await applyNamingAwareSearch(q, search, { req });
       if (taskTypes?.length) q.where({ taskType: { in: taskTypes } });
       if (experience?.length) q.where({ experienceTag: { in: experience } });
       if (products?.length) q.where({ primaryTag: { in: products } });
