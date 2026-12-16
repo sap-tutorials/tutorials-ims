@@ -24,9 +24,13 @@ describe.skipIf(!hasBaseUrl())('e2e: /explore/ 3D toggle (#2517)', () => {
       const btn3d = page.getByRole('button', { name: /^3D/ });
       const appeared = await btn3d.isVisible({ timeout: 20_000 }).catch(() => false);
       if (!appeared) return; // flag off in this env — nothing to assert
+      await page.evaluate(() => {
+        ['#consent_blackbar', '#trustarc-banner-overlay', '#truste-consent-track', '.truste_overlay']
+          .forEach((s) => document.querySelectorAll(s).forEach((n) => n.remove()));
+      });
       await btn3d.click();
       // 3D view mounts a <canvas> inside .threed-graph
-      await expect(page.locator('.threed-graph canvas')).toBeVisible({ timeout: 15_000 });
+      await page.locator('.threed-graph canvas').waitFor({ state: 'visible', timeout: 15_000 });
       // No console errors from loading/rendering the 3D chunk
       expect(errors, `console errors: ${errors.join(' | ')}`).toHaveLength(0);
     } finally {

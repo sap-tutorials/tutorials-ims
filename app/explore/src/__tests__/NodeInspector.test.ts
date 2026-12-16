@@ -97,6 +97,13 @@ describe('NodeInspector (#3497)', () => {
     expect(zoomBtn).toBeTruthy()
     await zoomBtn!.trigger('click')
     expect(wrapper.emitted('drillIntoGalaxy')?.[0]).toEqual(['cap'])
+
+    // Learning spine concepts render as styled clickable Horizon list buttons (not unregistered ui5-li-standard)
+    const spineBtn = wrapper.find('.node-inspector__neighbor-btn')
+    expect(spineBtn.exists()).toBe(true)
+    expect(spineBtn.text()).toContain('CAP')
+    await spineBtn.trigger('click')
+    expect(wrapper.emitted('hopToNode')?.[0]).toEqual(['c:cap'])
   })
 
   it('renders Node Inspector with Naming Center card, clickable neighbors, outbound URL, and mobile sheet handle', async () => {

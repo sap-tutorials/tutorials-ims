@@ -103,6 +103,25 @@ describe('buildNodeDetailPayload (#3497)', () => {
     expect(JSON.stringify(queryArg)).toContain('topic>machine-learning');
   });
 
+  it('resolves product node labels via software-product><slug> in Tags (#3497)', async () => {
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        log: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }),
+        entities: (ns) => (ns === 'com.sap.developers.ims' ? { Tags: 'Tags' } : {}),
+      },
+    }));
+    const db = {
+      run: vi.fn().mockResolvedValueOnce([
+        { name: 'software-product>sap-btp', label: 'SAP Business Technology Platform' },
+      ]),
+    };
+    const { buildNodeDetailPayload } = await import('../../../srv/lib/graph-node-detail-route.js');
+    const res = await buildNodeDetailPayload(db, 'p:sap-btp');
+    expect(res.status).toBe(200);
+    expect(res.body.label).toBe('SAP Business Technology Platform');
+    expect(JSON.stringify(db.run.mock.calls[0][0])).toContain('software-product>sap-btp');
+  });
+
   it('returns 200 for ACTIVE concept with public Naming Center fields and ZERO excluded columns', async () => {
     vi.doMock('@sap/cds', () => ({
       default: {

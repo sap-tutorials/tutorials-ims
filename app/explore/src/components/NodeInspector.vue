@@ -182,17 +182,25 @@ const metaEntries = computed(() => {
 
       <section v-if="selectedGalaxy.concepts.length || selectedGalaxy.topConcepts.length" class="node-inspector__section">
         <h3 class="node-inspector__section-title">Learning Spine Concepts</h3>
-        <ui5-list>
-          <ui5-li-standard
+        <ul class="node-inspector__rel-list">
+          <li
             v-for="c in (selectedGalaxy.concepts.length ? selectedGalaxy.concepts : selectedGalaxy.topConcepts)"
             :key="c.slug"
-            icon="org-chart"
-            type="Active"
-            @click="emit('hopToNode', `c:${c.slug}`)"
           >
-            {{ c.name }}
-          </ui5-li-standard>
-        </ui5-list>
+            <button
+              type="button"
+              class="node-inspector__neighbor-btn"
+              @click="emit('hopToNode', `c:${c.slug}`)"
+            >
+              <span
+                class="node-inspector__dot"
+                :style="{ backgroundColor: colorForNodeType('concept', theme) }"
+              />
+              <span class="node-inspector__neighbor-label">{{ c.name }}</span>
+              <span class="node-inspector__neighbor-type">Concept</span>
+            </button>
+          </li>
+        </ul>
       </section>
 
       <section v-if="selectedGalaxy.peers.length" class="node-inspector__section">
