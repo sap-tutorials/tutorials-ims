@@ -24,8 +24,6 @@ import cds from '@sap/cds';
 import { embed as defaultEmbed } from './embedding-client.js';
 import { resolveEmbeddingSettings } from './chat-settings-resolver.js';
 
-const { SELECT } = cds.ql;
-
 const HANA_NAMING_TABLE = 'COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES';
 const SQLITE_NAMING_TABLE = 'com_sap_developers_ims_NamingEntries';
 const EXPANSION_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -232,6 +230,7 @@ export function invalidateNamingBundleCache() {
  * with empty arrays so SAGE skips downloading the payload.
  */
 export async function buildNamingBundle({ clientEtag = null } = {}) {
+  const { SELECT } = cds.ql;
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
 
   if (!_namingState.bundleCache) {
@@ -394,6 +393,7 @@ export async function lookupNamingTerms({
   const clampedLimit = Math.min(Math.max(Number(limit) || 15, 1), 50);
   const qLower = q.toLowerCase();
 
+  const { SELECT } = cds.ql;
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
   const cols = audience === 'author' ? ALL_AUTHOR_ENTRY_COLUMNS : PUBLIC_ENTRY_COLUMNS;
 
@@ -629,6 +629,7 @@ function splitAbbreviations(raw) {
 }
 
 async function loadExpansionIndex() {
+  const { SELECT } = cds.ql;
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
   if (!NamingTermMappings || !NamingEntries) {
     return { forwardRules: [], reverseRules: [] };
@@ -1032,6 +1033,7 @@ function escapeRegExp(str) {
 export async function auditMarkdownNaming(markdown) {
   if (typeof markdown !== 'string' || !markdown.trim()) return [];
 
+  const { SELECT } = cds.ql;
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
   const protectedRanges = computeProtectedMarkdownRanges(markdown);
   const offsetToPos = buildLineOffsetIndex(markdown);
