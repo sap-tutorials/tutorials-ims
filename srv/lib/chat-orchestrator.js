@@ -375,13 +375,16 @@ export function buildToolRegistry({ settings, pageContext, isAdmin = false, user
     if (settings?.whatsNewEnabled) {
       tools.push(GET_WHATS_NEW_TOOL);
     }
-    // Joule Memory (#3476) — individual developer profile memory. Only registered
-    // when platform flag is ON, non-admin learner surface, and an authenticated
-    // user is present. Implicit mode is strictly opt-in (autoCaptureEnabled).
+    // Joule Memory (#3476, #3501) — individual developer profile memory. Only
+    // registered when platform flag is ON, on a non-admin learner surface
+    // (`pageContext.kind !== 'admin'`), and an authenticated user is present.
+    // Note: `isAdmin` is the user's XSUAA role (not the page surface); admins
+    // browsing learner pages still get their personal memory tool, while
+    // `/admin-ui/*` (`kind === 'admin'`) enters the admin branch above.
     const hasAuthenticatedUser = user !== undefined
       ? Boolean(user?.id && user.id !== 'anonymous')
       : Boolean(userMemoryState && userMemoryState.authenticated !== false);
-    if (settings?.memoryEnabled === true && !isAdmin && pageContext?.kind !== 'admin' && hasAuthenticatedUser) {
+    if (settings?.memoryEnabled === true && pageContext?.kind !== 'admin' && hasAuthenticatedUser) {
       const allowImplicit =
         settings.memoryImplicitCaptureEnabled !== false &&
         userMemoryState?.autoCaptureEnabled === true;
@@ -469,7 +472,6 @@ async function toolsForContext({ pageContext, isAdmin, user, settings: passedSet
   let userMemoryState = passedUserMemoryState;
   const kind = pageContext?.kind;
   const isMemoryEligibleSurface =
-    !isAdmin &&
     kind !== 'admin' &&
     kind !== 'devtoberfest' &&
     kind !== 'advocates' &&

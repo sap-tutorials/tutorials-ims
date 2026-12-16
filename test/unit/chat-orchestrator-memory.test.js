@@ -10,6 +10,7 @@ vi.mock('@sap-ai-sdk/orchestration', () => ({
 
 const {
   buildToolRegistry,
+  toolsForContext,
   dispatchTool,
   streamChat,
   buildManageDeveloperMemoryTool,
@@ -103,9 +104,13 @@ describe('Joule Memory Tool & Orchestrator SSE Protocol (#3476, PR 2)', () => {
       // Flag off -> NOT registered
       expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: false }, user: alice }))).toBeUndefined();
 
-      // Admin user or admin page -> NOT registered
+      // Admin page surface -> NOT registered (whether isAdmin role is true or false)
       expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: true }, pageContext: { kind: 'admin' }, isAdmin: true, user: alice }))).toBeUndefined();
-      expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: true }, pageContext: { kind: 'tutorial' }, isAdmin: true, user: alice }))).toBeUndefined();
+      expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: true }, pageContext: { kind: 'admin' }, isAdmin: false, user: alice }))).toBeUndefined();
+
+      // Admin-role user on a learner page (#3501) -> IS registered (surface-gated, not role-gated)
+      expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: true }, pageContext: { kind: 'tutorial' }, isAdmin: true, user: alice }))).toBeDefined();
+      expect(findMemTool(buildToolRegistry({ settings: { memoryEnabled: true }, pageContext: { kind: 'generic' }, isAdmin: true, user: alice }))).toBeDefined();
 
       // Excluded pageKinds -> NOT registered
       for (const kind of ['devtoberfest', 'advocates', 'puzzle']) {
@@ -143,6 +148,27 @@ describe('Joule Memory Tool & Orchestrator SSE Protocol (#3476, PR 2)', () => {
       });
       expect(findMemTool(killed).function.parameters.properties.operations.items.properties.mode.enum)
         .toEqual(['explicit']);
+    });
+
+    it('toolsForContext loads userMemoryState and registers manage_developer_memory for Admin-role users on learner pages (#3501)', async () => {
+      await saveUserMemorySettings(aliceDbId, { memoryEnabled: true, autoCaptureEnabled: true });
+
+      const learnerTools = await toolsForContext({
+        pageContext: { kind: 'tutorial', slug: 'cap-basics' },
+        isAdmin: true,
+        user: alice,
+      });
+      const learnerMemTool = findMemTool(learnerTools);
+      expect(learnerMemTool).toBeDefined();
+      expect(learnerMemTool.function.parameters.properties.operations.items.properties.mode.enum)
+        .toEqual(['explicit', 'implicit']);
+
+      const adminPageTools = await toolsForContext({
+        pageContext: { kind: 'admin' },
+        isAdmin: true,
+        user: alice,
+      });
+      expect(findMemTool(adminPageTools)).toBeUndefined();
     });
   });
 
