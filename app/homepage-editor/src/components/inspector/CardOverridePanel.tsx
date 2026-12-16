@@ -52,21 +52,28 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
     value: CardOverride[K] | undefined,
     coalesceKey?: string,
   ) => {
-    const apply = (prev: CardOverride): CardOverride => {
-      const next: CardOverride = { ...prev };
+    const apply = (prev: CardOverride): CardOverride | null => {
+      const hadField = Object.prototype.hasOwnProperty.call(prev, field);
       if (value === undefined) {
+        if (!hadField) return null;
+        const next: CardOverride = { ...prev };
         delete next[field];
-      } else {
-        next[field] = value;
+        return next;
       }
-      return next;
+      if (hadField && prev[field] === value) {
+        return null;
+      }
+      return { ...prev, [field]: value };
     };
 
     if (props.mode === 'pinned') {
       updatePinnedSlot(
         props.sectionId,
         props.slot.slotId,
-        (slot) => ({ ...slot, overrides: apply(slot.overrides ?? {}) }),
+        (slot) => {
+          const nextOverrides = apply(slot.overrides ?? {});
+          return nextOverrides ? { ...slot, overrides: nextOverrides } : slot;
+        },
         coalesceKey ? { coalesceKey } : undefined,
         props.target ?? 'manual',
       );
@@ -74,7 +81,10 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
       updateCanonicalSlot(
         props.sectionId,
         props.slot.slotId,
-        (slot) => ({ ...slot, overrides: apply(slot.overrides ?? {}) }),
+        (slot) => {
+          const nextOverrides = apply(slot.overrides ?? {});
+          return nextOverrides ? { ...slot, overrides: nextOverrides } : slot;
+        },
         coalesceKey ? { coalesceKey } : undefined,
       );
     }
@@ -146,7 +156,7 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
                 updateCanonicalSlot(
                   props.sectionId,
                   props.slot.slotId,
-                  (slot) => ({ ...slot, title: e.target.value }),
+                  (slot) => (slot.title === e.target.value ? slot : { ...slot, title: e.target.value }),
                   { coalesceKey: `slot:${props.slot.slotId}:title` },
                 )
               }
@@ -161,7 +171,8 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
               updateCanonicalSlot(
                 props.sectionId,
                 props.slot.slotId,
-                (slot) => ({ ...slot, url, isExternal: url.startsWith('https://') }),
+                (slot) =>
+                  slot.url === url ? slot : { ...slot, url, isExternal: url.startsWith('https://') },
                 { coalesceKey: `slot:${props.slot.slotId}:url` },
               )
             }
@@ -176,14 +187,15 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
               rows={2}
               value={props.slot.description ?? ''}
               data-testid="input-canonical-slot-desc"
-              onInput={(e) =>
+              onInput={(e) => {
+                const nextDesc = e.target.value || undefined;
                 updateCanonicalSlot(
                   props.sectionId,
                   props.slot.slotId,
-                  (slot) => ({ ...slot, description: e.target.value || undefined }),
+                  (slot) => (slot.description === nextDesc ? slot : { ...slot, description: nextDesc }),
                   { coalesceKey: `slot:${props.slot.slotId}:desc` },
-                )
-              }
+                );
+              }}
             />
           </div>
 
@@ -198,10 +210,11 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
                 if (!raw) return;
                 const nextOverride: HomepageLinkStatus | null =
                   raw === 'AUTO' ? null : (raw as HomepageLinkStatus);
-                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) => ({
-                  ...slot,
-                  linkStatusOverride: nextOverride,
-                }));
+                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) =>
+                  (slot.linkStatusOverride ?? null) === nextOverride
+                    ? slot
+                    : { ...slot, linkStatusOverride: nextOverride },
+                );
               }}
             >
               {LINK_STATUS_OVERRIDE_OPTIONS.map((opt) => (
@@ -221,12 +234,12 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
             <Switch
               checked={props.slot.isActive}
               data-testid="switch-canonical-slot-active"
-              onChange={(e) =>
-                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) => ({
-                  ...slot,
-                  isActive: Boolean(e.target.checked),
-                }))
-              }
+              onChange={(e) => {
+                const nextActive = Boolean(e.target.checked);
+                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) =>
+                  slot.isActive === nextActive ? slot : { ...slot, isActive: nextActive },
+                );
+              }}
             />
           </label>
 
@@ -235,12 +248,12 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
             <Switch
               checked={props.slot.requiresLogin}
               data-testid="switch-override-requires-login"
-              onChange={(e) =>
-                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) => ({
-                  ...slot,
-                  requiresLogin: Boolean(e.target.checked),
-                }))
-              }
+              onChange={(e) => {
+                const nextLogin = Boolean(e.target.checked);
+                updateCanonicalSlot(props.sectionId, props.slot.slotId, (slot) =>
+                  slot.requiresLogin === nextLogin ? slot : { ...slot, requiresLogin: nextLogin },
+                );
+              }}
             />
           </label>
         </fieldset>
@@ -252,30 +265,33 @@ export default function CardOverridePanel(props: CardOverridePanelProps) {
             value={props.slot.customUrl ?? ''}
             placeholder="Leave empty to use canonical entity URL"
             testId="input-override-custom-url"
-            onChange={(val) =>
+            onChange={(val) => {
+              const nextUrl = val || undefined;
               updatePinnedSlot(
                 props.sectionId,
                 props.slot.slotId,
-                (slot) => ({ ...slot, customUrl: val || undefined }),
+                (slot) => (slot.customUrl === nextUrl ? slot : { ...slot, customUrl: nextUrl }),
                 { coalesceKey: `slot:${props.slot.slotId}:customUrl` },
                 props.target ?? 'manual',
-              )
-            }
+              );
+            }}
           />
           <label className="hp-switch-row">
             <span>Requires sign-in (lock badge)</span>
             <Switch
               checked={props.slot.requiresLogin}
               data-testid="switch-override-requires-login"
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextLogin = Boolean(e.target.checked);
                 updatePinnedSlot(
                   props.sectionId,
                   props.slot.slotId,
-                  (slot) => ({ ...slot, requiresLogin: Boolean(e.target.checked) }),
+                  (slot) =>
+                    slot.requiresLogin === nextLogin ? slot : { ...slot, requiresLogin: nextLogin },
                   undefined,
                   props.target ?? 'manual',
-                )
-              }
+                );
+              }}
             />
           </label>
         </fieldset>

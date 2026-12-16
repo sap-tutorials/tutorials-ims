@@ -81,21 +81,51 @@ export default function VerbCanonicalShelfInspector({
     ? section.items.find((s) => s.slotId === selectedSlotId) ?? null
     : null;
 
+  const handlePickItem = (item: CuratableItem) => {
+    addCanonicalSlot(
+      section.id,
+      {
+        title: item.title,
+        url: item.href,
+        description: item.summary,
+        badge: item.badge ?? null,
+        isExternal: item.isExternal ?? item.href.startsWith('https://'),
+        isActive: true,
+        requiresLogin: Boolean(item.requiresLogin),
+        linkStatus: 'OK',
+      },
+      { selectAfterAdd: false },
+    );
+  };
+
+  const pickerDrawer = (
+    <CurationPickerDrawer
+      open={pickerOpen}
+      title={`Pick Content for ${section.shelfKey}`}
+      existingKeys={existingUrls}
+      onSelect={handlePickItem}
+      onClose={() => setPickerOpen(false)}
+    />
+  );
+
   if (selectedSlot) {
     return (
-      <div className="hp-inspector-group" data-testid="canonical-slot-override-view">
-        <div className="hp-breadcrumb-row">
-          <Button
-            icon={navLeftIcon}
-            design="Transparent"
-            data-testid="btn-back-to-shelf"
-            onClick={() => selectSection(section.id)}
-          >
-            Back to {section.shelfKey}
-          </Button>
+      <>
+        <div className="hp-inspector-group" data-testid="canonical-slot-override-view">
+          <div className="hp-breadcrumb-row">
+            <Button
+              icon={navLeftIcon}
+              design="Transparent"
+              data-testid="btn-back-to-shelf"
+              onClick={() => selectSection(section.id)}
+            >
+              Back to {section.shelfKey}
+            </Button>
+          </div>
+          <CardOverridePanel mode="canonical" sectionId={section.id} slot={selectedSlot} />
         </div>
-        <CardOverridePanel mode="canonical" sectionId={section.id} slot={selectedSlot} />
-      </div>
+        {pickerDrawer}
+      </>
     );
   }
 
@@ -110,32 +140,24 @@ export default function VerbCanonicalShelfInspector({
     );
   };
 
-  const handlePickItem = (item: CuratableItem) => {
-    addCanonicalSlot(section.id, {
-      title: item.title,
-      url: item.href,
-      description: item.summary,
-      badge: item.badge ?? null,
-      isExternal: item.isExternal ?? item.href.startsWith('https://'),
-      isActive: true,
-      requiresLogin: Boolean(item.requiresLogin),
-      linkStatus: 'OK',
-    });
-  };
-
   const handleAddBlankLink = () => {
-    addCanonicalSlot(section.id, {
-      title: 'New Canonical Resource',
-      url: '/tutorial-navigator/',
-      description: 'Curated developer resource',
-      isExternal: false,
-      isActive: true,
-      requiresLogin: false,
-      linkStatus: 'OK',
-    });
+    addCanonicalSlot(
+      section.id,
+      {
+        title: 'New Canonical Resource',
+        url: '/tutorial-navigator/',
+        description: 'Curated developer resource',
+        isExternal: false,
+        isActive: true,
+        requiresLogin: false,
+        linkStatus: 'OK',
+      },
+      { selectAfterAdd: true },
+    );
   };
 
   return (
+    <>
     <div className="hp-inspector-group" data-testid="verb-canonical-inspector-panel">
       <div className="hp-draft-isolation-box" data-testid="verb-draft-isolation-note">
         <div className="hp-draft-isolation-box__header">
@@ -382,14 +404,8 @@ export default function VerbCanonicalShelfInspector({
         campaignWindow={section.campaignWindow}
         onChange={(campaignWindow) => updateCanonicalShelf((sec) => ({ ...sec, campaignWindow }))}
       />
-
-      <CurationPickerDrawer
-        open={pickerOpen}
-        title={`Pick Content for ${section.shelfKey}`}
-        existingKeys={existingUrls}
-        onSelect={handlePickItem}
-        onClose={() => setPickerOpen(false)}
-      />
     </div>
+    {pickerDrawer}
+    </>
   );
 }

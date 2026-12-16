@@ -141,6 +141,7 @@ export interface EditorStoreState {
     },
     target?: PinnedSlotTarget,
     resolvedCard?: ResolvedCardData,
+    options?: { selectAfterAdd?: boolean },
   ) => string | null;
   removePinnedSlot: (sectionId: string, slotId: string, target?: PinnedSlotTarget) => void;
   updatePinnedSlot: (
@@ -184,6 +185,7 @@ export interface EditorStoreState {
       personaHidden?: string[];
       overrides?: CardOverride;
     },
+    options?: { selectAfterAdd?: boolean },
   ) => string | null;
   removeCanonicalSlot: (sectionId: string, slotId: string) => void;
   updateCanonicalSlot: (
@@ -200,6 +202,7 @@ export interface EditorStoreState {
 
   // Live Knowledge Graph dynamic shelf preview injection
   setDynamicShelfPreview: (sectionId: string, items: ResolvedCardData[]) => void;
+  clearDynamicShelfPreview: (sectionId: string) => void;
 
   undo: () => void;
   redo: () => void;
@@ -275,6 +278,64 @@ function computeValidation(
     }
   }
   return validateHomepageLayoutDocument(doc, { dynamicShelfCounts });
+}
+
+function dynamicRuleQueryKey(section: LayoutSection | undefined): string | null {
+  if (!section || section.type !== 'custom-shelf' || section.dataMode !== 'dynamic') {
+    return null;
+  }
+  if (!section.dynamicRule) return 'none';
+  const { fallbackItems: _ignored, ...queryRule } = section.dynamicRule;
+  return JSON.stringify(queryRule);
+}
+
+function pruneStaleDynamicPreviews(
+  previewContextOverrides: Record<string, unknown> | null,
+  prevDoc: HomepageLayoutDocument,
+  nextDoc: HomepageLayoutDocument,
+  pruneChangedRules: boolean,
+): Record<string, unknown> | null {
+  const rawDyn = previewContextOverrides?.dynamicShelfItems as
+    | Record<string, ResolvedCardData[]>
+    | undefined;
+  if (!rawDyn || typeof rawDyn !== 'object') return previewContextOverrides;
+
+  const prevById = new Map(prevDoc.sections.map((s) => [s.id, s]));
+  const nextById = new Map(nextDoc.sections.map((s) => [s.id, s]));
+
+  let changed = false;
+  const nextDyn: Record<string, ResolvedCardData[]> = {};
+
+  for (const [secId, items] of Object.entries(rawDyn)) {
+    const prevSec = prevById.get(secId);
+    const nextSec = nextById.get(secId);
+
+    // Leave previews belonging to other workspaces untouched
+    if (!prevSec && !nextSec) {
+      nextDyn[secId] = items;
+      continue;
+    }
+
+    // Section deleted or switched away from dynamic mode -> prune
+    if (!nextSec || nextSec.type !== 'custom-shelf' || nextSec.dataMode !== 'dynamic') {
+      changed = true;
+      continue;
+    }
+
+    // On undo/redo, prune if the dynamic query rule changed vs the prior snapshot
+    if (pruneChangedRules && dynamicRuleQueryKey(prevSec) !== dynamicRuleQueryKey(nextSec)) {
+      changed = true;
+      continue;
+    }
+
+    nextDyn[secId] = items;
+  }
+
+  if (!changed) return previewContextOverrides;
+  return {
+    ...previewContextOverrides,
+    dynamicShelfItems: nextDyn,
+  };
 }
 
 function sectionHasSlot(section: LayoutSection | undefined, slotId: string | null): boolean {
@@ -430,6 +491,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
     const isDirty = nextDoc !== state.savedDocumentsBySlug[slug];
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      nextDoc,
+      false,
+    );
 
     set({
       past: nextPast,
@@ -448,7 +515,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           isDirty,
         },
       },
-      validation: computeValidation(nextDoc, state.previewContextOverrides),
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(nextDoc, nextPreviewOverrides),
     });
   },
 
@@ -620,7 +688,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     set({ selectedSectionId: newSection.id, selectedSlotId: null });
   },
 
-  addPinnedSlot: (sectionId, slot, target = 'manual', resolvedCard) => {
+  addPinnedSlot: (sectionId, slot, target = 'manual', resolvedCard, options) => {
     const state = get();
     const targetSec = state.present.sections.find((s) => s.id === sectionId);
     if (!targetSec || targetSec.type !== 'custom-shelf') return null;
@@ -678,7 +746,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       };
     });
 
-    set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    if (options?.selectAfterAdd ?? true) {
+      set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    }
     return newSlot.slotId;
   },
 
@@ -760,7 +830,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     );
   },
 
-  addCanonicalSlot: (sectionId, slot) => {
+  addCanonicalSlot: (sectionId, slot, options) => {
     const state = get();
     const targetSec = state.present.sections.find((s) => s.id === sectionId);
     if (!targetSec || targetSec.type !== 'verb-canonical-shelf') return null;
@@ -800,7 +870,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       return { ...sec, items: [...sec.items, newSlot] };
     });
 
-    set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    if (options?.selectAfterAdd ?? true) {
+      set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    }
     return newSlot.slotId;
   },
 
@@ -861,6 +933,27 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     });
   },
 
+  clearDynamicShelfPreview: (sectionId) => {
+    const state = get();
+    const prevOverrides = state.previewContextOverrides;
+    const prevDynamic = prevOverrides?.dynamicShelfItems as
+      | Record<string, ResolvedCardData[]>
+      | undefined;
+    if (!prevOverrides || !prevDynamic || !Object.prototype.hasOwnProperty.call(prevDynamic, sectionId)) {
+      return;
+    }
+    const nextDynamic = { ...prevDynamic };
+    delete nextDynamic[sectionId];
+    const nextOverrides: Record<string, unknown> = {
+      ...prevOverrides,
+      dynamicShelfItems: nextDynamic,
+    };
+    set({
+      previewContextOverrides: nextOverrides,
+      validation: computeValidation(state.present, nextOverrides),
+    });
+  },
+
   undo: () => {
     const state = get();
     if (state.past.length === 0) return;
@@ -874,6 +967,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       ? state.selectedSectionId
       : previous.sections[0]?.id ?? null;
     const nextSelectedSection = previous.sections.find((s) => s.id === nextSelectedSectionId);
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      previous,
+      true,
+    );
 
     set({
       past: nextPast,
@@ -896,7 +995,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       selectedSlotId: sectionHasSlot(nextSelectedSection, state.selectedSlotId)
         ? state.selectedSlotId
         : null,
-      validation: computeValidation(previous, state.previewContextOverrides),
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(previous, nextPreviewOverrides),
     });
   },
 
@@ -912,6 +1012,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       ? state.selectedSectionId
       : next.sections[0]?.id ?? null;
     const nextSelectedSection = next.sections.find((s) => s.id === nextSelectedSectionId);
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      next,
+      true,
+    );
 
     set({
       past: nextPast,
@@ -934,7 +1040,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       selectedSlotId: sectionHasSlot(nextSelectedSection, state.selectedSlotId)
         ? state.selectedSlotId
         : null,
-      validation: computeValidation(next, state.previewContextOverrides),
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(next, nextPreviewOverrides),
     });
   },
 

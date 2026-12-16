@@ -28,6 +28,7 @@ import {
 } from '@tutorials/homepage-layout';
 import {
   curatableItemToResolvedCard,
+  isUsingOfflineSampleCatalog,
   listConceptSuggestions,
   previewDynamicShelf,
   type ConceptSuggestion,
@@ -59,6 +60,7 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
   const reorderShelfSlots = useEditorStore((s) => s.reorderShelfSlots);
   const selectSlot = useEditorStore((s) => s.selectSlot);
   const setDynamicShelfPreview = useEditorStore((s) => s.setDynamicShelfPreview);
+  const clearDynamicShelfPreview = useEditorStore((s) => s.clearDynamicShelfPreview);
   const previewContextOverrides = useEditorStore((s) => s.previewContextOverrides);
 
   const rule: DynamicShelfRule = useMemo(
@@ -75,6 +77,11 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
 
   const [conceptDraft, setConceptDraft] = useState('');
   const [tagDraft, setTagDraft] = useState('');
+  const [communityDraft, setCommunityDraft] = useState(
+    rule.kgCommunityId !== undefined ? String(rule.kgCommunityId) : '',
+  );
+  const [maxAgeDraft, setMaxAgeDraft] = useState(String(rule.maxAgeDays));
+  const [limitDraft, setLimitDraft] = useState(String(rule.limit));
   const [conceptSuggestions, setConceptSuggestions] = useState<ConceptSuggestion[]>([]);
   const [previewState, setPreviewState] = useState<{
     loading: boolean;
@@ -83,6 +90,19 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
   }>({ loading: false, result: null, error: null });
   const [refreshTick, setRefreshTick] = useState(0);
   const [fallbackPickerOpen, setFallbackPickerOpen] = useState(false);
+
+  // Sync local numeric drafts when store values change externally (e.g. Undo/Redo)
+  useEffect(() => {
+    setCommunityDraft(rule.kgCommunityId !== undefined ? String(rule.kgCommunityId) : '');
+  }, [rule.kgCommunityId]);
+
+  useEffect(() => {
+    setMaxAgeDraft(String(rule.maxAgeDays));
+  }, [rule.maxAgeDays]);
+
+  useEffect(() => {
+    setLimitDraft(String(rule.limit));
+  }, [rule.limit]);
 
   const resolvedCardsMap =
     (previewContextOverrides?.resolvedCardsMap as Record<string, ResolvedCardData> | undefined) ??
@@ -126,8 +146,10 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
     };
   }, [conceptDraft]);
 
-  // Live debounced dynamic KG query preview -> updates panel + canvas store immediately
-  const ruleSignature = JSON.stringify(rule);
+  // Live debounced dynamic KG query preview -> updates panel + canvas store immediately.
+  // Exclude `fallbackItems` from query signature so editing fallback cards never wastes a KG query.
+  const { fallbackItems: _ignoredFallbacks, ...queryOnlyRule } = rule;
+  const ruleSignature = JSON.stringify(queryOnlyRule);
   useEffect(() => {
     let cancelled = false;
     setPreviewState((prev) => ({ ...prev, loading: true, error: null }));
@@ -146,7 +168,9 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
             result: null,
             error: err instanceof Error ? err.message : 'Preview query failed',
           });
-          setDynamicShelfPreview(section.id, []);
+          // Clear preview cache on transport/adapter failure rather than writing [] (0 hits),
+          // so a transient preview error never triggers a false blocking EMPTY_DYNAMIC_SHELF error.
+          clearDynamicShelfPreview(section.id);
         });
     }, 180);
 
@@ -155,7 +179,7 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section.id, ruleSignature, refreshTick, setDynamicShelfPreview]);
+  }, [section.id, ruleSignature, refreshTick, setDynamicShelfPreview, clearDynamicShelfPreview]);
 
   const addConceptSlug = (rawSlug: string) => {
     const slug = rawSlug.trim().toLowerCase();
@@ -216,6 +240,7 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
       },
       'fallback',
       curatableItemToResolvedCard(item),
+      { selectAfterAdd: false },
     );
   };
 
@@ -301,23 +326,37 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
           </div>
           <Input
             type="Number"
-            value={rule.kgCommunityId !== undefined ? String(rule.kgCommunityId) : ''}
+            value={communityDraft}
             placeholder="e.g. 101"
             data-testid="input-dynamic-community-id"
             onInput={(e) => {
-              const raw = e.target.value.trim();
-              if (!raw) {
-                updateRule((r) => {
-                  const next = { ...r };
-                  delete next.kgCommunityId;
-                  return next;
-                });
+              const raw = e.target.value;
+              setCommunityDraft(raw);
+              const trimmed = raw.trim();
+              if (!trimmed) {
+                updateRule(
+                  (r) => {
+                    if (r.kgCommunityId === undefined) return r;
+                    const next = { ...r };
+                    delete next.kgCommunityId;
+                    return next;
+                  },
+                  `rule:${section.id}:kgCommunityId`,
+                );
                 return;
               }
-              const parsed = Number.parseInt(raw, 10);
+              const parsed = Number.parseInt(trimmed, 10);
               if (!Number.isNaN(parsed) && parsed >= 0) {
-                updateRule((r) => ({ ...r, kgCommunityId: parsed }));
+                updateRule(
+                  (r) => (r.kgCommunityId === parsed ? r : { ...r, kgCommunityId: parsed }),
+                  `rule:${section.id}:kgCommunityId`,
+                );
               }
+            }}
+            onBlur={() => {
+              setCommunityDraft(
+                rule.kgCommunityId !== undefined ? String(rule.kgCommunityId) : '',
+              );
             }}
           />
         </div>
@@ -484,14 +523,20 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
             </div>
             <Input
               type="Number"
-              value={String(rule.maxAgeDays)}
+              value={maxAgeDraft}
               data-testid="input-dynamic-max-age"
               onInput={(e) => {
-                const parsed = Number.parseInt(e.target.value, 10);
+                const raw = e.target.value;
+                setMaxAgeDraft(raw);
+                const parsed = Number.parseInt(raw.trim(), 10);
                 if (Number.isNaN(parsed)) return;
                 const clamped = Math.max(0, Math.min(1825, parsed));
-                updateRule((r) => ({ ...r, maxAgeDays: clamped }));
+                updateRule(
+                  (r) => (r.maxAgeDays === clamped ? r : { ...r, maxAgeDays: clamped }),
+                  `rule:${section.id}:maxAgeDays`,
+                );
               }}
+              onBlur={() => setMaxAgeDraft(String(rule.maxAgeDays))}
             />
           </div>
 
@@ -502,14 +547,20 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
             </div>
             <Input
               type="Number"
-              value={String(rule.limit)}
+              value={limitDraft}
               data-testid="input-dynamic-limit"
               onInput={(e) => {
-                const parsed = Number.parseInt(e.target.value, 10);
+                const raw = e.target.value;
+                setLimitDraft(raw);
+                const parsed = Number.parseInt(raw.trim(), 10);
                 if (Number.isNaN(parsed)) return;
                 const clamped = Math.max(1, Math.min(12, parsed));
-                updateRule((r) => ({ ...r, limit: clamped }));
+                updateRule(
+                  (r) => (r.limit === clamped ? r : { ...r, limit: clamped }),
+                  `rule:${section.id}:limit`,
+                );
               }}
+              onBlur={() => setLimitDraft(String(rule.limit))}
             />
           </div>
         </div>
@@ -628,7 +679,9 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
               <span data-testid="dynamic-preview-count">
                 {previewState.loading
                   ? 'Querying…'
-                  : `${previewState.result?.totalMatched ?? 0} matched`}
+                  : previewState.error
+                    ? 'Preview unavailable'
+                    : `${previewState.result?.totalMatched ?? 0} matched`}
               </span>
               {previewState.result && (
                 <span data-testid="dynamic-preview-ms">
@@ -646,6 +699,13 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
             onClick={() => setRefreshTick((t) => t + 1)}
           />
         </div>
+
+        {isUsingOfflineSampleCatalog() && (
+          <div className="hp-sample-catalog-banner" data-testid="dynamic-sample-catalog-banner">
+            <Tag colorScheme="1">Sample Data</Tag>
+            <span>Offline sample catalog (live CAP search connects in PR 4)</span>
+          </div>
+        )}
 
         {showFallbackNotice && (
           <div className="hp-dynamic-preview__fallback" data-testid="dynamic-fallback-badge">
@@ -677,7 +737,8 @@ export default function DynamicRuleBuilder({ section }: DynamicRuleBuilderProps)
             ))}
           </ul>
         ) : (
-          !previewState.loading && (
+          !previewState.loading &&
+          !previewState.error && (
             <div className="hp-dynamic-preview__empty" data-testid="dynamic-preview-empty">
               0 dynamic matches for current KG rule.
             </div>

@@ -13,6 +13,7 @@ import {
   type HomepageVerb,
 } from '@tutorials/homepage-layout';
 import {
+  isUsingOfflineSampleCatalog,
   listConceptSuggestions,
   searchCuratableContent,
   type ConceptSuggestion,
@@ -134,6 +135,13 @@ export default function CurationPickerDrawer({
       }
     >
       <div className="hp-curation-body">
+        {isUsingOfflineSampleCatalog() && (
+          <div className="hp-sample-catalog-banner" data-testid="offline-sample-catalog-banner">
+            <Tag colorScheme="1">Sample Data</Tag>
+            <span>Offline sample catalog (live CAP search connects in PR 4)</span>
+          </div>
+        )}
+
         <div className="hp-curation-filters">
           <div className="hp-field">
             <div className="hp-field__header">

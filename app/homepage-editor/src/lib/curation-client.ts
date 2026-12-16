@@ -527,6 +527,10 @@ export function getCurationClientAdapter(): CurationClientAdapter {
   return activeAdapter;
 }
 
+export function isUsingOfflineSampleCatalog(): boolean {
+  return activeAdapter === defaultOfflineAdapter;
+}
+
 export function searchCuratableContent(
   params: SearchCuratableContentParams,
 ): Promise<CuratableItem[]> {

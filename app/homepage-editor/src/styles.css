@@ -1151,3 +1151,42 @@ body,
   font-size: 0.8rem;
   color: var(--hp-editor-muted);
 }
+
+.hp-sample-catalog-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.55rem;
+  border-radius: 0.45rem;
+  font-size: 0.72rem;
+  color: var(--hp-editor-muted);
+  background: rgba(231, 101, 0, 0.08);
+  border: 1px dashed rgba(231, 101, 0, 0.35);
+}
+
+.hp-editorial-quicklinks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.hp-editorial-quicklink-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--hp-editor-border);
+}
+
+.hp-editorial-quicklink-row__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--hp-editor-muted);
+}

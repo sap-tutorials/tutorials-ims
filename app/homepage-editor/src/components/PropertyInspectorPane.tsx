@@ -43,11 +43,23 @@ export default function PropertyInspectorPane() {
 
   const selected = present.sections.find((s) => s.id === selectedSectionId) ?? null;
 
+  const hasValidSelectedSlot = Boolean(
+    selected &&
+      selectedSlotId &&
+      ((selected.type === 'custom-shelf' &&
+        (selected.manualItems.some((s) => s.slotId === selectedSlotId) ||
+          Boolean(
+            selected.dynamicRule?.fallbackItems.some((s) => s.slotId === selectedSlotId),
+          ))) ||
+        (selected.type === 'verb-canonical-shelf' &&
+          selected.items.some((s) => s.slotId === selectedSlotId))),
+  );
+
   const sectionDiagnostics = selected
     ? validation.diagnostics.filter(
         (d) =>
           d.sectionId === selected.id &&
-          (!selectedSlotId || !d.slotId || d.slotId === selectedSlotId),
+          (!hasValidSelectedSlot || !d.slotId || d.slotId === selectedSlotId),
       )
     : validation.diagnostics.filter((d) => !d.sectionId);
 
@@ -61,20 +73,20 @@ export default function PropertyInspectorPane() {
         <div>
           <h2 className="hp-pane-title">
             {selected
-              ? selectedSlotId
+              ? hasValidSelectedSlot
                 ? 'Card Overrides'
                 : BLOCK_REGISTRY[selected.type]?.label || selected.type
               : 'Page SEO Settings'}
           </h2>
           <span className="hp-pane-subtitle">
             {selected
-              ? selectedSlotId
+              ? hasValidSelectedSlot && selectedSlotId
                 ? `Slot: ${selectedSlotId.slice(0, 8)}…`
                 : `Block ID: ${selected.id.slice(0, 8)}…`
               : `Workspace: ${present.pageSlug}`}
           </span>
         </div>
-        {selected && !selectedSlotId && (
+        {selected && !hasValidSelectedSlot && (
           <div style={{ display: 'flex', gap: '0.2rem' }}>
             <Button
               icon={duplicateIcon}
@@ -147,7 +159,7 @@ export default function PropertyInspectorPane() {
           </div>
         ) : (
           <div className="hp-inspector-section" data-testid="inspector-section">
-            {!selectedSlotId && (
+            {!hasValidSelectedSlot && (
               <label className="hp-switch-row">
                 <span>Visible on live page</span>
                 <Switch

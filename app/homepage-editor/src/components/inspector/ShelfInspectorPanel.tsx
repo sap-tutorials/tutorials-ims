@@ -69,28 +69,57 @@ export default function ShelfInspectorPanel({ section }: ShelfInspectorPanelProp
     [section.manualItems],
   );
 
+  const handlePickManualContent = (item: CuratableItem) => {
+    addPinnedSlot(
+      section.id,
+      {
+        kind: item.kind,
+        refSlugOrId: item.refSlugOrId,
+        customUrl: item.href,
+        requiresLogin: Boolean(item.requiresLogin),
+        overrides: {},
+      },
+      'manual',
+      curatableItemToResolvedCard(item),
+      { selectAfterAdd: false },
+    );
+  };
+
+  const pickerDrawer = (
+    <CurationPickerDrawer
+      open={pickerOpen}
+      title={`Pick Content for "${section.title}"`}
+      existingKeys={existingManualKeys}
+      onSelect={handlePickManualContent}
+      onClose={() => setPickerOpen(false)}
+    />
+  );
+
   if (selectedManualSlot || selectedFallbackSlot) {
     const slot = selectedManualSlot ?? selectedFallbackSlot!;
     const target = selectedManualSlot ? 'manual' : 'fallback';
     return (
-      <div className="hp-inspector-group" data-testid="shelf-slot-override-view">
-        <div className="hp-breadcrumb-row">
-          <Button
-            icon={navLeftIcon}
-            design="Transparent"
-            data-testid="btn-back-to-shelf"
-            onClick={() => selectSection(section.id)}
-          >
-            Back to Shelf ({section.title})
-          </Button>
+      <>
+        <div className="hp-inspector-group" data-testid="shelf-slot-override-view">
+          <div className="hp-breadcrumb-row">
+            <Button
+              icon={navLeftIcon}
+              design="Transparent"
+              data-testid="btn-back-to-shelf"
+              onClick={() => selectSection(section.id)}
+            >
+              Back to Shelf ({section.title})
+            </Button>
+          </div>
+          <CardOverridePanel
+            mode="pinned"
+            sectionId={section.id}
+            slot={slot}
+            target={target}
+          />
         </div>
-        <CardOverridePanel
-          mode="pinned"
-          sectionId={section.id}
-          slot={slot}
-          target={target}
-        />
-      </div>
+        {pickerDrawer}
+      </>
     );
   }
 
@@ -124,22 +153,8 @@ export default function ShelfInspectorPanel({ section }: ShelfInspectorPanelProp
     }));
   };
 
-  const handlePickManualContent = (item: CuratableItem) => {
-    addPinnedSlot(
-      section.id,
-      {
-        kind: item.kind,
-        refSlugOrId: item.refSlugOrId,
-        customUrl: item.href,
-        requiresLogin: Boolean(item.requiresLogin),
-        overrides: {},
-      },
-      'manual',
-      curatableItemToResolvedCard(item),
-    );
-  };
-
   return (
+    <>
     <div className="hp-inspector-group" data-testid="shelf-inspector-panel">
       <div className="hp-field">
         <div className="hp-field__header">
@@ -435,14 +450,8 @@ export default function ShelfInspectorPanel({ section }: ShelfInspectorPanelProp
         campaignWindow={section.campaignWindow}
         onChange={(campaignWindow) => updateShelf((sec) => ({ ...sec, campaignWindow }))}
       />
-
-      <CurationPickerDrawer
-        open={pickerOpen}
-        title={`Pick Content for "${section.title}"`}
-        existingKeys={existingManualKeys}
-        onSelect={handlePickManualContent}
-        onClose={() => setPickerOpen(false)}
-      />
     </div>
+    {pickerDrawer}
+    </>
   );
 }

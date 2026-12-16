@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react';
+import { createElement, useCallback, useState, type ReactNode } from 'react';
 import {
   closestCenter,
   DndContext,
@@ -150,6 +150,11 @@ function InteractiveSortableCardList({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  const [a11yContainer, setA11yContainer] = useState<HTMLElement | undefined>(undefined);
+  const bindListRef = useCallback((el: HTMLUListElement | null) => {
+    const body = el?.ownerDocument?.body ?? undefined;
+    setA11yContainer((prev) => (prev === body ? prev : body));
+  }, []);
 
   const strategy =
     variant === 'horizontal-carousel' ? horizontalListSortingStrategy : rectSortingStrategy;
@@ -166,10 +171,12 @@ function InteractiveSortableCardList({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
+      accessibility={a11yContainer ? { container: a11yContainer } : undefined}
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={slotIds} strategy={strategy}>
         <ul
+          ref={bindListRef}
           className={listClassName}
           data-dnd-strategy={variant === 'horizontal-carousel' ? 'horizontal' : 'rect'}
         >

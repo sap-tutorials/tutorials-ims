@@ -42,20 +42,31 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
     useEditorStore.getState().resetStore('home');
   });
 
-  it('configures KG concepts, communityId, contentTypes (min-1 guard), tags, verb, level, sortBy, maxAgeDays, limit, and streams live preview to the canvas', async () => {
+  it('configures KG concepts, communityId, contentTypes (min-1 guard), tags, verb, level, sortBy, coalesced numeric inputs, sample-data banner, and streams live preview to the canvas', async () => {
     const shelfId = createDynamicShelfAndSelect();
     render(<App />);
 
     expect(screen.getByTestId('dynamic-rule-builder')).toBeTruthy();
+    expect(screen.getByTestId('dynamic-sample-catalog-banner').textContent).toContain(
+      'Offline sample catalog',
+    );
 
-    // Add KG concept via suggestion chip + custom input
+    // Add KG concept via suggestion chip
     await waitFor(() => {
       expect(screen.getByTestId('dynamic-concept-suggest-sap-joule')).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId('dynamic-concept-suggest-sap-joule'));
     expect(screen.getByTestId('dynamic-concept-chip-sap-joule')).toBeTruthy();
 
-    // Set kgCommunityId, tags, verb, experienceLevel, sortBy, maxAgeDays, limit
+    // Numeric inputs allow clearing/retyping cleanly and coalesce rapid keystrokes into 1 undo step
+    const maxAgeInput = screen.getByTestId('input-dynamic-max-age');
+    const pastBeforeTyping = useEditorStore.getState().past.length;
+    fireEvent.input(maxAgeInput, { target: { value: '' } });
+    fireEvent.input(maxAgeInput, { target: { value: '9' } });
+    fireEvent.input(maxAgeInput, { target: { value: '90' } });
+    expect(useEditorStore.getState().past.length).toBe(pastBeforeTyping + 1);
+
+    // Set kgCommunityId, tags, verb, experienceLevel, sortBy, limit
     fireEvent.input(screen.getByTestId('input-dynamic-community-id'), {
       target: { value: '202' },
     });
@@ -66,9 +77,6 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
     fireUi5SelectChange(screen.getByTestId('select-dynamic-verb'), 'AI');
     fireUi5SelectChange(screen.getByTestId('select-dynamic-level'), 'intermediate');
     fireUi5SelectChange(screen.getByTestId('select-dynamic-sort'), 'velocity');
-    fireEvent.input(screen.getByTestId('input-dynamic-max-age'), {
-      target: { value: '90' },
-    });
     fireEvent.input(screen.getByTestId('input-dynamic-limit'), {
       target: { value: '4' },
     });
@@ -77,7 +85,7 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
     fireEvent.click(screen.getByTestId('dynamic-kind-mission'));
     const tutorialChip = screen.getByTestId('dynamic-kind-tutorial') as HTMLButtonElement;
     expect(tutorialChip.disabled).toBe(true);
-    fireEvent.click(tutorialChip); // should remain selected
+    fireEvent.click(tutorialChip);
 
     const updatedShelf = useEditorStore
       .getState()
@@ -115,7 +123,7 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
     );
   });
 
-  it('triggers EMPTY_DYNAMIC_SHELF when live KG preview returns 0 hits without fallback, then clears when pinned fallback or hide_shelf is configured', async () => {
+  it('triggers EMPTY_DYNAMIC_SHELF on 0 hits without fallback, avoids redundant KG queries when editing fallbackItems, and clears when pinned fallback or hide_shelf is set', async () => {
     const previewSpy = vi.fn().mockResolvedValue({
       items: [],
       totalMatched: 0,
@@ -141,22 +149,22 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
         },
       ]),
       previewDynamicShelf: previewSpy,
-      listConceptSuggestions: vi.fn().mockResolvedValue([
-        { slug: 'sap-cap', title: 'SAP CAP' },
-      ]),
+      listConceptSuggestions: vi.fn().mockResolvedValue([{ slug: 'sap-cap', title: 'SAP CAP' }]),
     };
     setCurationClientAdapter(mockAdapter);
 
     const shelfId = createDynamicShelfAndSelect();
     render(<App />);
 
+    // Custom adapter hides offline sample-data banner
+    expect(screen.queryByTestId('dynamic-sample-catalog-banner')).toBeNull();
+
     // Wait for debounced previewDynamicShelf to resolve with 0 hits
     await waitFor(() => {
-      expect(previewSpy).toHaveBeenCalled();
+      expect(previewSpy).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('dynamic-preview-empty')).toBeTruthy();
     });
 
-    // Guardrail validator now flags EMPTY_DYNAMIC_SHELF blocking error!
     expect(
       useEditorStore
         .getState()
@@ -166,20 +174,15 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
     ).toBe(true);
     expect(useEditorStore.getState().validation.canPublish).toBe(false);
 
-    // Pick a fallback card via CurationPickerDrawer -> clears EMPTY_DYNAMIC_SHELF and shows fallback badge
+    // Pick a fallback card via CurationPickerDrawer -> stays in DynamicRuleBuilder, does NOT re-query KG!
     fireEvent.click(screen.getByTestId('btn-pick-fallback'));
     await waitFor(() => {
       expect(screen.getByTestId('curation-add-tutorial-fallback-cap-lab')).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId('curation-add-tutorial-fallback-cap-lab'));
+    fireEvent.click(screen.getByTestId('btn-close-curation-picker'));
 
-    // Return from CardOverridePanel back to shelf inspector
-    fireEvent.click(screen.getByTestId('btn-back-to-shelf'));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('dynamic-fallback-badge')).toBeTruthy();
-    });
-
+    expect(screen.getByTestId('dynamic-fallback-badge')).toBeTruthy();
     expect(
       useEditorStore
         .getState()
@@ -188,11 +191,15 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
         ),
     ).toBe(false);
 
+    // Verify adding fallbackItems did NOT fire a redundant previewDynamicShelf call
+    await new Promise((r) => setTimeout(r, 240));
+    expect(previewSpy).toHaveBeenCalledTimes(1);
+
     // Canvas renders the pinned fallback card
     const iframe = screen.getByTestId('canvas-iframe') as HTMLIFrameElement;
     expect(iframe.contentDocument?.body.textContent).toContain('Pinned Fallback CAP Lab');
 
-    // Remove fallback card and switch fallbackMode to 'hide_shelf' -> EMPTY_DYNAMIC_SHELF also stays clear
+    // Remove fallback card and switch fallbackMode to 'hide_shelf'
     const fallbackSlotId = (
       useEditorStore.getState().present.sections.find((s) => s.id === shelfId) as CustomShelfSection
     ).dynamicRule!.fallbackItems[0].slotId;
@@ -212,5 +219,88 @@ describe('PR 3 — DynamicRuleBuilder, Live KG Query Preview & Fallback Guardrai
         .getState()
         .validation.diagnostics.some((d) => d.code === 'EMPTY_DYNAMIC_SHELF'),
     ).toBe(false);
+  });
+
+  it('shows preview error banner without emitting false EMPTY_DYNAMIC_SHELF on adapter failure, and prunes stale previews on mode switch, delete, and undo/redo', async () => {
+    const failingAdapter: CurationClientAdapter = {
+      searchCuratableContent: vi.fn().mockResolvedValue([]),
+      previewDynamicShelf: vi.fn().mockRejectedValue(new Error('KG service temporarily unavailable')),
+      listConceptSuggestions: vi.fn().mockResolvedValue([]),
+    };
+    setCurationClientAdapter(failingAdapter);
+
+    const shelfId = createDynamicShelfAndSelect();
+    render(<App />);
+
+    // Adapter failure surfaces error banner AND does NOT set dynamicShelfItems[shelfId] = [] or emit EMPTY_DYNAMIC_SHELF
+    await waitFor(() => {
+      expect(screen.getByTestId('dynamic-preview-error').textContent).toContain(
+        'KG service temporarily unavailable',
+      );
+    });
+    expect(
+      useEditorStore
+        .getState()
+        .validation.diagnostics.some((d) => d.code === 'EMPTY_DYNAMIC_SHELF'),
+    ).toBe(false);
+    const dynMapAfterErr = useEditorStore.getState().previewContextOverrides?.dynamicShelfItems as
+      | Record<string, ResolvedCardData[]>
+      | undefined;
+    expect(dynMapAfterErr?.[shelfId]).toBeUndefined();
+
+    // Seed a 0-item preview count, then change rule and undo -> stale preview pruned!
+    act(() => {
+      useEditorStore.getState().setDynamicShelfPreview(shelfId, []);
+    });
+    expect(
+      useEditorStore
+        .getState()
+        .validation.diagnostics.some((d) => d.code === 'EMPTY_DYNAMIC_SHELF'),
+    ).toBe(true);
+
+    act(() => {
+      useEditorStore.getState().updateSection<CustomShelfSection>(shelfId, (sec) => ({
+        ...sec,
+        dynamicRule: sec.dynamicRule ? { ...sec.dynamicRule, limit: 3 } : undefined,
+      }));
+      useEditorStore.getState().undo();
+    });
+    const dynMapAfterUndo = useEditorStore.getState().previewContextOverrides?.dynamicShelfItems as
+      | Record<string, ResolvedCardData[]>
+      | undefined;
+    expect(dynMapAfterUndo?.[shelfId]).toBeUndefined();
+
+    // Switching dataMode away from 'dynamic' prunes stale dynamic preview
+    act(() => {
+      useEditorStore.getState().setDynamicShelfPreview(shelfId, []);
+      useEditorStore.getState().updateSection<CustomShelfSection>(shelfId, (sec) => ({
+        ...sec,
+        dataMode: 'manual',
+      }));
+    });
+    expect(
+      (
+        useEditorStore.getState().previewContextOverrides?.dynamicShelfItems as
+          | Record<string, ResolvedCardData[]>
+          | undefined
+      )?.[shelfId],
+    ).toBeUndefined();
+
+    // Deleting a dynamic section prunes its stale dynamic preview
+    act(() => {
+      useEditorStore.getState().updateSection<CustomShelfSection>(shelfId, (sec) => ({
+        ...sec,
+        dataMode: 'dynamic',
+      }));
+      useEditorStore.getState().setDynamicShelfPreview(shelfId, []);
+      useEditorStore.getState().removeSection(shelfId);
+    });
+    expect(
+      (
+        useEditorStore.getState().previewContextOverrides?.dynamicShelfItems as
+          | Record<string, ResolvedCardData[]>
+          | undefined
+      )?.[shelfId],
+    ).toBeUndefined();
   });
 });

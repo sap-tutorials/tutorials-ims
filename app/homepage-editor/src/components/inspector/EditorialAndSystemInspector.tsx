@@ -1,11 +1,15 @@
+import { Button } from '@ui5/webcomponents-react/Button';
 import { Input } from '@ui5/webcomponents-react/Input';
 import { Option } from '@ui5/webcomponents-react/Option';
 import { Select } from '@ui5/webcomponents-react/Select';
 import { Switch } from '@ui5/webcomponents-react/Switch';
 import { TextArea } from '@ui5/webcomponents-react/TextArea';
+import addIcon from '@ui5/webcomponents-icons/dist/add.js';
+import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
 import {
   VERB_EXTRA_KINDS,
   type EditorialCalloutSection,
+  type EditorialQuickLink,
   type LayoutSection,
   type VerbExtraKind,
 } from '@tutorials/homepage-layout';
@@ -82,6 +86,150 @@ export function EditorialCalloutInspector({ section }: { section: EditorialCallo
           }
         />
       </div>
+
+      <div className="hp-field">
+        <div className="hp-field__header">
+          <span>Steps / Pillars Heading (Optional)</span>
+          <CharacterCounter length={(section.stepsHeading ?? '').length} max={100} />
+        </div>
+        <Input
+          value={section.stepsHeading ?? ''}
+          placeholder="e.g. Recommended workflow"
+          data-testid="input-editorial-steps-heading"
+          onInput={(e) =>
+            updateEditorial(
+              (sec) => ({ ...sec, stepsHeading: e.target.value || undefined }),
+              `sec:${section.id}:stepsHeading`,
+            )
+          }
+        />
+      </div>
+
+      <div className="hp-field">
+        <div className="hp-field__header">
+          <span>Comparison Table Heading (Optional)</span>
+          <CharacterCounter length={(section.comparisonHeading ?? '').length} max={100} />
+        </div>
+        <Input
+          value={section.comparisonHeading ?? ''}
+          placeholder="e.g. Choose your path"
+          data-testid="input-editorial-comparison-heading"
+          onInput={(e) =>
+            updateEditorial(
+              (sec) => ({ ...sec, comparisonHeading: e.target.value || undefined }),
+              `sec:${section.id}:comparisonHeading`,
+            )
+          }
+        />
+      </div>
+
+      <fieldset className="hp-fieldset" data-testid="editorial-quicklinks-fieldset">
+        <legend className="hp-fieldset__legend">
+          Quick Links ({section.quickLinks.length}/20)
+        </legend>
+
+        <div className="hp-field">
+          <div className="hp-field__header">
+            <span>Quick Links Heading (Optional)</span>
+            <CharacterCounter length={(section.quickLinksHeading ?? '').length} max={100} />
+          </div>
+          <Input
+            value={section.quickLinksHeading ?? ''}
+            placeholder="e.g. Key resources"
+            data-testid="input-editorial-quicklinks-heading"
+            onInput={(e) =>
+              updateEditorial(
+                (sec) => ({ ...sec, quickLinksHeading: e.target.value || undefined }),
+                `sec:${section.id}:quickLinksHeading`,
+              )
+            }
+          />
+        </div>
+
+        {section.quickLinks.length > 0 && (
+          <ul className="hp-editorial-quicklinks" data-testid="editorial-quicklinks-list">
+            {section.quickLinks.map((ql, idx) => {
+              const updateLink = (patch: Partial<EditorialQuickLink>, keySuffix?: string) => {
+                updateEditorial(
+                  (sec) => {
+                    const nextLinks = sec.quickLinks.map((item, i) =>
+                      i === idx ? { ...item, ...patch } : item,
+                    );
+                    return { ...sec, quickLinks: nextLinks };
+                  },
+                  keySuffix ? `sec:${section.id}:ql:${idx}:${keySuffix}` : undefined,
+                );
+              };
+              return (
+                <li
+                  key={`ql-${idx}`}
+                  className="hp-editorial-quicklink-row"
+                  data-testid={`editorial-quicklink-row-${idx}`}
+                >
+                  <div className="hp-editorial-quicklink-row__header">
+                    <span>Link #{idx + 1}</span>
+                    <Button
+                      icon={deleteIcon}
+                      design="Transparent"
+                      tooltip="Remove quick link"
+                      accessibleName="Remove quick link"
+                      data-testid={`editorial-quicklink-remove-${idx}`}
+                      onClick={() =>
+                        updateEditorial((sec) => ({
+                          ...sec,
+                          quickLinks: sec.quickLinks.filter((_, i) => i !== idx),
+                        }))
+                      }
+                    />
+                  </div>
+                  <Input
+                    value={ql.groupLabel ?? ''}
+                    placeholder="Group label (optional)"
+                    data-testid={`editorial-quicklink-group-${idx}`}
+                    onInput={(e) =>
+                      updateLink({ groupLabel: e.target.value || undefined }, 'group')
+                    }
+                  />
+                  <Input
+                    value={ql.label}
+                    placeholder="Link label"
+                    data-testid={`editorial-quicklink-label-${idx}`}
+                    onInput={(e) => updateLink({ label: e.target.value }, 'label')}
+                  />
+                  <SafeUrlInput
+                    label="URL"
+                    value={ql.href}
+                    testId={`editorial-quicklink-href-${idx}`}
+                    onChange={(href) => updateLink({ href }, 'href')}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <Button
+          icon={addIcon}
+          design="Default"
+          disabled={section.quickLinks.length >= 20}
+          data-testid="btn-add-editorial-quicklink"
+          onClick={() =>
+            updateEditorial((sec) =>
+              sec.quickLinks.length >= 20
+                ? sec
+                : {
+                    ...sec,
+                    quickLinks: [
+                      ...sec.quickLinks,
+                      { label: 'New Resource', href: '/tutorial-navigator/' },
+                    ],
+                  },
+            )
+          }
+        >
+          Add Quick Link
+        </Button>
+      </fieldset>
 
       <div className="hp-field">
         <div className="hp-field__header">
