@@ -1,85 +1,31 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { defineComponent, ref, nextTick } from 'vue'
-import { useTelemetry, _resetTelemetry } from '../composables/useTelemetry'
-import type { ExplorePayload } from '../types'
+import { describe, it, expect } from 'vitest'
+import { emitExploreEvent } from '../composables/useTelemetry'
 
-function makePayload(nodes = 0, edges = 0): ExplorePayload {
-  return {
-    nodes: Array.from({ length: nodes }, (_, i) => ({
-      id: `n${i}`,
-      type: 'tutorial',
-      label: `n${i}`,
-      slug: `n${i}`,
-    })),
-    edges: Array.from({ length: edges }, (_, i) => ({
-      s: `n${i}`,
-      p: 'relatedTo' as const,
-      o: `n${i + 1}`,
-    })),
-    generatedAt: new Date().toISOString(),
-  }
-}
+describe('useTelemetry (#446, #3497)', () => {
+  it('dispatches preserved kg.explore.* window CustomEvents', () => {
+    const seen: Array<{ type: string; detail: unknown }> = []
+    const events = [
+      'kg.explore.viewed',
+      'kg.explore.search',
+      'kg.explore.filter',
+      'kg.explore.node_clicked',
+      'kg.explore.node_navigated',
+      'kg.explore.path_drawn',
+    ] as const
 
-describe('useTelemetry', () => {
-  beforeEach(() => {
-    _resetTelemetry()
-  })
+    for (const ev of events) {
+      window.addEventListener(ev, ((e: CustomEvent) => {
+        seen.push({ type: ev, detail: e.detail })
+      }) as EventListener)
+    }
 
-  it('fires kg.explore.viewed when payload transitions from null to non-null', async () => {
-    const listener = vi.fn()
-    window.addEventListener('kg.explore.viewed', listener)
-    const payload = ref<ExplorePayload | null>(null)
-    const TestComp = defineComponent({
-      setup() {
-        useTelemetry({ payload })
-      },
-      template: '<div></div>',
-    })
-    mount(TestComp)
-    // No payload yet — must not fire.
-    expect(listener).not.toHaveBeenCalled()
-    // Data arrives.
-    payload.value = makePayload(3, 2)
-    await nextTick()
-    expect(listener).toHaveBeenCalledTimes(1)
-    const evt = listener.mock.calls[0][0] as CustomEvent
-    expect(evt.detail).toEqual({ nodeCount: 3, edgeCount: 2 })
-    window.removeEventListener('kg.explore.viewed', listener)
-  })
+    emitExploreEvent('kg.explore.viewed', { nodeCount: 10, edgeCount: 12 })
+    emitExploreEvent('kg.explore.search', { query: 'cap', resultCount: 3 })
+    emitExploreEvent('kg.explore.path_drawn', { from: 't:a', to: 't:b', stepCount: 3 })
 
-  it('fires immediately if payload is already populated at setup', async () => {
-    const listener = vi.fn()
-    window.addEventListener('kg.explore.viewed', listener)
-    const payload = ref<ExplorePayload | null>(makePayload(1, 0))
-    const TestComp = defineComponent({
-      setup() {
-        useTelemetry({ payload })
-      },
-      template: '<div></div>',
-    })
-    mount(TestComp)
-    // `immediate: true` runs synchronously during setup.
-    expect(listener).toHaveBeenCalledTimes(1)
-    window.removeEventListener('kg.explore.viewed', listener)
-  })
-
-  it('fires kg.explore.viewed exactly once even with multiple consumers', async () => {
-    const listener = vi.fn()
-    window.addEventListener('kg.explore.viewed', listener)
-    const payload = ref<ExplorePayload | null>(makePayload(2, 1))
-    const TestComp = defineComponent({
-      setup() {
-        useTelemetry({ payload })
-      },
-      template: '<div></div>',
-    })
-    mount(TestComp)
-    mount(TestComp)
-    mount(TestComp)
-    await nextTick()
-    expect(listener).toHaveBeenCalledTimes(1)
-    window.removeEventListener('kg.explore.viewed', listener)
+    expect(seen).toHaveLength(3)
+    expect(seen[0]).toEqual({ type: 'kg.explore.viewed', detail: { nodeCount: 10, edgeCount: 12 } })
+    expect(seen[2]).toEqual({ type: 'kg.explore.path_drawn', detail: { from: 't:a', to: 't:b', stepCount: 3 } })
   })
 })

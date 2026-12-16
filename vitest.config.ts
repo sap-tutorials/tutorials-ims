@@ -43,7 +43,15 @@ function createUnitProject(name: string, include: string[], exclude: string[]) {
     // Vue plugin needed for component tests under app/analytics-explorer/ and
     // hugo-apps/. Cheap when no .vue file is imported, so safe to apply across
     // all unit projects.
-    plugins: [vue()],
+    plugins: [
+      vue({
+        template: {
+          compilerOptions: {
+            isCustomElement: (tag) => tag.startsWith('ui5-'),
+          },
+        },
+      }),
+    ],
     test: {
       name,
       globals: true,
@@ -75,6 +83,13 @@ function createUnitProject(name: string, include: string[], exclude: string[]) {
       // that would have turned every recent intermittent red green —
       // without masking a deterministic failure (which fails both tries).
       pool: 'forks',
+      server: {
+        deps: {
+          // Inline vue + @vue/test-utils so sub-apps with their own node_modules/vue
+          // (like app/explore) share one single Vue runtime instance with @vue/test-utils (#3497).
+          inline: ['@vue/test-utils', 'vue'],
+        },
+      },
       maxWorkers: process.env.CI ? 4 : undefined,
       retry: process.env.CI ? 1 : 0,
       // Stamp a stable in-memory cds-caching config for every unit worker
@@ -101,7 +116,14 @@ function createUnitProject(name: string, include: string[], exclude: string[]) {
       },
     },
     resolve: {
+      dedupe: ['vue'],
       alias: {
+        // Unify Vue + @vue/test-utils onto a single ESM-bundler runtime instance
+        // across root and sub-app node_modules (eliminates dual CJS/ESM reactivity mismatch, #3497).
+        vue: fileURLToPath(new URL('./node_modules/vue/dist/vue.esm-bundler.js', import.meta.url)),
+        '@vue/test-utils': fileURLToPath(
+          new URL('./node_modules/@vue/test-utils/dist/vue-test-utils.esm-bundler.mjs', import.meta.url),
+        ),
         // Phase 2: same alias as app/analytics-explorer/vite.config.ts so the
         // analytics-explorer SPA's tests can import the isomorphic Phase 1
         // modules. The Vitest unit project does NOT import vite.config.ts, so

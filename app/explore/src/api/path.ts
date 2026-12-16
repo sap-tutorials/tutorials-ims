@@ -1,37 +1,28 @@
 // app/explore/src/api/path.ts
 //
-// Client helper for GET /graph/path?from=X&to=Y — the public HTTP endpoint
-// added in Phase 3 Track 3-B PR 5/6 (see srv/lib/graph-path-route.js).
-//
-// Used by App.vue's findPath handler to fetch the ordered list of tutorial
-// slugs connecting two tutorials and pass them to ExploreGraph as a path
-// overlay.
-//
-// Issue #446.
+// Client for GET /graph/path?from=<idOrSlug>&to=<idOrSlug> (#3497).
 
-export interface PathStep {
-  slug: string
-  pathType: string
-  pathTypeRank: number
-  hopCount: number
-}
+import type { PathResult } from '../types'
 
-export interface PathResponse {
-  from: string
-  to: string
-  steps: PathStep[]
-}
-
-/**
- * Fetch a path between two tutorial slugs. Returns null when the server
- * reports 404 (no graph relationship), throws on any other non-2xx.
- *
- * Same-origin call; no auth headers (the endpoint is public).
- */
-export async function fetchPath(from: string, to: string): Promise<PathResponse | null> {
-  const url = `/graph/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
-  const r = await fetch(url)
-  if (r.status === 404) return null
-  if (!r.ok) throw new Error(`/graph/path returned ${r.status}`)
-  return (await r.json()) as PathResponse
+export async function fetchPath(from: string, to: string): Promise<PathResult | null> {
+  const f = from.trim()
+  const t = to.trim()
+  if (!f || !t || f === t) return null
+  const url = `/graph/path?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`
+  const res = await fetch(url, { headers: { Accept: 'application/json' } })
+  if (res.status === 404 || res.status === 400) return null
+  if (!res.ok) throw new Error(`Path lookup failed (${res.status})`)
+  const data = (await res.json()) as Partial<PathResult>
+  const vertices = Array.isArray(data.vertices) ? data.vertices : []
+  const edges = Array.isArray(data.edges) ? data.edges : []
+  const steps = Array.isArray(data.steps) ? data.steps : []
+  if (vertices.length === 0 && steps.length === 0) return null
+  return {
+    from: data.from || f,
+    to: data.to || t,
+    engine: data.engine || 'v1',
+    vertices,
+    edges,
+    steps,
+  }
 }
