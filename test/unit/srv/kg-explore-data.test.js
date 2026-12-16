@@ -347,4 +347,60 @@ describe('buildExplorePayload', () => {
     expect(payload.nodes.find((n) => n.id === 'hd:cap-docs')?.label).toBe('CAP Documentation');
     expect(payload.nodes.find((n) => n.id === 'lj:cap-lj')?.label).toBe('Develop Full-Stack CAP Apps');
   });
+
+  it('propagates clusters deterministically by majority vote without cascading through tag/product hubs (#3497)', async () => {
+    // Edge order: hana concept first, then TWO cap concepts, plus a tag hub linking to another tutorial
+    const bindings = [
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/hana-1`, sName: 'T1', oName: 'H1' }),
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/cap-1`, sName: 'T1', oName: 'C1' }),
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/cap-2`, sName: 'T1', oName: 'C2' }),
+      row({ s: `${KG}concept/hana-1`, p: `${KG}taggedWith`, o: `${KG}tag/btp-tag`, sName: 'H1', oName: 'BTP' }),
+      row({ s: `${KG}tutorial/t2`, p: `${KG}taggedWith`, o: `${KG}tag/btp-tag`, sName: 'T2', oName: 'BTP' }),
+    ];
+
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => ({
+          where: () => ({ entity }),
+        }),
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({
+          TopicClusters: 'TopicClusters',
+          KgCommunity: 'KgCommunity',
+          Concepts: null,
+        }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn()
+        // TopicClusters
+        .mockResolvedValueOnce([
+          { fingerprint: 'fp-hana', slug: 'hana' },
+          { fingerprint: 'fp-cap', slug: 'cap' },
+        ])
+        // KgCommunity
+        .mockResolvedValueOnce([
+          { communityFingerprint: 'fp-hana', slug: 'hana-1', vertexType: 'concept' },
+          { communityFingerprint: 'fp-cap', slug: 'cap-1', vertexType: 'concept' },
+          { communityFingerprint: 'fp-cap', slug: 'cap-2', vertexType: 'concept' },
+        ]),
+    };
+
+    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+    const payload = await buildExplorePayload(db);
+
+    // t1 has 2 cap neighbors vs 1 hana neighbor -> majority vote picks 'cap' despite hana appearing first
+    expect(payload.nodes.find((n) => n.id === 't:t1')?.cluster).toBe('cap');
+    // Tag hub does NOT receive a propagated cluster, and t2 does NOT inherit hana via the tag hub
+    expect(payload.nodes.find((n) => n.id === 'x:btp-tag')?.cluster).toBeUndefined();
+    expect(payload.nodes.find((n) => n.id === 't:t2')?.cluster).toBeUndefined();
+  });
 });

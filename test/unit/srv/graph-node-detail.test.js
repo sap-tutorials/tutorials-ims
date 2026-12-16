@@ -39,7 +39,7 @@ describe('buildNodeDetailPayload (#3497)', () => {
     expect(res.status).toBe(404);
   });
 
-  it('returns 404 for UNLISTED or ROLE_GATED tutorials (visibility gate)', async () => {
+  it('returns 404 for UNLISTED, ROLE_GATED, or INACTIVE tutorials (visibility + status gates)', async () => {
     vi.doMock('@sap/cds', () => ({
       default: {
         log: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }),
@@ -48,12 +48,59 @@ describe('buildNodeDetailPayload (#3497)', () => {
     }));
     const db = {
       run: vi.fn()
-        .mockResolvedValueOnce({ ID: '1', slug: 'unlisted-tut', title: 'Hidden', visibility: 'UNLISTED' })
-        .mockResolvedValueOnce({ ID: '2', slug: 'gated-tut', title: 'Gated', visibility: 'ROLE_GATED' }),
+        .mockResolvedValueOnce({ ID: '1', slug: 'unlisted-tut', title: 'Hidden', status: 'ACTIVE', visibility: 'UNLISTED' })
+        .mockResolvedValueOnce({ ID: '2', slug: 'gated-tut', title: 'Gated', status: 'ACTIVE', visibility: 'ROLE_GATED' })
+        .mockResolvedValueOnce({ ID: '3', slug: 'deleted-tut', title: 'Deleted', status: 'INACTIVE', visibility: 'LISTED' }),
     };
     const { buildNodeDetailPayload } = await import('../../../srv/lib/graph-node-detail-route.js');
     expect((await buildNodeDetailPayload(db, 't:unlisted-tut')).status).toBe(404);
     expect((await buildNodeDetailPayload(db, 't:gated-tut')).status).toBe(404);
+    expect((await buildNodeDetailPayload(db, 't:deleted-tut')).status).toBe(404);
+  });
+
+  it('returns 404 for unpublished or INACTIVE missions/groups and 200 for published ACTIVE mission', async () => {
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        log: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }),
+        entities: (ns) => (ns === 'com.sap.developers.ims' ? { Missions: 'Missions', Groups: 'Groups' } : {}),
+      },
+    }));
+    const db = {
+      run: vi.fn()
+        .mockResolvedValueOnce({ ID: 'm1', slug: 'draft-mission', title: 'Draft', status: 'ACTIVE', published: false })
+        .mockResolvedValueOnce({ ID: 'm2', slug: 'inactive-mission', title: 'Old', status: 'INACTIVE', published: true })
+        .mockResolvedValueOnce({ ID: 'g1', slug: 'draft-group', title: 'Draft Group', status: 'ACTIVE', published: false })
+        .mockResolvedValueOnce({ ID: 'm3', slug: 'live-mission', title: 'Live Mission', status: 'ACTIVE', published: true })
+        .mockResolvedValueOnce({ description: 'Public mission description.' }),
+    };
+    const { buildNodeDetailPayload } = await import('../../../srv/lib/graph-node-detail-route.js');
+    expect((await buildNodeDetailPayload(db, 'm:draft-mission')).status).toBe(404);
+    expect((await buildNodeDetailPayload(db, 'm:inactive-mission')).status).toBe(404);
+    expect((await buildNodeDetailPayload(db, 'g:draft-group')).status).toBe(404);
+    const live = await buildNodeDetailPayload(db, 'm:live-mission');
+    expect(live.status).toBe(200);
+    expect(live.body.label).toBe('Live Mission');
+    expect(live.body.url).toBe('/mission.live-mission.html');
+  });
+
+  it('decodes percent-encoded tag slugs (e.g. x:topic%3Emachine-learning) for DB lookup', async () => {
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        log: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }),
+        entities: (ns) => (ns === 'com.sap.developers.ims' ? { Tags: 'Tags' } : {}),
+      },
+    }));
+    const db = {
+      run: vi.fn().mockResolvedValueOnce({ name: 'topic>machine-learning', label: 'Machine Learning' }),
+    };
+    const { buildNodeDetailPayload } = await import('../../../srv/lib/graph-node-detail-route.js');
+    const res = await buildNodeDetailPayload(db, 'x:topic%3Emachine-learning');
+    expect(res.status).toBe(200);
+    expect(res.body.label).toBe('Machine Learning');
+    expect(res.body.url).toBe('/browse/?tag=topic%3Emachine-learning');
+    // Verify the SELECT looked up the decoded tag name
+    const queryArg = db.run.mock.calls[0][0];
+    expect(JSON.stringify(queryArg)).toContain('topic>machine-learning');
   });
 
   it('returns 200 for ACTIVE concept with public Naming Center fields and ZERO excluded columns', async () => {

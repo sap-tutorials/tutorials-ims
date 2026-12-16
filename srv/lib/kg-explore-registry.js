@@ -11,6 +11,7 @@ export const EXPLORE_PREDICATE_META = mod.EXPLORE_PREDICATE_META;
 export const EXPLORE_LENSES = mod.EXPLORE_LENSES;
 export const EXPLORE_LENS_BY_KEY = mod.EXPLORE_LENS_BY_KEY;
 export const sanitizeExploreUrl = mod.sanitizeExploreUrl;
+export const safeDecodeSlug = mod.safeDecodeSlug;
 export const buildEntityUrl = mod.buildEntityUrl;
 export const parseExploreNodeId = mod.parseExploreNodeId;
 export const buildOntologyLinks = mod.buildOntologyLinks;

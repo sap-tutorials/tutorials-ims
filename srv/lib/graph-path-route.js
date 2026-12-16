@@ -7,12 +7,12 @@
 //   1. When both endpoints are tutorials (bare slug or `t:<slug>`), call
 //      findPathV2OrV1() (HANA Property Graph SHORTEST_PATH v2 when enabled,
 //      falling back to v1 SPARQL PATH_BETWEEN).
-//   2. When v2 returns connected vertices, return those vertices (including
-//      bridging Concepts) plus backward-compatible `steps`.
-//   3. For multi-type node pairs (e.g. concept ↔ concept, concept ↔ tutorial,
-//      product ↔ mission) OR when v1/v2 has no connected walk, run a bounded
-//      undirected BFS (max depth 6) over the cached explore graph so users
-//      get a genuine connected walk with predicates on every hop.
+//   2. When v2 returns connected vertices, enrich vertex labels & connecting
+//      predicates from the cached explore payload and return alongside
+//      backward-compatible `steps`.
+//   3. For multi-type node pairs OR when v1/v2 has no connected walk, run a
+//      bounded undirected BFS (max depth 6) over a WeakMap-cached adjacency
+//      index of the explore payload (avoiding generic tag/category transit hubs).
 
 import cds from '@sap/cds';
 import { findPathV2OrV1 } from './kg-path.js';
@@ -22,9 +22,39 @@ import { parseExploreNodeId } from './kg-explore-registry.js';
 
 const log = cds.log('graph-path-route');
 
-// Bare tutorial slug (backward-compatible contract with existing smoke & hybrid tests)
-const SLUG_RE = /^[a-z0-9-]{1,80}$/;
+const SLUG_RE = /^[a-z0-9-]{1,120}$/;
 const MAX_BFS_DEPTH = 6;
+// Generic classification hubs excluded as intermediate transit hops so BFS
+// produces meaningful learning paths through concepts/tutorials/missions.
+const TRANSIT_HUB_TYPES = new Set(['tag', 'category']);
+
+// Cache per-payload node/adjacency indices so repeated /graph/path requests
+// don't rebuild O(|V|+|E|) maps on every call.
+const graphIndexCache = new WeakMap();
+
+function getGraphIndex(payload) {
+  let idx = graphIndexCache.get(payload);
+  if (idx) return idx;
+  const nodeById = new Map();
+  const nodeByLowerId = new Map();
+  for (const n of payload.nodes || []) {
+    nodeById.set(n.id, n);
+    nodeByLowerId.set(String(n.id).toLowerCase(), n);
+  }
+  const adj = new Map();
+  const edgeBetween = new Map(); // `${a}|${b}` -> edge
+  for (const e of payload.edges || []) {
+    if (!adj.has(e.s)) adj.set(e.s, []);
+    if (!adj.has(e.o)) adj.set(e.o, []);
+    adj.get(e.s).push({ neighbor: e.o, edge: e });
+    adj.get(e.o).push({ neighbor: e.s, edge: e });
+    if (!edgeBetween.has(`${e.s}|${e.o}`)) edgeBetween.set(`${e.s}|${e.o}`, e);
+    if (!edgeBetween.has(`${e.o}|${e.s}`)) edgeBetween.set(`${e.o}|${e.s}`, e);
+  }
+  idx = { nodeById, nodeByLowerId, adj, edgeBetween };
+  graphIndexCache.set(payload, idx);
+  return idx;
+}
 
 function parseEndpoint(raw) {
   if (typeof raw !== 'string') return null;
@@ -33,47 +63,68 @@ function parseEndpoint(raw) {
   if (trimmed.includes(':')) {
     const parsed = parseExploreNodeId(trimmed);
     if (!parsed) return null;
-    return { raw: trimmed, ...parsed, isBareTutorial: false };
+    // Canonicalize non-percent characters to lowercase for consistent lookup
+    const canonicalSlug = parsed.slug.replace(/(%[0-9a-f]{2})|([^%]+)/gi, (_m, pct, lit) =>
+      pct ? pct.toUpperCase() : lit.toLowerCase(),
+    );
+    return {
+      raw: trimmed,
+      type: parsed.type,
+      short: parsed.short,
+      slug: canonicalSlug,
+      id: `${parsed.short}:${canonicalSlug}`,
+      isBareTutorial: false,
+    };
   }
   if (!SLUG_RE.test(trimmed)) return null;
-  return { raw: trimmed, type: 'tutorial', short: 't', slug: trimmed, id: `t:${trimmed}`, isBareTutorial: true };
+  return {
+    raw: trimmed,
+    type: 'tutorial',
+    short: 't',
+    slug: trimmed,
+    id: `t:${trimmed}`,
+    isBareTutorial: true,
+  };
 }
 
 /**
  * Bounded undirected BFS shortest-path over an explore payload `{ nodes, edges }`.
- * Returns `{ vertices: [{id, type, slug, label}], edges: [{s, p, o}] }` or null.
+ * Uses WeakMap-cached adjacency, O(1) index-pointer queue, and avoids routing
+ * through generic `tag`/`category` transit hubs unless explicitly an endpoint.
  */
 export function findBfsPath(payload, fromId, toId, maxDepth = MAX_BFS_DEPTH) {
   if (!payload || !Array.isArray(payload.edges) || !fromId || !toId) return null;
-  const nodeById = new Map((payload.nodes || []).map((n) => [n.id, n]));
-  if (!nodeById.has(fromId) || !nodeById.has(toId)) return null;
+  const { nodeById, nodeByLowerId, adj } = getGraphIndex(payload);
 
-  const adj = new Map();
-  for (const e of payload.edges) {
-    if (!adj.has(e.s)) adj.set(e.s, []);
-    if (!adj.has(e.o)) adj.set(e.o, []);
-    adj.get(e.s).push({ neighbor: e.o, edge: e });
-    adj.get(e.o).push({ neighbor: e.s, edge: e });
-  }
+  const startNode = nodeById.get(fromId) || nodeByLowerId.get(fromId.toLowerCase());
+  const endNode = nodeById.get(toId) || nodeByLowerId.get(toId.toLowerCase());
+  if (!startNode || !endNode) return null;
+  const startId = startNode.id;
+  const endId = endNode.id;
+  if (startId === endId) return null;
 
-  const visited = new Set([fromId]);
+  const visited = new Set([startId]);
   const parent = new Map(); // nodeId -> { prevId, edge }
-  const queue = [{ id: fromId, depth: 0 }];
+  const queue = [{ id: startId, depth: 0 }];
+  let head = 0;
 
-  while (queue.length > 0) {
-    const { id, depth } = queue.shift();
+  while (head < queue.length) {
+    const { id, depth } = queue[head++];
     if (depth >= maxDepth) continue;
     const neighbors = adj.get(id);
     if (!neighbors) continue;
     for (const { neighbor, edge } of neighbors) {
       if (visited.has(neighbor)) continue;
+      const nbNode = nodeById.get(neighbor);
+      // Skip generic tag/category hubs as intermediate transit nodes
+      if (neighbor !== endId && nbNode && TRANSIT_HUB_TYPES.has(nbNode.type)) continue;
+
       visited.add(neighbor);
       parent.set(neighbor, { prevId: id, edge });
-      if (neighbor === toId) {
-        // Reconstruct path
-        const vertexIds = [toId];
+      if (neighbor === endId) {
+        const vertexIds = [endId];
         const pathEdges = [];
-        let cur = toId;
+        let cur = endId;
         while (parent.has(cur)) {
           const step = parent.get(cur);
           pathEdges.unshift(step.edge);
@@ -92,6 +143,21 @@ export function findBfsPath(payload, fromId, toId, maxDepth = MAX_BFS_DEPTH) {
     }
   }
   return null;
+}
+
+function enrichVerticesAndEdges(vertices, payload) {
+  if (!payload || !vertices.length) return { vertices, edges: [] };
+  const { nodeById, nodeByLowerId, edgeBetween } = getGraphIndex(payload);
+  const enriched = vertices.map((v) => {
+    const n = nodeById.get(v.id) || nodeByLowerId.get(v.id.toLowerCase());
+    return n ? { ...v, id: n.id, label: n.label || v.slug } : v;
+  });
+  const edges = [];
+  for (let i = 0; i < enriched.length - 1; i++) {
+    const e = edgeBetween.get(`${enriched[i].id}|${enriched[i + 1].id}`);
+    if (e) edges.push(e);
+  }
+  return { vertices: enriched, edges };
 }
 
 function verticesToCompatSteps(vertices) {
@@ -119,7 +185,7 @@ export async function graphPathHandler(req, res) {
     if (!fromEp || !toEp) {
       return res.status(400).json({ error: 'invalid slug format' });
     }
-    if (fromEp.id === toEp.id) {
+    if (fromEp.id.toLowerCase() === toEp.id.toLowerCase()) {
       return res.status(400).json({ error: 'from and to must differ' });
     }
 
@@ -128,16 +194,32 @@ export async function graphPathHandler(req, res) {
     let vertices = [];
     let edges = [];
     let steps = [];
+    let cachedPayload = null;
+
+    const loadPayloadOnce = async () => {
+      if (cachedPayload !== null) return cachedPayload;
+      try {
+        cachedPayload = await getExplorePayloadCached(db);
+      } catch (err) {
+        log.warn('graph-path explore cache unavailable', err?.message || err);
+        cachedPayload = false;
+      }
+      return cachedPayload;
+    };
 
     // 1. Tutorial-to-tutorial: prefer HANA Property Graph SHORTEST_PATH (v2) / v1
     if (fromEp.type === 'tutorial' && toEp.type === 'tutorial') {
       const result = await findPathV2OrV1({ db, fromSlug: fromEp.slug, toSlug: toEp.slug });
       if (result.engine === 'v2' && Array.isArray(result.vertices) && result.vertices.length > 0) {
         engine = 'v2';
-        vertices = result.vertices
+        const rawVerts = result.vertices
           .map((iri) => parseEntityIri(iri))
           .filter(Boolean)
           .map((p) => ({ id: p.id, type: p.type, slug: p.slug, label: p.slug }));
+        const payload = await loadPayloadOnce();
+        const enriched = payload ? enrichVerticesAndEdges(rawVerts, payload) : { vertices: rawVerts, edges: [] };
+        vertices = enriched.vertices;
+        edges = enriched.edges;
         steps = verticesToCompatSteps(vertices);
       } else if (result.engine === 'v1' && Array.isArray(result.candidates) && result.candidates.length > 0) {
         engine = 'v1';
@@ -147,8 +229,8 @@ export async function graphPathHandler(req, res) {
 
     // 2. Multi-type or v1-enrichment BFS over cached explore graph for connected walks
     if (vertices.length === 0) {
-      try {
-        const payload = await getExplorePayloadCached(db);
+      const payload = await loadPayloadOnce();
+      if (payload) {
         const bfs = findBfsPath(payload, fromEp.id, toEp.id);
         if (bfs && bfs.vertices.length > 0) {
           vertices = bfs.vertices;
@@ -156,7 +238,6 @@ export async function graphPathHandler(req, res) {
           if (steps.length === 0) {
             engine = 'bfs';
             steps = verticesToCompatSteps(vertices);
-            // If neither endpoint is a tutorial (e.g. concept -> concept), still emit non-empty steps
             if (steps.length === 0) {
               steps = vertices.map((v, idx) => ({
                 slug: v.slug,
@@ -169,8 +250,6 @@ export async function graphPathHandler(req, res) {
             }
           }
         }
-      } catch (err) {
-        log.warn('graph-path BFS fallback unavailable', err?.message || err);
       }
     }
 

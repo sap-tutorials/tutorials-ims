@@ -128,6 +128,8 @@ async function hydrateFromDb(db, nodesById, edges) {
     return;
   }
   if (!cds || typeof cds.entities !== 'function') return;
+  const SELECT = cds.ql?.SELECT || globalThis.SELECT;
+  if (!SELECT) return;
 
   const coreEntities = cds.entities('com.sap.developers.ims') || {};
   const {
@@ -135,8 +137,8 @@ async function hydrateFromDb(db, nodesById, edges) {
   } = coreEntities;
   if (!Concepts && !TopicClusters) return;
 
-  // 1. Cluster memberships (ACTIVE, non-hidden TopicClusters only)
-  const clusterByConceptSlug = new Map();
+  // 1. Cluster memberships (ACTIVE, non-hidden TopicClusters only; concept/tutorial rows only)
+  const directClusterById = new Map();
   if (TopicClusters && KgCommunity) {
     try {
       const [clusters, members] = await Promise.all([
@@ -147,7 +149,8 @@ async function hydrateFromDb(db, nodesById, edges) {
         ),
         db.run(
           SELECT.from(KgCommunity)
-            .columns('communityFingerprint', 'slug', 'vertexType'),
+            .columns('communityFingerprint', 'slug', 'vertexType')
+            .where({ vertexType: { in: ['concept', 'tutorial'] } }),
         ),
       ]);
       const slugByFp = new Map((clusters || []).map((c) => [c.fingerprint, c.slug]));
@@ -155,13 +158,13 @@ async function hydrateFromDb(db, nodesById, edges) {
         const clusterSlug = slugByFp.get(m.communityFingerprint);
         if (!clusterSlug || !m.slug) continue;
         const mSlug = String(m.slug).toLowerCase();
-        if (m.vertexType === 'concept') {
-          clusterByConceptSlug.set(mSlug, clusterSlug);
-          const cNode = nodesById.get(`c:${mSlug}`);
-          if (cNode) cNode.cluster = clusterSlug;
-        } else if (m.vertexType === 'tutorial') {
-          const tNode = nodesById.get(`t:${mSlug}`);
-          if (tNode) tNode.cluster = clusterSlug;
+        const nodeId = m.vertexType === 'concept' ? `c:${mSlug}`
+          : m.vertexType === 'tutorial' ? `t:${mSlug}` : null;
+        if (!nodeId) continue;
+        const node = nodesById.get(nodeId);
+        if (node) {
+          node.cluster = clusterSlug;
+          directClusterById.set(nodeId, clusterSlug);
         }
       }
     } catch {
@@ -169,15 +172,44 @@ async function hydrateFromDb(db, nodesById, edges) {
     }
   }
 
-  // Propagate primary cluster to non-concept nodes connected to clustered concepts
-  // so cluster-seeded layout groups tutorials/missions/external docs around their galaxy.
-  if (clusterByConceptSlug.size > 0) {
+  // Deterministic, non-cascading cluster propagation for layout seeding:
+  // Only propagate from nodes with a REAL KgCommunity membership (`directClusterById`)
+  // onto unclustered non-hub nodes (never tags, products, categories, tracks, or speakers),
+  // using a majority vote with lexicographical slug tie-break so edge order never matters.
+  const HUB_TYPES = new Set(['tag', 'product', 'category', 'teched-track', 'teched-speaker']);
+  if (directClusterById.size > 0) {
+    const votesByNodeId = new Map(); // nodeId -> Map<clusterSlug, count>
+    const castVote = (targetId, clusterSlug) => {
+      const target = nodesById.get(targetId);
+      if (!target || directClusterById.has(targetId) || HUB_TYPES.has(target.type)) return;
+      let counts = votesByNodeId.get(targetId);
+      if (!counts) {
+        counts = new Map();
+        votesByNodeId.set(targetId, counts);
+      }
+      counts.set(clusterSlug, (counts.get(clusterSlug) || 0) + 1);
+    };
+
     for (const e of edges) {
-      const sNode = nodesById.get(e.s);
-      const oNode = nodesById.get(e.o);
-      if (!sNode || !oNode) continue;
-      if (!sNode.cluster && oNode.cluster) sNode.cluster = oNode.cluster;
-      else if (!oNode.cluster && sNode.cluster) oNode.cluster = sNode.cluster;
+      const sDirect = directClusterById.get(e.s);
+      const oDirect = directClusterById.get(e.o);
+      if (sDirect && !oDirect) castVote(e.o, sDirect);
+      if (oDirect && !sDirect) castVote(e.s, oDirect);
+    }
+
+    for (const [nodeId, counts] of votesByNodeId.entries()) {
+      let bestSlug = null;
+      let bestCount = -1;
+      for (const [clSlug, cnt] of counts.entries()) {
+        if (cnt > bestCount || (cnt === bestCount && (bestSlug === null || clSlug < bestSlug))) {
+          bestSlug = clSlug;
+          bestCount = cnt;
+        }
+      }
+      if (bestSlug) {
+        const node = nodesById.get(nodeId);
+        if (node) node.cluster = bestSlug;
+      }
     }
   }
 

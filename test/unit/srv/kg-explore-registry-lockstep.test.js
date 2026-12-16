@@ -93,11 +93,21 @@ describe('kg-explore-registry lockstep (#3497)', () => {
     expect(buildEntityUrl('help-doc', 'my-doc', 'https://help.sap.com/docs/cap')).toBe('https://help.sap.com/docs/cap');
   });
 
-  it('parses valid typed node IDs and rejects malformed ones', () => {
+  it('parses valid typed node IDs (including percent-encoded tag slugs) and rejects traversal/malformed ones', () => {
     expect(parseExploreNodeId('c:cap-cds')).toEqual({ type: 'concept', short: 'c', slug: 'cap-cds', id: 'c:cap-cds' });
     expect(parseExploreNodeId('tes:te26-ad100')).toEqual({ type: 'teched-session', short: 'tes', slug: 'te26-ad100', id: 'tes:te26-ad100' });
+    expect(parseExploreNodeId('x:topic%3Emachine-learning')).toEqual({
+      type: 'tag',
+      short: 'x',
+      slug: 'topic%3Emachine-learning',
+      id: 'x:topic%3Emachine-learning',
+    });
+    // buildEntityUrl must NOT double-encode %3E into %253E
+    expect(buildEntityUrl('tag', 'topic%3Emachine-learning')).toBe('/browse/?tag=topic%3Emachine-learning');
     expect(parseExploreNodeId('unknown:foo')).toBeNull();
     expect(parseExploreNodeId('c:../etc/passwd')).toBeNull();
+    expect(parseExploreNodeId('c:%2e%2e%2fetc')).toBeNull();
+    expect(parseExploreNodeId('x:bad%ZZ')).toBeNull();
     expect(parseExploreNodeId('')).toBeNull();
   });
 

@@ -20,6 +20,7 @@ import {
   buildEntityUrl,
   buildOntologyLinks,
   parseExploreNodeId,
+  safeDecodeSlug,
 } from './kg-explore-registry.js';
 
 const log = cds.log('graph-node-detail');
@@ -202,17 +203,21 @@ export async function buildNodeDetailPayload(db, rawId) {
     };
   }
 
-  // ── Tutorial (LISTED or null visibility only; exclude UNLISTED/ROLE_GATED) ──
+  // ── Tutorial (ACTIVE + LISTED/null visibility only; exclude INACTIVE/UNLISTED/ROLE_GATED) ──
   if (type === 'tutorial') {
     const { Tutorials } = core;
     if (!Tutorials) return { status: 404, body: { error: 'Node not found', id } };
 
     const row = await db.run(
       SELECT.one.from(Tutorials)
-        .columns('ID', 'slug', 'title', 'experienceTag', 'averageTimeToComplete', 'stepCount', 'primaryTag', 'visibility')
+        .columns('ID', 'slug', 'title', 'status', 'experienceTag', 'averageTimeToComplete', 'stepCount', 'primaryTag', 'visibility')
         .where({ slug: slug.toLowerCase() }),
     );
-    if (!row || (row.visibility && row.visibility !== 'LISTED')) {
+    if (
+      !row
+      || (row.status && row.status !== 'ACTIVE')
+      || (row.visibility && row.visibility !== 'LISTED')
+    ) {
       return { status: 404, body: { error: 'Node not found', id } };
     }
     const summary = await readSafeSnippet(
@@ -244,7 +249,7 @@ export async function buildNodeDetailPayload(db, rawId) {
     };
   }
 
-  // ── Mission / Group ──────────────────────────────────────────────────────
+  // ── Mission / Group (published === true and ACTIVE only) ─────────────────
   if (type === 'mission' || type === 'group') {
     const entity = type === 'mission' ? core.Missions : core.Groups;
     const hanaTable = type === 'mission'
@@ -254,10 +259,12 @@ export async function buildNodeDetailPayload(db, rawId) {
 
     const row = await db.run(
       SELECT.one.from(entity)
-        .columns('ID', 'slug', 'title', 'experienceTag', 'averageTimeToComplete', 'primaryTag')
+        .columns('ID', 'slug', 'title', 'status', 'published', 'experienceTag', 'averageTimeToComplete', 'primaryTag')
         .where({ slug: slug.toLowerCase() }),
     );
-    if (!row) return { status: 404, body: { error: 'Node not found', id } };
+    if (!row || row.published !== true || (row.status && row.status !== 'ACTIVE')) {
+      return { status: 404, body: { error: 'Node not found', id } };
+    }
 
     const summary = await readSafeSnippet(db, entity, hanaTable, 'DESCRIPTION', row.ID);
     const url = buildEntityUrl(type, slug);
@@ -285,20 +292,21 @@ export async function buildNodeDetailPayload(db, rawId) {
     };
   }
 
-  // ── Tag / Category / Product ─────────────────────────────────────────────
+  // ── Tag / Category / Product (decode percent-encoded IRI segments like `topic%3Eml`) ──
   if (type === 'tag' || type === 'category' || type === 'product') {
-    let label = slug;
+    const decodedName = safeDecodeSlug(slug);
+    let label = decodedName;
     if (type === 'tag' && core.Tags) {
-      const row = await db.run(SELECT.one.from(core.Tags).columns('name', 'label').where({ name: slug }));
+      const row = await db.run(SELECT.one.from(core.Tags).columns('name', 'label').where({ name: decodedName }));
       if (row) label = row.label || row.name;
     } else if (type === 'category' && core.Categories) {
-      const row = await db.run(SELECT.one.from(core.Categories).columns('slug', 'label').where({ slug: slug.toLowerCase() }));
+      const row = await db.run(SELECT.one.from(core.Categories).columns('slug', 'label').where({ slug: decodedName.toLowerCase() }));
       if (row) label = row.label || row.slug;
     } else if (type === 'product' && core.Tags) {
-      const row = await db.run(SELECT.one.from(core.Tags).columns('name', 'label').where({ name: slug }));
+      const row = await db.run(SELECT.one.from(core.Tags).columns('name', 'label').where({ name: decodedName }));
       if (row) label = row.label || row.name;
     }
-    const url = buildEntityUrl(type, slug);
+    const url = buildEntityUrl(type, decodedName);
     return {
       status: 200,
       body: {

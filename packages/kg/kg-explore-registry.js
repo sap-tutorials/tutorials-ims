@@ -605,6 +605,15 @@ export function sanitizeExploreUrl(raw) {
   return null;
 }
 
+export function safeDecodeSlug(slug) {
+  if (typeof slug !== 'string') return ''
+  try {
+    return decodeURIComponent(slug)
+  } catch {
+    return slug
+  }
+}
+
 /**
  * Resolve a safe outbound URL for any of the 19 KG entity types.
  * Never returns null for a known type + non-empty slug.
@@ -613,7 +622,9 @@ export function buildEntityUrl(type, slug, externalUrl = null) {
   const safeSlug = typeof slug === 'string' ? slug.trim() : '';
   if (!safeSlug) return null;
   const safeExternal = sanitizeExploreUrl(externalUrl);
-  const enc = encodeURIComponent(safeSlug);
+  // Decode once before re-encoding so pre-encoded IRI segments (e.g. `topic%3Eml`)
+  // aren't double-encoded into `%253E`.
+  const enc = encodeURIComponent(safeDecodeSlug(safeSlug));
 
   switch (type) {
     case 'tutorial':
@@ -652,8 +663,12 @@ export function buildEntityUrl(type, slug, externalUrl = null) {
   }
 }
 
+const VALID_NODE_SLUG_RE = /^(?:[a-z0-9]|%[0-9a-f]{2})(?:[a-z0-9._-]|%[0-9a-f]{2}){0,199}$/i;
+
 /**
  * Parse a typed explore node ID (`<short>:<slug>`) into `{ type, short, slug, id }`.
+ * Allows valid percent-encoded IRI segments (e.g. `x:topic%3Emachine-learning`
+ * emitted by `iriEscapeSegment`) while blocking path traversal (`..`, `/`, `\`).
  */
 export function parseExploreNodeId(rawId) {
   if (typeof rawId !== 'string') return null;
@@ -663,7 +678,9 @@ export function parseExploreNodeId(rawId) {
   const slug = rawId.slice(idx + 1).trim();
   const type = EXPLORE_TYPE_BY_SHORT[short];
   if (!type) return null;
-  if (!/^[a-z0-9][a-z0-9._-]{0,199}$/i.test(slug)) return null;
+  if (!VALID_NODE_SLUG_RE.test(slug)) return null;
+  const decoded = safeDecodeSlug(slug);
+  if (decoded.includes('..') || decoded.includes('/') || decoded.includes('\\')) return null;
   return { type, short, slug, id: `${short}:${slug}` };
 }
 

@@ -56,7 +56,7 @@ describe.skipIf(!hasBaseUrl())('e2e: /explore/ Knowledge Graph Explorer (#3497)'
       await expect(page.locator('.node-inspector__primary-link')).toBeVisible();
 
       // Toggle Path A->B bar
-      await page.locator('ui5-button', { hasText: 'Path A→B' }).click();
+      await page.locator('[data-testid="explore-path-toggle"]').click();
       await expect(page.locator('.path-finder-bar')).toBeVisible();
 
       expect(errors, `console errors: ${errors.join(' | ')}`).toHaveLength(0);

@@ -235,6 +235,7 @@ function hitTypeLabel(hit: SearchHit): string {
       />
 
       <ui5-button
+        data-testid="explore-path-toggle"
         :design="pathOpen ? 'Emphasized' : 'Transparent'"
         icon="flight"
         @click="emit('togglePath')"
