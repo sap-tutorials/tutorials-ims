@@ -65,6 +65,7 @@ export default function CanvasIframeStage() {
   const duplicateSection = useEditorStore((s) => s.duplicateSection);
   const toggleSectionVisibility = useEditorStore((s) => s.toggleSectionVisibility);
   const removeSection = useEditorStore((s) => s.removeSection);
+  const reorderShelfSlots = useEditorStore((s) => s.reorderShelfSlots);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [mountNode, setMountNode] = useState<HTMLElement | null>(null);
@@ -182,6 +183,7 @@ export default function CanvasIframeStage() {
                   onDuplicateSection={duplicateSection}
                   onToggleVisibility={toggleSectionVisibility}
                   onDeleteSection={removeSection}
+                  onReorderShelfSlots={reorderShelfSlots}
                   renderOptions={previewRenderOptions}
                 />
               ) : (

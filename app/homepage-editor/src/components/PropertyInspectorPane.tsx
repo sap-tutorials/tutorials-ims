@@ -1,26 +1,39 @@
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Input } from '@ui5/webcomponents-react/Input';
-import { Option } from '@ui5/webcomponents-react/Option';
-import { Select } from '@ui5/webcomponents-react/Select';
 import { Switch } from '@ui5/webcomponents-react/Switch';
 import { TextArea } from '@ui5/webcomponents-react/TextArea';
-import duplicateIcon from '@ui5/webcomponents-icons/dist/duplicate.js';
 import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
-import {
-  BLOCK_REGISTRY,
-  HERO_PALETTE_LIST,
-  HERO_VARIANTS,
-  SHELF_VARIANTS,
-  SOFT_HERO_HEADLINE_MAX,
-  type HeroThemeToken,
-  type HeroVariant,
-  type ShelfVariant,
-} from '@tutorials/homepage-layout';
+import duplicateIcon from '@ui5/webcomponents-icons/dist/duplicate.js';
+import { BLOCK_REGISTRY, type LayoutSection } from '@tutorials/homepage-layout';
 import { useEditorStore } from '../store/useEditorStore';
+import {
+  EditorialCalloutInspector,
+  SystemBandInspector,
+} from './inspector/EditorialAndSystemInspector';
+import HeroInspectorPanel from './inspector/HeroInspectorPanel';
+import ShelfInspectorPanel from './inspector/ShelfInspectorPanel';
+import VerbCanonicalShelfInspector from './inspector/VerbCanonicalShelfInspector';
+
+function renderSectionInspector(section: LayoutSection) {
+  switch (section.type) {
+    case 'hero-banner':
+    case 'announcement-strip':
+      return <HeroInspectorPanel section={section} />;
+    case 'custom-shelf':
+      return <ShelfInspectorPanel section={section} />;
+    case 'verb-canonical-shelf':
+      return <VerbCanonicalShelfInspector section={section} />;
+    case 'editorial-callout':
+      return <EditorialCalloutInspector section={section} />;
+    default:
+      return <SystemBandInspector section={section} />;
+  }
+}
 
 export default function PropertyInspectorPane() {
   const present = useEditorStore((s) => s.present);
   const selectedSectionId = useEditorStore((s) => s.selectedSectionId);
+  const selectedSlotId = useEditorStore((s) => s.selectedSlotId);
   const validation = useEditorStore((s) => s.validation);
 
   const updateSeoMeta = useEditorStore((s) => s.updateSeoMeta);
@@ -30,8 +43,24 @@ export default function PropertyInspectorPane() {
 
   const selected = present.sections.find((s) => s.id === selectedSectionId) ?? null;
 
+  const hasValidSelectedSlot = Boolean(
+    selected &&
+      selectedSlotId &&
+      ((selected.type === 'custom-shelf' &&
+        (selected.manualItems.some((s) => s.slotId === selectedSlotId) ||
+          Boolean(
+            selected.dynamicRule?.fallbackItems.some((s) => s.slotId === selectedSlotId),
+          ))) ||
+        (selected.type === 'verb-canonical-shelf' &&
+          selected.items.some((s) => s.slotId === selectedSlotId))),
+  );
+
   const sectionDiagnostics = selected
-    ? validation.diagnostics.filter((d) => d.sectionId === selected.id)
+    ? validation.diagnostics.filter(
+        (d) =>
+          d.sectionId === selected.id &&
+          (!hasValidSelectedSlot || !d.slotId || d.slotId === selectedSlotId),
+      )
     : validation.diagnostics.filter((d) => !d.sectionId);
 
   return (
@@ -43,13 +72,21 @@ export default function PropertyInspectorPane() {
       <div className="hp-pane-header">
         <div>
           <h2 className="hp-pane-title">
-            {selected ? BLOCK_REGISTRY[selected.type]?.label || selected.type : 'Page SEO Settings'}
+            {selected
+              ? hasValidSelectedSlot
+                ? 'Card Overrides'
+                : BLOCK_REGISTRY[selected.type]?.label || selected.type
+              : 'Page SEO Settings'}
           </h2>
           <span className="hp-pane-subtitle">
-            {selected ? `Block ID: ${selected.id.slice(0, 8)}…` : `Workspace: ${present.pageSlug}`}
+            {selected
+              ? hasValidSelectedSlot && selectedSlotId
+                ? `Slot: ${selectedSlotId.slice(0, 8)}…`
+                : `Block ID: ${selected.id.slice(0, 8)}…`
+              : `Workspace: ${present.pageSlug}`}
           </span>
         </div>
-        {selected && (
+        {selected && !hasValidSelectedSlot && (
           <div style={{ display: 'flex', gap: '0.2rem' }}>
             <Button
               icon={duplicateIcon}
@@ -122,255 +159,23 @@ export default function PropertyInspectorPane() {
           </div>
         ) : (
           <div className="hp-inspector-section" data-testid="inspector-section">
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                fontSize: '0.82rem',
-                fontWeight: 600,
-              }}
-            >
-              <span>Visible on live page</span>
-              <Switch
-                checked={selected.visible}
-                data-testid="inspector-visible-switch"
-                onChange={(e) =>
-                  updateSection(selected.id, (sec) => ({
-                    ...sec,
-                    visible: Boolean(e.target.checked),
-                  }))
-                }
-              />
-            </label>
-
-            {selected.type === 'hero-banner' && (
-              <>
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Hero Variant</span>
-                  </div>
-                  <Select
-                    data-testid="select-hero-variant"
-                    onChange={(e) => {
-                      const next = e.detail.selectedOption?.dataset.val as HeroVariant | undefined;
-                      if (!next) return;
-                      updateSection(selected.id, (sec) =>
-                        sec.type === 'hero-banner' ? { ...sec, variant: next } : sec,
-                      );
-                    }}
-                  >
-                    {HERO_VARIANTS.map((v) => (
-                      <Option key={v} data-val={v} selected={selected.variant === v}>
-                        {v}
-                      </Option>
-                    ))}
-                  </Select>
-                </div>
-
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Headline</span>
-                    <span
-                      className={[
-                        'hp-field__counter',
-                        selected.headline.length > 90
-                          ? 'hp-field__counter--error'
-                          : selected.headline.length > SOFT_HERO_HEADLINE_MAX
-                            ? 'hp-field__counter--warn'
-                            : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      {selected.headline.length}/90
-                    </span>
-                  </div>
-                  <Input
-                    value={selected.headline}
-                    data-testid="input-hero-headline"
-                    onInput={(e) =>
-                      updateSection(
-                        selected.id,
-                        (sec) =>
-                          sec.type === 'hero-banner'
-                            ? { ...sec, headline: e.target.value }
-                            : sec,
-                        { coalesceKey: `sec:${selected.id}:headline` },
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Subtitle</span>
-                    <span className="hp-field__counter">
-                      {(selected.subtitle ?? '').length}/220
-                    </span>
-                  </div>
-                  <TextArea
-                    rows={3}
-                    value={selected.subtitle ?? ''}
-                    data-testid="input-hero-subtitle"
-                    onInput={(e) =>
-                      updateSection(
-                        selected.id,
-                        (sec) =>
-                          sec.type === 'hero-banner'
-                            ? { ...sec, subtitle: e.target.value || undefined }
-                            : sec,
-                        { coalesceKey: `sec:${selected.id}:subtitle` },
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Approved SAP / Joule Theme</span>
-                  </div>
-                  <div className="hp-swatch-grid" data-testid="hero-theme-swatches">
-                    {HERO_PALETTE_LIST.map((pal) => (
-                      <button
-                        key={pal.token}
-                        type="button"
-                        className={[
-                          'hp-swatch-btn',
-                          selected.theme === pal.token ? 'hp-swatch-btn--active' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        data-testid={`swatch-${pal.token}`}
-                        onClick={() =>
-                          updateSection(selected.id, (sec) =>
-                            sec.type === 'hero-banner'
-                              ? { ...sec, theme: pal.token as HeroThemeToken }
-                              : sec,
-                          )
-                        }
-                      >
-                        <span
-                          className="hp-swatch-preview"
-                          style={{ background: pal.swatchCss }}
-                        />
-                        <span className="hp-swatch-label">{pal.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
+            {!hasValidSelectedSlot && (
+              <label className="hp-switch-row">
+                <span>Visible on live page</span>
+                <Switch
+                  checked={selected.visible}
+                  data-testid="inspector-visible-switch"
+                  onChange={(e) =>
+                    updateSection(selected.id, (sec) => ({
+                      ...sec,
+                      visible: Boolean(e.target.checked),
+                    }))
+                  }
+                />
+              </label>
             )}
 
-            {selected.type === 'announcement-strip' && (
-              <>
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Message</span>
-                    <span className="hp-field__counter">{selected.message.length}/160</span>
-                  </div>
-                  <TextArea
-                    rows={3}
-                    value={selected.message}
-                    data-testid="input-announcement-message"
-                    onInput={(e) =>
-                      updateSection(
-                        selected.id,
-                        (sec) =>
-                          sec.type === 'announcement-strip'
-                            ? { ...sec, message: e.target.value }
-                            : sec,
-                        { coalesceKey: `sec:${selected.id}:message` },
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Approved Theme</span>
-                  </div>
-                  <div className="hp-swatch-grid">
-                    {HERO_PALETTE_LIST.map((pal) => (
-                      <button
-                        key={pal.token}
-                        type="button"
-                        className={[
-                          'hp-swatch-btn',
-                          selected.theme === pal.token ? 'hp-swatch-btn--active' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        onClick={() =>
-                          updateSection(selected.id, (sec) =>
-                            sec.type === 'announcement-strip'
-                              ? { ...sec, theme: pal.token as HeroThemeToken }
-                              : sec,
-                          )
-                        }
-                      >
-                        <span
-                          className="hp-swatch-preview"
-                          style={{ background: pal.swatchCss }}
-                        />
-                        <span className="hp-swatch-label">{pal.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {(selected.type === 'custom-shelf' || selected.type === 'verb-canonical-shelf') && (
-              <>
-                <div className="hp-field">
-                  <div className="hp-field__header">
-                    <span>Shelf Visual Variant</span>
-                  </div>
-                  <Select
-                    data-testid="select-shelf-variant"
-                    onChange={(e) => {
-                      const next = e.detail.selectedOption?.dataset.val as ShelfVariant | undefined;
-                      if (!next) return;
-                      updateSection(selected.id, (sec) =>
-                        sec.type === 'custom-shelf' || sec.type === 'verb-canonical-shelf'
-                          ? { ...sec, variant: next }
-                          : sec,
-                      );
-                    }}
-                  >
-                    {SHELF_VARIANTS.map((v) => (
-                      <Option key={v} data-val={v} selected={selected.variant === v}>
-                        {v}
-                      </Option>
-                    ))}
-                  </Select>
-                </div>
-
-                {selected.type === 'custom-shelf' && (
-                  <div className="hp-field">
-                    <div className="hp-field__header">
-                      <span>Shelf Title</span>
-                      <span className="hp-field__counter">{selected.title.length}/80</span>
-                    </div>
-                    <Input
-                      value={selected.title}
-                      data-testid="input-shelf-title"
-                      onInput={(e) =>
-                        updateSection(
-                          selected.id,
-                          (sec) =>
-                            sec.type === 'custom-shelf'
-                              ? { ...sec, title: e.target.value }
-                              : sec,
-                          { coalesceKey: `sec:${selected.id}:title` },
-                        )
-                      }
-                    />
-                  </div>
-                )}
-              </>
-            )}
+            {renderSectionInspector(selected)}
           </div>
         )}
 

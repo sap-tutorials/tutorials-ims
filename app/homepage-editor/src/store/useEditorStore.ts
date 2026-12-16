@@ -7,9 +7,13 @@ import {
   generateUuid,
   PAGE_SLUGS,
   validateHomepageLayoutDocument,
+  type CanonicalShelfSlot,
+  type CardOverride,
   type HomepageLayoutDocument,
   type LayoutSection,
   type PageSlug,
+  type PinnedCardSlot,
+  type ResolvedCardData,
   type SeoMeta,
   type ValidationResult,
 } from '@tutorials/homepage-layout';
@@ -18,6 +22,11 @@ export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
 export type CanvasTheme = 'light' | 'dark';
 export type CanvasMode = 'wysiwyg' | 'ssr-preview';
 export type WorkspaceStatus = 'DRAFT_ONLY' | 'PUBLISHED' | 'SCHEDULED';
+export type PinnedSlotTarget = 'manual' | 'fallback';
+
+export const MAX_MANUAL_SLOTS = 24;
+export const MAX_FALLBACK_SLOTS = 6;
+export const MAX_CANONICAL_SLOTS = 50;
 
 export const VIEWPORT_WIDTHS: Readonly<Record<ViewportPreset, number>> = Object.freeze({
   desktop: 1440,
@@ -90,7 +99,7 @@ export interface EditorStoreState {
   // Two-tier RBAC capabilities (Admin vs SuperAdmin + promotion toggle)
   capabilities: EditorCapabilities;
 
-  // Optional runtime preview context overrides (wired from CAP getHomepageEditorBundle in PR 4)
+  // Optional runtime preview context overrides (resolved cards + live dynamic shelf previews)
   previewContextOverrides: Record<string, unknown> | null;
 
   // Transient UI state
@@ -111,9 +120,89 @@ export interface EditorStoreState {
   ) => void;
   toggleSectionVisibility: (sectionId: string) => void;
   moveSection: (sectionId: string, direction: 'up' | 'down') => void;
+  reorderSections: (activeId: string, overId: string) => void;
+  reorderShelfSlots: (
+    sectionId: string,
+    activeSlotId: string,
+    overSlotId: string,
+    target?: PinnedSlotTarget,
+  ) => void;
   duplicateSection: (sectionId: string) => void;
   removeSection: (sectionId: string) => void;
   addSection: (type: LayoutSection['type'], insertAfterId?: string | null) => void;
+
+  // Manual & Fallback Pinned Card Slot mutations
+  addPinnedSlot: (
+    sectionId: string,
+    slot: Omit<PinnedCardSlot, 'slotId' | 'requiresLogin' | 'overrides'> & {
+      slotId?: string;
+      requiresLogin?: boolean;
+      overrides?: CardOverride;
+    },
+    target?: PinnedSlotTarget,
+    resolvedCard?: ResolvedCardData,
+    options?: { selectAfterAdd?: boolean },
+  ) => string | null;
+  removePinnedSlot: (sectionId: string, slotId: string, target?: PinnedSlotTarget) => void;
+  updatePinnedSlot: (
+    sectionId: string,
+    slotId: string,
+    updater: (slot: PinnedCardSlot) => PinnedCardSlot,
+    options?: CommitOptions,
+    target?: PinnedSlotTarget,
+  ) => void;
+  resetPinnedSlotOverride: (
+    sectionId: string,
+    slotId: string,
+    field?: keyof CardOverride | 'all',
+    target?: PinnedSlotTarget,
+  ) => void;
+
+  // Canonical Verb Shelf Slot mutations (draft-isolated until Publish)
+  addCanonicalSlot: (
+    sectionId: string,
+    slot: Omit<
+      CanonicalShelfSlot,
+      | 'slotId'
+      | 'sortOrder'
+      | 'isExternal'
+      | 'isActive'
+      | 'requiresLogin'
+      | 'linkStatus'
+      | 'personaTags'
+      | 'personaWeight'
+      | 'personaHidden'
+      | 'overrides'
+    > & {
+      slotId?: string;
+      sortOrder?: number;
+      isExternal?: boolean;
+      isActive?: boolean;
+      requiresLogin?: boolean;
+      linkStatus?: CanonicalShelfSlot['linkStatus'];
+      personaTags?: string[];
+      personaWeight?: number;
+      personaHidden?: string[];
+      overrides?: CardOverride;
+    },
+    options?: { selectAfterAdd?: boolean },
+  ) => string | null;
+  removeCanonicalSlot: (sectionId: string, slotId: string) => void;
+  updateCanonicalSlot: (
+    sectionId: string,
+    slotId: string,
+    updater: (slot: CanonicalShelfSlot) => CanonicalShelfSlot,
+    options?: CommitOptions,
+  ) => void;
+  resetCanonicalSlotOverride: (
+    sectionId: string,
+    slotId: string,
+    field?: keyof CardOverride | 'all',
+  ) => void;
+
+  // Live Knowledge Graph dynamic shelf preview injection
+  setDynamicShelfPreview: (sectionId: string, items: ResolvedCardData[]) => void;
+  clearDynamicShelfPreview: (sectionId: string) => void;
 
   undo: () => void;
   redo: () => void;
@@ -129,17 +218,7 @@ export interface EditorStoreState {
   setCapabilities: (caps: Partial<EditorCapabilities>) => void;
   setEditorAllowAdminPublish: (allow: boolean) => void;
 
-  /**
-   * PR 1 shell placeholder for Save Draft: informs the editor that CAP
-   * persistence wires in PR 4 without falsely clearing `isDirty` (preserving
-   * the `beforeunload` unsaved-changes guard).
-   */
   saveDraftLocal: () => void;
-  /**
-   * Records a persisted draft checkpoint (invoked by PR 4 CAP `saveHomepageDraft`
-   * on HTTP 200) and updates `savedDocumentsBySlug` so subsequent Undo/Redo
-   * accurately recomputes `isDirty`.
-   */
   markDraftPersisted: (draftRevision?: number, savedAt?: string) => void;
   setNotice: (notice: EditorNotice | null) => void;
   clearNotice: () => void;
@@ -180,6 +259,129 @@ function isBlockAllowedOnPage(type: LayoutSection['type'], pageSlug: PageSlug): 
   if (reg.allowedPages === 'all') return true;
   if (reg.allowedPages === 'home') return pageSlug === 'home';
   return pageSlug.startsWith('verb-');
+}
+
+function computeValidation(
+  doc: HomepageLayoutDocument,
+  previewContextOverrides: Record<string, unknown> | null,
+): ValidationResult {
+  const rawDyn = previewContextOverrides?.dynamicShelfItems as
+    | Record<string, ResolvedCardData[]>
+    | undefined;
+  if (!rawDyn || typeof rawDyn !== 'object') {
+    return validateHomepageLayoutDocument(doc);
+  }
+  const dynamicShelfCounts: Record<string, number> = {};
+  for (const [secId, items] of Object.entries(rawDyn)) {
+    if (Array.isArray(items)) {
+      dynamicShelfCounts[secId] = items.length;
+    }
+  }
+  return validateHomepageLayoutDocument(doc, { dynamicShelfCounts });
+}
+
+function dynamicRuleQueryKey(section: LayoutSection | undefined): string | null {
+  if (!section || section.type !== 'custom-shelf' || section.dataMode !== 'dynamic') {
+    return null;
+  }
+  if (!section.dynamicRule) return 'none';
+  const { fallbackItems: _ignored, ...queryRule } = section.dynamicRule;
+  return JSON.stringify(queryRule);
+}
+
+function pruneStaleDynamicPreviews(
+  previewContextOverrides: Record<string, unknown> | null,
+  prevDoc: HomepageLayoutDocument,
+  nextDoc: HomepageLayoutDocument,
+  pruneChangedRules: boolean,
+): Record<string, unknown> | null {
+  const rawDyn = previewContextOverrides?.dynamicShelfItems as
+    | Record<string, ResolvedCardData[]>
+    | undefined;
+  if (!rawDyn || typeof rawDyn !== 'object') return previewContextOverrides;
+
+  const prevById = new Map(prevDoc.sections.map((s) => [s.id, s]));
+  const nextById = new Map(nextDoc.sections.map((s) => [s.id, s]));
+
+  let changed = false;
+  const nextDyn: Record<string, ResolvedCardData[]> = {};
+
+  for (const [secId, items] of Object.entries(rawDyn)) {
+    const prevSec = prevById.get(secId);
+    const nextSec = nextById.get(secId);
+
+    // Leave previews belonging to other workspaces untouched
+    if (!prevSec && !nextSec) {
+      nextDyn[secId] = items;
+      continue;
+    }
+
+    // Section deleted or switched away from dynamic mode -> prune
+    if (!nextSec || nextSec.type !== 'custom-shelf' || nextSec.dataMode !== 'dynamic') {
+      changed = true;
+      continue;
+    }
+
+    // On undo/redo, prune if the dynamic query rule changed vs the prior snapshot
+    if (pruneChangedRules && dynamicRuleQueryKey(prevSec) !== dynamicRuleQueryKey(nextSec)) {
+      changed = true;
+      continue;
+    }
+
+    nextDyn[secId] = items;
+  }
+
+  if (!changed) return previewContextOverrides;
+  return {
+    ...previewContextOverrides,
+    dynamicShelfItems: nextDyn,
+  };
+}
+
+function sectionHasSlot(section: LayoutSection | undefined, slotId: string | null): boolean {
+  if (!section || !slotId) return false;
+  if (section.type === 'custom-shelf') {
+    if (section.manualItems.some((s) => s.slotId === slotId)) return true;
+    if (section.dynamicRule?.fallbackItems.some((s) => s.slotId === slotId)) return true;
+    return false;
+  }
+  if (section.type === 'verb-canonical-shelf') {
+    return section.items.some((s) => s.slotId === slotId);
+  }
+  return false;
+}
+
+function resetOverrideField(
+  overrides: CardOverride | undefined,
+  field: keyof CardOverride | 'all',
+): CardOverride | null {
+  const current = overrides ?? {};
+  if (field === 'all') {
+    if (Object.keys(current).length === 0) return null;
+    return {};
+  }
+  if (!Object.prototype.hasOwnProperty.call(current, field)) {
+    return null;
+  }
+  const next: CardOverride = { ...current };
+  delete next[field];
+  return next;
+}
+
+function reorderArrayByIds<T>(
+  items: T[],
+  getId: (item: T) => string,
+  activeId: string,
+  overId: string,
+): T[] | null {
+  if (!activeId || !overId || activeId === overId) return null;
+  const fromIdx = items.findIndex((item) => getId(item) === activeId);
+  const toIdx = items.findIndex((item) => getId(item) === overId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return null;
+  const next = [...items];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
 }
 
 /**
@@ -258,7 +460,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       lastCoalesceAt: 0,
       selectedSectionId: nextDoc.sections[0]?.id ?? null,
       selectedSlotId: null,
-      validation: validateHomepageLayoutDocument(nextDoc),
+      validation: computeValidation(nextDoc, state.previewContextOverrides),
       notice: null,
     });
   },
@@ -278,7 +480,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     let nextPast: HomepageLayoutDocument[];
     if (shouldCoalesce) {
-      // Keep the checkpoint from the start of the typing burst
       nextPast = state.past;
     } else {
       nextPast = [...state.past, state.present];
@@ -290,6 +491,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
     const isDirty = nextDoc !== state.savedDocumentsBySlug[slug];
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      nextDoc,
+      false,
+    );
 
     set({
       past: nextPast,
@@ -308,7 +515,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           isDirty,
         },
       },
-      validation: validateHomepageLayoutDocument(nextDoc),
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(nextDoc, nextPreviewOverrides),
     });
   },
 
@@ -360,6 +568,61 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       const [moved] = sections.splice(idx, 1);
       sections.splice(targetIdx, 0, moved);
       return { ...doc, sections };
+    });
+  },
+
+  reorderSections: (activeId, overId) => {
+    if (!activeId || !overId || activeId === overId) return;
+    get().commitDocumentChange((doc) => {
+      const reordered = reorderArrayByIds(doc.sections, (s) => s.id, activeId, overId);
+      if (!reordered) return doc;
+      return { ...doc, sections: reordered };
+    });
+  },
+
+  reorderShelfSlots: (sectionId, activeSlotId, overSlotId, target = 'manual') => {
+    if (!activeSlotId || !overSlotId || activeSlotId === overSlotId) return;
+    get().updateSection(sectionId, (sec) => {
+      if (sec.type === 'custom-shelf') {
+        if (target === 'fallback') {
+          if (!sec.dynamicRule) return sec;
+          const reordered = reorderArrayByIds(
+            sec.dynamicRule.fallbackItems,
+            (s) => s.slotId,
+            activeSlotId,
+            overSlotId,
+          );
+          if (!reordered) return sec;
+          return {
+            ...sec,
+            dynamicRule: {
+              ...sec.dynamicRule,
+              fallbackItems: reordered,
+            },
+          };
+        }
+        const reordered = reorderArrayByIds(
+          sec.manualItems,
+          (s) => s.slotId,
+          activeSlotId,
+          overSlotId,
+        );
+        if (!reordered) return sec;
+        return { ...sec, manualItems: reordered };
+      }
+
+      if (sec.type === 'verb-canonical-shelf') {
+        const sorted = [...sec.items].sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
+        const reordered = reorderArrayByIds(sorted, (s) => s.slotId, activeSlotId, overSlotId);
+        if (!reordered) return sec;
+        const normalized = reordered.map((item, idx) => ({
+          ...item,
+          sortOrder: (idx + 1) * 10,
+        }));
+        return { ...sec, items: normalized };
+      }
+
+      return sec;
     });
   },
 
@@ -425,6 +688,272 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     set({ selectedSectionId: newSection.id, selectedSlotId: null });
   },
 
+  addPinnedSlot: (sectionId, slot, target = 'manual', resolvedCard, options) => {
+    const state = get();
+    const targetSec = state.present.sections.find((s) => s.id === sectionId);
+    if (!targetSec || targetSec.type !== 'custom-shelf') return null;
+
+    if (target === 'manual') {
+      if (targetSec.manualItems.length >= MAX_MANUAL_SLOTS) return null;
+    } else {
+      if (!targetSec.dynamicRule) return null;
+      if (targetSec.dynamicRule.fallbackItems.length >= MAX_FALLBACK_SLOTS) return null;
+    }
+
+    const newSlot: PinnedCardSlot = {
+      slotId: slot.slotId ?? generateUuid(),
+      kind: slot.kind,
+      refSlugOrId: slot.refSlugOrId,
+      ...(slot.customUrl ? { customUrl: slot.customUrl } : {}),
+      requiresLogin: Boolean(slot.requiresLogin),
+      overrides: slot.overrides ? { ...slot.overrides } : {},
+    };
+
+    if (resolvedCard) {
+      const prevOverrides = get().previewContextOverrides ?? {};
+      const prevMap =
+        (prevOverrides.resolvedCardsMap as Record<string, ResolvedCardData> | undefined) ?? {};
+      const cardKey = `${newSlot.kind}:${newSlot.refSlugOrId}`;
+      set({
+        previewContextOverrides: {
+          ...prevOverrides,
+          resolvedCardsMap: {
+            ...prevMap,
+            [cardKey]: resolvedCard,
+          },
+        },
+      });
+    }
+
+    get().updateSection(sectionId, (sec) => {
+      if (sec.type !== 'custom-shelf') return sec;
+      if (target === 'fallback') {
+        if (!sec.dynamicRule || sec.dynamicRule.fallbackItems.length >= MAX_FALLBACK_SLOTS) {
+          return sec;
+        }
+        return {
+          ...sec,
+          dynamicRule: {
+            ...sec.dynamicRule,
+            fallbackItems: [...sec.dynamicRule.fallbackItems, newSlot],
+          },
+        };
+      }
+      if (sec.manualItems.length >= MAX_MANUAL_SLOTS) return sec;
+      return {
+        ...sec,
+        manualItems: [...sec.manualItems, newSlot],
+      };
+    });
+
+    if (options?.selectAfterAdd ?? true) {
+      set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    }
+    return newSlot.slotId;
+  },
+
+  removePinnedSlot: (sectionId, slotId, target = 'manual') => {
+    const state = get();
+    state.updateSection(sectionId, (sec) => {
+      if (sec.type !== 'custom-shelf') return sec;
+      if (target === 'fallback') {
+        if (!sec.dynamicRule) return sec;
+        const nextItems = sec.dynamicRule.fallbackItems.filter((s) => s.slotId !== slotId);
+        if (nextItems.length === sec.dynamicRule.fallbackItems.length) return sec;
+        return {
+          ...sec,
+          dynamicRule: {
+            ...sec.dynamicRule,
+            fallbackItems: nextItems,
+          },
+        };
+      }
+      const nextItems = sec.manualItems.filter((s) => s.slotId !== slotId);
+      if (nextItems.length === sec.manualItems.length) return sec;
+      return { ...sec, manualItems: nextItems };
+    });
+
+    if (get().selectedSlotId === slotId) {
+      set({ selectedSlotId: null });
+    }
+  },
+
+  updatePinnedSlot: (sectionId, slotId, updater, options, target = 'manual') => {
+    get().updateSection(
+      sectionId,
+      (sec) => {
+        if (sec.type !== 'custom-shelf') return sec;
+        if (target === 'fallback') {
+          if (!sec.dynamicRule) return sec;
+          let changed = false;
+          const fallbackItems = sec.dynamicRule.fallbackItems.map((slot) => {
+            if (slot.slotId !== slotId) return slot;
+            const next = updater(slot);
+            if (next !== slot) changed = true;
+            return next;
+          });
+          return changed
+            ? {
+                ...sec,
+                dynamicRule: {
+                  ...sec.dynamicRule,
+                  fallbackItems,
+                },
+              }
+            : sec;
+        }
+
+        let changed = false;
+        const manualItems = sec.manualItems.map((slot) => {
+          if (slot.slotId !== slotId) return slot;
+          const next = updater(slot);
+          if (next !== slot) changed = true;
+          return next;
+        });
+        return changed ? { ...sec, manualItems } : sec;
+      },
+      options,
+    );
+  },
+
+  resetPinnedSlotOverride: (sectionId, slotId, field = 'all', target = 'manual') => {
+    get().updatePinnedSlot(
+      sectionId,
+      slotId,
+      (slot) => {
+        const nextOverrides = resetOverrideField(slot.overrides, field);
+        if (!nextOverrides) return slot;
+        return { ...slot, overrides: nextOverrides };
+      },
+      undefined,
+      target,
+    );
+  },
+
+  addCanonicalSlot: (sectionId, slot, options) => {
+    const state = get();
+    const targetSec = state.present.sections.find((s) => s.id === sectionId);
+    if (!targetSec || targetSec.type !== 'verb-canonical-shelf') return null;
+    if (targetSec.items.length >= MAX_CANONICAL_SLOTS) return null;
+
+    const maxSort = targetSec.items.reduce(
+      (max, item) => Math.max(max, item.sortOrder ?? 0),
+      0,
+    );
+    const newSlot: CanonicalShelfSlot = {
+      slotId: slot.slotId ?? generateUuid(),
+      ...(slot.shelfEntryId ? { shelfEntryId: slot.shelfEntryId } : {}),
+      title: slot.title,
+      url: slot.url,
+      ...(slot.description !== undefined ? { description: slot.description } : {}),
+      ...(slot.badge !== undefined ? { badge: slot.badge } : {}),
+      isExternal: slot.isExternal ?? slot.url.startsWith('https://'),
+      isActive: slot.isActive ?? true,
+      requiresLogin: Boolean(slot.requiresLogin),
+      sortOrder: slot.sortOrder ?? maxSort + 10,
+      ...(slot.tagline !== undefined ? { tagline: slot.tagline } : {}),
+      ...(slot.whyItMatters !== undefined ? { whyItMatters: slot.whyItMatters } : {}),
+      linkStatus: slot.linkStatus ?? 'OK',
+      ...(slot.linkStatusOverride !== undefined
+        ? { linkStatusOverride: slot.linkStatusOverride }
+        : {}),
+      personaTags: slot.personaTags ? [...slot.personaTags] : [],
+      personaWeight: slot.personaWeight ?? 0,
+      personaHidden: slot.personaHidden ? [...slot.personaHidden] : [],
+      overrides: slot.overrides ? { ...slot.overrides } : {},
+    };
+
+    state.updateSection(sectionId, (sec) => {
+      if (sec.type !== 'verb-canonical-shelf' || sec.items.length >= MAX_CANONICAL_SLOTS) {
+        return sec;
+      }
+      return { ...sec, items: [...sec.items, newSlot] };
+    });
+
+    if (options?.selectAfterAdd ?? true) {
+      set({ selectedSectionId: sectionId, selectedSlotId: newSlot.slotId });
+    }
+    return newSlot.slotId;
+  },
+
+  removeCanonicalSlot: (sectionId, slotId) => {
+    get().updateSection(sectionId, (sec) => {
+      if (sec.type !== 'verb-canonical-shelf') return sec;
+      const nextItems = sec.items.filter((s) => s.slotId !== slotId);
+      if (nextItems.length === sec.items.length) return sec;
+      return { ...sec, items: nextItems };
+    });
+
+    if (get().selectedSlotId === slotId) {
+      set({ selectedSlotId: null });
+    }
+  },
+
+  updateCanonicalSlot: (sectionId, slotId, updater, options) => {
+    get().updateSection(
+      sectionId,
+      (sec) => {
+        if (sec.type !== 'verb-canonical-shelf') return sec;
+        let changed = false;
+        const items = sec.items.map((slot) => {
+          if (slot.slotId !== slotId) return slot;
+          const next = updater(slot);
+          if (next !== slot) changed = true;
+          return next;
+        });
+        return changed ? { ...sec, items } : sec;
+      },
+      options,
+    );
+  },
+
+  resetCanonicalSlotOverride: (sectionId, slotId, field = 'all') => {
+    get().updateCanonicalSlot(sectionId, slotId, (slot) => {
+      const nextOverrides = resetOverrideField(slot.overrides, field);
+      if (!nextOverrides) return slot;
+      return { ...slot, overrides: nextOverrides };
+    });
+  },
+
+  setDynamicShelfPreview: (sectionId, items) => {
+    const state = get();
+    const prevOverrides = state.previewContextOverrides ?? {};
+    const prevDynamic =
+      (prevOverrides.dynamicShelfItems as Record<string, ResolvedCardData[]> | undefined) ?? {};
+    const nextOverrides: Record<string, unknown> = {
+      ...prevOverrides,
+      dynamicShelfItems: {
+        ...prevDynamic,
+        [sectionId]: items,
+      },
+    };
+    set({
+      previewContextOverrides: nextOverrides,
+      validation: computeValidation(state.present, nextOverrides),
+    });
+  },
+
+  clearDynamicShelfPreview: (sectionId) => {
+    const state = get();
+    const prevOverrides = state.previewContextOverrides;
+    const prevDynamic = prevOverrides?.dynamicShelfItems as
+      | Record<string, ResolvedCardData[]>
+      | undefined;
+    if (!prevOverrides || !prevDynamic || !Object.prototype.hasOwnProperty.call(prevDynamic, sectionId)) {
+      return;
+    }
+    const nextDynamic = { ...prevDynamic };
+    delete nextDynamic[sectionId];
+    const nextOverrides: Record<string, unknown> = {
+      ...prevOverrides,
+      dynamicShelfItems: nextDynamic,
+    };
+    set({
+      previewContextOverrides: nextOverrides,
+      validation: computeValidation(state.present, nextOverrides),
+    });
+  },
+
   undo: () => {
     const state = get();
     if (state.past.length === 0) return;
@@ -434,6 +963,16 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
     const isDirty = previous !== state.savedDocumentsBySlug[slug];
+    const nextSelectedSectionId = previous.sections.some((s) => s.id === state.selectedSectionId)
+      ? state.selectedSectionId
+      : previous.sections[0]?.id ?? null;
+    const nextSelectedSection = previous.sections.find((s) => s.id === nextSelectedSectionId);
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      previous,
+      true,
+    );
 
     set({
       past: nextPast,
@@ -452,10 +991,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           isDirty,
         },
       },
-      selectedSectionId: previous.sections.some((s) => s.id === state.selectedSectionId)
-        ? state.selectedSectionId
-        : previous.sections[0]?.id ?? null,
-      validation: validateHomepageLayoutDocument(previous),
+      selectedSectionId: nextSelectedSectionId,
+      selectedSlotId: sectionHasSlot(nextSelectedSection, state.selectedSlotId)
+        ? state.selectedSlotId
+        : null,
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(previous, nextPreviewOverrides),
     });
   },
 
@@ -467,6 +1008,16 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const slug = state.activePageSlug;
     const prevMeta = state.workspaceMetaBySlug[slug];
     const isDirty = next !== state.savedDocumentsBySlug[slug];
+    const nextSelectedSectionId = next.sections.some((s) => s.id === state.selectedSectionId)
+      ? state.selectedSectionId
+      : next.sections[0]?.id ?? null;
+    const nextSelectedSection = next.sections.find((s) => s.id === nextSelectedSectionId);
+    const nextPreviewOverrides = pruneStaleDynamicPreviews(
+      state.previewContextOverrides,
+      state.present,
+      next,
+      true,
+    );
 
     set({
       past: nextPast,
@@ -485,10 +1036,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
           isDirty,
         },
       },
-      selectedSectionId: next.sections.some((s) => s.id === state.selectedSectionId)
-        ? state.selectedSectionId
-        : next.sections[0]?.id ?? null,
-      validation: validateHomepageLayoutDocument(next),
+      selectedSectionId: nextSelectedSectionId,
+      selectedSlotId: sectionHasSlot(nextSelectedSection, state.selectedSlotId)
+        ? state.selectedSlotId
+        : null,
+      previewContextOverrides: nextPreviewOverrides,
+      validation: computeValidation(next, nextPreviewOverrides),
     });
   },
 
@@ -545,8 +1098,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   saveDraftLocal: () => {
     const state = get();
     const slug = state.activePageSlug;
-    // Do NOT clear `isDirty` until real CAP persistence lands in PR 4 so the
-    // browser `beforeunload` guard still protects unsaved edits on reload.
     set({
       notice: {
         design: 'Information',
@@ -578,7 +1129,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   setNotice: (notice) => set({ notice }),
   clearNotice: () => set({ notice: null }),
-  setPreviewContextOverrides: (previewContextOverrides) => set({ previewContextOverrides }),
+  setPreviewContextOverrides: (previewContextOverrides) => {
+    const state = get();
+    set({
+      previewContextOverrides,
+      validation: computeValidation(state.present, previewContextOverrides),
+    });
+  },
 
   resetActiveWorkspaceToDefault: () => {
     const state = get();

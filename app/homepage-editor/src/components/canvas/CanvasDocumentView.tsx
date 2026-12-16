@@ -37,6 +37,7 @@ export interface CanvasDocumentViewProps {
   onDuplicateSection?: (sectionId: string) => void;
   onToggleVisibility?: (sectionId: string) => void;
   onDeleteSection?: (sectionId: string) => void;
+  onReorderShelfSlots?: (sectionId: string, activeSlotId: string, overSlotId: string) => void;
   renderOptions?: RenderHomepageLayoutOptions;
 }
 
@@ -88,6 +89,7 @@ export default function CanvasDocumentView({
   onDuplicateSection,
   onToggleVisibility,
   onDeleteSection,
+  onReorderShelfSlots,
   renderOptions,
 }: CanvasDocumentViewProps) {
   const wsMeta = PAGE_WORKSPACE_BY_SLUG[document.pageSlug];
@@ -105,6 +107,7 @@ export default function CanvasDocumentView({
     onUpdateSection,
     onSelectSection,
     onSelectSlot,
+    onReorderShelfSlots,
     renderOptions: {
       ...renderOptions,
       includeHidden,
@@ -122,7 +125,10 @@ export default function CanvasDocumentView({
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
-    if (target.closest('[data-testid="block-chrome-toolbar"]')) {
+    if (
+      target.closest('[data-testid="block-chrome-toolbar"]') ||
+      target.closest('[data-card-drag-handle="true"]')
+    ) {
       return;
     }
 

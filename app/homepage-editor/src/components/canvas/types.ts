@@ -21,6 +21,7 @@ export interface CanvasRenderContext {
   onUpdateSection?: UpdateSectionFn;
   onSelectSection?: (sectionId: string) => void;
   onSelectSlot?: (sectionId: string, slotId: string) => void;
+  onReorderShelfSlots?: (sectionId: string, activeSlotId: string, overSlotId: string) => void;
   renderOptions?: RenderHomepageLayoutOptions;
 }
 

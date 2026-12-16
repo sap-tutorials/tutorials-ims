@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { PAGE_SLUGS, type PageSlug } from '@tutorials/homepage-layout';
 import EditorShellBar from './components/EditorShellBar';
-import SectionOutlinePane from './components/SectionOutlinePane';
+import SectionOutlineTree from './components/SectionOutlineTree';
 import CanvasIframeStage from './components/CanvasIframeStage';
 import PropertyInspectorPane from './components/PropertyInspectorPane';
 import { useEditorStore } from './store/useEditorStore';
@@ -89,7 +89,7 @@ export default function App() {
       )}
 
       <div className="hp-workbench">
-        <SectionOutlinePane />
+        <SectionOutlineTree />
         <CanvasIframeStage />
         <PropertyInspectorPane />
       </div>

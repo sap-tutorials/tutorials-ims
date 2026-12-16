@@ -124,7 +124,44 @@ html, body {
   color: #bb0000;
 }
 
-/* Selected card highlight inside shelves */
+/* Selected card highlight & sortable drag handle inside shelves */
+.hp-card--sortable {
+  position: relative;
+}
+
+.hp-card--dragging {
+  opacity: 0.55;
+  z-index: 30;
+}
+
+.hp-card-drag-handle {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 15;
+  appearance: none;
+  border: 1px solid rgba(0, 112, 242, 0.35);
+  border-radius: 5px;
+  background: var(--sapTile_Background, rgba(255, 255, 255, 0.92));
+  color: var(--sapBrandColor, #0070f2);
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 0.2rem 0.32rem;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.hp-card--sortable:hover > .hp-card-drag-handle,
+.hp-card--selected > .hp-card-drag-handle,
+.hp-card-drag-handle:focus-visible {
+  opacity: 1;
+}
+
+.hp-card-drag-handle:active {
+  cursor: grabbing;
+}
+
 .hp-card--selected > .hp-card__link {
   border-color: var(--sapBrandColor, #0070f2);
   box-shadow: 0 0 0 3px rgba(0, 112, 242, 0.24);
