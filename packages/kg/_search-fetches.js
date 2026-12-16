@@ -356,6 +356,10 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
 
   // Single UNION ALL round-trip (avoids spawning extra pool connections on
   // in-memory SQLite test DBs and cuts HANA round-trips from 4 to 1).
+  // #3517: Include CONTEXTUAL mappings for APPROVED_ABBR (always stored as
+  // CONTEXTUAL by naming-workbook-parser.js) and single-word codenames like
+  // "Steampunk" (INCORRECT_TERM + CONTEXTUAL). Sub-token noise for short
+  // contextual terms is filtered in JS below.
   const sql = hana
     ? `SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", a.ALIASLOWER as "matched_key", a.SOURCE as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_CONCEPTALIASES a
@@ -363,13 +367,15 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
          WHERE a.ALIASLOWER IN (${placeholders})
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key", 'NAMING_CENTER' as "alias_source"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key",
+              CASE WHEN m.CONFIDENCE = 'HIGH' OR m.KIND IN ('APPROVED_ABBR','DEPRECATED_NAME','TRANCHE_RENAME','CANONICAL_NAME')
+                   THEN 'NAMING_CENTER' ELSE 'NAMING_CONTEXTUAL' END as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGTERMMAPPINGS m
          JOIN COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e ON e.ID = m.ENTRY_ID
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
          WHERE m.TERMLOWER IN (${placeholders})
-           AND m.CONFIDENCE = 'HIGH'
            AND m.KIND IN ('DEPRECATED_NAME','TRANCHE_RENAME','INCORRECT_TERM','APPROVED_ABBR','CANONICAL_NAME')
+           AND (m.CONFIDENCE = 'HIGH' OR m.CONFIDENCE = 'CONTEXTUAL')
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
@@ -392,13 +398,15 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
          WHERE a.aliasLower IN (${placeholders})
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key, 'NAMING_CENTER' as alias_source
+       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key,
+              CASE WHEN m.confidence = 'HIGH' OR m.kind IN ('APPROVED_ABBR','DEPRECATED_NAME','TRANCHE_RENAME','CANONICAL_NAME')
+                   THEN 'NAMING_CENTER' ELSE 'NAMING_CONTEXTUAL' END as alias_source
          FROM com_sap_developers_ims_NamingTermMappings m
          JOIN com_sap_developers_ims_NamingEntries e ON e.ID = m.entry_ID
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
          WHERE m.termLower IN (${placeholders})
-           AND m.confidence = 'HIGH'
            AND m.kind IN ('DEPRECATED_NAME','TRANCHE_RENAME','INCORRECT_TERM','APPROVED_ABBR','CANONICAL_NAME')
+           AND (m.confidence = 'HIGH' OR m.confidence = 'CONTEXTUAL')
            AND (e.status IS NULL OR e.status = 'Approved')
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
@@ -428,9 +436,13 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
     if (!row?.id || !row.slug || !row.name || !row.matched_key) continue
     const keyLower = String(row.matched_key).toLowerCase()
     const isExact = keyLower === qLower
+    const sourceUpper = String(row.alias_source || '').toUpperCase()
     // LLM-generated aliases only trigger on exact full-phrase match, never on
     // incidental sub-tokens, to prevent generic-word pollution.
-    if (!isExact && String(row.alias_source || '').toUpperCase() === 'LLM') continue
+    if (!isExact && sourceUpper === 'LLM') continue
+    // CONTEXTUAL INCORRECT_TERM mappings (e.g. "Steampunk") trigger on exact match
+    // or distinctive >= 4-char sub-tokens, never on short 3-char sub-token typos.
+    if (!isExact && sourceUpper === 'NAMING_CONTEXTUAL' && keyLower.length < 4) continue
     const score = isExact
       ? NAMING_EXACT_SEED_SCORE
       : Math.min(0.92, NAMING_SUBPHRASE_BASE_SCORE + keyLower.length * 0.002)

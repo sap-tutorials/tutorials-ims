@@ -33,7 +33,12 @@ const _cacheStore = (globalThis[Symbol.for('ims.searchService.caches')] ??= {
   chatSettingsExpiresAt: 0,
   semLimiter: null,
   semLimiterAt: 0,
+  semanticRecallCache: new Map(),
+  semanticRecallInFlight: new Map(),
 });
+// Backfill fields if an earlier module load initialized _cacheStore before #3517.
+_cacheStore.semanticRecallCache ??= new Map();
+_cacheStore.semanticRecallInFlight ??= new Map();
 
 async function readChatSettings() {
   const now = Date.now();
@@ -59,6 +64,8 @@ export function _resetForTest() {
   _cacheStore.chatSettingsExpiresAt = 0;
   _cacheStore.semLimiter = null;
   _cacheStore.semLimiterAt = 0;
+  _cacheStore.semanticRecallCache.clear();
+  _cacheStore.semanticRecallInFlight.clear();
 }
 
 // #2246: dedicated per-IP rate limiter for semantic_search — the one anon tool
@@ -129,36 +136,276 @@ const STOPWORDS = new Set([
   'of', 'on', 'or', 'so', 'the', 'to', 'with',
 ]);
 
-function tokenizeSearchPhrase(term) {
-  return String(term ?? '')
+// #3517: Separator parity with `_padCol()` (same 9 characters replaced with spaces)
+// so queries and Naming Center expansions containing `/`, `.`, `,`, `-`, etc.
+// (e.g. "S/4HANA", "Node.js", "fiori-elements", "SAP BTP, ABAP environment")
+// tokenize into the exact same words `_padCol()` produces on the DB columns.
+const SEPARATOR_RE = /[-.,/>():;]+/g;
+
+// #3517: Word-start prefix matching threshold.
+// Short 2–4 char tokens (`cap`, `ai`, `ui`, `java`, `rest`, `port`, `form`) stay
+// strict whole-word (`% tok %`) so `CAP` never matches `Capture`/`Capability` and
+// `Java` never matches `JavaScript`. Tokens >= 5 chars (`author`, `deploy`, `embed`,
+// `agent`, `fiori`, `4hana`, `tutorial`, `mission`) match word-start prefixes
+// (`% tok%`), fixing `?q=author&type=mission` → `Tutorial Authoring` and inflectional
+// variants while ranking exact whole-word matches above prefix-only matches.
+const PREFIX_MIN_LEN = 5;
+
+// #3517: Knowledge Graph + Semantic Embedding recall thresholds & caps.
+// Calibrated against live PROD cosine distributions (gibberish noise sits at ~0.29,
+// background unrelated concepts at ~0.29–0.31, while genuine Steampunk/author/product
+// matches sit at >= 0.34 for KG and >= 0.35 for TutorialEmbedding).
+const SAFE_SLUG_RE = /^[a-z0-9-]+$/;
+const KG_RECALL_MIN_SCORE = 0.34;
+const KG_RECALL_MAX_SLUGS = 30;
+const SEMANTIC_WEIGHT = 1.5;
+const SEMANTIC_RECALL_MIN_SCORE = 0.35;
+const SEMANTIC_RECALL_MAX_SLUGS = 20;
+const SEMANTIC_RECALL_TIMEOUT_MS = 3500;
+const SEMANTIC_RECALL_CACHE_MAX = 500;
+const SEMANTIC_RECALL_TTL_MS = 5 * 60 * 1000;
+const SEMANTIC_RECALL_EMPTY_TTL_MS = 60 * 1000;
+const MAX_COMBINED_RECALL_SLUGS = 40;
+
+export function tokenizeSearchPhrase(term) {
+  const tokens = String(term ?? '')
     .toLowerCase()
+    .replace(SEPARATOR_RE, ' ')
     .trim()
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+  return [...new Set(tokens)];
+}
+
+function _safeToken(tok) {
+  return String(tok).replace(/[%_'\\"]/g, '');
+}
+
+// Build the per-column LIKE literal. Tokens are sanitized to remove %/_/'/\\/"
+// before quoting so inlining inside `'...'` cannot break out or inject SQL.
+function _safeExactLiteral(tok) {
+  const safe = _safeToken(tok);
+  return `'% ${safe} %'`;
+}
+
+function _safeMatchLiteral(tok) {
+  const safe = _safeToken(tok);
+  return safe.length >= PREFIX_MIN_LEN ? `'% ${safe}%'` : `'% ${safe} %'`;
 }
 
 function _tokenAnyColumnSQL(tok) {
-  const lit = _safeQuotedLiteral(tok);
+  const lit = _safeMatchLiteral(tok);
   return `(${_padCol('title')} like ${lit} or ${_padCol('description')} like ${lit} or ${_padCol('primaryTag')} like ${lit} or ${_padCol('tagBag')} like ${lit})`;
 }
 
-// Word-boundary search across @cds.search columns (title, description, primaryTag, tagBag).
+// #3517: Extract high-confidence KG tutorial slugs for search recall.
+function extractKgRecallSlugs(signal) {
+  if (!signal?.slugScores || signal.slugScores.size === 0) return [];
+  let topScore = 0;
+  for (const s of signal.slugScores.values()) {
+    const n = Number(s);
+    if (Number.isFinite(n) && n > topScore) topScore = n;
+  }
+  const floor = topScore >= 0.6
+    ? Math.max(KG_RECALL_MIN_SCORE, topScore * 0.35)
+    : KG_RECALL_MIN_SCORE;
+  const candidates = [];
+  for (const [slug, score] of signal.slugScores) {
+    const s = String(slug || '').toLowerCase();
+    const n = Number(score);
+    if (!SAFE_SLUG_RE.test(s) || !Number.isFinite(n) || n < floor) continue;
+    candidates.push([s, n]);
+  }
+  candidates.sort((a, b) => b[1] - a[1]);
+  return candidates.slice(0, KG_RECALL_MAX_SLUGS).map(([s]) => s);
+}
+
+function _semCacheGet(key) {
+  const entry = _cacheStore.semanticRecallCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    _cacheStore.semanticRecallCache.delete(key);
+    return null;
+  }
+  _cacheStore.semanticRecallCache.delete(key);
+  _cacheStore.semanticRecallCache.set(key, entry);
+  return entry.map;
+}
+
+function _semCachePut(key, map, ttlMs) {
+  _cacheStore.semanticRecallCache.set(key, { map, expiresAt: Date.now() + ttlMs });
+  while (_cacheStore.semanticRecallCache.size > SEMANTIC_RECALL_CACHE_MAX) {
+    const oldest = _cacheStore.semanticRecallCache.keys().next().value;
+    if (oldest === undefined) break;
+    _cacheStore.semanticRecallCache.delete(oldest);
+  }
+}
+
+// #3517: Cached, single-flight semantic tutorial-slug recall over TutorialEmbedding.
+// Coalesces parallel SearchableItems + getFacets requests onto one embed + cosine scan,
+// enforces a tight wall-clock cap, and always fails open to an empty Map.
+async function computeSemanticRecall(phrase, settings) {
+  if (!settings?.semanticSearchEnabled) return new Map();
+  const key = String(phrase || '').trim().toLowerCase();
+  if (key.length < 2) return new Map();
+
+  const cached = _semCacheGet(key);
+  if (cached) return cached;
+
+  if (_cacheStore.semanticRecallInFlight.has(key)) {
+    return _cacheStore.semanticRecallInFlight.get(key);
+  }
+
+  const minScore = Math.max(SEMANTIC_RECALL_MIN_SCORE, Number(settings.embeddingMinScore) || 0);
+  const promise = (async () => {
+    let timer;
+    try {
+      const timeoutPromise = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), SEMANTIC_RECALL_TIMEOUT_MS);
+        timer?.unref?.();
+      });
+      const rows = await Promise.race([
+        semanticSearch({
+          query: phrase,
+          corpus: 'tutorials',
+          topK: 25,
+          minScore,
+          settings,
+        }),
+        timeoutPromise,
+      ]);
+      const slugScores = new Map();
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          const slug = String(r?.slug || '').toLowerCase();
+          const score = Number(r?.score);
+          if (!SAFE_SLUG_RE.test(slug) || !Number.isFinite(score) || score < minScore) continue;
+          const prev = slugScores.get(slug) ?? 0;
+          if (score > prev) slugScores.set(slug, Number(score.toFixed(4)));
+          if (slugScores.size >= SEMANTIC_RECALL_MAX_SLUGS) break;
+        }
+      }
+      const ttl = slugScores.size > 0 ? SEMANTIC_RECALL_TTL_MS : SEMANTIC_RECALL_EMPTY_TTL_MS;
+      _semCachePut(key, slugScores, ttl);
+      return slugScores;
+    } catch (err) {
+      LOG.warn('semantic recall failed; continuing without semantic recall:', err.message);
+      return new Map();
+    } finally {
+      clearTimeout(timer);
+      _cacheStore.semanticRecallInFlight.delete(key);
+    }
+  })();
+
+  _cacheStore.semanticRecallInFlight.set(key, promise);
+  return promise;
+}
+
+// #3517: Searched-CASE rank fragment for semantic-embedding scores (HANA-safe, #1214).
+export function buildSemanticRankFragment(slugScores) {
+  if (!slugScores || slugScores.size === 0) return '';
+  const parts = [];
+  for (const [slug, score] of slugScores) {
+    if (typeof slug !== 'string' || !SAFE_SLUG_RE.test(slug)) continue;
+    const s = Number(score);
+    if (!Number.isFinite(s) || s <= 0) continue;
+    parts.push(`when slug = '${slug}' then ${s.toFixed(4)}`);
+  }
+  if (parts.length === 0) return '';
+  return `+ ${SEMANTIC_WEIGHT.toFixed(2)} * (case ${parts.join(' ')} else 0 end)`;
+}
+
+function _isHanaDb(db) {
+  return db?.kind === 'hana' || db?.options?.kind === 'hana' || db?.constructor?.name === 'HANAService';
+}
+
+// #3517: Resolve KG + Semantic recall slugs and rank fragments once per search phrase.
+// Shared across SearchableItems, getFacets, and search_tutorials so card counts,
+// facet counts, and MCP results stay in lock-step. Always fails open.
+async function resolveSearchEnhancements(phrase, effectiveKgPhrase, { includeCommunity = false } = {}) {
+  let kgFragment = '';
+  let communityFragment = '';
+  let semanticFragment = '';
+  let kgSlugs = [];
+  let semMap = new Map();
+
+  try {
+    const settings = await readChatSettings();
+    const runKg = async () => {
+      if (!settings?.searchKgRerankEnabled) return;
+      try {
+        const { model: embeddingModel } = await resolveEmbeddingSettings();
+        const signal = await computeKgSignal({
+          phrase: effectiveKgPhrase,
+          db: cds.db,
+          embeddingModel,
+          enabled: true,
+        });
+        kgFragment = buildKgRankFragment(signal);
+        kgSlugs = extractKgRecallSlugs(signal);
+        if (includeCommunity) {
+          // #1171 — additive, independent community-overlap term. weight 0 => ''.
+          // Source of truth is the admin-editable ChatSettings.communityRankWeight;
+          // the KG_COMMUNITY_WEIGHT env var remains a fallback for envs that
+          // haven't set the column (null/undefined → resolveCommunityWeight
+          // reads process.env, else 0). This keeps the weight operator-controllable
+          // from /admin-ui/#joule without a redeploy.
+          communityFragment = await buildCommunityRankFragment({
+            signal,
+            db: cds.db,
+            weight: resolveCommunityWeight(settings),
+          });
+        }
+      } catch (err) {
+        LOG.warn('KG signal computation failed; falling back to lexical rank', err.message);
+      }
+    };
+
+    const runSemantic = async () => {
+      if (!settings?.semanticSearchEnabled) return;
+      semMap = await computeSemanticRecall(phrase, settings);
+      semanticFragment = buildSemanticRankFragment(semMap);
+    };
+
+    // Run in parallel on HANA for lowest latency; run sequentially on SQLite
+    // in-memory pools so concurrent raw queries never spawn a blank pool connection.
+    if (_isHanaDb(cds.db)) {
+      await Promise.all([runKg(), runSemantic()]);
+    } else {
+      await runKg();
+      await runSemantic();
+    }
+  } catch (err) {
+    LOG.warn('resolveSearchEnhancements failed; falling back to lexical search', err.message);
+  }
+
+  const recallSet = new Set();
+  for (const s of kgSlugs) {
+    if (recallSet.size >= MAX_COMBINED_RECALL_SLUGS) break;
+    recallSet.add(s);
+  }
+  for (const s of semMap.keys()) {
+    if (recallSet.size >= MAX_COMBINED_RECALL_SLUGS) break;
+    recallSet.add(s);
+  }
+
+  return {
+    recallSlugs: [...recallSet],
+    kgFragment,
+    communityFragment,
+    semanticFragment,
+  };
+}
+
+// Word-boundary + safe prefix search across @cds.search columns
+// (title, description, primaryTag, tagBag), optionally combined with
+// bidirectional Naming Center query variants (#3446) and KG/semantic recall
+// tutorial slugs (#3517).
 //
-// Substring LIKE matches "CAP" inside "Capture/Capability"; HANA fuzzy matches
-// "fortran" against 635 unrelated rows. The middle ground: pad each column with
-// spaces, replace common separators with spaces too, then LIKE '% term %'.
-// "Capture" stays "capture" → no match. "abap-connectivity" becomes
-// "abap connectivity" → matches `% abap %`. Tokens AND together (multi-word
-// search requires every token to match somewhere across the four columns) —
-// but stopwords (`in`, `on`, `to`, …) are filtered first so incomplete typing
-// like "abap in " doesn't drop the result set to zero.
-//
-// #3446: When `variants` carries bidirectional SAP Naming Center alternatives
-// (e.g. searching an old product name also checks the new canonical name, and
-// searching a new canonical name also checks its former name(s)), each variant's
-// tokens AND together and variants OR together so tutorials using EITHER name
-// surface in one search.
-function applyWordBoundarySearch(query, term, variants = null) {
+// Each variant's tokens AND together, and variants + recall slugs OR together
+// inside a SINGLE outer parenthesis so OData $filter clauses (`taskType eq ...`,
+// `experienceTag eq ...`) always AND cleanly outside the OR.
+function applyWordBoundarySearch(query, term, variants = null, recallSlugs = []) {
   const rawVariants = Array.isArray(variants) && variants.length > 1 ? variants : [term];
   const variantTokenSets = [];
   const seenKeys = new Set();
@@ -170,62 +417,63 @@ function applyWordBoundarySearch(query, term, variants = null) {
     seenKeys.add(key);
     variantTokenSets.push(toks);
   }
-  if (!variantTokenSets.length) return [];
 
-  if (variantTokenSets.length === 1) {
-    const tokens = variantTokenSets[0];
-    for (const tok of tokens) {
-      const safe = tok.replace(/[%_]/g, '');
-      if (!safe) continue;
-      const padded = `% ${safe} %`;
-      // The replace chain works on both HANA and SQLite — ANSI replace + lower +
-      // coalesce. Separators chosen to cover hyphenated tags (sap-btp--abap-…),
-      // namespaced tags (products>sap-hana), and prose punctuation.
-      query.where`(
-        (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(title,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(description,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(primaryTag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-        or (' '||replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(coalesce(tagBag,'')),'-',' '),'.',' '),',',' '),'/',' '),'>',' '),'(',' '),')',' '),':',' '),';',' ')||' ') like ${padded}
-      )`;
-    }
-    return tokens;
+  const safeRecall = (Array.isArray(recallSlugs) ? recallSlugs : [])
+    .map((s) => String(s || '').toLowerCase())
+    .filter((s) => SAFE_SLUG_RE.test(s))
+    .slice(0, MAX_COMBINED_RECALL_SLUGS);
+
+  if (!variantTokenSets.length && !safeRecall.length) {
+    return { primaryTokens: [], variantTokens: [] };
   }
 
-  // Multi-variant bidirectional naming OR clause: (v1_tok1 AND v1_tok2 ...) OR (v2_tok1 AND ...)
-  const variantClauses = [];
+  const clauses = [];
   const primaryTokens = [];
-  const unionTokens = [];
-  const seenTok = new Set();
+  const primarySet = new Set();
+  const variantTokens = [];
+  const seenVariantTok = new Set();
+
   for (let vi = 0; vi < variantTokenSets.length; vi++) {
     const toks = variantTokenSets[vi];
     const tokenClauses = [];
     for (const tok of toks) {
-      const safe = tok.replace(/[%_'\\]/g, '');
+      const safe = _safeToken(tok);
       if (!safe) continue;
       tokenClauses.push(_tokenAnyColumnSQL(safe));
-      if (vi === 0) primaryTokens.push(safe);
-      if (!seenTok.has(safe)) {
-        seenTok.add(safe);
-        unionTokens.push(safe);
+      if (vi === 0) {
+        if (!primarySet.has(safe)) {
+          primarySet.add(safe);
+          primaryTokens.push(safe);
+        }
+      } else if (!primarySet.has(safe) && !seenVariantTok.has(safe)) {
+        seenVariantTok.add(safe);
+        variantTokens.push(safe);
       }
     }
     if (tokenClauses.length) {
-      variantClauses.push(`(${tokenClauses.join(' and ')})`);
+      clauses.push(`(${tokenClauses.join(' and ')})`);
     }
   }
-  if (variantClauses.length) {
-    const orExpr = cds.parse.expr(`(${variantClauses.join(' or ')})`);
-    query.where(orExpr);
+
+  if (safeRecall.length > 0) {
+    const slugList = safeRecall.map((s) => `'${s}'`).join(', ');
+    clauses.push(`(taskType = 'TUTORIAL' and slug in (${slugList}))`);
   }
-  // Rank with the original phrase tokens (falling back to unionTokens if empty)
-  // so generic words introduced by a variant name don't skew relevance ordering.
-  return primaryTokens.length ? primaryTokens : unionTokens;
+
+  if (clauses.length === 1) {
+    query.where(cds.parse.expr(clauses[0]));
+  } else if (clauses.length > 1) {
+    query.where(cds.parse.expr(`(${clauses.join(' or ')})`));
+  }
+
+  return { primaryTokens, variantTokens };
 }
 
-// #3446: Shared bidirectional SAP Naming Center expansion + word-boundary filter.
-// Used identically by OData SearchableItems ($search), MCP search_tutorials,
-// and getFacets so result rows and facet chip counts always stay in lock-step.
-async function applyNamingAwareSearch(query, phrase) {
+// #3446 / #3517: Shared bidirectional SAP Naming Center expansion + KG/semantic
+// recall + word-boundary/prefix filter. Used identically by OData SearchableItems
+// ($search), MCP search_tutorials, and getFacets so result rows and facet chip
+// counts always stay in lock-step.
+async function applyNamingAwareSearch(query, phrase, { includeCommunity = false } = {}) {
   let queryVariants = [phrase];
   let effectiveKgPhrase = phrase;
   try {
@@ -239,65 +487,116 @@ async function applyNamingAwareSearch(query, phrase) {
   } catch {
     // fail-open to raw phrase
   }
-  const tokens = applyWordBoundarySearch(query, phrase, queryVariants);
-  return { tokens, effectiveKgPhrase };
+
+  const enhancements = await resolveSearchEnhancements(phrase, effectiveKgPhrase, { includeCommunity });
+  const { primaryTokens, variantTokens } = applyWordBoundarySearch(
+    query,
+    phrase,
+    queryVariants,
+    enhancements.recallSlugs,
+  );
+  return {
+    tokens: primaryTokens,
+    variantTokens,
+    effectiveKgPhrase,
+    ...enhancements,
+  };
 }
 
-// Build the per-column "any token matches" OR fragment using the same
-// _padCol() normalize as the predicate. Tokens are sanitized to remove %
-// and _ wildcards plus quote chars, then inlined as SQL string literals.
-// Inlining (not parameter binding) is safe here because:
-//   1. Tokens come from a tokenized search string with whitespace as the
-//      only separator (post-toLowerCase, post-split, post-length-filter).
-//   2. We strip %/_/'/\\ before quoting.
-//   3. The values appear inside ' % literal % ' — they cannot break out
-//      of the quoted form to inject SQL.
-function _safeQuotedLiteral(tok) {
-  const safe = String(tok).replace(/[%_'\\]/g, '');
-  return `'% ${safe} %'`;
-}
-
-function _columnAnyTokenSQL(col, tokens) {
+function _columnAnyTokenExactSQL(col, tokens) {
   return tokens
-    .map((tok) => `${_padCol(col)} like ${_safeQuotedLiteral(tok)}`)
+    .map((tok) => `${_padCol(col)} like ${_safeExactLiteral(tok)}`)
     .join(' or ');
+}
+
+function _columnAnyTokenMatchSQL(col, tokens) {
+  return tokens
+    .map((tok) => `${_padCol(col)} like ${_safeMatchLiteral(tok)}`)
+    .join(' or ');
+}
+
+function _columnTierCaseSQL(col, tokens, exactWeight, prefixWeight, hasPrefixTokens) {
+  const exactOr = _columnAnyTokenExactSQL(col, tokens);
+  if (!hasPrefixTokens) {
+    return `case when (${exactOr}) then ${exactWeight} else 0 end`;
+  }
+  const matchOr = _columnAnyTokenMatchSQL(col, tokens);
+  return `case when (${exactOr}) then ${exactWeight} when (${matchOr}) then ${prefixWeight} else 0 end`;
 }
 
 // Append a `_searchRank` SQL column (CASE-WHEN sum) to req.query.SELECT.columns
 // and prepend `_searchRank DESC` to req.query.SELECT.orderBy. Rank arithmetic:
-//   +3 if any token matches title
-//   +2 if any token matches description
-//   +1 if any token matches primaryTag OR tagBag (single +1, not +2 if both)
-// Tag-only rows still surface (rank ≥ 1); they sort below title hits.
+//   +3 exact title (+2.5 prefix title for tokens >= 5 chars)
+//   +2 exact description (+1.5 prefix description)
+//   +1 exact primaryTag/tagBag (+0.75 prefix tag)
+//   +2 MISSION/GROUP type-boost (#3112)
+//   Naming Center variant-only hits (when primaryTokens didn't match):
+//     +2 title / +1.25 desc / +0.5 tag (keeps direct matches ranked above variants)
+//   + 2.00 * kgScore (#945) + communityFragment (#1171) + 1.50 * semScore (#3517)
 //
 // Crucial: this runs INSIDE the SELECT, so the DB orders by rank BEFORE
 // applying $top/$skip. Title hits never get stranded on later pages.
-function attachSearchRank(query, tokens, kgFragment = '', communityFragment = '') {
-  if (!Array.isArray(tokens) || tokens.length === 0) return;
+function attachSearchRank(
+  query,
+  tokens,
+  kgFragment = '',
+  communityFragment = '',
+  { variantTokens = [], semanticFragment = '' } = {},
+) {
+  const hasPrimary = Array.isArray(tokens) && tokens.length > 0;
+  const hasVariants = Array.isArray(variantTokens) && variantTokens.length > 0;
+  if (!hasPrimary && !hasVariants && !kgFragment && !semanticFragment) return;
 
-  const titleOr = _columnAnyTokenSQL('title', tokens);
-  const descOr  = _columnAnyTokenSQL('description', tokens);
-  const primOr  = _columnAnyTokenSQL('primaryTag', tokens);
-  const tagOr   = _columnAnyTokenSQL('tagBag', tokens);
+  const parts = [];
+  if (hasPrimary) {
+    const hasPrefix = tokens.some((t) => _safeToken(t).length >= PREFIX_MIN_LEN);
+    parts.push(_columnTierCaseSQL('title', tokens, 3, 2.5, hasPrefix));
+    parts.push(_columnTierCaseSQL('description', tokens, 2, 1.5, hasPrefix));
 
-  // #945: kgFragment is the ` + 2.00 * (case when slug = 'x' then 0.8100 ... end)`
-  // string produced by buildKgRankFragment(). Empty string when the KG signal
-  // is disabled / empty / timed-out — in that case the rank SQL is byte-identical
-  // to the pre-#945 formula. Slugs in the fragment are pre-validated against
-  // /^[a-z0-9-]+$/ so no quoting drama on the string-concat boundary. The
-  // searched-CASE form (not `case slug when 'x'`) is load-bearing on HANA (#1214).
-  // #1171: communityFragment is additive, independent of kgFragment. weight 0 => ''.
-  // #3112: type-boost — missions and groups get +2 so a MISSION/GROUP body-only
-  // match (2+2=4) out-ranks a TUTORIAL body-only match (2+0=2), and a MISSION
-  // title match (3+2=5) surfaces above tutorial tail results. A tutorial with a
-  // title match (3) still competes against a mission body-match (4) at close range.
+    const primExact = _columnAnyTokenExactSQL('primaryTag', tokens);
+    const tagExact = _columnAnyTokenExactSQL('tagBag', tokens);
+    if (!hasPrefix) {
+      parts.push(`case when (${primExact} or ${tagExact}) then 1 else 0 end`);
+    } else {
+      const primMatch = _columnAnyTokenMatchSQL('primaryTag', tokens);
+      const tagMatch = _columnAnyTokenMatchSQL('tagBag', tokens);
+      parts.push(`case when (${primExact} or ${tagExact}) then 1 when (${primMatch} or ${tagMatch}) then 0.75 else 0 end`);
+    }
+
+    if (hasVariants) {
+      const pTitle = _columnAnyTokenMatchSQL('title', tokens);
+      const pDesc = _columnAnyTokenMatchSQL('description', tokens);
+      const pPrim = _columnAnyTokenMatchSQL('primaryTag', tokens);
+      const pTag = _columnAnyTokenMatchSQL('tagBag', tokens);
+      const vTitle = _columnAnyTokenMatchSQL('title', variantTokens);
+      const vDesc = _columnAnyTokenMatchSQL('description', variantTokens);
+      const vPrim = _columnAnyTokenMatchSQL('primaryTag', variantTokens);
+      const vTag = _columnAnyTokenMatchSQL('tagBag', variantTokens);
+      parts.push(
+        `case when not (${pTitle} or ${pDesc} or ${pPrim} or ${pTag}) then (` +
+        `case when (${vTitle}) then 2 else 0 end + ` +
+        `case when (${vDesc}) then 1.25 else 0 end + ` +
+        `case when (${vPrim} or ${vTag}) then 0.5 else 0 end` +
+        `) else 0 end`,
+      );
+    }
+  } else if (hasVariants) {
+    const vTitle = _columnAnyTokenMatchSQL('title', variantTokens);
+    const vDesc = _columnAnyTokenMatchSQL('description', variantTokens);
+    const vPrim = _columnAnyTokenMatchSQL('primaryTag', variantTokens);
+    const vTag = _columnAnyTokenMatchSQL('tagBag', variantTokens);
+    parts.push(`case when (${vTitle}) then 2 else 0 end`);
+    parts.push(`case when (${vDesc}) then 1.25 else 0 end`);
+    parts.push(`case when (${vPrim} or ${vTag}) then 0.5 else 0 end`);
+  }
+
+  parts.push(`case when taskType in ('MISSION','GROUP') then 2 else 0 end`);
+
   const rankSQL =
-    `(case when (${titleOr}) then 3 else 0 end ` +
-    `+ case when (${descOr}) then 2 else 0 end ` +
-    `+ case when (${primOr} or ${tagOr}) then 1 else 0 end` +
-    ` + case when taskType in ('MISSION','GROUP') then 2 else 0 end` +
+    `(${parts.join(' + ')}` +
     (kgFragment ? ` ${kgFragment}` : '') +
     (communityFragment ? ` ${communityFragment}` : '') +
+    (semanticFragment ? ` ${semanticFragment}` : '') +
     `)`;
 
   // cds.parse.expr is the documented public API for parsing an SQL expression
@@ -378,42 +677,22 @@ export default class SearchService extends cds.ApplicationService {
       const phrase = search.map((e) => e?.val ?? '').join(' ').trim();
       if (!phrase) return;
       delete sel.search;
-      // #3446: Bidirectionally expand old ↔ new SAP product names so searching
-      // an old name returns tutorials using the new name and vice versa.
-      const { tokens, effectiveKgPhrase } = await applyNamingAwareSearch(req.query, phrase);
+      // #3446 / #3517: Bidirectionally expand SAP Naming Center terms (including
+      // codenames like "Steampunk" and approved abbreviations), pull high-confidence
+      // KG + semantic-embedding recall slugs when enabled, and apply separator-normalized
+      // word-boundary / prefix search.
+      const {
+        tokens,
+        variantTokens,
+        kgFragment,
+        communityFragment,
+        semanticFragment,
+      } = await applyNamingAwareSearch(req.query, phrase, { includeCommunity: true });
 
-      // Fetch flag once per request. Failure to read ChatSettings → skip KG
-      // silently and use fuzzy-only rank (same behaviour as flag=false).
-      let kgFragment = '';
-      let communityFragment = '';
-      try {
-        const settings = await readChatSettings();
-        if (settings?.searchKgRerankEnabled) {
-          const { model: embeddingModel } = await resolveEmbeddingSettings();
-          const signal = await computeKgSignal({
-            phrase: effectiveKgPhrase,
-            db: cds.db,
-            embeddingModel,
-            enabled: true,
-          });
-          kgFragment = buildKgRankFragment(signal);
-          // #1171 — additive, independent community-overlap term. weight 0 => ''.
-          // Source of truth is the admin-editable ChatSettings.communityRankWeight;
-          // the KG_COMMUNITY_WEIGHT env var remains a fallback for envs that
-          // haven't set the column (null/undefined → resolveCommunityWeight
-          // reads process.env, else 0). This keeps the weight operator-controllable
-          // from /admin-ui/#joule without a redeploy.
-          communityFragment = await buildCommunityRankFragment({
-            signal,
-            db: cds.db,
-            weight: resolveCommunityWeight(settings),
-          });
-        }
-      } catch (err) {
-        LOG.warn('KG signal computation failed; falling back to fuzzy-only rank', err.message);
-      }
-
-      attachSearchRank(req.query, tokens, kgFragment, communityFragment);
+      attachSearchRank(req.query, tokens, kgFragment, communityFragment, {
+        variantTokens,
+        semanticFragment,
+      });
     });
 
     /**
@@ -435,15 +714,21 @@ export default class SearchService extends cds.ApplicationService {
         .limit(limit)
         .where({ taskType: 'TUTORIAL' });
 
-      // Apply word-boundary search across title/description/primaryTag/tagBag.
-      // Reuses the same predicate builder as the OData $search handler so the
-      // match semantics are identical (stopword-filtered, separator-normalised).
-      // attachSearchRank appends _searchRank to SELECT.columns and prepends
-      // _searchRank DESC to ORDER BY so results are ranked by relevance before
-      // the DB applies the LIMIT — consistent with the OData $search path.
+      // Apply word-boundary + Naming Center + KG/semantic recall across
+      // title/description/primaryTag/tagBag. Reuses the exact same predicate
+      // and rank builder as OData SearchableItems so match/rank semantics stay
+      // identical across Navigator, facets, and MCP.
       if (query) {
-        const { tokens } = await applyNamingAwareSearch(q, query);
-        attachSearchRank(q, tokens);
+        const {
+          tokens,
+          variantTokens,
+          kgFragment,
+          semanticFragment,
+        } = await applyNamingAwareSearch(q, query);
+        attachSearchRank(q, tokens, kgFragment, '', {
+          variantTokens,
+          semanticFragment,
+        });
       }
 
       // Clamp caller-controlled `tags` before it reaches the CQN builder.

@@ -574,25 +574,165 @@ export async function lookupNamingTerms({
   });
 }
 
+// #3517: Plain-English / generic tech tokens that must never trigger automatic
+// search query expansion on their own when coming from CONTEXTUAL mappings or
+// abbreviations. Keeps codenames ("Steampunk"), product acronyms ("BTP", "CAP",
+// "CPI", "SAC", "BDC"), and multi-word legacy names expanding cleanly without
+// letting generic words hijack unrelated searches.
+const SEARCH_EXPANSION_STOPWORDS = new Set([
+  'a', 'an', 'and', 'api', 'app', 'apps', 'agent', 'agents', 'author', 'build',
+  'cloud', 'code', 'connect', 'core', 'data', 'database', 'deploy', 'developer',
+  'developers', 'edition', 'environment', 'event', 'events', 'extension', 'feature',
+  'flow', 'foundation', 'framework', 'gateway', 'graph', 'group', 'guide', 'health',
+  'home', 'hub', 'identity', 'index', 'integration', 'intelligence', 'java', 'learn',
+  'link', 'links', 'list', 'logic', 'mail', 'manage', 'manager', 'map', 'match',
+  'media', 'mesh', 'message', 'mission', 'mobile', 'model', 'monitor', 'monitoring',
+  'network', 'node', 'notes', 'object', 'objects', 'open', 'operate', 'order',
+  'page', 'pages', 'partner', 'path', 'people', 'plan', 'platform', 'point',
+  'portal', 'power', 'process', 'product', 'profile', 'project', 'protect', 'pulse',
+  'python', 'query', 'queue', 'quote', 'reach', 'read', 'record', 'registry',
+  'release', 'report', 'request', 'resource', 'review', 'risk', 'role', 'route',
+  'rule', 'run', 'runtime', 'sales', 'sample', 'sap', 'scale', 'scan', 'schedule',
+  'schema', 'scope', 'screen', 'script', 'search', 'secure', 'security', 'select',
+  'sense', 'server', 'service', 'services', 'session', 'set', 'settings', 'share',
+  'sheet', 'shell', 'shift', 'shop', 'show', 'sign', 'signal', 'site', 'skill',
+  'smart', 'social', 'software', 'solution', 'source', 'space', 'spark', 'spend',
+  'sphere', 'spot', 'stage', 'standard', 'start', 'state', 'status', 'step',
+  'store', 'stream', 'studio', 'style', 'suite', 'supply', 'support', 'survey',
+  'sync', 'system', 'table', 'tag', 'talent', 'target', 'task', 'tax', 'team',
+  'tech', 'template', 'term', 'test', 'testing', 'text', 'theme', 'thread', 'time',
+  'tool', 'topic', 'total', 'touch', 'trace', 'track', 'trade', 'train', 'training',
+  'transfer', 'transform', 'transit', 'travel', 'trend', 'trust', 'tutorial',
+  'type', 'unit', 'update', 'upgrade', 'upload', 'usage', 'user', 'utility',
+  'value', 'vault', 'vector', 'vendor', 'verify', 'version', 'video', 'view',
+  'virtual', 'vision', 'visit', 'voice', 'watch', 'wave', 'web', 'wire', 'work',
+  'workflow', 'workplace', 'workspace', 'world', 'zone',
+]);
+
+function normalizeCommaSpacing(str) {
+  return String(str || '').toLowerCase().replace(/,\s+/g, ' ');
+}
+
+function buildFlexiblePhraseRegex(phrase) {
+  const escaped = escapeRegExp(String(phrase || '')).replace(/,\\\s\+|,\s+/g, ',?\\s+');
+  return new RegExp(`(?<![A-Za-z0-9_])(${escaped})(?![A-Za-z0-9_])`, 'i');
+}
+
+function splitAbbreviations(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 async function loadExpansionIndex() {
   const { NamingEntries, NamingTermMappings } = cds.entities('com.sap.developers.ims');
   if (!NamingTermMappings || !NamingEntries) {
     return { forwardRules: [], reverseRules: [] };
   }
 
+  // #3517: Search query expansion is decoupled from SAGE's strict `confidence = 'HIGH'`
+  // 1-click prose-linter gate. Single-word codenames like "Steampunk" and approved
+  // abbreviations ("CAP", "BTP", "SAC") are classified as CONTEXTUAL for the linter,
+  // but are high-value search synonyms. Plain-English stopwords and ambiguous short
+  // acronyms are filtered below so generic words never hijack search.
   const [mappingRows, entryRows] = await Promise.all([
     SELECT.from(NamingTermMappings)
-      .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'caseSensitive')
-      .where({ confidence: 'HIGH', kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } }),
+      .columns('entry_ID', 'term', 'termLower', 'kind', 'replacementText', 'confidence', 'caseSensitive')
+      .where({ kind: { in: ['DEPRECATED_NAME', 'TRANCHE_RENAME', 'INCORRECT_TERM'] } }),
     SELECT.from(NamingEntries)
-      .columns('ID', 'canonicalName', 'formerlyKnownAs')
-      .where`formerlyKnownAs is not null and (status is null or status = 'Approved')`,
+      .columns('ID', 'canonicalName', 'formerlyKnownAs', 'approvedAbbreviation')
+      .where`(formerlyKnownAs is not null or (approvedAbbreviation is not null and approvedAbbreviation <> '')) and (status is null or status = 'Approved')`,
   ]);
 
-  // 1) Forward rules (old / unapproved name → canonicalName), longest term first
-  const forwardRules = (mappingRows || [])
-    .filter((c) => c.termLower && c.termLower.length >= 4 && c.replacementText)
-    .sort((a, b) => b.term.length - a.term.length);
+  // Count distinct targets per short contextual acronym (3–4 chars) so ambiguous
+  // acronyms shared across many unrelated products don't add search noise.
+  const targetsByShortTerm = new Map();
+  for (const m of mappingRows || []) {
+    if (!m.termLower || !m.replacementText) continue;
+    if (m.termLower.length >= 3 && m.termLower.length <= 4 && !m.termLower.includes(' ')) {
+      let set = targetsByShortTerm.get(m.termLower);
+      if (!set) { set = new Set(); targetsByShortTerm.set(m.termLower, set); }
+      set.add(String(m.replacementText).trim().toLowerCase());
+    }
+  }
+
+  // 1) Forward rules (old / unapproved name / unambiguous approved abbreviation → canonicalName)
+  const forwardRules = [];
+  const seenForwardKey = new Set();
+  function addForwardRule(rule) {
+    const tLower = String(rule.termLower || rule.term || '').trim().toLowerCase();
+    const rep = String(rule.replacementText || '').trim();
+    if (!tLower || !rep || tLower === rep.toLowerCase()) return;
+    const dedup = `${tLower}=>${rep.toLowerCase()}`;
+    if (seenForwardKey.has(dedup)) return;
+    seenForwardKey.add(dedup);
+    forwardRules.push({
+      ...rule,
+      term: String(rule.term).trim(),
+      termLower: tLower,
+      termNorm: normalizeCommaSpacing(tLower),
+      replacementText: rep,
+    });
+  }
+
+  for (const c of mappingRows || []) {
+    if (!c.termLower || !c.replacementText) continue;
+    const tLower = c.termLower.trim().toLowerCase();
+    if (!tLower || SEARCH_EXPANSION_STOPWORDS.has(tLower)) continue;
+    const isMultiWord = tLower.includes(' ');
+    if (c.confidence === 'HIGH') {
+      if (tLower.length < 4) continue;
+      addForwardRule(c);
+      continue;
+    }
+    // CONTEXTUAL mapping (e.g. single-word codename "Steampunk" or 3-4 char acronym "CPI")
+    if (isMultiWord) {
+      if (tLower.length >= 4) addForwardRule(c);
+    } else if (tLower.length >= 5) {
+      addForwardRule(c);
+    } else if (tLower.length >= 3 && /^[A-Z0-9-]{3,4}$/.test(String(c.term || '').trim())) {
+      const targets = targetsByShortTerm.get(tLower);
+      if (targets && targets.size <= 2) {
+        addForwardRule(c);
+      }
+    }
+  }
+
+  // Also index unambiguous NamingEntries.approvedAbbreviation → canonicalName
+  // (e.g. "CAP" → "SAP Cloud Application Programming Model", "BTP" → "SAP Business Technology Platform")
+  const abbrCanonicals = new Map();
+  for (const e of entryRows || []) {
+    if (!e.canonicalName || !e.approvedAbbreviation) continue;
+    for (const abbr of splitAbbreviations(e.approvedAbbreviation)) {
+      const aLower = abbr.toLowerCase();
+      if (aLower.length < 3 || SEARCH_EXPANSION_STOPWORDS.has(aLower)) continue;
+      if (aLower === e.canonicalName.toLowerCase()) continue;
+      let bucket = abbrCanonicals.get(aLower);
+      if (!bucket) { bucket = new Map(); abbrCanonicals.set(aLower, bucket); }
+      bucket.set(e.canonicalName.toLowerCase(), { abbr, canonicalName: e.canonicalName });
+    }
+  }
+  for (const [, targets] of abbrCanonicals) {
+    if (targets.size !== 1) continue; // skip ambiguous abbreviations shared by multiple products
+    const { abbr, canonicalName } = [...targets.values()][0];
+    addForwardRule({
+      term: abbr,
+      termLower: abbr.toLowerCase(),
+      kind: 'APPROVED_ABBR',
+      replacementText: canonicalName,
+      confidence: 'CONTEXTUAL',
+      caseSensitive: false,
+    });
+  }
+
+  forwardRules.sort((a, b) => {
+    if (b.term.length !== a.term.length) return b.term.length - a.term.length;
+    const aHigh = a.confidence === 'HIGH' ? 1 : 0;
+    const bHigh = b.confidence === 'HIGH' ? 1 : 0;
+    return bHigh - aHigh;
+  });
 
   // 2) Reverse rules (canonicalName → former/deprecated names), longest canonicalName first
   const reverseByCanonical = new Map();
@@ -605,7 +745,13 @@ async function loadExpansionIndex() {
     if (cLower === fLower) return;
     let bucket = reverseByCanonical.get(cLower);
     if (!bucket) {
-      bucket = { canonicalName: c, canonicalLower: cLower, formers: [], seen: new Set() };
+      bucket = {
+        canonicalName: c,
+        canonicalLower: cLower,
+        canonicalNorm: normalizeCommaSpacing(cLower),
+        formers: [],
+        seen: new Set(),
+      };
       reverseByCanonical.set(cLower, bucket);
     }
     if (bucket.seen.has(fLower)) return;
@@ -628,9 +774,10 @@ async function loadExpansionIndex() {
   }
 
   const reverseRules = [...reverseByCanonical.values()]
-    .map(({ canonicalName, canonicalLower, formers }) => ({
+    .map(({ canonicalName, canonicalLower, canonicalNorm, formers }) => ({
       canonicalName,
       canonicalLower,
+      canonicalNorm,
       formers,
     }))
     .sort((a, b) => b.canonicalName.length - a.canonicalName.length);
@@ -668,10 +815,12 @@ async function getExpansionIndex() {
 
 /**
  * Bidirectionally expand a user query or RAG question using SAP Naming Center
- * historical renames and unapproved term mappings (#3384 Phase 4, #3446).
+ * historical renames, unapproved term mappings, codenames, and unambiguous
+ * approved abbreviations (#3384 Phase 4, #3446, #3517).
  *
- * - **Old / unapproved → New canonical**: searching "SAP CPI" or "SAP Cloud Platform
- *   Integration Suite" appends "SAP Integration Suite" so current tutorials/docs match.
+ * - **Old / unapproved / codename / abbr → New canonical**: searching "Steampunk",
+ *   "SAP CPI", or "SAP Cloud Platform Integration Suite" appends the canonical name
+ *   so current tutorials/docs match.
  * - **New canonical → Former / legacy names**: searching "SAP Integration Suite"
  *   appends former names ("SAP Cloud Platform Integration Suite") so older tutorials
  *   still referencing the legacy name also match.
@@ -696,6 +845,7 @@ export async function expandQueryWithNaming(query) {
     }
 
     const qLower = raw.toLowerCase();
+    const qNorm = normalizeCommaSpacing(qLower);
     const replacements = [];
     const reverseAliases = [];
     const queryVariants = [raw];
@@ -712,15 +862,16 @@ export async function expandQueryWithNaming(query) {
       queryVariants.push(trimmed);
     }
 
-    // 1) Forward expansion: old / unapproved term → canonical name
-    const matchedForward = forwardRules.filter((c) => qLower.includes(c.termLower));
+    // 1) Forward expansion: old / unapproved term / codename / abbr → canonical name
+    //    Always case-insensitive for search queries (users type lowercase "steampunk", "cap").
+    const matchedForward = forwardRules.filter((c) => qNorm.includes(c.termNorm || c.termLower));
     const seenCanonical = new Set();
     for (const rule of matchedForward) {
-      const rx = new RegExp(`(?<![A-Za-z0-9_])(${escapeRegExp(rule.term)})(?![A-Za-z0-9_])`, rule.caseSensitive ? '' : 'i');
+      const rx = buildFlexiblePhraseRegex(rule.term);
       if (!rx.test(raw)) continue;
       const canonical = rule.replacementText;
       if (!canonical || canonical.toLowerCase() === rule.termLower) continue;
-      if (qLower.includes(canonical.toLowerCase())) continue;
+      if (qNorm.includes(normalizeCommaSpacing(canonical))) continue;
       if (seenCanonical.has(canonical.toLowerCase())) continue;
       seenCanonical.add(canonical.toLowerCase());
       replacements.push({
@@ -738,13 +889,13 @@ export async function expandQueryWithNaming(query) {
 
     // 2) Reverse expansion: canonical name → former / legacy names (so searching the
     //    new name also surfaces tutorials that still mention the old name)
-    const matchedReverse = reverseRules.filter((r) => qLower.includes(r.canonicalLower));
+    const matchedReverse = reverseRules.filter((r) => qNorm.includes(r.canonicalNorm || r.canonicalLower));
     const seenFormer = new Set();
     for (const rule of matchedReverse) {
-      const rx = new RegExp(`(?<![A-Za-z0-9_])(${escapeRegExp(rule.canonicalName)})(?![A-Za-z0-9_])`, 'i');
+      const rx = buildFlexiblePhraseRegex(rule.canonicalName);
       if (!rx.test(raw)) continue;
       for (const f of rule.formers) {
-        if (qLower.includes(f.formerLower)) continue;
+        if (qNorm.includes(normalizeCommaSpacing(f.formerName))) continue;
         if (seenFormer.has(f.formerLower)) continue;
         seenFormer.add(f.formerLower);
         reverseAliases.push({
