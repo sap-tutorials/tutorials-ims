@@ -116,6 +116,12 @@ groups:
         icon: database
         paletteLabel: Ontology Studio — TBox OWL/SHACL schema viewer, sandbox & SPARQL scratchpad
         keywords: [ontology, studio, owl, shacl, turtle, sparql, tbox, schema, kg, knowledge graph]
+      - id: explore-prompt-optimizer
+        label: Prompt Optimizer
+        href: /prompt-optimizer/
+        icon: da
+        paletteLabel: Prompt Optimizer — SAP Naming & KG-grounded prompt & Joule Studio builder
+        keywords: [prompt, optimizer, prompt optimizer, joule, joule studio, agent, skill, clean core, naming, ai, mcp, kg]
       - id: nav-explore-about
         label: About the Knowledge Graph
         href: /explore/about/

@@ -29,6 +29,16 @@ describe('navigation.yaml — Knowledge Graph nav entry', () => {
     expect(kg, '/explore item in nav data').toBeTruthy()
     expect(kg!.label.toLowerCase()).toMatch(/knowledge graph/)
   })
+
+  it('has a Prompt Optimizer item pointing to /prompt-optimizer/ for top menu and command palette', () => {
+    const po = allItems.find((i) => i.href === '/prompt-optimizer/') as
+      | { id: string; label: string; href: string; paletteLabel?: string; keywords?: string[] }
+      | undefined
+    expect(po, '/prompt-optimizer/ item in nav data').toBeTruthy()
+    expect(po!.label).toBe('Prompt Optimizer')
+    expect(po!.paletteLabel).toMatch(/Prompt Optimizer/i)
+    expect(po!.keywords).toEqual(expect.arrayContaining(['prompt', 'optimizer', 'joule studio']))
+  })
 })
 
 describe('header.html — still renders the nav from data', () => {
