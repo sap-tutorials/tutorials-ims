@@ -1,4 +1,21 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  horizontalListSortingStrategy,
+  rectSortingStrategy,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   formatBadgeLabel,
   getCanonicalShelfMeta,
@@ -7,6 +24,7 @@ import {
   resolveCustomShelfCards,
   type CustomShelfSection,
   type ResolvedCardDisplay,
+  type ShelfVariant,
   type VerbCanonicalShelfSection,
 } from '@tutorials/homepage-layout';
 import PlainTextEditable from '../PlainTextEditable';
@@ -76,6 +94,216 @@ function renderCustomCardBody(card: ResolvedCardDisplay, isFeatured: boolean) {
   );
 }
 
+function renderCanonicalCardBody(card: ResolvedCardDisplay, isFeatured: boolean) {
+  const ctaText = card.ctaLabel || (isFeatured ? 'Open resource' : null);
+  return (
+    <>
+      {card.thumbnail && (
+        <div className="hp-card__media">
+          <img src={card.thumbnail} alt={card.imageAlt || card.title} loading="lazy" />
+        </div>
+      )}
+      <div className="hp-card__body">
+        <strong className="hp-card__title">{card.title}</strong>
+        {card.badge && (
+          <>
+            {' '}
+            <span className={`badge badge--${card.badge.toLowerCase()}`}>
+              {formatBadgeLabel(card.badge)}
+            </span>
+          </>
+        )}
+        {card.requiresLogin && (
+          <>
+            {' '}
+            <LoginLockGlyph />
+          </>
+        )}
+        {card.summary && <p className="hp-card__summary">{card.summary}</p>}
+        {ctaText && <span className="hp-card__cta">{`${ctaText} \u2192`}</span>}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Interactive-only `@dnd-kit` card list wrapper.
+ * NEVER mounted when `ctx.interactive === false`, preserving 100% normalized
+ * outerHTML parity with `ssr-renderer.js`.
+ */
+function InteractiveSortableCardList({
+  sectionId,
+  variant,
+  listClassName,
+  slotIds,
+  onReorder,
+  children,
+}: {
+  sectionId: string;
+  variant: ShelfVariant;
+  listClassName: string;
+  slotIds: string[];
+  onReorder?: (sectionId: string, activeSlotId: string, overSlotId: string) => void;
+  children: ReactNode;
+}) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const strategy =
+    variant === 'horizontal-carousel' ? horizontalListSortingStrategy : rectSortingStrategy;
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const activeId = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : null;
+    if (overId && activeId !== overId && onReorder) {
+      onReorder(sectionId, activeId, overId);
+    }
+  };
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={handleDragEnd}
+    >
+      <SortableContext items={slotIds} strategy={strategy}>
+        <ul
+          className={listClassName}
+          data-dnd-strategy={variant === 'horizontal-carousel' ? 'horizontal' : 'rect'}
+        >
+          {children}
+        </ul>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+function SortableCustomCardItem({
+  card,
+  liClass,
+  inner,
+}: {
+  card: ResolvedCardDisplay;
+  liClass: string;
+  inner: ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: card.slotId,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      className={[liClass, 'hp-card--sortable', isDragging ? 'hp-card--dragging' : '']
+        .filter(Boolean)
+        .join(' ')}
+      data-slot-id={card.slotId}
+      data-card-kind={card.kind}
+    >
+      <button
+        type="button"
+        className="hp-card-drag-handle"
+        data-card-drag-handle="true"
+        data-testid={`canvas-card-drag-${card.slotId}`}
+        aria-label={`Drag card ${card.title}`}
+        title="Drag to reorder card"
+        {...attributes}
+        {...listeners}
+      >
+        ⋮⋮
+      </button>
+      {card.safeHref ? (
+        <a
+          className="hp-card__link"
+          href={card.safeHref}
+          target={card.isExternal ? '_blank' : undefined}
+          rel={card.isExternal ? 'noopener' : undefined}
+        >
+          {inner}
+        </a>
+      ) : (
+        <div className="hp-card__link">{inner}</div>
+      )}
+    </li>
+  );
+}
+
+function SortableCanonicalCardItem({
+  card,
+  entryId,
+  liClass,
+  inner,
+}: {
+  card: ResolvedCardDisplay;
+  entryId: string;
+  liClass: string;
+  inner: ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: card.slotId,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      data-island="link-explainer-popover"
+      data-slot-id={card.slotId}
+      data-entry-id={entryId}
+      data-shelf-entry-id={entryId}
+      data-title={card.title}
+      data-tagline={card.tagline}
+      data-why-it-matters={card.whyItMatters}
+      data-description={card.summary}
+      data-href={card.safeHref || ''}
+      data-is-external={card.isExternal ? 'true' : 'false'}
+      data-requires-login={card.requiresLogin ? 'true' : 'false'}
+      data-badge={card.badge || undefined}
+      className={[liClass, 'hp-card--sortable', isDragging ? 'hp-card--dragging' : '']
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <button
+        type="button"
+        className="hp-card-drag-handle"
+        data-card-drag-handle="true"
+        data-testid={`canvas-card-drag-${card.slotId}`}
+        aria-label={`Drag card ${card.title}`}
+        title="Drag to reorder card"
+        {...attributes}
+        {...listeners}
+      >
+        ⋮⋮
+      </button>
+      {card.safeHref ? (
+        <a
+          className="hp-card__link"
+          href={card.safeHref}
+          target={card.isExternal ? '_blank' : undefined}
+          rel={card.isExternal ? 'noopener' : undefined}
+        >
+          {inner}
+        </a>
+      ) : (
+        <div className="hp-card__link">{inner}</div>
+      )}
+    </li>
+  );
+}
+
 export function CanvasCustomShelf({
   section,
   ctx,
@@ -96,6 +324,8 @@ export function CanvasCustomShelf({
   const envProps = buildSectionEnvelopeProps(section, ctx.interactive);
   const viewAllHref =
     section.viewAll && isSafeHref(section.viewAll.href) ? section.viewAll.href : null;
+  const listClassName = `hp-shelf__items hp-shelf__items--${variant}`;
+  const enableCardDnd = ctx.interactive && dataMode === 'manual' && cards.every((c) => Boolean(c.slotId));
 
   const commitField = (field: 'title' | 'subtitle', nextValue: string) => {
     if (!ctx.onUpdateSection) return;
@@ -169,48 +399,81 @@ export function CanvasCustomShelf({
       </div>
 
       {cards.length > 0 ? (
-        <ul className={`hp-shelf__items hp-shelf__items--${variant}`}>
-          {cards.map((card, idx) => {
-            const isFeatured = variant === 'split-feature-banner' && idx === 0;
-            const isCardSelected =
-              ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
-            const liClass = [
-              'hp-shelf__item',
-              'hp-card',
-              isFeatured ? 'hp-card--featured' : '',
-              isCardSelected ? 'hp-card--selected' : '',
-            ]
-              .filter(Boolean)
-              .join(' ');
-            const inner = renderCustomCardBody(card, isFeatured);
+        enableCardDnd ? (
+          <InteractiveSortableCardList
+            sectionId={section.id}
+            variant={variant}
+            listClassName={listClassName}
+            slotIds={cards.map((c) => c.slotId)}
+            onReorder={ctx.onReorderShelfSlots}
+          >
+            {cards.map((card, idx) => {
+              const isFeatured = variant === 'split-feature-banner' && idx === 0;
+              const isCardSelected =
+                ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
+              const liClass = [
+                'hp-shelf__item',
+                'hp-card',
+                isFeatured ? 'hp-card--featured' : '',
+                isCardSelected ? 'hp-card--selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              const inner = renderCustomCardBody(card, isFeatured);
+              return (
+                <SortableCustomCardItem
+                  key={card.slotId}
+                  card={card}
+                  liClass={liClass}
+                  inner={inner}
+                />
+              );
+            })}
+          </InteractiveSortableCardList>
+        ) : (
+          <ul className={listClassName}>
+            {cards.map((card, idx) => {
+              const isFeatured = variant === 'split-feature-banner' && idx === 0;
+              const isCardSelected =
+                ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
+              const liClass = [
+                'hp-shelf__item',
+                'hp-card',
+                isFeatured ? 'hp-card--featured' : '',
+                isCardSelected ? 'hp-card--selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              const inner = renderCustomCardBody(card, isFeatured);
 
-            return (
-              <li
-                key={card.slotId || `${card.refSlugOrId}-${idx}`}
-                className={liClass}
-                data-slot-id={card.slotId}
-                data-card-kind={card.kind}
-              >
-                {card.safeHref ? (
-                  <a
-                    className="hp-card__link"
-                    href={card.safeHref}
-                    target={card.isExternal ? '_blank' : undefined}
-                    rel={card.isExternal ? 'noopener' : undefined}
-                  >
-                    {inner}
-                  </a>
-                ) : (
-                  <div className="hp-card__link">{inner}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              return (
+                <li
+                  key={card.slotId || `${card.refSlugOrId}-${idx}`}
+                  className={liClass}
+                  data-slot-id={card.slotId}
+                  data-card-kind={card.kind}
+                >
+                  {card.safeHref ? (
+                    <a
+                      className="hp-card__link"
+                      href={card.safeHref}
+                      target={card.isExternal ? '_blank' : undefined}
+                      rel={card.isExternal ? 'noopener' : undefined}
+                    >
+                      {inner}
+                    </a>
+                  ) : (
+                    <div className="hp-card__link">{inner}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )
       ) : ctx.interactive ? (
         <div className="hp-shelf__empty">No items resolved yet</div>
       ) : (
-        <ul className={`hp-shelf__items hp-shelf__items--${variant}`} />
+        <ul className={listClassName} />
       )}
     </section>
   );
@@ -235,6 +498,8 @@ export function CanvasVerbCanonicalShelf({
   const shelfLower = meta.shelfKey.toLowerCase();
   const verbLower = (ctx.verbKey || 'learn').toLowerCase();
   const envProps = buildSectionEnvelopeProps(section, ctx.interactive);
+  const listClassName = `verb-shelf__list hp-shelf__items hp-shelf__items--${variant}`;
+  const enableCardDnd = ctx.interactive && cards.every((c) => Boolean(c.slotId));
 
   const commitTitleOverride = (nextValue: string) => {
     if (!ctx.onUpdateSection) return;
@@ -292,85 +557,92 @@ export function CanvasVerbCanonicalShelf({
       </div>
 
       {cards.length > 0 ? (
-        <ul className={`verb-shelf__list hp-shelf__items hp-shelf__items--${variant}`}>
-          {cards.map((card, idx) => {
-            const isFeatured = variant === 'split-feature-banner' && idx === 0;
-            const entryId = card.shelfEntryId || card.slotId;
-            const ctaText = card.ctaLabel || (isFeatured ? 'Open resource' : null);
-            const isCardSelected =
-              ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
-            const liClass = [
-              'verb-shelf__item',
-              'hp-shelf__item',
-              'hp-card',
-              isFeatured ? 'hp-card--featured' : '',
-              isCardSelected ? 'hp-card--selected' : '',
-            ]
-              .filter(Boolean)
-              .join(' ');
+        enableCardDnd ? (
+          <InteractiveSortableCardList
+            sectionId={section.id}
+            variant={variant}
+            listClassName={listClassName}
+            slotIds={cards.map((c) => c.slotId)}
+            onReorder={ctx.onReorderShelfSlots}
+          >
+            {cards.map((card, idx) => {
+              const isFeatured = variant === 'split-feature-banner' && idx === 0;
+              const entryId = card.shelfEntryId || card.slotId;
+              const isCardSelected =
+                ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
+              const liClass = [
+                'verb-shelf__item',
+                'hp-shelf__item',
+                'hp-card',
+                isFeatured ? 'hp-card--featured' : '',
+                isCardSelected ? 'hp-card--selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              const inner = renderCanonicalCardBody(card, isFeatured);
+              return (
+                <SortableCanonicalCardItem
+                  key={card.slotId}
+                  card={card}
+                  entryId={entryId}
+                  liClass={liClass}
+                  inner={inner}
+                />
+              );
+            })}
+          </InteractiveSortableCardList>
+        ) : (
+          <ul className={listClassName}>
+            {cards.map((card, idx) => {
+              const isFeatured = variant === 'split-feature-banner' && idx === 0;
+              const entryId = card.shelfEntryId || card.slotId;
+              const isCardSelected =
+                ctx.interactive && Boolean(card.slotId) && ctx.selectedSlotId === card.slotId;
+              const liClass = [
+                'verb-shelf__item',
+                'hp-shelf__item',
+                'hp-card',
+                isFeatured ? 'hp-card--featured' : '',
+                isCardSelected ? 'hp-card--selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              const inner = renderCanonicalCardBody(card, isFeatured);
 
-            const inner = (
-              <>
-                {card.thumbnail && (
-                  <div className="hp-card__media">
-                    <img src={card.thumbnail} alt={card.imageAlt || card.title} loading="lazy" />
-                  </div>
-                )}
-                <div className="hp-card__body">
-                  <strong className="hp-card__title">{card.title}</strong>
-                  {card.badge && (
-                    <>
-                      {' '}
-                      <span className={`badge badge--${card.badge.toLowerCase()}`}>
-                        {formatBadgeLabel(card.badge)}
-                      </span>
-                    </>
+              return (
+                <li
+                  key={card.slotId || `${entryId}-${idx}`}
+                  data-island="link-explainer-popover"
+                  data-slot-id={card.slotId}
+                  data-entry-id={entryId}
+                  data-shelf-entry-id={entryId}
+                  data-title={card.title}
+                  data-tagline={card.tagline}
+                  data-why-it-matters={card.whyItMatters}
+                  data-description={card.summary}
+                  data-href={card.safeHref || ''}
+                  data-is-external={card.isExternal ? 'true' : 'false'}
+                  data-requires-login={card.requiresLogin ? 'true' : 'false'}
+                  data-badge={card.badge || undefined}
+                  className={liClass}
+                >
+                  {card.safeHref ? (
+                    <a
+                      className="hp-card__link"
+                      href={card.safeHref}
+                      target={card.isExternal ? '_blank' : undefined}
+                      rel={card.isExternal ? 'noopener' : undefined}
+                    >
+                      {inner}
+                    </a>
+                  ) : (
+                    <div className="hp-card__link">{inner}</div>
                   )}
-                  {card.requiresLogin && (
-                    <>
-                      {' '}
-                      <LoginLockGlyph />
-                    </>
-                  )}
-                  {card.summary && <p className="hp-card__summary">{card.summary}</p>}
-                  {ctaText && <span className="hp-card__cta">{`${ctaText} \u2192`}</span>}
-                </div>
-              </>
-            );
-
-            return (
-              <li
-                key={card.slotId || `${entryId}-${idx}`}
-                data-island="link-explainer-popover"
-                data-slot-id={card.slotId}
-                data-entry-id={entryId}
-                data-shelf-entry-id={entryId}
-                data-title={card.title}
-                data-tagline={card.tagline}
-                data-why-it-matters={card.whyItMatters}
-                data-description={card.summary}
-                data-href={card.safeHref || ''}
-                data-is-external={card.isExternal ? 'true' : 'false'}
-                data-requires-login={card.requiresLogin ? 'true' : 'false'}
-                data-badge={card.badge || undefined}
-                className={liClass}
-              >
-                {card.safeHref ? (
-                  <a
-                    className="hp-card__link"
-                    href={card.safeHref}
-                    target={card.isExternal ? '_blank' : undefined}
-                    rel={card.isExternal ? 'noopener' : undefined}
-                  >
-                    {inner}
-                  </a>
-                ) : (
-                  <div className="hp-card__link">{inner}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        )
       ) : (
         <div className="hp-shelf__empty">No active canonical links in this shelf</div>
       )}
