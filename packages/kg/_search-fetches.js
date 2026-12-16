@@ -21,6 +21,8 @@
 // Concepts.embedding (BLOB, Float32 LE, 1536 dims) — for the LOB-locator
 // avoidance pattern this file mirrors.
 
+import { SEARCH_EXPANSION_STOPWORDS } from '@tutorials/core/naming-queries.js'
+
 export function isHana(db) {
   return db?.kind === 'hana' || db?.options?.kind === 'hana'
 }
@@ -356,6 +358,11 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
 
   // Single UNION ALL round-trip (avoids spawning extra pool connections on
   // in-memory SQLite test DBs and cuts HANA round-trips from 4 to 1).
+  // #3517: Include CONTEXTUAL mappings for APPROVED_ABBR (always stored as
+  // CONTEXTUAL by naming-workbook-parser.js) and distinctive single-word codenames
+  // like "Steampunk" (INCORRECT_TERM + CONTEXTUAL). Plain-English stopwords and
+  // ambiguous short abbreviations are guarded in JS below via SEARCH_EXPANSION_STOPWORDS
+  // and distinct-concept-count checks.
   const sql = hana
     ? `SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", a.ALIASLOWER as "matched_key", a.SOURCE as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_CONCEPTALIASES a
@@ -363,13 +370,16 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
          WHERE a.ALIASLOWER IN (${placeholders})
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key", 'NAMING_CENTER' as "alias_source"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", m.TERMLOWER as "matched_key",
+              CASE WHEN m.CONFIDENCE = 'HIGH' THEN 'NAMING_CENTER'
+                   WHEN m.KIND = 'APPROVED_ABBR' THEN 'NAMING_ABBR_CONTEXTUAL'
+                   ELSE 'NAMING_CONTEXTUAL' END as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGTERMMAPPINGS m
          JOIN COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e ON e.ID = m.ENTRY_ID
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
          WHERE m.TERMLOWER IN (${placeholders})
-           AND m.CONFIDENCE = 'HIGH'
            AND m.KIND IN ('DEPRECATED_NAME','TRANCHE_RENAME','INCORRECT_TERM','APPROVED_ABBR','CANONICAL_NAME')
+           AND (m.CONFIDENCE = 'HIGH' OR m.CONFIDENCE = 'CONTEXTUAL')
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
@@ -380,7 +390,7 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
            AND (e.STATUS IS NULL OR e.STATUS = 'Approved')
            AND c.STATUS = 'ACTIVE' AND c.PUBLISHEDAT IS NOT NULL AND c.MERGEDINTO_ID IS NULL
        UNION ALL
-       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.APPROVEDABBREVIATION) as "matched_key", 'NAMING_CENTER' as "alias_source"
+       SELECT c.ID as "id", c.SLUG as "slug", c.NAME as "name", LOWER(e.APPROVEDABBREVIATION) as "matched_key", 'NAMING_ABBR_CONTEXTUAL' as "alias_source"
          FROM COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES e
          JOIN COM_SAP_DEVELOPERS_IMS_CONCEPTS c ON c.ID = e.CONCEPT_ID
          WHERE LOWER(e.APPROVEDABBREVIATION) IN (${placeholders})
@@ -392,13 +402,16 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
          WHERE a.aliasLower IN (${placeholders})
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key, 'NAMING_CENTER' as alias_source
+       SELECT c.ID as id, c.slug as slug, c.name as name, m.termLower as matched_key,
+              CASE WHEN m.confidence = 'HIGH' THEN 'NAMING_CENTER'
+                   WHEN m.kind = 'APPROVED_ABBR' THEN 'NAMING_ABBR_CONTEXTUAL'
+                   ELSE 'NAMING_CONTEXTUAL' END as alias_source
          FROM com_sap_developers_ims_NamingTermMappings m
          JOIN com_sap_developers_ims_NamingEntries e ON e.ID = m.entry_ID
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
          WHERE m.termLower IN (${placeholders})
-           AND m.confidence = 'HIGH'
            AND m.kind IN ('DEPRECATED_NAME','TRANCHE_RENAME','INCORRECT_TERM','APPROVED_ABBR','CANONICAL_NAME')
+           AND (m.confidence = 'HIGH' OR m.confidence = 'CONTEXTUAL')
            AND (e.status IS NULL OR e.status = 'Approved')
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
@@ -409,7 +422,7 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
            AND (e.status IS NULL OR e.status = 'Approved')
            AND c.status = 'ACTIVE' AND c.publishedAt IS NOT NULL AND c.mergedInto_ID IS NULL
        UNION ALL
-       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.approvedAbbreviation) as matched_key, 'NAMING_CENTER' as alias_source
+       SELECT c.ID as id, c.slug as slug, c.name as name, LOWER(e.approvedAbbreviation) as matched_key, 'NAMING_ABBR_CONTEXTUAL' as alias_source
          FROM com_sap_developers_ims_NamingEntries e
          JOIN com_sap_developers_ims_Concepts c ON c.ID = e.concept_ID
          WHERE LOWER(e.approvedAbbreviation) IN (${placeholders})
@@ -423,14 +436,36 @@ export async function resolveNamingConceptSeeds(db, phrase, limit = 5) {
     return []
   }
 
+  // Count distinct concepts per matched key for contextual abbreviations / short
+  // contextual terms so ambiguous 3-4 char codes shared by >2 concepts are skipped.
+  const conceptsPerContextualKey = new Map()
+  for (const row of rows) {
+    if (!row?.id || !row.matched_key) continue
+    const src = String(row.alias_source || '').toUpperCase()
+    if (src !== 'NAMING_CONTEXTUAL' && src !== 'NAMING_ABBR_CONTEXTUAL') continue
+    const k = String(row.matched_key).toLowerCase()
+    let set = conceptsPerContextualKey.get(k)
+    if (!set) { set = new Set(); conceptsPerContextualKey.set(k, set) }
+    set.add(row.id)
+  }
+
   const byId = new Map()
   for (const row of rows) {
     if (!row?.id || !row.slug || !row.name || !row.matched_key) continue
     const keyLower = String(row.matched_key).toLowerCase()
     const isExact = keyLower === qLower
+    const sourceUpper = String(row.alias_source || '').toUpperCase()
     // LLM-generated aliases only trigger on exact full-phrase match, never on
     // incidental sub-tokens, to prevent generic-word pollution.
-    if (!isExact && String(row.alias_source || '').toUpperCase() === 'LLM') continue
+    if (!isExact && sourceUpper === 'LLM') continue
+    // CONTEXTUAL Naming Center rules & abbreviations share the same stopword
+    // and ambiguity guardrails as expandQueryWithNaming().
+    if (sourceUpper === 'NAMING_CONTEXTUAL' || sourceUpper === 'NAMING_ABBR_CONTEXTUAL') {
+      if (SEARCH_EXPANSION_STOPWORDS.has(keyLower)) continue
+      const conceptCount = conceptsPerContextualKey.get(keyLower)?.size ?? 0
+      if (keyLower.length <= 4 && conceptCount > 2) continue
+      if (!isExact && sourceUpper === 'NAMING_CONTEXTUAL' && keyLower.length < 4) continue
+    }
     const score = isExact
       ? NAMING_EXACT_SEED_SCORE
       : Math.min(0.92, NAMING_SUBPHRASE_BASE_SCORE + keyLower.length * 0.002)
