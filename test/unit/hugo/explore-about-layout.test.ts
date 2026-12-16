@@ -61,4 +61,12 @@ describe('hugo/layouts/explore/about.html — Ontology Studio (#3498)', () => {
   it('mentions OWL 2 / SHACL in the page frontmatter description', () => {
     expect(frontmatter).toContain('OWL 2 / SHACL')
   })
+
+  it('showcases Topic Galaxies, curated lenses, connected paths, and Naming & Portfolio on /explore/ (#3497)', () => {
+    expect(html).toContain('Topic Galaxies')
+    expect(html).toContain('Naming &amp; Portfolio')
+    expect(html).toContain('Events &amp; TechEd')
+    expect(html).toMatch(/A→B learning paths/i)
+    expect(html).toContain('Table')
+  })
 })

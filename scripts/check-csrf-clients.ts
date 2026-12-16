@@ -162,7 +162,9 @@ const ANON_URL_ALLOWLIST = [
   '/graph/pathBetween',
   '/graph/conceptsForUser',
   '/graph/explore-data',
+  '/graph/clusters-data',
   '/graph/path',
+  '/graph/node-detail',
   '/tutorials/',     // reader endpoints, anon
   '/concepts/',      // anon
 ];

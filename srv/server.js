@@ -26,6 +26,7 @@ import { titlePathToMdFormat } from './lib/tag-md-format.js';
 import { getSemaphoreMdMap } from './lib/semaphore-tags.js';
 import { clustersDataHandler } from './lib/build-clusters-data.js';
 import { graphPathHandler } from './lib/graph-path-route.js';
+import { graphNodeDetailHandler } from './lib/graph-node-detail-route.js';
 import { coCompletionsHandler } from './lib/co-completion.js';
 import { recommendationsHandler } from './handlers/recommendations.js';
 import { navigatorCatalogHandler, invalidateNavigatorCache } from './lib/navigator-catalog.js';
@@ -453,6 +454,7 @@ cds.on('bootstrap', (app) => {
   app.get('/graph/explore-data', exploreDataHandler);
   app.get('/graph/clusters-data', clustersDataHandler);
   app.get('/graph/path', graphPathHandler);
+  app.get('/graph/node-detail', graphNodeDetailHandler);
   app.get('/build/co-completions', coCompletionsHandler);
   app.get('/build/mission/:slug', missionDetailHandler);
   app.get('/build/navigator', navigatorCatalogHandler);

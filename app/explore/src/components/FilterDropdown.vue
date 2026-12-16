@@ -1,163 +1,169 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, onMounted, getCurrentInstance } from 'vue'
-import type { NodeType, PredicateType } from '../types'
-import { ALL_NODE_TYPES, ALL_PREDICATES } from '../composables/useFilters'
+import { computed, ref } from 'vue'
+import { ALL_NODE_TYPES, ALL_PREDICATES, CATEGORY_LABELS, ENTITY_META, PREDICATE_META } from '../registry'
+import { colorForNodeType, edgeColorForPredicate } from '../node-colors'
+import type { ExploreEdge, ExploreNode, HorizonTheme, NodeType, Predicate } from '../types'
 
 const props = defineProps<{
-  enabledNodeTypes: Set<NodeType>
-  enabledPredicates: Set<PredicateType>
+  nodeTypes: Set<NodeType>
+  predicates: Set<Predicate>
+  allNodes: readonly ExploreNode[]
+  allEdges: readonly ExploreEdge[]
+  theme: HorizonTheme
 }>()
 
 const emit = defineEmits<{
-  toggleNodeType: [NodeType]
-  togglePredicate: [PredicateType]
+  toggleNodeType: [type: NodeType]
+  togglePredicate: [pred: Predicate]
+  selectAllTypes: []
+  selectAllPredicates: []
+  resetToLens: []
 }>()
 
 const open = ref(false)
-// Vue 3.5's SFC compiler hoists static root vnodes and template refs on
-// hoisted vnodes silently stay null ("Missing ref owner context" warn).
-// Workaround: read $el on mount via the component instance.
-const rootEl = ref<HTMLElement | null>(null)
-const instance = getCurrentInstance()
-onMounted(() => {
-  rootEl.value = (instance?.proxy?.$el as HTMLElement) ?? null
-})
+const activeSection = ref<'types' | 'predicates'>('types')
 
-function toggle() {
-  open.value = !open.value
-}
-
-function onDocMousedown(e: MouseEvent) {
-  if (!open.value || !rootEl.value) return
-  if (rootEl.value.contains(e.target as Node)) return
-  open.value = false
-}
-
-watch(open, (isOpen) => {
-  if (typeof document === 'undefined') return
-  if (isOpen) {
-    document.addEventListener('mousedown', onDocMousedown)
-  } else {
-    document.removeEventListener('mousedown', onDocMousedown)
+const nodeCountByType = computed(() => {
+  const counts = new Map<string, number>()
+  for (const n of props.allNodes) {
+    counts.set(n.type, (counts.get(n.type) || 0) + 1)
   }
-}, { flush: 'sync' })
-
-onBeforeUnmount(() => {
-  if (typeof document === 'undefined') return
-  document.removeEventListener('mousedown', onDocMousedown)
+  return counts
 })
 
-const enabledCount = computed(
-  () => props.enabledNodeTypes.size + props.enabledPredicates.size,
-)
-const totalCount = ALL_NODE_TYPES.length + ALL_PREDICATES.length
+const edgeCountByPred = computed(() => {
+  const counts = new Map<string, number>()
+  for (const e of props.allEdges) {
+    counts.set(String(e.p), (counts.get(String(e.p)) || 0) + 1)
+  }
+  return counts
+})
 
-// Defeat Vue 3.5 SFC template hoisting (which breaks refs under @vue/test-utils).
-const dropdownLabel = computed(() => `filter-dropdown-${open.value ? 'open' : 'closed'}`)
+const groupedTypes = computed(() => {
+  const order: Array<'core' | 'naming' | 'external' | 'events'> = ['core', 'naming', 'external', 'events']
+  return order.map((cat) => ({
+    key: cat,
+    label: CATEGORY_LABELS[cat],
+    items: ALL_NODE_TYPES.filter((t) => ENTITY_META[t].category === cat),
+  }))
+})
 
-function onNodeTypeChange(t: NodeType) {
-  emit('toggleNodeType', t)
-}
-function onPredicateChange(p: PredicateType) {
-  emit('togglePredicate', p)
+const groupedPredicates = computed(() => {
+  const order: Array<'core' | 'naming' | 'external' | 'events'> = ['core', 'naming', 'external', 'events']
+  return order.map((cat) => ({
+    key: cat,
+    label: CATEGORY_LABELS[cat],
+    items: ALL_PREDICATES.filter((p) => PREDICATE_META[p].category === cat),
+  }))
+})
+
+const activeCount = computed(() => props.nodeTypes.size + props.predicates.size)
+
+function togglePanel() {
+  open.value = !open.value
 }
 </script>
 
 <template>
-  <div class="filter-dropdown" :data-dropdown-id="dropdownLabel">
-    <button
-      class="filter-dropdown__toggle"
-      type="button"
-      :aria-expanded="open"
-      @click="toggle"
+  <div class="filter-dropdown" data-dropdown-id="explore-filters">
+    <ui5-button
+      class="filter-dropdown__trigger"
+      design="Transparent"
+      icon="action-settings"
+      :aria-expanded="String(open)"
+      aria-haspopup="true"
+      @click="togglePanel"
     >
-      Filters ({{ enabledCount }}/{{ totalCount }})
-    </button>
-    <div v-if="open" class="filter-dropdown__panel" role="dialog" aria-label="Filters">
-      <section class="filter-dropdown__section">
-        <h4>Node types</h4>
-        <label
-          v-for="t in ALL_NODE_TYPES"
-          :key="t"
-          class="filter-dropdown__row"
+      Filters ({{ activeCount }})
+    </ui5-button>
+
+    <div
+      v-if="open"
+      class="filter-dropdown__panel"
+      role="dialog"
+      aria-label="Filter entity types and relationships"
+    >
+      <div class="filter-dropdown__tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSection === 'types'"
+          class="filter-dropdown__tab"
+          :class="{ 'is-active': activeSection === 'types' }"
+          @click="activeSection = 'types'"
         >
-          <input
-            type="checkbox"
-            :checked="enabledNodeTypes.has(t)"
-            @change="onNodeTypeChange(t)"
-          />
-          <span>{{ t }}</span>
-        </label>
-      </section>
-      <section class="filter-dropdown__section">
-        <h4>Predicates</h4>
-        <label
-          v-for="p in ALL_PREDICATES"
-          :key="p"
-          class="filter-dropdown__row"
+          Entity Types ({{ nodeTypes.size }}/{{ ALL_NODE_TYPES.length }})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSection === 'predicates'"
+          class="filter-dropdown__tab"
+          :class="{ 'is-active': activeSection === 'predicates' }"
+          @click="activeSection = 'predicates'"
         >
-          <input
-            type="checkbox"
-            :checked="enabledPredicates.has(p)"
-            @change="onPredicateChange(p)"
-          />
-          <span>{{ p }}</span>
-        </label>
-      </section>
+          Relationships ({{ predicates.size }}/{{ ALL_PREDICATES.length }})
+        </button>
+      </div>
+
+      <div class="filter-dropdown__actions">
+        <ui5-button
+          design="Transparent"
+          @click="activeSection === 'types' ? emit('selectAllTypes') : emit('selectAllPredicates')"
+        >
+          Select All
+        </ui5-button>
+        <ui5-button design="Transparent" @click="emit('resetToLens')">
+          Reset to Lens
+        </ui5-button>
+        <ui5-button design="Transparent" icon="decline" aria-label="Close filters" @click="open = false" />
+      </div>
+
+      <div v-if="activeSection === 'types'" class="filter-dropdown__scroll">
+        <section v-for="group in groupedTypes" :key="group.key" class="filter-dropdown__group">
+          <h4 class="filter-dropdown__group-title">{{ group.label }}</h4>
+          <label
+            v-for="t in group.items"
+            :key="t"
+            class="filter-dropdown__row"
+          >
+            <input
+              type="checkbox"
+              :checked="nodeTypes.has(t)"
+              @change="emit('toggleNodeType', t)"
+            />
+            <span
+              class="filter-dropdown__swatch"
+              :style="{ backgroundColor: colorForNodeType(t, theme) }"
+            />
+            <span class="filter-dropdown__label">{{ ENTITY_META[t].plural }}</span>
+            <span class="filter-dropdown__count">{{ nodeCountByType.get(t) || 0 }}</span>
+          </label>
+        </section>
+      </div>
+
+      <div v-else class="filter-dropdown__scroll">
+        <section v-for="group in groupedPredicates" :key="group.key" class="filter-dropdown__group">
+          <h4 class="filter-dropdown__group-title">{{ group.label }}</h4>
+          <label
+            v-for="p in group.items"
+            :key="p"
+            class="filter-dropdown__row"
+          >
+            <input
+              type="checkbox"
+              :checked="predicates.has(p)"
+              @change="emit('togglePredicate', p)"
+            />
+            <span
+              class="filter-dropdown__edge-swatch"
+              :style="{ backgroundColor: edgeColorForPredicate(p, theme) }"
+            />
+            <span class="filter-dropdown__label">{{ PREDICATE_META[p].label }}</span>
+            <span class="filter-dropdown__count">{{ edgeCountByPred.get(p) || 0 }}</span>
+          </label>
+        </section>
+      </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.filter-dropdown {
-  position: relative;
-}
-.filter-dropdown__toggle {
-  background: #fff;
-  border: 1px solid #c0c0c0;
-  border-radius: 4px;
-  padding: 0.4rem 0.75rem;
-  font: inherit;
-  cursor: pointer;
-  color: var(--sap-horizon-text, #32363a);
-}
-.filter-dropdown__toggle:hover {
-  background: #f5f5f5;
-}
-.filter-dropdown__panel {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  background: #fff;
-  border: 1px solid #c0c0c0;
-  border-radius: 4px;
-  padding: 0.75rem 1rem;
-  z-index: 10;
-  min-width: 220px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-}
-.filter-dropdown__section + .filter-dropdown__section {
-  margin-top: 0.75rem;
-  border-top: 1px solid #eee;
-  padding-top: 0.75rem;
-}
-.filter-dropdown__section h4 {
-  margin: 0 0 0.5rem;
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #666;
-}
-.filter-dropdown__row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.15rem 0;
-  font-size: 0.9rem;
-  cursor: pointer;
-  text-transform: capitalize;
-}
-.filter-dropdown__row input {
-  margin: 0;
-}
-</style>
