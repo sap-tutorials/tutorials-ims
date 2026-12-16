@@ -403,4 +403,57 @@ describe('buildExplorePayload', () => {
     expect(payload.nodes.find((n) => n.id === 'x:btp-tag')?.cluster).toBeUndefined();
     expect(payload.nodes.find((n) => n.id === 't:t2')?.cluster).toBeUndefined();
   });
+
+  it('hydrates display labels for tutorials, missions, tags (with percent-decoding), and categories from DB (#3497)', async () => {
+    const bindings = [
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}partOf`, o: `${KG}mission/hana-quickstart` }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/sap%20hana%20cloud` }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}taggedWith`, o: `${KG}tag/topic%3Eml` }),
+      row({ s: `${KG}tutorial/hana-cloud-setup`, p: `${KG}inCategory`, o: `${KG}category/abap-core` }),
+    ];
+
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: sparqlResponse(bindings) }),
+    }));
+    const fakeSelect = {
+      from: (entity) => ({
+        columns: () => {
+          const q = { entity };
+          q.where = () => q;
+          return q;
+        },
+      }),
+    };
+    vi.doMock('@sap/cds', () => ({
+      default: {
+        ql: { SELECT: fakeSelect },
+        entities: () => ({
+          Tutorials: 'Tutorials',
+          Missions: 'Missions',
+          Tags: 'Tags',
+          Categories: 'Categories',
+        }),
+      },
+    }));
+
+    const db = {
+      run: vi.fn(async (q) => {
+        if (q.entity === 'Tutorials') return [{ slug: 'hana-cloud-setup', title: 'Set Up SAP HANA Cloud' }];
+        if (q.entity === 'Missions') return [{ slug: 'hana-quickstart', title: 'SAP HANA Cloud Quickstart' }];
+        if (q.entity === 'Tags') return [{ name: 'topic>ml', label: 'Machine Learning' }];
+        if (q.entity === 'Categories') return [{ slug: 'abap-core', label: 'ABAP Core' }];
+        return [];
+      }),
+    };
+
+    const { buildExplorePayload } = await import('../../../srv/lib/kg-explore-data.js');
+    const payload = await buildExplorePayload(db);
+
+    expect(payload.nodes.find((n) => n.id === 't:hana-cloud-setup')?.label).toBe('Set Up SAP HANA Cloud');
+    expect(payload.nodes.find((n) => n.id === 'm:hana-quickstart')?.label).toBe('SAP HANA Cloud Quickstart');
+    expect(payload.nodes.find((n) => n.id === 'x:topic%3Eml')?.label).toBe('Machine Learning');
+    // Tag without a DB row still decodes percent-encoding
+    expect(payload.nodes.find((n) => n.id === 'x:sap%20hana%20cloud')?.label).toBe('sap hana cloud');
+    expect(payload.nodes.find((n) => n.type === 'category' && n.slug === 'abap-core')?.label).toBe('ABAP Core');
+  });
 });

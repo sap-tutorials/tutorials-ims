@@ -134,8 +134,14 @@ async function hydrateFromDb(db, nodesById, edges) {
   const coreEntities = cds.entities('com.sap.developers.ims') || {};
   const {
     TopicClusters, KgCommunity, Concepts, ConceptAliases, NamingEntries,
+    Tutorials, Missions, Groups, Tags, Categories,
   } = coreEntities;
-  if (!Concepts && !TopicClusters) return;
+  if (
+    !Concepts && !TopicClusters && !Tutorials && !Missions
+    && !Groups && !Tags && !Categories
+  ) {
+    return;
+  }
 
   // 1. Cluster memberships (ACTIVE, non-hidden TopicClusters only; concept/tutorial rows only)
   const directClusterById = new Map();
@@ -293,6 +299,120 @@ async function hydrateFromDb(db, nodesById, edges) {
       }
     } catch {
       /* fail-open: aliases remain unset */
+    }
+  }
+
+  // 3. Public display labels for Tutorials, Missions, Groups, Tags/Products, and Categories
+  //    when SPARQL triples carry no kg:name/kg:title/rdfs:label literal (#3497 live-DEV fix).
+  const safeDecode = (s) => {
+    try { return decodeURIComponent(s); } catch { return s; }
+  };
+
+  let needsTutorial = false;
+  let needsMission = false;
+  let needsGroup = false;
+  let needsTag = false;
+  let needsCategory = false;
+  for (const node of nodesById.values()) {
+    if (node.label !== node.slug) continue;
+    if (node.type === 'tutorial') needsTutorial = true;
+    else if (node.type === 'mission') needsMission = true;
+    else if (node.type === 'group') needsGroup = true;
+    else if (node.type === 'tag' || node.type === 'product') needsTag = true;
+    else if (node.type === 'category') needsCategory = true;
+  }
+
+  const labelTasks = [];
+  let tutorialTitles = null;
+  let missionTitles = null;
+  let groupTitles = null;
+  let tagLabels = null;
+  let categoryLabels = null;
+
+  if (needsTutorial && Tutorials) {
+    labelTasks.push(
+      Promise.resolve(db.run(
+        SELECT.from(Tutorials).columns('slug', 'title').where({ status: 'ACTIVE' }),
+      )).then((rows) => {
+        tutorialTitles = new Map();
+        for (const r of rows || []) {
+          if (r.slug && r.title) tutorialTitles.set(String(r.slug).toLowerCase(), r.title);
+        }
+      }).catch(() => {}),
+    );
+  }
+  if (needsMission && Missions) {
+    labelTasks.push(
+      Promise.resolve(db.run(
+        SELECT.from(Missions).columns('slug', 'title').where({ status: 'ACTIVE', published: true }),
+      )).then((rows) => {
+        missionTitles = new Map();
+        for (const r of rows || []) {
+          if (r.slug && r.title) missionTitles.set(String(r.slug).toLowerCase(), r.title);
+        }
+      }).catch(() => {}),
+    );
+  }
+  if (needsGroup && Groups) {
+    labelTasks.push(
+      Promise.resolve(db.run(
+        SELECT.from(Groups).columns('slug', 'title').where({ status: 'ACTIVE', published: true }),
+      )).then((rows) => {
+        groupTitles = new Map();
+        for (const r of rows || []) {
+          if (r.slug && r.title) groupTitles.set(String(r.slug).toLowerCase(), r.title);
+        }
+      }).catch(() => {}),
+    );
+  }
+  if (needsTag && Tags) {
+    labelTasks.push(
+      Promise.resolve(db.run(
+        SELECT.from(Tags).columns('name', 'label'),
+      )).then((rows) => {
+        tagLabels = new Map();
+        for (const r of rows || []) {
+          if (r.name && r.label) tagLabels.set(String(r.name).toLowerCase(), r.label);
+        }
+      }).catch(() => {}),
+    );
+  }
+  if (needsCategory && Categories) {
+    labelTasks.push(
+      Promise.resolve(db.run(
+        SELECT.from(Categories).columns('slug', 'label'),
+      )).then((rows) => {
+        categoryLabels = new Map();
+        for (const r of rows || []) {
+          if (r.slug && r.label) categoryLabels.set(String(r.slug).toLowerCase(), r.label);
+        }
+      }).catch(() => {}),
+    );
+  }
+
+  if (labelTasks.length > 0) {
+    await Promise.all(labelTasks);
+  }
+
+  for (const node of nodesById.values()) {
+    if (node.label !== node.slug) continue;
+    const lowerSlug = String(node.slug).toLowerCase();
+    if (node.type === 'tutorial' && tutorialTitles?.has(lowerSlug)) {
+      node.label = tutorialTitles.get(lowerSlug);
+    } else if (node.type === 'mission' && missionTitles?.has(lowerSlug)) {
+      node.label = missionTitles.get(lowerSlug);
+    } else if (node.type === 'group' && groupTitles?.has(lowerSlug)) {
+      node.label = groupTitles.get(lowerSlug);
+    } else if (node.type === 'tag' || node.type === 'product') {
+      const decoded = safeDecode(node.slug);
+      const fromDb = tagLabels?.get(decoded.toLowerCase()) || tagLabels?.get(lowerSlug);
+      if (fromDb) node.label = fromDb;
+      else if (decoded !== node.slug) node.label = decoded;
+    } else if (node.type === 'category') {
+      const decoded = safeDecode(node.slug);
+      const fromDb = categoryLabels?.get(decoded.toLowerCase()) || categoryLabels?.get(lowerSlug);
+      if (fromDb) node.label = fromDb;
+      else if (decoded !== node.slug) node.label = decoded;
     }
   }
 }

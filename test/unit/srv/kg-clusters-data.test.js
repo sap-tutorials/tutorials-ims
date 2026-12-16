@@ -68,4 +68,45 @@ describe('buildClustersDataPayload', () => {
     expect(Array.isArray(hana.peers)).toBe(true);
     expect(hana.peers[0]).toEqual({ slug: 'cap', label: 'CAP', weight: 3 });
   });
+
+  it('filters out empty/singleton clusters while preserving clusters with live concepts (#3497)', async () => {
+    const { buildTopicsGalleryPayload } = await import('../../../srv/lib/build-topics-gallery.js');
+    buildTopicsGalleryPayload.mockResolvedValueOnce({
+      gallery: [
+        { slug: 'hana', label: 'HANA', memberCount: 10, tutorialCount: 5, topConcepts: [] },
+        { slug: 'dead-singleton', label: 'Dead Singleton', memberCount: 1, tutorialCount: 0, topConcepts: [] },
+        { slug: 'live-concepts-only', label: 'Live Concepts', memberCount: 0, tutorialCount: 0, topConcepts: [] },
+      ],
+      clusters: {
+        hana: {
+          slug: 'hana', label: 'HANA', memberCount: 10, tutorialCount: 5,
+          peers: [
+            { slug: 'dead-singleton', label: 'Dead Singleton', weight: 1 },
+            { slug: 'live-concepts-only', label: 'Live Concepts', weight: 4 },
+          ],
+          concepts: [],
+        },
+        'dead-singleton': {
+          slug: 'dead-singleton', label: 'Dead Singleton', memberCount: 1, tutorialCount: 0,
+          peers: [{ slug: 'hana', label: 'HANA', weight: 1 }],
+          concepts: [],
+        },
+        'live-concepts-only': {
+          slug: 'live-concepts-only', label: 'Live Concepts', memberCount: 0, tutorialCount: 0,
+          peers: [{ slug: 'hana', label: 'HANA', weight: 4 }],
+          concepts: [{ slug: 'c1', name: 'C1' }, { slug: 'c2', name: 'C2' }, { slug: 'c3', name: 'C3' }],
+        },
+      },
+      buildAt: 'now', error: null,
+    });
+
+    const { nodes, edges } = await buildClustersDataPayload({});
+    expect(nodes.map((n) => n.id).sort()).toEqual(['c:hana', 'c:live-concepts-only']);
+    expect(nodes.find((n) => n.id === 'c:live-concepts-only').size).toBe(3);
+    // Dead singleton pruned from both edges and peer lists
+    expect(edges).toEqual([{ s: 'c:hana', o: 'c:live-concepts-only', weight: 4 }]);
+    expect(nodes.find((n) => n.id === 'c:hana').peers).toEqual([
+      { slug: 'live-concepts-only', label: 'Live Concepts', weight: 4 },
+    ]);
+  });
 });
