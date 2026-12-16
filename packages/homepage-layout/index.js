@@ -5,3 +5,4 @@ export * from './palettes.js';
 export * from './schema.js';
 export * from './defaults.js';
 export * from './validator.js';
+export * from './ssr-renderer.js';

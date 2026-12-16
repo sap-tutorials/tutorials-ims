@@ -517,3 +517,116 @@ export declare function validateHomepageLayoutDocument(
   doc: unknown,
   options?: ValidationOptions,
 ): ValidationResult;
+
+// ---------------------------------------------------------------------------
+// Isomorphic SSR Renderer & Display Helpers
+// ---------------------------------------------------------------------------
+
+export interface ResolvedCardData {
+  title?: string;
+  summary?: string;
+  description?: string;
+  href?: string;
+  url?: string;
+  badge?: CardBadge | null;
+  thumbnail?: string;
+  imageAlt?: string;
+  ctaLabel?: string;
+  isExternal?: boolean;
+  requiresLogin?: boolean;
+  kind?: ContentKind;
+  slotId?: string;
+  refSlugOrId?: string;
+}
+
+export interface ResolvedCardDisplay {
+  slotId: string;
+  shelfEntryId?: string;
+  kind: ContentKind | string;
+  refSlugOrId?: string;
+  title: string;
+  summary: string;
+  safeHref: string | null;
+  badge: CardBadge | null;
+  thumbnail: string | null;
+  imageAlt: string;
+  ctaLabel: string | null;
+  isExternal: boolean;
+  requiresLogin: boolean;
+  tagline: string;
+  whyItMatters: string;
+  effectiveLinkStatus: HomepageLinkStatus | string;
+  isBroken: boolean;
+  isActive: boolean;
+}
+
+export interface CanonicalShelfMeta {
+  shelfKey: HomepageShelfKey;
+  label: string;
+  subtitle: string;
+  iconName: string;
+  tagline: string;
+  whyItMatters: string;
+}
+
+export interface DefaultVerbDefinition {
+  readonly verbKey: HomepageVerb;
+  readonly label: string;
+  readonly iconName: string;
+  readonly href: string;
+  readonly sortOrder: number;
+  readonly tagline?: string;
+  readonly whyItMatters?: string;
+}
+
+export interface RenderHomepageLayoutOptions {
+  now?: Date | string | number;
+  includeHidden?: boolean;
+  dark?: boolean;
+  pageSlug?: PageSlug;
+  verbKey?: HomepageVerb | null;
+  resolvedCardsMap?: Record<string, ResolvedCardData>;
+  dynamicShelfItems?: Record<string, ResolvedCardData[]>;
+  allShelfRows?: Array<Record<string, unknown>>;
+  verbDefinitions?: Array<Record<string, unknown>>;
+  shelfDefinitions?: Array<Record<string, unknown>>;
+  featuredTopics?: { etag?: string; snapshot?: Array<Record<string, unknown>> };
+  topicClusters?: { etag?: string; clusters?: Array<Record<string, unknown>> };
+  curatedPaths?: Array<Record<string, unknown>>;
+}
+
+export declare const DEFAULT_SHELF_LABELS: Readonly<Record<HomepageShelfKey, string>>;
+export declare const DEFAULT_VERB_DEFS: readonly DefaultVerbDefinition[];
+export declare function escapeHtml(value: unknown): string;
+export declare function formatBadgeLabel(badge: string): string;
+export declare function isSectionActiveInWindow(
+  section: { campaignWindow?: CampaignWindow },
+  now?: Date | string | number,
+): boolean;
+export declare function resolveCardDisplay(
+  slot: PinnedCardSlot | CanonicalShelfSlot | ResolvedCardData | Record<string, unknown>,
+  resolvedCardsMap?: Record<string, ResolvedCardData>,
+): ResolvedCardDisplay;
+export declare function getCanonicalShelfMeta(
+  section: VerbCanonicalShelfSection | Record<string, unknown>,
+  shelfDefinitions?: Array<Record<string, unknown>>,
+): CanonicalShelfMeta;
+export declare function resolveCustomShelfCards(
+  section: CustomShelfSection | Record<string, unknown>,
+  options?: Pick<RenderHomepageLayoutOptions, 'resolvedCardsMap' | 'dynamicShelfItems'>,
+): { cards: ResolvedCardDisplay[]; shouldHideEmpty: boolean; usedFallback: boolean };
+export declare function resolveCanonicalShelfCards(
+  section: VerbCanonicalShelfSection | Record<string, unknown>,
+  options?: Pick<RenderHomepageLayoutOptions, 'resolvedCardsMap'>,
+): ResolvedCardDisplay[];
+export declare function groupQuickLinks(
+  quickLinks: EditorialQuickLink[] | undefined,
+): Array<{ groupLabel: string; links: EditorialQuickLink[] }>;
+export declare function renderSectionHtml(
+  section: LayoutSection | Record<string, unknown>,
+  options?: RenderHomepageLayoutOptions,
+): string;
+export declare function renderHomepageLayoutHtml(
+  document: HomepageLayoutDocument | Record<string, unknown>,
+  options?: RenderHomepageLayoutOptions,
+): string;

@@ -11,6 +11,7 @@ export default defineConfig({
       '@tutorials/homepage-layout': fileURLToPath(
         new URL('../../packages/homepage-layout', import.meta.url),
       ),
+      '@portal-css': fileURLToPath(new URL('../../hugo/assets/css', import.meta.url)),
       // Force packages/homepage-layout/*.js and app/homepage-editor/src/* onto
       // the exact same single zod copy.
       zod: fileURLToPath(new URL('./node_modules/zod', import.meta.url)),
