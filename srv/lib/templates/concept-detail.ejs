@@ -4,6 +4,9 @@
       <a href="/">Home</a> / <a href="/concepts/">Concepts</a> / <%= name %>
     </nav>
     <h1 class="concept-page__title"><%= name %></h1>
+    <p class="concept-page__graph-link">
+      <a href="/explore/?focus=c:<%= encodeURIComponent(slug) %>">Explore in Knowledge Graph →</a>
+    </p>
   </header>
 
   <% if (description && description.trim()) { %>

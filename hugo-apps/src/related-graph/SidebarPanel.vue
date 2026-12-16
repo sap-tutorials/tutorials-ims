@@ -32,6 +32,9 @@
         concepts with this one, plus what comes before and after on a
         natural learning path. Hover any link to see why it appears here.
       </p>
+      <p v-if="exploreHref" class="kg-sidebar-explore">
+        <a :href="exploreHref">Explore in Graph →</a>
+      </p>
     </header>
 
     <section v-if="data.prerequisitesOf.length > 0">
@@ -99,7 +102,12 @@ import type { NeighborhoodResult, OtherResource, TypeConfigEntry } from './types
 import KgReasonPopover from './KgReasonPopover.vue'
 import ResourceRow from './ResourceRow.vue'
 
-const props = defineProps<{ data: NeighborhoodResult }>()
+const props = defineProps<{ data: NeighborhoodResult; slug?: string }>()
+
+const exploreHref = computed(() => {
+  const s = (props.slug || props.data?.tutorial?.slug || '').trim().toLowerCase()
+  return s ? `/explore/?focus=t:${encodeURIComponent(s)}` : '/explore/'
+})
 
 defineEmits<{
   (e: 'open-expanded'): void

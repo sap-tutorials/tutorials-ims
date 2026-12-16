@@ -116,7 +116,29 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialSlug = params.get('slug') || undefined;
-    void bootstrap(initialSlug);
+    const initialLens = (params.get('lens') || '').trim();
+    const initialFocus = (params.get('focus') || '').trim();
+    const initialSparql = (params.get('sparql') || '').trim();
+
+    void bootstrap(initialSlug).then(() => {
+      const store = useOntologyStore.getState();
+      if (initialLens && store.diagrams.some((d) => d.lensKey === initialLens)) {
+        store.selectLens(initialLens);
+      }
+      if (initialFocus) {
+        const match = store.classes.find(
+          (c) => c.iri === initialFocus || c.curie === initialFocus
+        );
+        if (match) {
+          store.revealIrisInView([match.iri]);
+          store.setSelectedIri(match.iri);
+          store.requestFocusIri(match.iri);
+        }
+      }
+      if (initialSparql) {
+        store.requestSparqlQuery(initialSparql, 'From Knowledge Graph Explorer');
+      }
+    });
   }, [bootstrap]);
 
   useEffect(() => {

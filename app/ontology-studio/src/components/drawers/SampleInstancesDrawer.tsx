@@ -34,6 +34,41 @@ export interface SampleInstancesDrawerProps {
   onClose: () => void;
 }
 
+const KG_EXPLORE_SHORT_BY_TYPE: Record<string, string> = {
+  tutorial: 't',
+  concept: 'c',
+  mission: 'm',
+  group: 'g',
+  product: 'p',
+  category: 'k',
+  tag: 'x',
+  'learning-journey': 'lj',
+  'blog-post': 'bp',
+  'discovery-mission': 'dm',
+  video: 'vd',
+  'api-doc': 'ad',
+  sample: 'sa',
+  'help-doc': 'hd',
+  'community-event': 'ce',
+  'devtoberfest-session': 'dtf',
+  'teched-session': 'tes',
+  'teched-speaker': 'tsp',
+  'teched-track': 'ttr',
+};
+
+function exploreUrlForInstanceIri(iri: string): string | null {
+  const prefix = 'https://developers.sap.com/kg/';
+  if (!iri || !iri.startsWith(prefix)) return null;
+  const tail = iri.slice(prefix.length);
+  const slash = tail.indexOf('/');
+  if (slash <= 0 || slash === tail.length - 1) return null;
+  const type = tail.slice(0, slash);
+  const slug = tail.slice(slash + 1);
+  const short = KG_EXPLORE_SHORT_BY_TYPE[type];
+  if (!short || !slug) return null;
+  return `/explore/?focus=${encodeURIComponent(`${short}:${slug}`)}`;
+}
+
 const LIMIT_OPTIONS = [10, 15, 25] as const;
 
 export default function SampleInstancesDrawer({
@@ -394,6 +429,15 @@ export default function SampleInstancesDrawer({
                     <code className="sample-instance-iri" title={item.iri}>
                       {item.iri}
                     </code>
+                    {exploreUrlForInstanceIri(item.iri) && (
+                      <a
+                        className="sample-instance-explore-link"
+                        href={exploreUrlForInstanceIri(item.iri)!}
+                        data-testid={`explore-instance-${item.slug}`}
+                      >
+                        Explore in Graph →
+                      </a>
+                    )}
                     <Button
                       design="Transparent"
                       icon={copyIcon}
