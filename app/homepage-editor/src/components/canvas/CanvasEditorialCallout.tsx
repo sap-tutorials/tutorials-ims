@@ -23,10 +23,14 @@ export default function CanvasEditorialCallout({ section, ctx }: CanvasEditorial
     if (!ctx.onUpdateSection) return;
     ctx.onUpdateSection<EditorialCalloutSection>(
       section.id,
-      (sec) => ({
-        ...sec,
-        [field]: nextValue.trim() || sec[field],
-      }),
+      (sec) => {
+        const trimmed = nextValue.trim();
+        if (!trimmed || trimmed === sec[field]) return sec;
+        return {
+          ...sec,
+          [field]: trimmed,
+        };
+      },
       { coalesceKey: `inline:${section.id}:${field}` },
     );
   };

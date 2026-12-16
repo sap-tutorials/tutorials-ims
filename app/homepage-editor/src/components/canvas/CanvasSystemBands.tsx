@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import {
+  CARD_BADGES,
   DEFAULT_VERB_DEFS,
   isSafeHref,
   type CommunityLaneSection,
@@ -14,8 +15,14 @@ import {
 } from '@tutorials/homepage-layout';
 import { buildSectionEnvelopeProps, type CanvasRenderContext } from './types';
 
+const CARD_BADGE_SET = new Set<string>(CARD_BADGES);
+
+function sortOrderValue(value: unknown): number {
+  return typeof value === 'number' && !Number.isNaN(value) ? value : 100;
+}
+
 function Ui5Icon({ name }: { name: string }) {
-  return createElement('ui5-icon', { name, 'aria-hidden': 'true' });
+  return createElement('ui5-icon', { name });
 }
 
 function LoginLockInline() {
@@ -59,9 +66,7 @@ export function CanvasVerbSpine({
   const customDefs = ctx.renderOptions?.verbDefinitions;
   const verbDefs =
     Array.isArray(customDefs) && customDefs.length > 0
-      ? [...customDefs].sort(
-          (a, b) => (Number(a.sortOrder) || 100) - (Number(b.sortOrder) || 100),
-        )
+      ? [...customDefs].sort((a, b) => sortOrderValue(a.sortOrder) - sortOrderValue(b.sortOrder))
       : DEFAULT_VERB_DEFS;
   const allRows = Array.isArray(ctx.renderOptions?.allShelfRows)
     ? ctx.renderOptions.allShelfRows
@@ -94,7 +99,7 @@ export function CanvasVerbSpine({
                 r.linkStatus !== 'BROKEN' &&
                 r.isActive !== false,
             )
-            .sort((a, b) => (Number(a.sortOrder) || 100) - (Number(b.sortOrder) || 100))
+            .sort((a, b) => sortOrderValue(a.sortOrder) - sortOrderValue(b.sortOrder))
             .slice(0, 3);
           const previewTitles = startHere.map((r) => String(r.title || '')).filter(Boolean);
 
@@ -502,7 +507,7 @@ export function CanvasDirectoryFooter({
             (r) =>
               r && r.verb === v.verbKey && r.linkStatus !== 'BROKEN' && r.isActive !== false,
           )
-          .sort((a, b) => (Number(a.sortOrder) || 100) - (Number(b.sortOrder) || 100));
+          .sort((a, b) => sortOrderValue(a.sortOrder) - sortOrderValue(b.sortOrder));
 
         return (
           <div key={v.verbKey} className="hp-directory__col">
@@ -518,7 +523,10 @@ export function CanvasDirectoryFooter({
                       ? Boolean(row.isExternal)
                       : href.startsWith('https://');
                   const requiresLogin = Boolean(row.requiresLogin);
-                  const badge = typeof row.badge === 'string' ? row.badge : undefined;
+                  const badge =
+                    typeof row.badge === 'string' && CARD_BADGE_SET.has(row.badge)
+                      ? row.badge
+                      : undefined;
                   return (
                     <li
                       key={String(row.ID || idx)}

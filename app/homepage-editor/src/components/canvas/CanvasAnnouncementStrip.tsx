@@ -42,10 +42,14 @@ export default function CanvasAnnouncementStrip({ section, ctx }: CanvasAnnounce
     ctx.onUpdateSection<AnnouncementStripSection>(
       section.id,
       (sec) => {
+        const trimmed = nextValue.trim();
         if (field === 'message') {
-          return { ...sec, message: nextValue.trim() || sec.message };
+          if (!trimmed || trimmed === sec.message) return sec;
+          return { ...sec, message: trimmed };
         }
-        return { ...sec, [field]: nextValue.trim() || undefined };
+        const nextOpt = trimmed || undefined;
+        if (nextOpt === sec[field]) return sec;
+        return { ...sec, [field]: nextOpt };
       },
       { coalesceKey: `inline:${section.id}:${field}` },
     );
@@ -66,6 +70,7 @@ export default function CanvasAnnouncementStrip({ section, ctx }: CanvasAnnounce
             as="span"
             className="hp-announcement__badge"
             value={section.badgeText.trim()}
+            allowEmpty
             maxLength={24}
             ariaLabel="Announcement badge"
             testId={`inline-announcement-badge-${section.id}`}
@@ -90,25 +95,39 @@ export default function CanvasAnnouncementStrip({ section, ctx }: CanvasAnnounce
           <span className="hp-announcement__window" data-role="window" />
         )}
 
-        {section.ctaLabel?.trim() && ctaHref && (
-          <a
-            className="hp-announcement__cta"
-            href={ctaHref}
-            target={ctaHref.startsWith('https://') ? '_blank' : undefined}
-            rel={ctaHref.startsWith('https://') ? 'noopener' : undefined}
-          >
-            <PlainTextEditable
-              as="span"
-              value={section.ctaLabel.trim()}
-              maxLength={32}
-              ariaLabel="Announcement CTA label"
-              testId={`inline-announcement-cta-${section.id}`}
-              interactive={ctx.interactive}
-              onCommit={(next) => commitField('ctaLabel', next)}
-            />
-            {' \u2192'}
-          </a>
-        )}
+        {section.ctaLabel?.trim() &&
+          ctaHref &&
+          (ctx.interactive ? (
+            <span role="link" className="hp-announcement__cta" data-href={ctaHref}>
+              <PlainTextEditable
+                as="span"
+                value={section.ctaLabel.trim()}
+                allowEmpty
+                maxLength={32}
+                ariaLabel="Announcement CTA label"
+                testId={`inline-announcement-cta-${section.id}`}
+                interactive
+                onCommit={(next) => commitField('ctaLabel', next)}
+              />
+              {' \u2192'}
+            </span>
+          ) : (
+            <a
+              className="hp-announcement__cta"
+              href={ctaHref}
+              target={ctaHref.startsWith('https://') ? '_blank' : undefined}
+              rel={ctaHref.startsWith('https://') ? 'noopener' : undefined}
+            >
+              <PlainTextEditable
+                as="span"
+                value={section.ctaLabel.trim()}
+                maxLength={32}
+                ariaLabel="Announcement CTA label"
+                interactive={false}
+              />
+              {' \u2192'}
+            </a>
+          ))}
 
         {section.dismissible !== false && (
           <button

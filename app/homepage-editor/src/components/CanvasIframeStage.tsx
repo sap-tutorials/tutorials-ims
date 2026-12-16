@@ -3,10 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   PAGE_WORKSPACE_BY_SLUG,
   renderHomepageLayoutHtml,
+  type RenderHomepageLayoutOptions,
 } from '@tutorials/homepage-layout';
 import sapThemeVarsCss from '@portal-css/sap-theme-vars.css?raw';
 import homepageCss from '@portal-css/homepage.css?raw';
 import { CANVAS_CHROME_CSS } from '../lib/canvas-chrome-css';
+import { buildDefaultPreviewRenderOptions } from '../lib/preview-context';
 import { useEditorStore, VIEWPORT_WIDTHS, type CanvasTheme } from '../store/useEditorStore';
 import CanvasDocumentView from './canvas/CanvasDocumentView';
 
@@ -48,6 +50,8 @@ function syncIframeTheme(doc: Document, theme: CanvasTheme) {
 
 export default function CanvasIframeStage() {
   const present = useEditorStore((s) => s.present);
+  const documentsBySlug = useEditorStore((s) => s.documentsBySlug);
+  const previewContextOverrides = useEditorStore((s) => s.previewContextOverrides);
   const selectedSectionId = useEditorStore((s) => s.selectedSectionId);
   const selectedSlotId = useEditorStore((s) => s.selectedSlotId);
   const viewport = useEditorStore((s) => s.viewport);
@@ -113,13 +117,23 @@ export default function CanvasIframeStage() {
     }
   }, [canvasTheme, mountNode]);
 
+  const previewRenderOptions = useMemo(
+    () =>
+      buildDefaultPreviewRenderOptions(
+        documentsBySlug,
+        previewContextOverrides as Partial<RenderHomepageLayoutOptions> | null,
+      ),
+    [documentsBySlug, previewContextOverrides],
+  );
+
   // Render exact zero-React public SSR HTML when in Full SSR Preview mode
   const ssrHtml = useMemo(() => {
     if (canvasMode !== 'ssr-preview') return '';
     return renderHomepageLayoutHtml(present, {
+      ...previewRenderOptions,
       dark: canvasTheme === 'dark',
     });
-  }, [canvasMode, present, canvasTheme]);
+  }, [canvasMode, present, previewRenderOptions, canvasTheme]);
 
   return (
     <main className="hp-pane-canvas" aria-label="WYSIWYG preview canvas" data-testid="pane-canvas">
@@ -146,6 +160,7 @@ export default function CanvasIframeStage() {
             ref={iframeRef}
             src={CANVAS_FRAME_URL}
             srcDoc={IS_TEST_ENV ? TEST_IFRAME_SRCDOC : undefined}
+            sandbox="allow-same-origin"
             title={`Preview canvas for ${wsMeta.label} (${wsMeta.route})`}
             className="hp-canvas-iframe"
             data-testid="canvas-iframe"
@@ -167,6 +182,7 @@ export default function CanvasIframeStage() {
                   onDuplicateSection={duplicateSection}
                   onToggleVisibility={toggleSectionVisibility}
                   onDeleteSection={removeSection}
+                  renderOptions={previewRenderOptions}
                 />
               ) : (
                 <div

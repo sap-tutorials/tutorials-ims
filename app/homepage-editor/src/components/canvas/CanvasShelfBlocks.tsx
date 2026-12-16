@@ -102,10 +102,14 @@ export function CanvasCustomShelf({
     ctx.onUpdateSection<CustomShelfSection>(
       section.id,
       (sec) => {
+        const trimmed = nextValue.trim();
         if (field === 'title') {
-          return { ...sec, title: nextValue.trim() || sec.title };
+          if (!trimmed || trimmed === sec.title) return sec;
+          return { ...sec, title: trimmed };
         }
-        return { ...sec, subtitle: nextValue.trim() || undefined };
+        const nextOpt = trimmed || undefined;
+        if (nextOpt === sec.subtitle) return sec;
+        return { ...sec, subtitle: nextOpt };
       },
       { coalesceKey: `inline:${section.id}:${field}` },
     );
@@ -142,6 +146,7 @@ export function CanvasCustomShelf({
               className="hp-shelf__subtitle"
               value={section.subtitle.trim()}
               multiline
+              allowEmpty
               maxLength={180}
               ariaLabel="Shelf subtitle"
               testId={`inline-shelf-subtitle-${section.id}`}
@@ -235,10 +240,14 @@ export function CanvasVerbCanonicalShelf({
     if (!ctx.onUpdateSection) return;
     ctx.onUpdateSection<VerbCanonicalShelfSection>(
       section.id,
-      (sec) => ({
-        ...sec,
-        titleOverride: nextValue.trim() || undefined,
-      }),
+      (sec) => {
+        const nextOpt = nextValue.trim() || undefined;
+        if (nextOpt === sec.titleOverride) return sec;
+        return {
+          ...sec,
+          titleOverride: nextOpt,
+        };
+      },
       { coalesceKey: `inline:${section.id}:titleOverride` },
     );
   };
@@ -270,6 +279,7 @@ export function CanvasVerbCanonicalShelf({
             <PlainTextEditable
               as="span"
               value={meta.label}
+              allowEmpty
               maxLength={80}
               ariaLabel="Canonical shelf title"
               testId={`inline-canonical-title-${section.id}`}

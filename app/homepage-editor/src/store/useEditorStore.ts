@@ -90,6 +90,9 @@ export interface EditorStoreState {
   // Two-tier RBAC capabilities (Admin vs SuperAdmin + promotion toggle)
   capabilities: EditorCapabilities;
 
+  // Optional runtime preview context overrides (wired from CAP getHomepageEditorBundle in PR 4)
+  previewContextOverrides: Record<string, unknown> | null;
+
   // Transient UI state
   isSaving: boolean;
   notice: EditorNotice | null;
@@ -140,6 +143,7 @@ export interface EditorStoreState {
   markDraftPersisted: (draftRevision?: number, savedAt?: string) => void;
   setNotice: (notice: EditorNotice | null) => void;
   clearNotice: () => void;
+  setPreviewContextOverrides: (overrides: Record<string, unknown> | null) => void;
   resetActiveWorkspaceToDefault: () => void;
   resetStore: (initialSlug?: PageSlug) => void;
 }
@@ -232,6 +236,7 @@ function createInitialState(initialSlug: PageSlug = 'home') {
     canvasMode: 'wysiwyg' as CanvasMode,
     validation: validateHomepageLayoutDocument(present),
     capabilities: defaultCapabilities(),
+    previewContextOverrides: null as Record<string, unknown> | null,
     isSaving: false,
     notice: null as EditorNotice | null,
   };
@@ -326,8 +331,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         let changed = false;
         const sections = doc.sections.map((sec) => {
           if (sec.id !== sectionId) return sec;
-          changed = true;
-          return updater(sec as never);
+          const nextSec = updater(sec as never);
+          if (nextSec !== sec) {
+            changed = true;
+          }
+          return nextSec;
         });
         return changed ? { ...doc, sections } : doc;
       },
@@ -570,6 +578,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   setNotice: (notice) => set({ notice }),
   clearNotice: () => set({ notice: null }),
+  setPreviewContextOverrides: (previewContextOverrides) => set({ previewContextOverrides }),
 
   resetActiveWorkspaceToDefault: () => {
     const state = get();

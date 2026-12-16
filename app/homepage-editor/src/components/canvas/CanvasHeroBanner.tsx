@@ -27,10 +27,14 @@ export default function CanvasHeroBanner({ section, ctx }: CanvasHeroBannerProps
     ctx.onUpdateSection<HeroBannerSection>(
       section.id,
       (sec) => {
+        const trimmed = nextValue.trim();
         if (field === 'headline') {
-          return { ...sec, headline: nextValue.trim() || sec.headline };
+          if (!trimmed || trimmed === sec.headline) return sec;
+          return { ...sec, headline: trimmed };
         }
-        return { ...sec, [field]: nextValue.trim() || undefined };
+        const nextOpt = trimmed || undefined;
+        if (nextOpt === sec[field]) return sec;
+        return { ...sec, [field]: nextOpt };
       },
       { coalesceKey: `inline:${section.id}:${field}` },
     );
@@ -44,7 +48,7 @@ export default function CanvasHeroBanner({ section, ctx }: CanvasHeroBannerProps
         const current = sec[ctaKey];
         if (!current) return sec;
         const trimmed = nextValue.trim();
-        if (!trimmed) return sec;
+        if (!trimmed || trimmed === current.label) return sec;
         return { ...sec, [ctaKey]: { ...current, label: trimmed } };
       },
       { coalesceKey: `inline:${section.id}:${ctaKey}.label` },
@@ -90,6 +94,7 @@ export default function CanvasHeroBanner({ section, ctx }: CanvasHeroBannerProps
             as="span"
             className="hp-hero-block__badge"
             value={section.badgeText.trim()}
+            allowEmpty
             maxLength={32}
             ariaLabel="Hero badge text"
             testId={`inline-hero-badge-${section.id}`}
@@ -120,6 +125,7 @@ export default function CanvasHeroBanner({ section, ctx }: CanvasHeroBannerProps
             }
             value={section.subtitle.trim()}
             multiline
+            allowEmpty
             maxLength={220}
             ariaLabel="Hero subtitle"
             testId={`inline-hero-subtitle-${section.id}`}
@@ -138,42 +144,74 @@ export default function CanvasHeroBanner({ section, ctx }: CanvasHeroBannerProps
 
         {(primaryHref || secondaryHref) && (
           <div className="hp-hero-block__actions">
-            {primaryHref && section.primaryCta && (
-              <a
-                className="hp-hero-block__cta hp-hero-block__cta--primary"
-                href={primaryHref}
-                target={primaryHref.startsWith('https://') ? '_blank' : undefined}
-                rel={primaryHref.startsWith('https://') ? 'noopener' : undefined}
-              >
-                <PlainTextEditable
-                  as="span"
-                  value={section.primaryCta.label.trim()}
-                  maxLength={32}
-                  ariaLabel="Primary CTA label"
-                  testId={`inline-hero-primary-cta-${section.id}`}
-                  interactive={ctx.interactive}
-                  onCommit={(next) => commitCtaLabel('primaryCta', next)}
-                />
-              </a>
-            )}
-            {secondaryHref && section.secondaryCta && (
-              <a
-                className="hp-hero-block__cta hp-hero-block__cta--secondary"
-                href={secondaryHref}
-                target={secondaryHref.startsWith('https://') ? '_blank' : undefined}
-                rel={secondaryHref.startsWith('https://') ? 'noopener' : undefined}
-              >
-                <PlainTextEditable
-                  as="span"
-                  value={section.secondaryCta.label.trim()}
-                  maxLength={32}
-                  ariaLabel="Secondary CTA label"
-                  testId={`inline-hero-secondary-cta-${section.id}`}
-                  interactive={ctx.interactive}
-                  onCommit={(next) => commitCtaLabel('secondaryCta', next)}
-                />
-              </a>
-            )}
+            {primaryHref &&
+              section.primaryCta &&
+              (ctx.interactive ? (
+                <span
+                  role="link"
+                  className="hp-hero-block__cta hp-hero-block__cta--primary"
+                  data-href={primaryHref}
+                >
+                  <PlainTextEditable
+                    as="span"
+                    value={section.primaryCta.label.trim()}
+                    maxLength={32}
+                    ariaLabel="Primary CTA label"
+                    testId={`inline-hero-primary-cta-${section.id}`}
+                    interactive
+                    onCommit={(next) => commitCtaLabel('primaryCta', next)}
+                  />
+                </span>
+              ) : (
+                <a
+                  className="hp-hero-block__cta hp-hero-block__cta--primary"
+                  href={primaryHref}
+                  target={primaryHref.startsWith('https://') ? '_blank' : undefined}
+                  rel={primaryHref.startsWith('https://') ? 'noopener' : undefined}
+                >
+                  <PlainTextEditable
+                    as="span"
+                    value={section.primaryCta.label.trim()}
+                    maxLength={32}
+                    ariaLabel="Primary CTA label"
+                    interactive={false}
+                  />
+                </a>
+              ))}
+            {secondaryHref &&
+              section.secondaryCta &&
+              (ctx.interactive ? (
+                <span
+                  role="link"
+                  className="hp-hero-block__cta hp-hero-block__cta--secondary"
+                  data-href={secondaryHref}
+                >
+                  <PlainTextEditable
+                    as="span"
+                    value={section.secondaryCta.label.trim()}
+                    maxLength={32}
+                    ariaLabel="Secondary CTA label"
+                    testId={`inline-hero-secondary-cta-${section.id}`}
+                    interactive
+                    onCommit={(next) => commitCtaLabel('secondaryCta', next)}
+                  />
+                </span>
+              ) : (
+                <a
+                  className="hp-hero-block__cta hp-hero-block__cta--secondary"
+                  href={secondaryHref}
+                  target={secondaryHref.startsWith('https://') ? '_blank' : undefined}
+                  rel={secondaryHref.startsWith('https://') ? 'noopener' : undefined}
+                >
+                  <PlainTextEditable
+                    as="span"
+                    value={section.secondaryCta.label.trim()}
+                    maxLength={32}
+                    ariaLabel="Secondary CTA label"
+                    interactive={false}
+                  />
+                </a>
+              ))}
           </div>
         )}
       </div>

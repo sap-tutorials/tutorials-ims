@@ -19,6 +19,13 @@ html, body {
   min-height: 100vh;
 }
 
+/* Reserve top clearance in Interactive WYSIWYG mode so the first block's
+   floating .hp-chrome-chip (-0.75rem) and .hp-chrome-toolbar (-0.95rem)
+   are never clipped at the top edge of the preview iframe. */
+.hp-canvas-wysiwyg {
+  padding-top: 2.75rem;
+}
+
 /* Block Chrome Overlay */
 .hp-chrome-wrapper {
   position: relative;

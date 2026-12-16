@@ -1,6 +1,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -15,6 +16,8 @@ export interface PlainTextEditableProps {
   className?: string;
   id?: string;
   multiline?: boolean;
+  /** When false (default), clearing or entering whitespace-only restores `value` without committing. */
+  allowEmpty?: boolean;
   maxLength?: number;
   ariaLabel: string;
   testId?: string;
@@ -50,6 +53,7 @@ export default function PlainTextEditable({
   className,
   id,
   multiline = false,
+  allowEmpty = false,
   maxLength,
   ariaLabel,
   testId,
@@ -60,19 +64,26 @@ export default function PlainTextEditable({
   const isFocusedRef = useRef(false);
   const revertedRef = useRef(false);
   const committedOnEnterRef = useRef(false);
+  const [blurSyncCount, setBlurSyncCount] = useState(0);
 
-  // Keep DOM text synchronized with store value (handles Undo/Redo & Inspector edits)
+  // Keep DOM text synchronized with store value (handles Undo/Redo, Inspector edits,
+  // and any parent updater that rejects or normalizes an edit back to `value`).
   useEffect(() => {
     const el = elRef.current;
     if (!interactive || !el || isFocusedRef.current) return;
     if (el.textContent !== value) {
       el.textContent = value;
     }
-  }, [value, interactive]);
+  }, [value, interactive, blurSyncCount]);
 
   const Tag = as;
 
   if (!interactive) {
+    // When rendered statically as a bare unstyled span, emit direct text so
+    // non-interactive React Canvas matches zero-React SSR outerHTML 1:1.
+    if (as === 'span' && !className && !id && !dataRole) {
+      return <>{value}</>;
+    }
     return (
       <Tag id={id} className={className} data-role={dataRole}>
         {value}
@@ -84,13 +95,22 @@ export default function PlainTextEditable({
     const el = elRef.current;
     if (!el || !onCommit) return;
     const raw = el.textContent ?? '';
-    const next = normalizeText(raw, multiline, maxLength);
-    if (el.textContent !== next) {
-      el.textContent = next;
+    const trimmed = normalizeText(raw, multiline, maxLength).trim();
+
+    if (!allowEmpty && trimmed === '') {
+      el.textContent = value;
+      return;
     }
-    if (next !== value) {
-      onCommit(next);
+
+    if (trimmed === value.trim()) {
+      if (el.textContent !== value) {
+        el.textContent = value;
+      }
+      return;
     }
+
+    el.textContent = trimmed;
+    onCommit(trimmed);
   };
 
   const handleFocus = () => {
@@ -103,13 +123,19 @@ export default function PlainTextEditable({
     isFocusedRef.current = false;
     if (revertedRef.current) {
       revertedRef.current = false;
+      if (elRef.current && elRef.current.textContent !== value) {
+        elRef.current.textContent = value;
+      }
       return;
     }
     if (committedOnEnterRef.current) {
       committedOnEnterRef.current = false;
+      setBlurSyncCount((c) => c + 1);
       return;
     }
     commitCurrentText();
+    // Ensure DOM text resyncs to canonical `value` even if parent normalized/rejected the commit
+    setBlurSyncCount((c) => c + 1);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -159,7 +185,6 @@ export default function PlainTextEditable({
       range.collapse(true);
       sel.removeAllRanges();
       sel.addRange(range);
-      // Enforce maxLength on combined text
       const combined = normalizeText(el.textContent ?? '', multiline, maxLength);
       if (el.textContent !== combined) {
         el.textContent = combined;
@@ -171,7 +196,6 @@ export default function PlainTextEditable({
   };
 
   const handleClick = (e: MouseEvent<HTMLElement>) => {
-    // Prevent parent <a> links (like Hero CTAs) from navigating when editing inline
     if (e.currentTarget.closest('a')) {
       e.preventDefault();
     }

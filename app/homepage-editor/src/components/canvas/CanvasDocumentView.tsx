@@ -113,12 +113,18 @@ export default function CanvasDocumentView({
     },
   };
 
-  // Intercept every link click inside the interactive WYSIWYG iframe so the
-  // preview never navigates away; instead select the clicked card slot or section!
+  // Unified click handler for the interactive WYSIWYG iframe:
+  //   1. Intercepts every anchor click (`e.preventDefault()`) so the iframe never navigates.
+  //   2. Selects EITHER the clicked card slot (`selectSlot`) OR the clicked section (`selectSection`)
+  //      in a single dispatch — never both in sequence.
   const handleArticleClick = (e: MouseEvent<HTMLElement>) => {
     if (!interactive) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-testid="block-chrome-toolbar"]')) {
+      return;
+    }
 
     const anchor = target.closest('a');
     if (anchor) {
@@ -126,14 +132,17 @@ export default function CanvasDocumentView({
     }
 
     const slotEl = target.closest<HTMLElement>('[data-slot-id]');
-    const sectionEl = target.closest<HTMLElement>('[data-section-id]');
-    const secId = sectionEl?.getAttribute('data-section-id');
+    const sectionEl =
+      target.closest<HTMLElement>('[data-section-id]') ??
+      target.closest<HTMLElement>('[data-chrome-section-id]');
+    const secId =
+      sectionEl?.getAttribute('data-section-id') ??
+      sectionEl?.getAttribute('data-chrome-section-id');
     const slotId = slotEl?.getAttribute('data-slot-id');
 
     if (secId && slotId && onSelectSlot) {
-      e.preventDefault();
       onSelectSlot(secId, slotId);
-    } else if (anchor && secId && onSelectSection) {
+    } else if (secId && onSelectSection) {
       onSelectSection(secId);
     }
   };
@@ -157,7 +166,6 @@ export default function CanvasDocumentView({
         index={idx}
         totalCount={visibleSections.length}
         isSelected={section.id === selectedSectionId}
-        onSelect={(id) => onSelectSection?.(id)}
         onMoveUp={(id) => onMoveSection?.(id, 'up')}
         onMoveDown={(id) => onMoveSection?.(id, 'down')}
         onDuplicate={(id) => onDuplicateSection?.(id)}

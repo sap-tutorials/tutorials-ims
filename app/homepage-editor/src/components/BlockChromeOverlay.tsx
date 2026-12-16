@@ -6,7 +6,6 @@ export interface BlockChromeOverlayProps {
   index: number;
   totalCount: number;
   isSelected: boolean;
-  onSelect: (sectionId: string) => void;
   onMoveUp: (sectionId: string) => void;
   onMoveDown: (sectionId: string) => void;
   onDuplicate: (sectionId: string) => void;
@@ -20,7 +19,6 @@ export default function BlockChromeOverlay({
   index,
   totalCount,
   isSelected,
-  onSelect,
   onMoveUp,
   onMoveDown,
   onDuplicate,
@@ -53,12 +51,6 @@ export default function BlockChromeOverlay({
       data-testid={`canvas-block-${section.id}`}
       data-chrome-section-id={section.id}
       data-chrome-selected={isSelected ? 'true' : 'false'}
-      onClick={(e) => {
-        // Select this block unless a card click already selected a slot inside it
-        if (!e.defaultPrevented) {
-          onSelect(section.id);
-        }
-      }}
     >
       <div className="hp-chrome-chip" data-testid={`chrome-chip-${section.id}`}>
         <span>{reg?.label || section.type}</span>
