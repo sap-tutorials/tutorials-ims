@@ -132,6 +132,21 @@ See [Ontology Studio Architecture](../architecture/ontology-studio.md) (#3473).
 | `/graph/saveOntologyDiagram` | POST | Persists diagram lens coordinates (`positionsJson`) and viewport (`viewportJson`) | XSUAA + `KnowledgeGraph.Admin` or `Admin` |
 | `/graph/deleteOntologyDiagram` | POST | Deletes a custom diagram lens | XSUAA + `KnowledgeGraph.Admin` or `Admin` |
 | `/graph/upsertTableMapping` | POST | Creates/updates a relational-to-KG mapping (enforces non-PII CDS entity allowlist) | XSUAA + `KnowledgeGraph.Admin` or `Admin` |
+
+---
+
+## Prompt Optimizer (React 19 + UI5 Web Components — SAP Grounded Prompt Workbench)
+
+See [Prompt Optimizer Architecture](../architecture/prompt-optimizer.md) (#3477). Feature-gated by `PROMPT_OPTIMIZER_ENABLED` (`ImsConfig` key `flag.promptOptimizer.enabled`).
+
+| URL | Method | Description | Auth |
+|-----|--------|-------------|------|
+| `/prompt-optimizer/` | GET | Prompt Optimizer split-pane workbench SPA (rewrites to `/prompt-optimizer-ui/index.html`) | None |
+| `/prompt-optimizer-ui/*` | GET | Prompt Optimizer static hashed JS/CSS/font assets | None |
+| `/prompt-optimizer-api/session()` | GET | Silent session probe returning `{ featureEnabled, authenticated, aiSynthesisAvailable, memoryAvailable, userId, analyzeLimitPerMin, optimizeLimitPerHour }` | None (`/auth/user` probed first) |
+| `/prompt-optimizer-api/catalog()` | GET | Taxonomy facets (runtimes, domains, pillars, guardrails, Joule solution types) and live-hydrated Starter Prompt Gallery | None |
+| `/prompt-optimizer-api/analyze` | POST | Anonymous 0-LLM grounding & deterministic 5-section Markdown/XML + Joule Studio blueprint (SAP Naming Center + HANA `TUTORIALS_AICORE` KG retrieval, 30 req/min/IP) | None |
+| `/prompt-optimizer-api/optimize` | POST | Authenticated forced-tool-call AI synthesis + optional Developer Memory (`#3476`) + Stage 5 post-LLM verifier & 0–100 scorer (30 req/hr/user) | XSUAA (`authenticated-user`) |
 | `/graph/deleteTableMapping` | POST | Deletes a relational-to-KG mapping | XSUAA + `KnowledgeGraph.Admin` or `Admin` |
 | `/graph/introspectHanaMappingTargets()` | GET | Lists allowlisted non-PII CDS entities, HANA table names, and columns (strips author-only `NamingEntries` columns) | XSUAA + `KnowledgeGraph.Admin` or `Admin` |
 

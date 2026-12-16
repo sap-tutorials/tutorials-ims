@@ -175,4 +175,110 @@ extend service SearchService {
     matchReason          : String;
     score                : Integer;
   };
+
+  /** Analyze and ground a rough SAP developer prompt against the SAP Naming Center,
+      Tranches 1 & 2 approved renames, SAP Developer Knowledge Graph concepts &
+      prerequisites, and published developers.sap.com tutorials/missions (#3477).
+      Anonymous & 0 LLM tokens: ideal for IDE coding agents (Claude Code, Cursor,
+      Cline, Copilot, SAP BAS) that want authoritative SAP naming fixes, Clean Core
+      constraints, verified tutorial citations, and a structured Markdown/XML or
+      Joule Studio blueprint without login friction.
+      @param prompt            Rough developer prompt (1-8,000 chars; secrets redacted).
+      @param targetRuntime     Optional: 'coding-agent' (default) | 'joule-studio' | 'architecture-qa'.
+      @param domains           Optional SAP domain IDs (e.g. ['finance','cx']). Auto-detected if omitted.
+      @param pillars           Optional SAP tech pillar IDs (e.g. ['cap-node','ui5-fe']). Auto-detected if omitted.
+      @param guardrails        Optional governance guardrails (e.g. ['clean-core-tier1','btp-destination-pp','cap-security']).
+      @param jouleSolutionType Optional when targetRuntime='joule-studio': 'joule-skill' | 'ai-agent' | 'agent-extension' | 'n8n-workflow'. */
+  @(requires: 'any')
+  function analyze_and_ground_sap_prompt(
+    prompt            : LargeString,
+    targetRuntime     : String,
+    domains           : array of String,
+    pillars           : array of String,
+    guardrails        : array of String,
+    jouleSolutionType : String
+  ) returns {
+    targetRuntime             : String;
+    synthesisMode             : String;
+    namingFixes               : array of {
+      kind             : String;
+      confidence       : String;
+      matchedText      : String;
+      replacementText  : String;
+      firstMentionText : String;
+      canonicalName    : String;
+      requestId        : String;
+      line             : Integer;
+      column           : Integer;
+      source           : String;
+    };
+    detectedFacets            : {
+      domains               : array of String;
+      pillars               : array of String;
+      recommendedGuardrails : array of String;
+    };
+    appliedFacets             : {
+      domains    : array of String;
+      pillars    : array of String;
+      guardrails : array of String;
+    };
+    concepts                  : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      score       : Decimal;
+      url         : String;
+    };
+    prerequisites             : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      url         : String;
+    };
+    groundedFrom              : array of {
+      slug        : String;
+      title       : String;
+      contentType : String;
+      url         : String;
+      score       : Decimal;
+      summary     : LargeString;
+    };
+    structuredBlueprintMarkdown : LargeString;
+    structuredBlueprintXml      : LargeString;
+    jouleBundle                 : {
+      solutionType      : String;
+      solutionTypeLabel : String;
+      intentBuildPrompt : LargeString;
+      runtimeConfigPack : {
+        name                : String;
+        identifier          : String;
+        description         : LargeString;
+        expertise           : LargeString;
+        instructions        : LargeString;
+        additionalContext   : LargeString;
+        skillHookMcpSpec    : LargeString;
+        routingLintWarnings : array of String;
+      };
+    };
+    variables                 : array of {
+      name         : String;
+      label        : String;
+      defaultValue : String;
+      description  : String;
+    };
+    rationales                : array of {
+      category : String;
+      title    : String;
+      detail   : LargeString;
+    };
+    qualityScore              : {
+      total                     : Integer;
+      grade                     : String;
+      summary                   : String;
+      terminologyHygiene        : Integer;
+      knowledgeGrounding        : Integer;
+      architecturalConstraints  : Integer;
+      actionabilityAndVariables : Integer;
+    };
+  };
 }

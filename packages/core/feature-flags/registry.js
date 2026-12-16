@@ -494,4 +494,12 @@ export const FEATURE_FLAGS = [
     description: 'Enables the requestAccountMerge + confirmAccountMerge actions on DeveloperService. When OFF both actions reject 503. Default OFF (#2641).',
     howToChange: featureFlagUpsert('ACCOUNT_MERGE_ENABLED', 'flag.accountMerge'),
   },
+  // ---- Prompt Optimizer (#3477) ----
+  {
+    key: 'PROMPT_OPTIMIZER_ENABLED', label: 'Prompt Optimizer workbench & MCP tools', category: 'Chat / AI',
+    kind: 'db', imsConfigKey: 'flag.promptOptimizer.enabled',
+    valueType: 'boolean', default: false, issue: '#3477', status: 'dev-only',
+    description: 'Enables the /prompt-optimizer/ workbench, /prompt-optimizer-api/* endpoints, and Hosted MCP Prompt Optimizer tools (analyze_and_ground_sap_prompt, optimize_sap_prompt). DB-driven config (ImsConfig key flag.promptOptimizer.enabled); no env var. Default OFF in PROD; enable on DEV first (#3477).',
+    howToChange: featureFlagUpsert('PROMPT_OPTIMIZER_ENABLED', 'flag.promptOptimizer.enabled'),
+  },
 ];

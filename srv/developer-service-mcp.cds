@@ -239,4 +239,108 @@ extend service DeveloperService {
       conceptName     : String;
     };
   };
+
+  // #3477 Step 5 — Authenticated Full AI Prompt Optimizer MCP tool (/mcp-pat/api & /mcp-auth/api).
+  // Performs ZERO database mutations, so both `read` and `write` PAT scopes (as well as
+  // JWT/IAS OAuth tokens) are allowed, bounded by the 30 req/hr/user rate limit.
+
+  /** Synthesize an authoritative, SAP-grounded, Clean-Core-compliant prompt using
+      SAP Naming Center, SAP Developer Knowledge Graph, verified developers.sap.com
+      tutorials/missions, optional saved Developer Memory (#3476), forced tool-call
+      AI synthesis, and deterministic post-verification (zero hallucinated URLs,
+      auto-fixed deprecated terms, 0-100 quality score). Both `read` and `write`
+      PAT scopes are accepted because zero DB rows are mutated.
+      @param prompt                 Rough developer prompt (1-8,000 chars; secrets redacted).
+      @param targetRuntime          'coding-agent' (default) | 'joule-studio' | 'architecture-qa'.
+      @param domains                Optional SAP domain IDs (e.g. ['finance','cx']).
+      @param pillars                Optional SAP tech pillar IDs (e.g. ['cap-node','ui5-fe']).
+      @param guardrails             Optional guardrails (['clean-core-tier1','btp-destination-pp','cap-security','multitenancy-mtx']).
+      @param includeDeveloperMemory When true and Joule Memory is enabled, inject saved stack preferences.
+      @param jouleWizardJson        Optional JSON string of 4-step Joule Studio Wizard specification. */
+  @(requires: 'authenticated-user')
+  action optimize_sap_prompt(
+    prompt                 : LargeString,
+    targetRuntime          : String,
+    domains                : array of String,
+    pillars                : array of String,
+    guardrails             : array of String,
+    includeDeveloperMemory : Boolean,
+    jouleWizardJson        : LargeString
+  ) returns {
+    synthesisMode            : String;
+    modelName                : String;
+    warning                  : String;
+    targetRuntime            : String;
+    optimizedPromptMarkdown  : LargeString;
+    optimizedPromptXml       : LargeString;
+    jouleBundle              : {
+      solutionType      : String;
+      solutionTypeLabel : String;
+      intentBuildPrompt : LargeString;
+      runtimeConfigPack : {
+        name                : String;
+        identifier          : String;
+        description         : LargeString;
+        expertise           : LargeString;
+        instructions        : LargeString;
+        additionalContext   : LargeString;
+        skillHookMcpSpec    : LargeString;
+        routingLintWarnings : array of String;
+      };
+    };
+    variables                : array of {
+      name         : String;
+      label        : String;
+      defaultValue : String;
+      description  : String;
+    };
+    rationales               : array of {
+      category : String;
+      title    : String;
+      detail   : LargeString;
+    };
+    namingFixes              : array of {
+      kind             : String;
+      confidence       : String;
+      matchedText      : String;
+      replacementText  : String;
+      firstMentionText : String;
+      canonicalName    : String;
+      requestId        : String;
+      line             : Integer;
+      column           : Integer;
+      source           : String;
+    };
+    concepts                 : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      score       : Decimal;
+      url         : String;
+    };
+    prerequisites            : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      url         : String;
+    };
+    groundedFrom             : array of {
+      slug        : String;
+      title       : String;
+      contentType : String;
+      url         : String;
+      score       : Decimal;
+      summary     : LargeString;
+    };
+    qualityScore             : {
+      total                     : Integer;
+      grade                     : String;
+      summary                   : String;
+      terminologyHygiene        : Integer;
+      knowledgeGrounding        : Integer;
+      architecturalConstraints  : Integer;
+      actionabilityAndVariables : Integer;
+    };
+    developerMemoriesApplied : Integer;
+  };
 }

@@ -173,6 +173,7 @@ export default defineConfig({
           { text: 'Khoros community link',            link: '/developers/architecture/khoros-link' },
           { text: 'Knowledge graph',                  link: '/developers/architecture/knowledge-graph' },
           { text: 'Ontology Studio',                  link: '/developers/architecture/ontology-studio' },
+          { text: 'Prompt Optimizer',                 link: '/developers/architecture/prompt-optimizer' },
           { text: 'Observability',                    link: '/developers/architecture/observability' },
           { text: 'Scaling playbook',                 link: '/developers/architecture/scaling-playbook' },
           { text: 'MCP server',                       link: '/developers/architecture/mcp-server' }

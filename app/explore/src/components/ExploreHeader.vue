@@ -138,6 +138,13 @@ function onToInput(e: Event) {
     >
       View Ontology
     </a>
+    <a
+      href="/prompt-optimizer/"
+      class="explore-header__ontology-link"
+      title="Open SAP Prompt Optimizer Workbench"
+    >
+      Prompt Optimizer
+    </a>
     <datalist id="explore-nodes-from">
       <option
         v-for="n in slugSuggestions"

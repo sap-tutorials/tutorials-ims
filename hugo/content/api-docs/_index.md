@@ -30,6 +30,13 @@ Full endpoint inventory + auth scopes: [`docs/developers/operations/testing-endp
 
 These exist and are documented, but require elevated XSUAA scopes (`Tutorial.Author`, `Admin`, `KnowledgeGraph.Admin`, `SuperAdmin`) that are only assigned to internal staff and QA channel authors. If you have the scope and want to script against them, see [`testing-endpoints.md`](https://github.com/sap-tutorials/tutorials-ims/blob/main/docs/developers/operations/testing-endpoints.md) — surfaces include `/admin/*` (`AdminService`), `/admin/analytics/*` (`AnalyticsService`, allowlisted SELECT-only SQL), `/admin/exports/*` (`ExportsService`), `/display/*` (`DisplayService`), `/content/publish` + `/content/rollback` (bearer-token content push), `/graph/publishConcept` + `/graph/unpublishConcept`, and `/author/generateOsVariants`.
 
+## SAP Prompt Optimizer
+
+The **[SAP Prompt Optimizer](/prompt-optimizer/)** transforms rough SAP developer drafts into structured, Clean-Core-compliant, canonically named prompts grounded directly in the SAP Naming Center, the SAP Developer Knowledge Graph, and published `developers.sap.com` tutorials — including a dedicated 4-step guided builder for **SAP Joule Studio** (`Joule Work / <> Develop` Intent Statement + Copy-Ready Runtime Agent & Skill Configuration Pack).
+
+- **[Open SAP Prompt Optimizer Workbench →](/prompt-optimizer/)**
+- **Hosted MCP Tools:** Anonymous `analyze_and_ground_sap_prompt` on `/mcp/search` (0 LLM tokens) and authenticated `optimize_sap_prompt` on `/mcp-pat/api` & `/mcp-auth/api`.
+
 ## SAGE Tutorial Authoring Extension
 
 **SAGE** is our dedicated Visual Studio Code extension for tutorial authors. It streamlines the entire tutorial lifecycle — workspace setup, repository cloning, front matter editing, real-time validation, high-fidelity live preview, quiz-answer editing, QA preview, and promoting tutorials to production.

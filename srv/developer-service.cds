@@ -530,4 +530,96 @@ service DeveloperService {
       conceptName     : String;
     };
   };
+
+  // #3477 Step 5 — internal service-to-service forward target for srv-mcp (/mcp-auth/api),
+  // because tutorials-srv-mcp intentionally does not bind tutorials-aicore.
+  @(requires: 'InternalWrite')
+  action optimizeSapPromptFor(
+    actingSapId            : String,
+    actingOwnerId          : UUID,
+    actorToken             : LargeString,
+    prompt                 : LargeString,
+    targetRuntime          : String,
+    domains                : array of String,
+    pillars                : array of String,
+    guardrails             : array of String,
+    includeDeveloperMemory : Boolean,
+    jouleWizardJson        : LargeString
+  ) returns {
+    synthesisMode            : String;
+    modelName                : String;
+    warning                  : String;
+    targetRuntime            : String;
+    optimizedPromptMarkdown  : LargeString;
+    optimizedPromptXml       : LargeString;
+    jouleBundle              : {
+      solutionType      : String;
+      solutionTypeLabel : String;
+      intentBuildPrompt : LargeString;
+      runtimeConfigPack : {
+        name                : String;
+        identifier          : String;
+        description         : LargeString;
+        expertise           : LargeString;
+        instructions        : LargeString;
+        additionalContext   : LargeString;
+        skillHookMcpSpec    : LargeString;
+        routingLintWarnings : array of String;
+      };
+    };
+    variables                : array of {
+      name         : String;
+      label        : String;
+      defaultValue : String;
+      description  : String;
+    };
+    rationales               : array of {
+      category : String;
+      title    : String;
+      detail   : LargeString;
+    };
+    namingFixes              : array of {
+      kind             : String;
+      confidence       : String;
+      matchedText      : String;
+      replacementText  : String;
+      firstMentionText : String;
+      canonicalName    : String;
+      requestId        : String;
+      line             : Integer;
+      column           : Integer;
+      source           : String;
+    };
+    concepts                 : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      score       : Decimal;
+      url         : String;
+    };
+    prerequisites            : array of {
+      slug        : String;
+      name        : String;
+      description : LargeString;
+      url         : String;
+    };
+    groundedFrom             : array of {
+      slug        : String;
+      title       : String;
+      contentType : String;
+      url         : String;
+      score       : Decimal;
+      summary     : LargeString;
+    };
+    qualityScore             : {
+      total                     : Integer;
+      grade                     : String;
+      summary                   : String;
+      terminologyHygiene        : Integer;
+      knowledgeGrounding        : Integer;
+      architecturalConstraints  : Integer;
+      actionabilityAndVariables : Integer;
+    };
+    developerMemoriesApplied : Integer;
+  };
 }

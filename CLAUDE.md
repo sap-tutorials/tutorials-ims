@@ -76,6 +76,7 @@ Deep dives (do not duplicate here — read the doc when relevant):
 - [docs/developers/architecture/tutorial-pip.md](docs/developers/architecture/tutorial-pip.md) — tutorial Picture-in-Picture pop-out step window (the Steps-header chevron button)
 - [docs/developers/architecture/cross-container-integration.md](docs/developers/architecture/cross-container-integration.md) — reusable HDI↔HDI cross-container playbook (versioned views, grants/synonyms, `@cds.persistence.exists` facades, bootstrap sequencing)
 - [docs/developers/architecture/ontology-studio.md](docs/developers/architecture/ontology-studio.md) — SAP HANA Knowledge Graph Ontology Viewer & Editor (`/ontology/`, dual-mode Public/Sandbox/Admin, TBox/ABox separation, SPARQL 1.1 Scratchpad & AST guard)
+- [docs/developers/architecture/prompt-optimizer.md](docs/developers/architecture/prompt-optimizer.md) — SAP Developers Prompt Optimizer (`/prompt-optimizer/`, dual-tier Anonymous Blueprint + Authenticated AI Synthesis, SAP Naming Center + HANA `TUTORIALS_AICORE` KG grounding, 4-step Joule Studio Guided Flow, Hosted MCP tools across both MTAs)
 - [docs/developers/operations/testing-endpoints.md](docs/developers/operations/testing-endpoints.md) — **canonical UI + API endpoint reference** (services, custom endpoints, auth scopes)
 - [docs/developers/operations/mta-deployment.md](docs/developers/operations/mta-deployment.md) — deploy runbook
 - [docs/developers/operations/rebuild-content-workflow.md](docs/developers/operations/rebuild-content-workflow.md) — three rebuild modes, auto-classify
