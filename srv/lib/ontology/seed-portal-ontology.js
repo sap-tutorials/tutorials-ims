@@ -914,46 +914,69 @@ export async function seedPortalOntology(dbOverride) {
   if (existing) {
     // Non-destructive KGE self-heal (#3503): if CDS was previously seeded when
     // HANA KGE bootstrap failed (e.g. AUTOCOMMIT DDL ON), restore the missing
-    // TBox named graph from the latest persisted OntologyRevisions snapshot.
-    // Never overwrites an existing TBox graph or any CDS rows.
+    // or empty TBox named graph from the latest persisted OntologyRevisions
+    // snapshot. Never overwrites a populated TBox graph or any CDS rows.
+    //
+    // Note: HANA Cloud KGE returns HTTP 200 `{"head":{},"boolean":false}` for
+    // `ASK { GRAPH <missing> { ?s ?p ?o } }` instead of raising "Object does
+    // not exist or is inaccessible" (unlike `FROM <missing>` in SELECT), so we
+    // must inspect the ASK boolean result as well as catching missing-object
+    // errors.
     const tboxIri = existing.tboxGraphIri || CORE_ONTOLOGY_IRI;
     if (isHanaDb(db) && tboxIri) {
       const log = cds.log('portal-ontology');
+      let needsHeal = false;
       try {
-        await kgOntologySparql({
+        const probeRes = await kgOntologySparql({
           db,
           sparql: `ASK { GRAPH <${tboxIri}> { ?s ?p ?o } }`,
           acceptMime: 'application/sparql-results+json',
           isUpdate: false,
         });
+        if (typeof probeRes?.response === 'string' && probeRes.response.trim()) {
+          try {
+            const parsedProbe = JSON.parse(probeRes.response);
+            if (parsedProbe?.boolean === false) {
+              needsHeal = true;
+            } else if (parsedProbe?.boolean !== true) {
+              log.warn('[portal-ontology] KGE TBox ASK probe returned unexpected payload; skipping self-heal');
+            }
+          } catch {
+            log.warn('[portal-ontology] KGE TBox ASK probe returned unparseable JSON; skipping self-heal');
+          }
+        }
       } catch (probeErr) {
         if (/Object does not exist or is inaccessible/i.test(probeErr?.message || '')) {
-          const latestRev = await db.run(
-            SELECT.one
-              .from(OntologyRevisions)
-              .columns('revisionNumber', 'turtleSource')
-              .where({ workspace_ID: existing.ID })
-              .orderBy('revisionNumber desc')
-          );
-          if (latestRev?.turtleSource) {
-            const parsed = parseTurtleToModel(latestRev.turtleSource);
-            if (!parsed.parseError && parsed.store) {
-              const healRes = await syncTboxToHanaKge({
-                db,
-                graphIri: tboxIri,
-                store: parsed.store,
-                log,
-              });
-              return {
-                seeded: false,
-                skipped: true,
-                healedKge: healRes.synced,
-                workspaceId: existing.ID,
-              };
-            }
-          }
+          needsHeal = true;
         } else {
           log.warn(`[portal-ontology] KGE TBox existence probe failed (non-fatal): ${probeErr?.message || probeErr}`);
+        }
+      }
+
+      if (needsHeal) {
+        const latestRev = await db.run(
+          SELECT.one
+            .from(OntologyRevisions)
+            .columns('revisionNumber', 'turtleSource')
+            .where({ workspace_ID: existing.ID })
+            .orderBy('revisionNumber desc')
+        );
+        if (latestRev?.turtleSource) {
+          const parsed = parseTurtleToModel(latestRev.turtleSource);
+          if (!parsed.parseError && parsed.store && parsed.store.size > 0) {
+            const healRes = await syncTboxToHanaKge({
+              db,
+              graphIri: tboxIri,
+              store: parsed.store,
+              log,
+            });
+            return {
+              seeded: false,
+              skipped: true,
+              healedKge: healRes.synced,
+              workspaceId: existing.ID,
+            };
+          }
         }
       }
     }
