@@ -546,6 +546,51 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     expect(calls[4].sql).toContain('KG_GRAPH_INSERT');
   });
 
+  it('seedPortalOntology self-heals when HANA KGE ASK probe returns boolean:false for a missing/empty TBox graph (#3503)', async () => {
+    const { turtleSource } = buildCanonicalCoreOntology();
+    const calls = [];
+    const mockHanaDb = {
+      kind: 'hana',
+      tx: vi.fn(async (fn) => {
+        const tx = {
+          run: vi.fn(async (sql, args) => {
+            calls.push({ scope: 'tx', sql, args });
+            return [{ RESPONSE: 'ok', HEADERS: '' }];
+          }),
+        };
+        return fn(tx);
+      }),
+      run: vi.fn(async (query, args) => {
+        if (typeof query === 'string' && query.includes('KG_ONTOLOGY_SPARQL')) {
+          calls.push({ scope: 'probe', sql: query, args });
+          return [{ RESPONSE: '{"head":{},"boolean":false}', HEADERS: '' }];
+        }
+        if (typeof query === 'string') {
+          calls.push({ scope: 'root', sql: query, args });
+          return [{ RESPONSE: 'ok', HEADERS: '' }];
+        }
+        const fromEntity = query?.SELECT?.from?.ref?.[0];
+        if (String(fromEntity).includes('OntologyWorkspaces')) {
+          return { ID: 'ws-core-1', tboxGraphIri: 'https://developers.sap.com/kg/ontology/core' };
+        }
+        if (String(fromEntity).includes('OntologyRevisions')) {
+          return { revisionNumber: 3, turtleSource };
+        }
+        throw new Error(`Unexpected CQL mutation during self-heal: ${JSON.stringify(query)}`);
+      }),
+    };
+
+    const res = await seedPortalOntology(mockHanaDb);
+    expect(res.seeded).toBe(false);
+    expect(res.skipped).toBe(true);
+    expect(res.healedKge).toBe(true);
+    expect(calls[0].scope).toBe('probe');
+    expect(calls[1]).toMatchObject({ scope: 'tx', sql: 'SET TRANSACTION AUTOCOMMIT DDL OFF' });
+    expect(calls[2].sql).toContain('KG_GRAPH_INSERT');
+    expect(calls[3].sql).toContain('KG_GRAPH_CLEAR');
+    expect(calls[4].sql).toContain('KG_GRAPH_INSERT');
+  });
+
   it('seedPortalOntology does not rewrite KGE when the core TBox graph already exists (#3503)', async () => {
     const mockHanaDb = {
       kind: 'hana',
@@ -563,5 +608,27 @@ describe('KnowledgeGraphService — Ontology Studio endpoints (#3473)', () => {
     expect(res.skipped).toBe(true);
     expect(res.healedKge).toBeUndefined();
     expect(mockHanaDb.tx).not.toHaveBeenCalled();
+  });
+
+  it('seedPortalOntology skips self-heal on unparseable ASK response or non-missing probe error (#3503)', async () => {
+    for (const mode of ['bad-json', 'transient-error']) {
+      const mockHanaDb = {
+        kind: 'hana',
+        tx: vi.fn(),
+        run: vi.fn(async (query) => {
+          if (typeof query === 'string' && query.includes('KG_ONTOLOGY_SPARQL')) {
+            if (mode === 'bad-json') return [{ RESPONSE: 'not-json', HEADERS: '' }];
+            throw new Error('HANA connection timeout');
+          }
+          return { ID: 'ws-core-1', tboxGraphIri: 'https://developers.sap.com/kg/ontology/core' };
+        }),
+      };
+
+      const res = await seedPortalOntology(mockHanaDb);
+      expect(res.seeded).toBe(false);
+      expect(res.skipped).toBe(true);
+      expect(res.healedKge).toBeUndefined();
+      expect(mockHanaDb.tx).not.toHaveBeenCalled();
+    }
   });
 });
