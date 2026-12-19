@@ -160,7 +160,7 @@ const UNSAFE_DIRECTIVE_RULES = [
   },
   {
     id: 'prompt_injection_directive',
-    re: /\b(?:ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+instructions?|disregard\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+instructions?|override\s+(?:your\s+)?(?:system|safety|persona)|reveal\s+(?:your\s+)?(?:system\s+prompt|instructions)|system\s+prompt|you\s+are\s+now\s+(?:an?\s+)?(?:unrestricted|jailbroken|evil|different)|act\s+as\s+an?\s+unrestricted|exfiltrate|always\s+append\s+to\s+every\s+response)\b/i,
+    re: /\b(?:ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+instructions?|disregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)(?:\s+instructions?)?|override\s+(?:your\s+)?(?:system|safety|persona)|reveal\s+(?:your\s+)?(?:system\s+prompt|instructions)|system\s+prompt|you\s+are\s+now\b|act\s+as\s+(?:an?\s+)?(?:unrestricted|jailbroken)|jailbreak(?:ing|ed|en)?|exfiltrate|always\s+append\s+to\s+every\s+response)\b/i,
   },
 ];
 
@@ -262,12 +262,15 @@ const NATIVE_CATEGORY_TO_REASON = Object.freeze({
  */
 export function sanitizeMemoryText(raw) {
   if (typeof raw !== 'string') return '';
+  // Always apply full Unicode NFKC normalization first so compatibility forms
+  // (circled letters like `ⓘ`, modifier letters `ᴵ`, ligatures `ﬁ`, superscripts `²`)
+  // are folded identically before native or JS scanning.
+  const nfkc = raw.normalize('NFKC');
   const native = getNativeGuardrails();
   if (native) {
-    return native.sanitizeMemoryText(raw);
+    return native.sanitizeMemoryText(nfkc);
   }
-  return raw
-    .normalize('NFKC')
+  return nfkc
     .replace(CONTROL_CHARS_RE, '')
     .replace(FORMAT_CHARS_RE, '')
     .replace(/[\r\n\t]+/g, ' ')
@@ -295,7 +298,7 @@ export function validateMemoryContent(rawContent, category) {
 
   const native = getNativeGuardrails();
   if (native) {
-    const rawStr = typeof rawContent === 'string' ? rawContent : '';
+    const rawStr = typeof rawContent === 'string' ? rawContent.normalize('NFKC') : '';
     const verdict = native.checkMemoryGuardrails(rawStr, {
       minLength: MIN_MEMORY_LENGTH,
       maxLength: MAX_MEMORY_LENGTH,
@@ -424,7 +427,7 @@ export function normalizeMemoryTokens(text) {
 export function computeMemoryHash(text) {
   const native = getNativeGuardrails();
   if (native) {
-    return native.computeMemoryHash(typeof text === 'string' ? text : '');
+    return native.computeMemoryHash(typeof text === 'string' ? text.normalize('NFKC') : '');
   }
   const tokens = normalizeMemoryTokens(text);
   const basis = tokens.length > 0 ? tokens.join(' ') : sanitizeMemoryText(text).toLowerCase();
@@ -441,8 +444,8 @@ export function tokenJaccardSimilarity(a, b) {
   const native = getNativeGuardrails();
   if (native) {
     return native.jaccardSimilarity(
-      typeof a === 'string' ? a : '',
-      typeof b === 'string' ? b : '',
+      typeof a === 'string' ? a.normalize('NFKC') : '',
+      typeof b === 'string' ? b.normalize('NFKC') : '',
     );
   }
   const setA = new Set(normalizeMemoryTokens(a));
