@@ -81,7 +81,11 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
     expect(delegated).toContain('/sitemap_*');
     expect(delegated).toContain('/search');
     expect(delegated).toContain(MCP_OAUTH_BASE);
-    expect(delegated).toContain('/img-cdn');
+    // Phase 2b (#3533): public /img-cdn runs in Rust sap-img-cdn with /content/media-access auth;
+    // private-channel media routes always remain delegated to Node for XSUAA role checks.
+    expect(delegated).toContain('/media-qa');
+    expect(delegated).toContain('/media-prerelease');
+    expect(delegated).not.toContain('/img-cdn');
     for (const mcpPrefix of MCP_AUTH_PREFIXES) {
       expect(delegated).toContain(mcpPrefix);
     }
@@ -120,8 +124,10 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
       { id: 'b3', from_path: '/groups.html', to_path: '/missions/', status_code: 301, is_regex: false },
     ]);
 
-    // Phase 2a: img_cdn must stay disabled in Rust so Node handles /content/media-access & ?channel=
-    expect(toml).toMatch(/\[img_cdn\]\s*\r?\nenabled\s*=\s*false/);
+    // Phase 2b (#3533): native Rust img_cdn enabled with pre-cache /content/media-access auth
+    expect(toml).toMatch(/\[img_cdn\]\s*\r?\nenabled\s*=\s*true/);
+    expect(toml).toMatch(/authorize_destination\s*=\s*"srv-api"/);
+    expect(toml).toMatch(/authorize_path\s*=\s*"\/content\/media-access"/);
   });
 
   it('sets safe APPROUTER_RS_BYPASS="true" in .deploy/mta.yaml and mta.yaml, overrides to "false" in deploy/dev.mtaext, and does not ignore approuter-rs.toml', () => {
