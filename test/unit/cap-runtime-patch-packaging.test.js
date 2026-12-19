@@ -67,8 +67,15 @@ describe('CAP runtime patch packaging', () => {
       const runtime = path.resolve(path.dirname(path.resolve(descriptor)), module.path);
       expect(runtime).toBe(path.join(ROOT, 'gen', 'srv'));
       expect(module['build-parameters'].builder).toBe('custom');
-      expect(module['build-parameters'].commands[0]).toBe('npm install --production');
-      const command = module['build-parameters'].commands[1].split(' ');
+      const commands = module['build-parameters'].commands;
+      const prodInstallIndex = commands.findIndex(
+        item => /^npm install\b/.test(item) && /(--production|--omit=dev)\b/.test(item),
+      );
+      const lastInstallIndex = commands.findLastIndex(item => /\bnpm\s+(install|ci)\b/.test(item));
+      const patchIndex = commands.findIndex(item => item.includes('patch-cap-runtime.cjs'));
+      expect(prodInstallIndex).toBeGreaterThanOrEqual(0);
+      expect(patchIndex).toBeGreaterThan(lastInstallIndex);
+      const command = commands[patchIndex].trim().split(/\s+/);
       expect(command[0]).toBe('node');
       expect(path.resolve(runtime, command[1])).toBe(path.join(ROOT, 'scripts', 'patch-cap-runtime.cjs'));
     });
