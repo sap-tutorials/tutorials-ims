@@ -9,6 +9,10 @@
 #   2. `COM_SAP_DEVELOPERS_IMS_TUTORIALS.SLUG` must be lowercase-canonical
 #      (`SELECT COUNT(*) FROM COM_SAP_DEVELOPERS_IMS_TUTORIALS WHERE SLUG <> LOWER(SLUG)` == 0)
 #      because the single-roundtrip LEFT JOIN matches `v.SLUG = c.SLUG`.
+#   3. Rate limiting currently runs in-process per instance (`CAP_EDGE_DISABLE_REDIS_RATE_LIMIT="true"`,
+#      supported by `@sap-tutorials/cap-edge-rs@0.1.2`) because BTP ElastiCache runs Redis 6.x Cluster Mode.
+#      Effective global ceiling is `requests_per_minute * instances`; re-enable distributed Redis
+#      before scaling QA/PROD above 1 instance once upstream `sap-btp-rs` adds Redis 6 + Cluster support.
 
 cache_max_bytes = 67108864
 cache_ttl_secs = 300
@@ -63,8 +67,9 @@ generation_key = "kg:content-cache-generation"
 poll_interval_secs = 5
 invalidate_endpoint = "/_edge/invalidate"
 
-# High-ceiling pre-V8 DDoS/scraper abuse protection (Redis-backed via tutorials-redis-websocket
-# with 150ms fail-open to local governor; keyed on leftmost X-Forwarded-For IP matching
+# High-ceiling pre-V8 DDoS/scraper abuse protection (currently local in-process `governor`
+# per instance via CAP_EDGE_DISABLE_REDIS_RATE_LIMIT="true" in mta.yaml because BTP ElastiCache
+# runs Redis 6.x Cluster Mode; keyed on leftmost X-Forwarded-For IP matching
 # srv/lib/ip-rate-limit.js). Ceilings are set strictly above CAP's trusted tier
 # (DEFAULT_CONFIG.limits * tierMult.trusted = 20x in srv/lib/runtime-config/rate-limit-settings.js)
 # so DB-configurable CAP rate limits remain authoritative for normal/auth/trusted users.

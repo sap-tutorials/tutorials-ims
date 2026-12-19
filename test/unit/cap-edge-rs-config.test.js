@@ -190,7 +190,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
     expect(byPrefix.get('/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.default * trustedMult);
   });
 
-  it('MTA descriptors wire start:edge, copy cap-edge.toml, default CAP_EDGE_RS_BYPASS="true", and override to "false" in deploy/dev.mtaext', () => {
+  it('MTA descriptors wire start:edge, copy cap-edge.toml, disable Redis 6 Cluster RL, default CAP_EDGE_RS_BYPASS="true", and override bypass to "false" in deploy/dev.mtaext', () => {
     const deployMta = loadYaml('.deploy/mta.yaml');
     const rootMta = loadYaml('mta.yaml');
     const devExt = loadYaml('deploy/dev.mtaext');
@@ -217,6 +217,8 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
 
     expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
     expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
+    expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).not.toBe('false');
+    expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).not.toBe('false');
   });
 
   it('srv/admin-service.js invalidates content/edge caches on Tutorials soft-delete and status/visibility updates', () => {
