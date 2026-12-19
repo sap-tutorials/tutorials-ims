@@ -388,6 +388,10 @@ modules:
       # browser, blocking the SAP sister-site iframe embeds we deliberately
       # allow via CSP. Turn the framework injection off so frame-ancestors wins.
       SEND_XFRAMEOPTIONS: false
+      # Rust AppRouter accelerator (#3523 PR 2/3). Safe default is bypassed ("true")
+      # for QA/PROD until DEV soak passes; deploy/dev.mtaext overrides to "false".
+      # Instant rollback: `cf set-env tutorials-approuter APPROUTER_RS_BYPASS true && cf restart`.
+      APPROUTER_RS_BYPASS: "true"
     provides:
       # Self-provided property set so the gameboard-api destination require
       # below resolves under mbt strict validation. gameboard-api fronts a
