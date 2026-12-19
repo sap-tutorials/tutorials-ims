@@ -113,6 +113,17 @@ const targets = [
   },
 ];
 
+const BASE_EXTERNALS = [
+  '@sap/*',
+  '@cap-js/*',
+  '@sap-ai-sdk/*',
+  '@sap-tutorials/cap-native',
+  'node:*',
+  'hdb',
+  '@sap/hana-client',
+  'cheerio',
+];
+
 for (const t of targets) {
   esbuild.buildSync({
     entryPoints: [t.entry],
@@ -122,13 +133,7 @@ for (const t of targets) {
     format: 'esm',
     alias: workspaceAliases,
     external: [
-      '@sap/*',
-      '@cap-js/*',
-      '@sap-ai-sdk/*',
-      'node:*',
-      'hdb',
-      '@sap/hana-client',
-      'cheerio',
+      ...BASE_EXTERNALS,
       ...(t.extraExternal || []),
     ],
     banner: {
@@ -194,13 +199,7 @@ for (const t of qaTargets) {
     format: 'esm',
     alias: workspaceAliases,
     external: [
-      '@sap/*',
-      '@cap-js/*',
-      '@sap-ai-sdk/*',
-      'node:*',
-      'hdb',
-      '@sap/hana-client',
-      'cheerio',
+      ...BASE_EXTERNALS,
       ...(t.extraExternal || []),
     ],
     banner: {
@@ -249,15 +248,7 @@ for (const t of mcpTargets) {
     platform: 'node',
     format: 'esm',
     alias: workspaceAliases,
-    external: [
-      '@sap/*',
-      '@cap-js/*',
-      '@sap-ai-sdk/*',
-      'node:*',
-      'hdb',
-      '@sap/hana-client',
-      'cheerio',
-    ],
+    external: [...BASE_EXTERNALS],
     banner: {
       js: "import { createRequire as __cjsBundleRequire } from 'module'; const require = __cjsBundleRequire(import.meta.url);",
     },
@@ -290,15 +281,7 @@ for (const t of sageTargets) {
     platform: 'node',
     format: 'esm',
     alias: workspaceAliases,
-    external: [
-      '@sap/*',
-      '@cap-js/*',
-      '@sap-ai-sdk/*',
-      'node:*',
-      'hdb',
-      '@sap/hana-client',
-      'cheerio',
-    ],
+    external: [...BASE_EXTERNALS],
     banner: {
       js: "import { createRequire as __cjsBundleRequire } from 'module'; const require = __cjsBundleRequire(import.meta.url);",
     },

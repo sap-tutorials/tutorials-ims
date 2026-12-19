@@ -7,6 +7,48 @@
 // BEFORE any row is written to HANA. Zero IO, zero external dependencies.
 
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function getNativeGuardrails() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    if (
+      mod
+      && typeof mod.sanitizeMemoryText === 'function'
+      && typeof mod.checkMemoryGuardrails === 'function'
+      && typeof mod.computeMemoryHash === 'function'
+      && typeof mod.jaccardSimilarity === 'function'
+    ) {
+      _nativeCache = mod;
+    } else {
+      _nativeCache = null;
+    }
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override native addon resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeMemoryGuardrailsLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeMemoryGuardrailsActiveForTest() {
+  return getNativeGuardrails() !== null;
+}
 
 export const MEMORY_CATEGORIES = Object.freeze([
   'tech_stack',
@@ -197,6 +239,20 @@ function hasPaymentCardNumber(text) {
   return false;
 }
 
+const NATIVE_CATEGORY_PRIORITY = Object.freeze({
+  length: 0,
+  secret: 1,
+  pii: 2,
+  prompt_injection: 3,
+});
+
+const NATIVE_CATEGORY_TO_REASON = Object.freeze({
+  length: 'invalid_length',
+  secret: 'secret_detected',
+  pii: 'pii_detected',
+  prompt_injection: 'unsafe_directive',
+});
+
 /**
  * Normalize Unicode (NFKC — collapses fullwidth lookalikes like `＜system＞`),
  * strip ASCII control and Unicode format/zero-width/bidi characters, and
@@ -206,6 +262,10 @@ function hasPaymentCardNumber(text) {
  */
 export function sanitizeMemoryText(raw) {
   if (typeof raw !== 'string') return '';
+  const native = getNativeGuardrails();
+  if (native) {
+    return native.sanitizeMemoryText(raw);
+  }
   return raw
     .normalize('NFKC')
     .replace(CONTROL_CHARS_RE, '')
@@ -230,6 +290,38 @@ export function validateMemoryContent(rawContent, category) {
       reasonCode: 'invalid_category',
       ruleId: 'invalid_category',
       userMessage: USER_MESSAGES.invalid_category,
+    };
+  }
+
+  const native = getNativeGuardrails();
+  if (native) {
+    const rawStr = typeof rawContent === 'string' ? rawContent : '';
+    const verdict = native.checkMemoryGuardrails(rawStr, {
+      minLength: MIN_MEMORY_LENGTH,
+      maxLength: MAX_MEMORY_LENGTH,
+      blockSecrets: true,
+      blockPii: true,
+      blockPromptInjection: true,
+      checkHighEntropy: true,
+      checkPaymentCards: true,
+    });
+    if (verdict.allowed) {
+      return { ok: true, sanitized: verdict.sanitized, category };
+    }
+    const violations = Array.isArray(verdict.violations) ? verdict.violations : [];
+    let primary = violations[0];
+    for (let i = 1; i < violations.length; i++) {
+      const curPrio = NATIVE_CATEGORY_PRIORITY[violations[i].category] ?? 99;
+      const bestPrio = NATIVE_CATEGORY_PRIORITY[primary.category] ?? 99;
+      if (curPrio < bestPrio) primary = violations[i];
+    }
+    const reasonCode = (primary && NATIVE_CATEGORY_TO_REASON[primary.category]) || 'unsafe_directive';
+    const ruleId = primary?.ruleId || verdict.reasons?.[0] || reasonCode;
+    return {
+      ok: false,
+      reasonCode,
+      ruleId,
+      userMessage: USER_MESSAGES[reasonCode] || USER_MESSAGES.unsafe_directive,
     };
   }
 
@@ -330,6 +422,10 @@ export function normalizeMemoryTokens(text) {
  * @returns {string} 64-char hex digest
  */
 export function computeMemoryHash(text) {
+  const native = getNativeGuardrails();
+  if (native) {
+    return native.computeMemoryHash(typeof text === 'string' ? text : '');
+  }
   const tokens = normalizeMemoryTokens(text);
   const basis = tokens.length > 0 ? tokens.join(' ') : sanitizeMemoryText(text).toLowerCase();
   return crypto.createHash('sha256').update(basis, 'utf8').digest('hex');
@@ -342,6 +438,13 @@ export function computeMemoryHash(text) {
  * @returns {number}
  */
 export function tokenJaccardSimilarity(a, b) {
+  const native = getNativeGuardrails();
+  if (native) {
+    return native.jaccardSimilarity(
+      typeof a === 'string' ? a : '',
+      typeof b === 'string' ? b : '',
+    );
+  }
   const setA = new Set(normalizeMemoryTokens(a));
   const setB = new Set(normalizeMemoryTokens(b));
   if (setA.size === 0 && setB.size === 0) return 1;

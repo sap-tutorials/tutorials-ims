@@ -12,10 +12,38 @@
 //      and injects explicit FROM <tboxGraphIri> + FROM <aboxGraphIri>.
 //   4. Enforces LIMIT <= 100 on root and nested subqueries, and caps OFFSET <= 10,000.
 
+import { createRequire } from 'node:module';
 import sparqljs from 'sparqljs';
 import { IRI_RE } from './constants.js';
 
 const { Parser: SparqlParser, Generator: SparqlGenerator } = sparqljs;
+const _require = createRequire(import.meta.url);
+
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function getNativeSparqlGuard() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.validateReadonlySparql === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeSparqlGuardLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeSparqlGuardActiveForTest() {
+  return getNativeSparqlGuard() !== null;
+}
 
 const ALLOWED_QUERY_TYPES = new Set(['SELECT', 'ASK', 'CONSTRUCT']);
 export const MAX_PUBLIC_SPARQL_LIMIT = 100;
@@ -143,6 +171,46 @@ export function guardPublicSparql({
 
   const allowedGraphs = new Set([tboxGraphIri]);
   if (aboxGraphIri) allowedGraphs.add(aboxGraphIri);
+
+  // Fast native Rust spargebra AST pre-filter (#3523): rejects UPDATE mutations,
+  // DESCRIBE queries, SERVICE federation (anywhere in algebra), and syntax errors
+  // in microseconds before sparqljs AST walking + FROM rewriting.
+  // NOTE: maxLimit is intentionally omitted here because guardPublicSparql CLAMPS
+  // excessive LIMIT > maxLimit down to maxLimit rather than rejecting it.
+  const native = getNativeSparqlGuard();
+  if (native) {
+    const nativeRes = native.validateReadonlySparql(query, {
+      allowServiceFederation: false,
+      allowAsk: true,
+      allowConstruct: true,
+      allowDescribe: false,
+    });
+    if (!nativeRes.valid) {
+      if (nativeRes.hasServiceClause) {
+        throw new SparqlGuardError(
+          'SPARQL SERVICE federation is not permitted on the public endpoint.',
+          'SPARQL_SERVICE_FORBIDDEN'
+        );
+      }
+      if (nativeRes.queryKind && !ALLOWED_QUERY_TYPES.has(nativeRes.queryKind)) {
+        throw new SparqlGuardError(
+          `SPARQL ${String(nativeRes.queryKind)} queries are not permitted on the public endpoint (allowed: SELECT, ASK, CONSTRUCT).`,
+          'SPARQL_QUERY_TYPE_FORBIDDEN'
+        );
+      }
+      const reason = String(nativeRes.reason || '');
+      if (/update statements are not allowed/i.test(reason)) {
+        throw new SparqlGuardError(
+          'SPARQL UPDATE / mutation operations are not permitted on the public endpoint.',
+          'SPARQL_UPDATE_FORBIDDEN'
+        );
+      }
+      throw new SparqlGuardError(
+        `SPARQL syntax error: ${reason || 'Invalid SPARQL query'}`,
+        'SPARQL_SYNTAX_ERROR'
+      );
+    }
+  }
 
   let parsed;
   try {
