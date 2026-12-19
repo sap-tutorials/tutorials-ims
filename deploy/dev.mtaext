@@ -9,10 +9,11 @@ extends: tutorials-ims
 # guard; see .deploy/mta.yaml parameters).
 parameters:
   gameboard-url: https://tutorial-system-dev-gameboard-srv.cfapps.eu10-005.hana.ondemand.com
-  # DEV host for the separately-deployed tutorials-mcp MTA's tutorials-srv-mcp app.
-  # Naming scheme: tutorial-system-dev-<cf-app-name> where cf-app-name=tutorials-srv-mcp.
+  # DEV host for the pure-Rust tutorials-mcp-rs microservice (#3531 DEV soak;
+  # prod.mtaext remains on Node tutorials-srv-mcp until DEV soak is signed off).
+  # Naming scheme: tutorial-system-dev-<cf-app-name> where cf-app-name=tutorials-mcp-rs.
   # Overrides the invalid base placeholder so the approuter's srv-mcp-api destination resolves.
-  srv-mcp-url: https://tutorial-system-dev-tutorials-srv-mcp.cfapps.eu10-005.hana.ondemand.com
+  srv-mcp-url: https://tutorial-system-dev-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv
