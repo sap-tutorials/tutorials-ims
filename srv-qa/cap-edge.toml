@@ -19,7 +19,8 @@ load_shed_retry_after_secs = 5
 enabled = false
 invalidate_endpoint = "/_edge/invalidate"
 
-# High-ceiling pre-V8 abuse protection (leftmost X-Forwarded-For IP keying).
+# High-ceiling pre-V8 abuse protection (local in-process `governor` per instance via
+# CAP_EDGE_DISABLE_REDIS_RATE_LIMIT="true" in mta.yaml; leftmost X-Forwarded-For IP keying).
 [[rate_limits]]
 path_prefix = "/content/tutorials/"
 requests_per_minute = 3000
