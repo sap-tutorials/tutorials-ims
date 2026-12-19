@@ -28,7 +28,6 @@ delegate_prefixes = [
   "/mcp-admin",
   "/media-qa",
   "/media-prerelease",
-  "/img-cdn",
 ]
 
 # Route-scoped 'unsafe-eval' CSP grant for /devtoberfest/* selfie background removal
@@ -69,12 +68,13 @@ to_path = "/missions/"
 status_code = 301
 is_regex = false
 
-# Phase 2b (#3533): Pre-wired authorization parity with approuter/lib/img-cdn-handler.js.
-# Requires @sap-tutorials/approuter-rs >= 0.1.3 before flipping `enabled = true` and removing
-# `"/img-cdn"` from `delegate_prefixes` above. Private-channel paths (`/media-qa`,
+# Phase 2b (#3533): Active with @sap-tutorials/approuter-rs >= 0.1.3.
+# Calls GET /content/media-access?u=... BEFORE any Moka cache lookup, handles
+# privateChannel / fallbackChannel 302 redirects, cacheable=false bypass, and
+# mayPersist=false heal suppression. Private-channel paths (`/media-qa`,
 # `/media-prerelease`) ALWAYS remain delegated to Node for XSUAA session role checks.
 [img_cdn]
-enabled = false
+enabled = true
 store_destination = "srv-api"
 authorize_destination = "srv-api"
 authorize_path = "/content/media-access"

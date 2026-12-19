@@ -9,10 +9,10 @@
 #   2. `COM_SAP_DEVELOPERS_IMS_TUTORIALS.SLUG` must be lowercase-canonical
 #      (`SELECT COUNT(*) FROM COM_SAP_DEVELOPERS_IMS_TUTORIALS WHERE SLUG <> LOWER(SLUG)` == 0)
 #      because the single-roundtrip LEFT JOIN matches `v.SLUG = c.SLUG`.
-#   3. Rate limiting currently runs in-process per instance (`CAP_EDGE_DISABLE_REDIS_RATE_LIMIT="true"`,
-#      supported by `@sap-tutorials/cap-edge-rs@0.1.2`) because BTP ElastiCache runs Redis 6.x Cluster Mode.
-#      Effective global ceiling is `requests_per_minute * instances`; re-enable distributed Redis
-#      before scaling QA/PROD above 1 instance once upstream `sap-btp-rs` adds Redis 6 + Cluster support.
+#   3. Distributed Redis rate limiting is supported on BTP Redis 6.x Cluster Mode as of
+#      `@sap-tutorials/cap-edge-rs@0.1.3` (atomic Lua EVAL + `cluster-async` auto-detection).
+#      Base `.deploy/mta.yaml` keeps `CAP_EDGE_DISABLE_REDIS_RATE_LIMIT="true"` until DEV soak
+#      passes (`deploy/dev.mtaext` overrides to `"false"`).
 
 cache_max_bytes = 67108864
 cache_ttl_secs = 300
@@ -52,6 +52,44 @@ bypass_status_values = ["INACTIVE"]
 
 [blob_routes.response_headers]
 Link = "</tutorials/{key}.md>; rel=\"alternate\"; type=\"text/markdown\""
+
+# Public content-pages HTML/XML/text BLOB fast-path (#3533, @sap-tutorials/cap-edge-rs >= 0.1.3).
+# Fixed allow-list mirrors packages/core/page-key-map.js (guarded by
+# test/unit/edge-config-track4-parity.test.js). Unmapped paths and HANA misses pass through
+# to CAP so baked page-fallback snapshots (X-Content-Source: fallback) and styled 404s stay intact.
+[[blob_routes]]
+path_prefix = "/content/pages/"
+table = "COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT"
+fallback_table = "COM_SAP_DEVELOPERS_IMS_CONTENTFILES"
+fallback_version_column = "VERSION"
+key_column = "SLUG"
+blob_column = "CONTENT"
+hash_column = "CONTENTHASH"
+mime_column = "MIMETYPE"
+stored_gzip = true
+lowercase_canonical_redirect = false
+passthrough_on_miss = true
+
+[blob_routes.key_map]
+"/" = "page-index"
+"/browse/" = "page-browse"
+"/tutorial-navigator/" = "page-tutorial-navigator"
+"/developer-advocates/" = "page-developer-advocates"
+"/devtoberfest/" = "page-devtoberfest"
+"/teched/" = "page-teched"
+"/teched/schedule/" = "page-teched-schedule"
+"/teched/calendar/" = "page-teched-calendar"
+"/ai/" = "page-ai"
+"/build/" = "page-build"
+"/connect/" = "page-connect"
+"/integrate/" = "page-integrate"
+"/learn/" = "page-learn"
+"/model/" = "page-model"
+"/operate/" = "page-operate"
+"/sitemap.xml" = "page-sitemap.xml"
+"/index.xml" = "page-index.xml"
+"/llms.txt" = "page-llms.txt"
+"/llms-full.txt" = "page-llms-full.txt"
 
 # Cross-instance cache-generation coherence (#1621): polls cds-caching's real HANA table
 # `PLUGIN_CDS_CACHING_CACHESTORE` (plugin.cds_caching.CacheStore) under Keyv's namespaced

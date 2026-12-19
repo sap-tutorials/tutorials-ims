@@ -119,9 +119,13 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
     expect(cfg.cache_ttl_secs).toBe(300);
     expect(cfg.max_concurrent_db_reads).toBe(32);
 
-    // Exactly one BLOB route (/content/tutorials/); /content/pages/ stays passthrough
-    expect(cfg.blob_routes).toHaveLength(1);
+    // Two BLOB routes: /content/tutorials/ and allow-listed /content/pages/ (#3533, v0.1.3)
+    expect(cfg.blob_routes).toHaveLength(2);
     const route = cfg.blob_routes[0];
+    const pagesRoute = cfg.blob_routes[1];
+    expect(pagesRoute.path_prefix).toBe('/content/pages/');
+    expect(pagesRoute.passthrough_on_miss).toBe(true);
+    expect(pagesRoute.stored_gzip).toBe(true);
     expect(route.path_prefix).toBe('/content/tutorials/');
     expect(route.table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT');
     expect(route.fallback_table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTFILES');
@@ -217,8 +221,9 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
 
     expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
     expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
-    expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).not.toBe('false');
-    expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).not.toBe('false');
+    // DEV soak enables distributed Redis 6 Cluster Mode rate limiting (#3533, cap-edge-rs >= 0.1.3)
+    expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).toBe('false');
+    expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).toBe('false');
   });
 
   it('srv/admin-service.js invalidates content/edge caches on Tutorials soft-delete and status/visibility updates', () => {
