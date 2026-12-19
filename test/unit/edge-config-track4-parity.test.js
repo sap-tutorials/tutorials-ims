@@ -16,16 +16,21 @@ function parseKeyMap(tomlText) {
 }
 
 describe('Track 4 edge & img-cdn config parity (#3533)', () => {
-  it('keeps live srv/cap-edge.toml /content/pages/ key_map 100% in sync with packages/core/page-key-map.js', () => {
+  it('keeps live srv/cap-edge.toml /content/pages/ key_map in sync with HTML IN_SCOPE_PAGES and passes XML/text feeds through to CAP', () => {
     const raw = fs.readFileSync(path.join(ROOT, 'srv/cap-edge.toml'), 'utf-8');
     expect(raw).toContain('path_prefix = "/content/pages/"');
     expect(raw).toContain('passthrough_on_miss = true');
 
     const parsedEntries = parseKeyMap(raw);
-    const expected = new Map(IN_SCOPE_PAGES.map((p) => [p.route, p.key]));
-    expect(parsedEntries.size).toBe(expected.size);
-    for (const [route, key] of expected) {
-      expect(parsedEntries.get(route)).toBe(key);
+    const htmlPages = IN_SCOPE_PAGES.filter((p) => p.mimeType === 'text/html');
+    const nonHtmlPages = IN_SCOPE_PAGES.filter((p) => p.mimeType !== 'text/html');
+
+    expect(parsedEntries.size).toBe(htmlPages.length);
+    for (const p of htmlPages) {
+      expect(parsedEntries.get(p.route)).toBe(p.key);
+    }
+    for (const p of nonHtmlPages) {
+      expect(parsedEntries.has(p.route)).toBe(false);
     }
   });
 
