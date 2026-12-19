@@ -1,0 +1,50 @@
+# Declarative configuration for @sap-tutorials/cap-edge-rs on tutorials-srv-qa (#3523 PR 3/3).
+# Copied into gen/srv-qa/cap-edge.toml during MTA build.
+# Uses the QA HDI container namespace (db-qa/schema.cds -> com.sap.developers.ims.qa).
+# Set CAP_EDGE_RS_BYPASS=true to exec `npx cds-serve` directly on $PORT with zero redeploy.
+
+cache_max_bytes = 67108864
+cache_ttl_secs = 300
+max_concurrent_db_reads = 32
+load_shed_retry_after_secs = 5
+
+[[blob_routes]]
+path_prefix = "/content/tutorials/"
+table = "COM_SAP_DEVELOPERS_IMS_QA_CONTENTCURRENT"
+fallback_table = "COM_SAP_DEVELOPERS_IMS_QA_CONTENTFILES"
+fallback_version_column = "VERSION"
+key_column = "SLUG"
+blob_column = "CONTENT"
+hash_column = "CONTENTHASH"
+mime_column = "MIMETYPE"
+stored_gzip = true
+lowercase_canonical_redirect = false
+passthrough_prefixes = ["group-", "mission-", "concept-", "topic-", "puzzle-", "channel-", "__"]
+passthrough_suffixes = [".md", ".html", "/provenance", "/skill"]
+passthrough_accept_types = ["text/markdown"]
+visibility_table = "COM_SAP_DEVELOPERS_IMS_QA_TUTORIALS"
+visibility_key_column = "SLUG"
+visibility_column = "VISIBILITY"
+bypass_visibility_values = ["ROLE_GATED"]
+status_column = "STATUS"
+bypass_status_values = ["INACTIVE"]
+
+[blob_routes.response_headers]
+Link = "</tutorials/{key}.md>; rel=\"alternate\"; type=\"text/markdown\""
+
+# tutorials-srv-qa does not bind cds-caching / CDS_CACHING_CACHE, so disable the HANA
+# poller while keeping loopback-only POST /_edge/invalidate active for 0ms invalidation
+# from bumpCacheGeneration() on QA publishes and rollbacks.
+[coherence]
+enabled = false
+invalidate_endpoint = "/_edge/invalidate"
+
+[[rate_limits]]
+path_prefix = "/content/"
+requests_per_minute = 3000
+burst = 300
+
+[[rate_limits]]
+path_prefix = "/"
+requests_per_minute = 3600
+burst = 360

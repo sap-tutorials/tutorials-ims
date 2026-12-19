@@ -1,0 +1,91 @@
+# Declarative configuration for @sap-tutorials/cap-edge-rs on tutorials-srv (#3523 PR 3/3).
+# Copied into gen/srv/cap-edge.toml during MTA build.
+# Set CAP_EDGE_RS_BYPASS=true to exec `npx cds-serve` directly on $PORT with zero redeploy.
+
+cache_max_bytes = 67108864
+cache_ttl_secs = 300
+max_concurrent_db_reads = 32
+load_shed_retry_after_secs = 5
+
+# Public tutorial HTML BLOB fast-path (zero gunzip, off-heap moka cache, single-roundtrip
+# LEFT JOIN visibility + status guard).
+# NOTE: /content/pages/ is intentionally left passthrough to CAP because pageServeHandler
+# transforms paths through pageKeyForPath() (e.g. "/" -> "page-index", "/sitemap.xml" ->
+# "page-sitemap-xml") rather than direct raw path keys.
+[[blob_routes]]
+path_prefix = "/content/tutorials/"
+table = "COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT"
+fallback_table = "COM_SAP_DEVELOPERS_IMS_CONTENTFILES"
+fallback_version_column = "VERSION"
+key_column = "SLUG"
+blob_column = "CONTENT"
+hash_column = "CONTENTHASH"
+mime_column = "MIMETYPE"
+stored_gzip = true
+# Keep false so mixed-case bookmarks miss ContentCurrent (lowercase canonical) and fall
+# through to CAP serveHandler, which emits 301 Location: /tutorials/<lower> instead of
+# exposing internal /content/tutorials/<lower>.
+lowercase_canonical_redirect = false
+passthrough_prefixes = ["group-", "mission-", "concept-", "topic-", "puzzle-", "channel-", "__"]
+passthrough_suffixes = [".md", ".html", "/provenance", "/skill"]
+passthrough_accept_types = ["text/markdown"]
+visibility_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALS"
+visibility_key_column = "SLUG"
+visibility_column = "VISIBILITY"
+bypass_visibility_values = ["ROLE_GATED"]
+status_column = "STATUS"
+bypass_status_values = ["INACTIVE"]
+
+[blob_routes.response_headers]
+Link = "</tutorials/{key}.md>; rel=\"alternate\"; type=\"text/markdown\""
+
+# Cross-instance cache-generation coherence (#1621): polls cds-caching HANA table every 5s
+# and exposes loopback-only POST /_edge/invalidate for 0ms same-instance invalidation from
+# packages/content/content-cache-coherence.js#bumpCacheGeneration().
+[coherence]
+enabled = true
+table = "CDS_CACHING_CACHE"
+key_column = "ID"
+value_column = "VALUE"
+generation_key = "content-cache-generation"
+poll_interval_secs = 5
+invalidate_endpoint = "/_edge/invalidate"
+
+# High-ceiling pre-V8 DDoS/scraper abuse protection (Redis-backed via tutorials-redis-websocket
+# with 150ms fail-open to local governor). Ceilings are deliberately set above CAP's trusted
+# tier (DEFAULT_CONFIG.limits * tierMult.trusted = 20x in srv/lib/runtime-config/rate-limit-settings.js)
+# so DB-configurable CAP rate limits stay authoritative for normal/auth/trusted users.
+[[rate_limits]]
+path_prefix = "/content/"
+requests_per_minute = 3000
+burst = 300
+
+[[rate_limits]]
+path_prefix = "/build/"
+requests_per_minute = 3000
+burst = 200
+
+[[rate_limits]]
+path_prefix = "/graph/"
+requests_per_minute = 1500
+burst = 120
+
+[[rate_limits]]
+path_prefix = "/search/"
+requests_per_minute = 1500
+burst = 120
+
+[[rate_limits]]
+path_prefix = "/prompt-optimizer-api/"
+requests_per_minute = 900
+burst = 60
+
+[[rate_limits]]
+path_prefix = "/feedback/"
+requests_per_minute = 900
+burst = 60
+
+[[rate_limits]]
+path_prefix = "/"
+requests_per_minute = 3600
+burst = 360

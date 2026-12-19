@@ -155,9 +155,11 @@ modules:
     build-parameters:
       builder: custom
       commands:
+        - cp ../../srv/cap-edge.toml ./cap-edge.toml
         - npm install --production
         - node ../../scripts/patch-cap-runtime.cjs
     parameters:
+      command: npm run start:edge
       # Bumped 1024M→2048M: the 1GB container OOM-crashed (V8 heap-limit
       # SIGABRT, exit 134) under concurrent load, crash-looping the single
       # instance and failing every in-flight request. Node auto-sizes its heap
@@ -193,6 +195,11 @@ modules:
       # Actions:write + Contents:write for this path to succeed; see
       # docs/developers/operations/github-app-setup.md.
       USE_GITHUB_APP: 'false'
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Mirrors .deploy/mta.yaml safe
+      # default ("true" for QA/PROD); deploy/dev.mtaext overrides to "false" for DEV soak.
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana"
+      CAP_READINESS_PATH: "/health/ready"
       # NOTE: CONTENT_API_KEY, GITHUB_DISPATCH_TOKEN, SMTP_HOST/PORT/USER/FROM
       # and REBUILD_TARGET_ENV used to live here. All resolved from the BTP
       # Credential Store now (via srv/lib/secret-resolver.js) or TenantSettings
@@ -217,7 +224,12 @@ modules:
   - name: tutorials-srv-qa
     type: nodejs
     path: gen/srv-qa
+    build-parameters:
+      builder: custom
+      commands:
+        - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
     parameters:
+      command: npm run start:edge
       # 2048M: parity with tutorials-srv and with .deploy/mta.yaml. See #1932 /
       # #1893 — the QA content-publish commit OOM-crashed srv-qa (exit 134) at
       # lower ceilings. Keep this in sync with .deploy/mta.yaml (deploy-authoritative).
@@ -237,6 +249,11 @@ modules:
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
       USE_GITHUB_APP: 'false'
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Mirrors .deploy/mta.yaml safe
+      # default ("true" for QA/PROD); deploy/dev.mtaext overrides to "false" for DEV soak.
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana-qa"
+      CAP_READINESS_PATH: "/health/ready"
     provides:
       - name: srv-qa-api
         properties:

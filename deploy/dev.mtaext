@@ -40,9 +40,19 @@ modules:
       # A2A agent card tokenUrl derivation (srv/lib/runtime-config/a2a-settings.js reads XSUAA_MCP_URL) — #2593
       XSUAA_MCP_URL: https://atxgsg7zi.accounts.ondemand.com
       MCP_ISSUER_KIND: ias
+      # Enable Rust CAP data-plane edge accelerator on DEV for soak testing (#3523 PR 3/3).
+      # Base .deploy/mta.yaml keeps CAP_EDGE_RS_BYPASS="true" for QA/PROD.
+      # Flip this back to "true" for a durable rollback across subsequent DEV deploys.
+      CAP_EDGE_RS_BYPASS: "false"
       # NOTE: KG_PATH_V2_ENABLED moved to DB-driven config (ImsConfig
       # flag.kg.pathV2, issue #2060). Enable it for DEV from the Admin UI /
       # setFeatureFlag action instead of pinning an env override here.
+
+  - name: tutorials-srv-qa
+    properties:
+      # Enable Rust CAP data-plane edge accelerator on DEV QA channel for soak testing (#3523 PR 3/3).
+      # Base .deploy/mta.yaml keeps CAP_EDGE_RS_BYPASS="true" for QA/PROD.
+      CAP_EDGE_RS_BYPASS: "false"
 
   - name: tutorials-approuter
     parameters:
