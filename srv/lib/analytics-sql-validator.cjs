@@ -4,6 +4,60 @@ const MAX_LEN = 16384
 // node-sql-parser is stateless: a single Parser instance is safe to share across calls.
 const parser = new Parser()
 
+let _nativeCache // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => require('@sap-tutorials/cap-native')
+
+function getNativeSqlValidator() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null
+  if (_nativeCache !== undefined) return _nativeCache
+  try {
+    const mod = _nativeLoader()
+    _nativeCache = mod && typeof mod.validateSelectSql === 'function' ? mod : null
+  } catch {
+    _nativeCache = null
+  }
+  return _nativeCache
+}
+
+function _setNativeSqlValidatorLoaderForTest(loader = null) {
+  _nativeCache = undefined
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => require('@sap-tutorials/cap-native')
+}
+
+function _isNativeSqlValidatorActiveForTest() {
+  return getNativeSqlValidator() !== null
+}
+
+function mapNativeSqlRejection(reason) {
+  const msg = String(reason || '')
+  if (/single SQL statement/i.test(msg)) {
+    return new Error('Only a single statement is allowed')
+  }
+  if (/Only read-only SELECT|Data-modifying|SELECT \.\.\. INTO|Row-locking/i.test(msg)) {
+    return new Error('Only SELECT statements are allowed')
+  }
+  if (/blocked schema/i.test(msg)) {
+    return new Error('Schema-qualified tables are not in the analytics allowlist')
+  }
+  if (/not in the allowed tables list/i.test(msg)) {
+    const m = msg.match(/Table '([^']+)'/)
+    const tableName = m ? m[1] : ''
+    if (tableName.includes('.')) {
+      return new Error('Schema-qualified tables are not in the analytics allowlist')
+    }
+    return new Error(`Table '${tableName}' is not in the analytics allowlist`)
+  }
+  if (/SQL input is empty|contains no statements/i.test(msg)) {
+    return new Error('SQL is empty or missing')
+  }
+  // Dialect-specific parse errors fall through to node-sql-parser so MySQL-dialect
+  // queries accepted by AnalyticsService are not falsely rejected, while genuine
+  // syntax errors still throw `SQL parse error: ...`.
+  return null
+}
+
 // Whitelisted HANA scalar/aggregate functions for analytics queries.
 // Identifiers compared upper-case against AST function names. Any function
 // not in this set causes validation to fail — closes the gap that previously
@@ -60,6 +114,28 @@ function validateSelect(sql, allowedTableNames) {
   // Deliberately strict: rejecting a literal '--' is safer than risking a missed comment injection.
   if (sql.includes('--') || sql.includes('/*')) {
     throw new Error('SQL comments are not allowed')
+  }
+
+  // Fast native Rust sqlparser AST pre-check (#3523): rejects DDL/DML, stacked
+  // multi-statement queries, blocked system schemas, data-modifying CTEs,
+  // SELECT ... INTO, FOR UPDATE/SHARE, and non-allowlisted tables in microseconds
+  // before node-sql-parser runs. The full node-sql-parser walk below ALWAYS still
+  // executes on passing queries to enforce ALLOWED_FUNCTIONS (e.g. os_command()),
+  // DENIED_BARE_IDENTIFIERS, selectedColumns extraction, and canonical sqlify().
+  const native = getNativeSqlValidator()
+  if (native) {
+    const allowedTables = allowedTableNames && typeof allowedTableNames[Symbol.iterator] === 'function'
+      ? [...allowedTableNames]
+      : undefined
+    const nativeRes = native.validateSelectSql(sql, {
+      allowedTables,
+      maxLimit: 0,
+      allowSubqueries: true,
+    })
+    if (!nativeRes.valid) {
+      const mapped = mapNativeSqlRejection(nativeRes.reason)
+      if (mapped) throw mapped
+    }
   }
 
   let ast
@@ -265,4 +341,8 @@ function collectBareIdentifiers(node, out) {
   for (const v of Object.values(node)) collectBareIdentifiers(v, out)
 }
 
-module.exports = { validateSelect }
+module.exports = {
+  validateSelect,
+  _setNativeSqlValidatorLoaderForTest,
+  _isNativeSqlValidatorActiveForTest,
+}
