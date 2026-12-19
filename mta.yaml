@@ -156,7 +156,10 @@ modules:
       builder: custom
       commands:
         - cp ../../srv/cap-edge.toml ./cap-edge.toml
-        - npm install --production
+        # Target CF cflinuxfs5 (linux/x64/glibc) explicitly so local Windows `mbt build`
+        # packages Linux optionalDependencies (cap-native-linux-x64-gnu,
+        # cap-edge-rs-linux-x64-musl, sharp-linux-x64) instead of win32 binaries (#3523).
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
         - node ../../scripts/patch-cap-runtime.cjs
     parameters:
       command: npm run start:edge

@@ -93,7 +93,8 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
       const pkg = JSON.parse(readText(rel));
       expect(pkg.dependencies?.['@sap-tutorials/cap-edge-rs']).toMatch(/^\^0\.1\.[2-9]/);
       expect(pkg.scripts?.start).toBe('cds-serve');
-      expect(pkg.scripts?.['start:edge']).toBe('sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve');
+      expect(pkg.scripts?.['start:edge']).toContain('sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve');
+      expect(pkg.scripts?.['start:edge']).toContain('chmodSync');
     }
   });
 
@@ -203,6 +204,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
       expect(srv?.properties?.CAP_EDGE_HANA_SERVICE).toBe('tutorials-hana');
       expect(srv?.properties?.CAP_READINESS_PATH).toBe('/health/ready');
       expect(srv?.['build-parameters']?.commands).toContain('cp ../../srv/cap-edge.toml ./cap-edge.toml');
+      expect(srv?.['build-parameters']?.commands).toContain('npm install --omit=dev --os=linux --cpu=x64 --libc=glibc');
 
       expect(srvQa?.parameters?.command, `${label} tutorials-srv-qa command`).toBe('npm run start:edge');
       expect(srvQa?.properties?.CAP_EDGE_RS_BYPASS, `${label} tutorials-srv-qa bypass`).toBe('true');
