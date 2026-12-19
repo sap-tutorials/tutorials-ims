@@ -24,11 +24,119 @@
 // The job is registered in srv/jobs/scheduler.js:registerJobs() with a
 // daily 04:33 UTC schedule (off-peak, off-minute per project convention).
 
+import { createRequire } from 'node:module';
 import cds from '@sap/cds';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeCoCompletions() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.aggregateCoCompletions === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override native addon resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeCoCompletionsLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeCoCompletionsActiveForTest() {
+  return getNativeCoCompletions() !== null;
+}
 
 const LOG = cds.log('materialize-co-completions');
 const TOP_N_STORED_PER_SLUG = 20;
 const BATCH_SIZE = 500;
+
+/**
+ * Aggregate per-user tutorial completions into symmetric top-N co-completion
+ * pairs (`sourceSlug`, `targetSlug`, `score`).
+ *
+ * Delegates to `@sap-tutorials/cap-native` off-heap compute when available and
+ * not bypassed via `CAP_NATIVE_COMPUTE_BYPASS=true` or
+ * `CAP_NATIVE_GUARDRAILS_BYPASS=true`; otherwise runs the pure-JS fallback.
+ *
+ * @param {Array<{userId: string, slug: string}>} pairRecords
+ * @param {number} [topN=20]
+ * @returns {Array<{sourceSlug: string, targetSlug: string, score: number}>}
+ */
+export function aggregateCoCompletionPairs(pairRecords, topN = TOP_N_STORED_PER_SLUG) {
+  if (!Array.isArray(pairRecords) || pairRecords.length === 0) {
+    return [];
+  }
+
+  const native = getNativeCoCompletions();
+  if (native) {
+    try {
+      const res = native.aggregateCoCompletions(pairRecords, topN);
+      if (Array.isArray(res)) return res;
+    } catch {
+      // Fall back seamlessly to JS aggregation on native failure
+    }
+  }
+
+  const byUser = new Map();
+  for (const r of pairRecords) {
+    if (!r || r.userId == null || !r.slug) continue;
+    if (!byUser.has(r.userId)) byUser.set(r.userId, new Set());
+    byUser.get(r.userId).add(r.slug);
+  }
+
+  const pairCounts = new Map();
+  for (const slugs of byUser.values()) {
+    const arr = [...slugs];
+    for (let i = 0; i < arr.length; i++) {
+      for (let j = i + 1; j < arr.length; j++) {
+        const [a, b] = arr[i] < arr[j] ? [arr[i], arr[j]] : [arr[j], arr[i]];
+        const key = `${a}\x1f${b}`;
+        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  // For each slug, keep its top-N neighbors so writes are bounded.
+  // Symmetric: an edge (A↔B) contributes to both A's neighbors and B's.
+  const neighborsBySlug = new Map(); // slug -> Array<{slug, score}>
+  for (const [key, score] of pairCounts) {
+    const [a, b] = key.split('\x1f');
+    if (!neighborsBySlug.has(a)) neighborsBySlug.set(a, []);
+    if (!neighborsBySlug.has(b)) neighborsBySlug.set(b, []);
+    neighborsBySlug.get(a).push({ slug: b, score });
+    neighborsBySlug.get(b).push({ slug: a, score });
+  }
+
+  // Sort + cap each side to topN.
+  const rowsToInsert = [];
+  for (const [source, neighbors] of neighborsBySlug) {
+    neighbors.sort((x, y) => y.score - x.score || x.slug.localeCompare(y.slug));
+    const capped = neighbors.slice(0, topN);
+    for (const n of capped) {
+      rowsToInsert.push({ sourceSlug: source, targetSlug: n.slug, score: n.score });
+    }
+  }
+  return rowsToInsert;
+}
 
 /**
  * Cron entry point. Returns a summary object for the scheduler's
@@ -55,51 +163,29 @@ export async function runMaterializeCoCompletions() {
     .columns('user_ID', 'taskLegacyId')
     .where({ taskType: 'TUTORIAL', status: { in: ['COMPLETED', 'SUPERSEDED'] } });
 
-  const byUser = new Map();
+  const distinctUsers = new Set();
+  const pairRecords = [];
   for (const r of records) {
     const slug = slugById.get(r.taskLegacyId);
-    if (!slug) continue;
-    if (!byUser.has(r.user_ID)) byUser.set(r.user_ID, new Set());
-    byUser.get(r.user_ID).add(slug);
+    if (!slug || r.user_ID == null) continue;
+    const userId = String(r.user_ID);
+    distinctUsers.add(userId);
+    pairRecords.push({ userId, slug });
   }
 
-  const pairCounts = new Map();
-  for (const slugs of byUser.values()) {
-    const arr = [...slugs];
-    for (let i = 0; i < arr.length; i++) {
-      for (let j = i + 1; j < arr.length; j++) {
-        const [a, b] = arr[i] < arr[j] ? [arr[i], arr[j]] : [arr[j], arr[i]];
-        const key = `${a}\x1f${b}`;
-        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
-      }
-    }
-  }
-
-  // Step 2: for each slug, keep its top-N neighbors so writes are bounded.
-  // Symmetric: an edge (A↔B) contributes to both A's neighbors and B's.
-  const neighborsBySlug = new Map(); // slug -> Array<{slug, score}>
-  for (const [key, score] of pairCounts) {
-    const [a, b] = key.split('\x1f');
-    if (!neighborsBySlug.has(a)) neighborsBySlug.set(a, []);
-    if (!neighborsBySlug.has(b)) neighborsBySlug.set(b, []);
-    neighborsBySlug.get(a).push({ slug: b, score });
-    neighborsBySlug.get(b).push({ slug: a, score });
-  }
-
-  // Sort + cap each side to TOP_N_STORED_PER_SLUG.
-  let totalPairs = 0;
-  const rowsToInsert = [];
-  for (const [source, neighbors] of neighborsBySlug) {
-    neighbors.sort((x, y) => y.score - x.score || x.slug.localeCompare(y.slug));
-    const capped = neighbors.slice(0, TOP_N_STORED_PER_SLUG);
-    for (const n of capped) {
-      rowsToInsert.push({ sourceSlug: source, targetSlug: n.slug, score: n.score });
-      totalPairs++;
-    }
+  // Step 2: aggregate pairs + cap each side to TOP_N_STORED_PER_SLUG.
+  const rowsToInsert = aggregateCoCompletionPairs(pairRecords, TOP_N_STORED_PER_SLUG);
+  const totalPairs = rowsToInsert.length;
+  const distinctPairs = new Set();
+  for (const row of rowsToInsert) {
+    const [a, b] = row.sourceSlug < row.targetSlug
+      ? [row.sourceSlug, row.targetSlug]
+      : [row.targetSlug, row.sourceSlug];
+    distinctPairs.add(`${a}\x1f${b}`);
   }
   const aggregateMs = Date.now() - t0;
   LOG.info(
-    `aggregated ${totalPairs} pair rows from ${records.length} records across ${byUser.size} users in ${aggregateMs}ms`,
+    `aggregated ${totalPairs} pair rows from ${records.length} records across ${distinctUsers.size} users in ${aggregateMs}ms`,
   );
 
   // Step 3: swap the whole table in one transaction. DELETE-then-INSERT is
@@ -118,9 +204,9 @@ export async function runMaterializeCoCompletions() {
   LOG.info(`wrote ${totalPairs} rows in ${writeMs}ms`);
 
   return {
-    userCount: byUser.size,
+    userCount: distinctUsers.size,
     recordCount: records.length,
-    pairCount: pairCounts.size,
+    pairCount: distinctPairs.size,
     rowsWritten: totalPairs,
     aggregateMs,
     writeMs,

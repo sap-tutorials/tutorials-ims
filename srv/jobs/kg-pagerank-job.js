@@ -49,8 +49,47 @@
 //        materially larger than the other predicates combined).
 // ============================================================
 
+import { createRequire } from 'node:module';
 import cds from '@sap/cds';
 import * as metrics from '../lib/metrics.js';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativePagerank() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.computePagerank === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override native addon resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativePagerankLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativePagerankActiveForTest() {
+  return getNativePagerank() !== null;
+}
 
 const LOG = cds.log('kg-pagerank');
 
@@ -107,6 +146,43 @@ export function computePageRank(vertices, edges, opts = {}) {
   const N = vertices.length;
   if (N === 0) {
     return { rank: new Map(), iterations: 0, converged: true };
+  }
+
+  const native = getNativePagerank();
+  if (native) {
+    try {
+      const vertexSet = new Set(vertices);
+      let selfLoops = 0;
+      let danglingOrphans = 0;
+      const nativeEdges = new Array(edges.length);
+      for (let idx = 0; idx < edges.length; idx++) {
+        const e = edges[idx];
+        const source = Array.isArray(e) ? e[0] : e.source;
+        const target = Array.isArray(e) ? e[1] : e.target;
+        nativeEdges[idx] = { source, target };
+        if (!vertexSet.has(source) || !vertexSet.has(target)) {
+          danglingOrphans++;
+        } else if (source === target) {
+          selfLoops++;
+        }
+      }
+      const res = native.computePagerank(vertices, nativeEdges, {
+        damping,
+        maxIterations,
+        tolerance,
+      });
+      if (res && Array.isArray(res.scores)) {
+        return {
+          rank: new Map(res.scores.map((s) => [s.vertexKey, s.score])),
+          iterations: res.iterations,
+          converged: res.converged,
+          selfLoops: res.selfLoops ?? selfLoops,
+          danglingOrphans: res.danglingOrphans ?? danglingOrphans,
+        };
+      }
+    } catch {
+      // Fall back seamlessly to JS PageRank on native failure
+    }
   }
 
   // Map vertex-key → dense index. The rank vector is a Float64Array

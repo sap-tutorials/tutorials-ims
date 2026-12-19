@@ -36,8 +36,47 @@
 // Issue: #918
 // ============================================================
 
+import { createRequire } from 'node:module';
 import cds from '@sap/cds';
 import * as metrics from '../lib/metrics.js';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeWcc() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.computeWcc === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override native addon resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeWccLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeWccActiveForTest() {
+  return getNativeWcc() !== null;
+}
 
 const LOG = cds.log('kg-wcc');
 
@@ -87,6 +126,24 @@ export function computeWcc(vertices, edges) {
   const N = vertices.length;
   if (N === 0) {
     return { components: [], componentCount: 0 };
+  }
+
+  const native = getNativeWcc();
+  if (native) {
+    try {
+      const nativeEdges = edges.map((e) =>
+        Array.isArray(e) ? { source: e[0], target: e[1] } : e,
+      );
+      const res = native.computeWcc(vertices, nativeEdges);
+      if (res && Array.isArray(res.components) && typeof res.componentCount === 'number') {
+        return {
+          components: res.components,
+          componentCount: res.componentCount,
+        };
+      }
+    } catch {
+      // Fall back seamlessly to JS union-find on native failure
+    }
   }
 
   // Map vertex-key → dense index. The union-find arrays are indexed
