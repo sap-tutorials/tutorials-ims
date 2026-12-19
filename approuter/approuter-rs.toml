@@ -26,6 +26,8 @@ delegate_prefixes = [
   "/mcp-oauth",
   "/mcp-auth",
   "/mcp-admin",
+  "/media-qa",
+  "/media-prerelease",
   "/img-cdn",
 ]
 
@@ -67,8 +69,19 @@ to_path = "/missions/"
 status_code = 301
 is_regex = false
 
-# Phase 2a: keep /img-cdn in Node (approuter/server.js imgCdnHandler) so
-# /content/media-access authorization, ?channel= private-channel fetches, and
-# GitHub App token fallback stay intact until Phase 2b adds authorize_url parity.
+# Phase 2b (#3533): Pre-wired authorization parity with approuter/lib/img-cdn-handler.js.
+# Requires @sap-tutorials/approuter-rs >= 0.1.3 before flipping `enabled = true` and removing
+# `"/img-cdn"` from `delegate_prefixes` above. Private-channel paths (`/media-qa`,
+# `/media-prerelease`) ALWAYS remain delegated to Node for XSUAA session role checks.
 [img_cdn]
 enabled = false
+store_destination = "srv-api"
+authorize_destination = "srv-api"
+authorize_path = "/content/media-access"
+forward_auth_headers_to_authorize = false
+max_width = 2400
+cache_max_bytes = 67108864
+
+[img_cdn.private_channel_redirects]
+qa = "/media-qa/img-cdn"
+prerelease = "/media-prerelease/img-cdn"
