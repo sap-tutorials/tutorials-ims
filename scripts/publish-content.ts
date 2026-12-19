@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { userInfo, hostname } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import { parseChannel, type Channel } from './fetch-tutorials.js';
-import { beginSession, appendBatch, commitSession, abortSession, fetchRemoteHashes, fetchRemoteSourceHashes, renderConceptsPhase, renderTopicsPhase, renderChannelsPhase } from './lib/publish-client.js';
+import { beginSession, appendBatch, commitSession, abortSession, fetchRemoteHashes, fetchRemoteSourceHashes, renderConceptsPhase, renderTopicsPhase, renderChannelsPhase, resolvePublishSessionUrl } from './lib/publish-client.js';
 import { computePipelineToken } from './lib/pipeline-token.js';
 import { withRetry, formatErrorChain } from './lib/publish-retry.js';
 import { chunk, runConcurrent } from './lib/publish-batcher.js';
@@ -750,6 +750,9 @@ export function applySourceHashShortCircuit(opts: {
 interface PublishOptions {
   hugoDir: string;
   baseUrl: string;
+  publisherUrl: string;
+  useRustPublisher: boolean;
+  binaryBatch: boolean;
   apiKey: string;
   trigger: string;
   hugoVersion: string;
@@ -759,12 +762,14 @@ interface PublishOptions {
   heal: boolean;
   verifyOnly: boolean;
   verbose: boolean;
+  allowRevert: boolean;
   concurrency: number;
   batchSize: number;
   purgeOrphans: boolean;
   purgeCapAbs: number;
   unpublishSlugs: string;
   slug: string;
+  slugs: string;
 }
 
 function parseArgs(argv: string[]): PublishOptions {
@@ -773,10 +778,24 @@ function parseArgs(argv: string[]): PublishOptions {
     return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
   };
   const has = (flag: string): boolean => argv.includes(flag);
+  const envTruthy = (v: string | undefined): boolean => v === 'true' || v === '1';
+
+  const publisherUrl = get('--publisher-url', process.env.PUBLISHER_URL || '');
+  const useRustPublisher =
+    has('--use-rust-publisher') ||
+    envTruthy(process.env.USE_RUST_PUBLISHER) ||
+    argv.includes('--publisher-url');
+  const explicitBinaryEnv = process.env.PUBLISH_BINARY_BATCH;
+  const binaryBatch =
+    has('--binary-batch') ||
+    (explicitBinaryEnv !== undefined ? envTruthy(explicitBinaryEnv) : useRustPublisher);
 
   return {
     hugoDir: get('--hugo-dir', 'hugo/public'),
     baseUrl: get('--base-url', process.env.CAP_BASE_URL || 'http://localhost:4004'),
+    publisherUrl,
+    useRustPublisher,
+    binaryBatch,
     apiKey:  get('--api-key',  process.env.CONTENT_API_KEY || ''),
     trigger: get('--trigger',  `manual@${process.env.GITHUB_SHA?.slice(0, 7) || 'local'}`),
     hugoVersion: get('--hugo-version', ''),
@@ -1712,9 +1731,23 @@ async function main() {
   // the top-level Fatal catch. Wrap it like commit: 500/502/503/504 are already
   // classified transient in publish-retry.ts; jitter de-syncs the three DevRel
   // projects so a briefly-saturated pool isn't re-hit in lockstep.
+  // #3528 — Route session publish calls (begin/append/render-*/commit/abort) to
+  // `tutorials-publisher-rs` when USE_RUST_PUBLISHER=true + PUBLISHER_URL is set,
+  // keeping CAP-only auxiliary endpoints (/content/hashes, contributors, rules,
+  // publish-monitor) on opts.baseUrl. Instant zero-redeploy kill-switch.
+  const { sessionBaseUrl, usingRustPublisher } = resolvePublishSessionUrl({
+    baseUrl: opts.baseUrl,
+    publisherUrl: opts.publisherUrl,
+    useRustPublisher: opts.useRustPublisher,
+  });
+  const useBinaryBatch = usingRustPublisher && opts.binaryBatch;
+  if (usingRustPublisher) {
+    log(`Using Rust publisher engine at ${sessionBaseUrl} (framing=${useBinaryBatch ? 'TPB1-binary' : 'json'})`);
+  }
+
   const begin = await withRetry(
     () => beginSession({
-      baseUrl: opts.baseUrl, apiKey: opts.apiKey,
+      baseUrl: sessionBaseUrl, apiKey: opts.apiKey,
       trigger: opts.trigger, hugoVersion: opts.hugoVersion, expectedSlugCount: targetSlugs.length,
       initiator: opts.initiator,
     }),
@@ -1777,8 +1810,9 @@ async function main() {
       batches.map((batch, idx) => async () => {
         await withRetry(
           () => appendBatch({
-            baseUrl: opts.baseUrl, apiKey: opts.apiKey,
+            baseUrl: sessionBaseUrl, apiKey: opts.apiKey,
             sessionId: begin.sessionId,
+            binaryBatch: useBinaryBatch,
             files:     pickEntries(payload,        batch),
             metadata:  pickEntries(metadataAll,    batch),
             bodyTexts: pickEntries(bodyTextsAll,   batch),
@@ -1828,7 +1862,7 @@ async function main() {
       logLevel: 'ERROR',
       logMessage: `Content append batch failed permanently: ${formatErrorChain(err).slice(0, 1000)}`,
     });
-    await abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'append failed' });
+    await abortSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'append failed' });
     process.exit(1);
   }
 
@@ -1852,7 +1886,7 @@ async function main() {
   if (!isScoped && channel === 'prod') {
     try {
       const rc = await withRetry(
-        () => renderConceptsPhase({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
+        () => renderConceptsPhase({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
         {
           attempts: 3, backoffMs: [1000, 3000, 9000],
           onAttemptFail: (attempt, err, willRetry) => {
@@ -1864,7 +1898,7 @@ async function main() {
       log(`render-concepts: ${rc.conceptsChanged} changed, ${rc.conceptsSkipped} skipped, ${rc.conceptsErrored} errored of ${rc.conceptsSeen} (${rc.durationMs} ms)`);
     } catch (err) {
       console.error(`[publish-content] render-concepts failed permanently: ${formatErrorChain(err)}`);
-      await abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-concepts failed' });
+      await abortSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-concepts failed' });
       process.exit(1);
     }
     // tag-tree-topics Task 7 — render topic detail pages alongside concepts.
@@ -1872,7 +1906,7 @@ async function main() {
     // is not registered on srv-qa (topics are a prod-only content surface).
     try {
       const rt = await withRetry(
-        () => renderTopicsPhase({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
+        () => renderTopicsPhase({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
         {
           attempts: 3, backoffMs: [1000, 3000, 9000],
           onAttemptFail: (attempt, err, willRetry) => {
@@ -1883,7 +1917,7 @@ async function main() {
       log(`render-topics: ${rt.topicsChanged} changed, ${rt.topicsSkipped} skipped, ${rt.topicsErrored} errored of ${rt.topicsSeen} (${rt.durationMs} ms)`);
     } catch (err) {
       console.error(`[publish-content] render-topics failed permanently: ${formatErrorChain(err)}`);
-      await abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-topics failed' });
+      await abortSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-topics failed' });
       process.exit(1);
     }
     // channels-hub Phase 2 — render per-channel detail pages alongside topics.
@@ -1891,7 +1925,7 @@ async function main() {
     // is not registered on srv-qa. Sequenced after render-topics, before commit.
     try {
       const rc = await withRetry(
-        () => renderChannelsPhase({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
+        () => renderChannelsPhase({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId }),
         {
           attempts: 3, backoffMs: [1000, 3000, 9000],
           onAttemptFail: (attempt, err, willRetry) => {
@@ -1902,7 +1936,7 @@ async function main() {
       log(`render-channels: ${rc.channelsChanged} changed, ${rc.channelsSkipped} skipped, ${rc.channelsErrored} errored of ${rc.channelsSeen} (${rc.durationMs} ms)`);
     } catch (err) {
       console.error(`[publish-content] render-channels failed permanently: ${formatErrorChain(err)}`);
-      await abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-channels failed' });
+      await abortSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'render-channels failed' });
       process.exit(1);
     }
   }
@@ -1910,7 +1944,7 @@ async function main() {
   let commit;
   try {
     commit = await withRetry(
-      () => commitSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, allowRevertSlugs, pipelineToken: localPipelineToken, conceptPhaseToken: localConceptPhaseToken }),
+      () => commitSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, allowRevertSlugs, pipelineToken: localPipelineToken, conceptPhaseToken: localConceptPhaseToken }),
       {
         // Widened from [1000,3000,9000]/3 attempts: the old schedule only ever
         // waited 1s then 3s (~4s total window) — too short to ride out a transient
@@ -1940,7 +1974,7 @@ async function main() {
     // If abort still can't reach the server, the stuck-manifest reaper is the backstop.
     try {
       await withRetry(
-        () => abortSession({ baseUrl: opts.baseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'commit failed' }),
+        () => abortSession({ baseUrl: sessionBaseUrl, apiKey: opts.apiKey, sessionId: begin.sessionId, reason: 'commit failed' }),
         { attempts: 4, backoffMs: [1000, 3000, 6000], jitterRatio: 0.2 }
       );
       console.error('[publish-content] session aborted — publish lock released');

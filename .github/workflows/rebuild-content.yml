@@ -62,6 +62,11 @@ on:
         required: false
         default: '50'
         type: string
+      use-rust-publisher:
+        description: '[#3528] Route session-publish calls (begin/append/render-*/commit/abort) to the standalone tutorials-publisher-rs binary (PUBLISHER_URL_DEV / PUBLISHER_URL_PROD) with TPB1 binary framing. Default false (instant zero-redeploy kill-switch).'
+        required: false
+        default: false
+        type: boolean
       mode:
         description: |
           Rebuild scope (pick the SMALLEST that fits the change to keep wall-clock down).
@@ -1188,6 +1193,9 @@ jobs:
         env:
           PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
           PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
+          # #3528 — Opt-in Rust publisher routing (instant zero-redeploy kill-switch).
+          USE_RUST_PUBLISHER: ${{ inputs.use-rust-publisher == true && 'true' || 'false' }}
+          PUBLISHER_URL: ${{ steps.env.outputs.target == 'dev' && secrets.PUBLISHER_URL_DEV || (steps.env.outputs.target == 'prod' && secrets.PUBLISHER_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           PUBLISH_MONITOR_KEY: ${{ secrets.CONTENT_API_KEY }}

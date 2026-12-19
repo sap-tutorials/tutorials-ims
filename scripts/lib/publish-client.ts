@@ -22,8 +22,34 @@ export interface AppendInput {
   // SAME slug as `files`. Optional — omitted entirely when absent so the server
   // stores null for all slugs in the batch (back-compat with older clients).
   sourceCommits?: Record<string, string>;
+  // Public-namespace -Contribution guard: per-slug GitHub `owner/repo`.
+  sourceRepos?: Record<string, string>;
+  /** #3528 — when true, send zero-base64 `TPB1` binary framing (`application/x-tutorials-batch-bin`)
+   * accepted by `tutorials-publisher-rs`. Default false (`application/json`). */
+  binaryBatch?: boolean;
 }
 export interface AppendResult { slugsAccepted: number; batchHash: string; totalSizeBytes: number }
+
+export const BINARY_BATCH_CONTENT_TYPE = 'application/x-tutorials-batch-bin';
+const BINARY_BATCH_MAGIC = Buffer.from('TPB1', 'ascii');
+
+/**
+ * #3528 — Resolve the target base URL for `/content/publish/{begin,append,render-*,commit,abort}`.
+ * When `useRustPublisher` is true and `publisherUrl` is a non-empty `http(s)://` URL, routes
+ * session-publish calls to `tutorials-publisher-rs`; otherwise falls back to CAP `baseUrl`.
+ */
+export function resolvePublishSessionUrl(opts: {
+  baseUrl: string;
+  publisherUrl?: string;
+  useRustPublisher?: boolean;
+}): { sessionBaseUrl: string; usingRustPublisher: boolean } {
+  const fallback = opts.baseUrl.replace(/\/+$/, '');
+  const candidate = (opts.publisherUrl ?? '').trim().replace(/\/+$/, '');
+  if (opts.useRustPublisher && /^https?:\/\//i.test(candidate)) {
+    return { sessionBaseUrl: candidate, usingRustPublisher: true };
+  }
+  return { sessionBaseUrl: fallback, usingRustPublisher: false };
+}
 
 export interface CommitInput { baseUrl: string; apiKey: string; sessionId: string; allowRevertSlugs?: string[];
   /** #2727 — render-pipeline token for the inputs this publish was rendered
@@ -89,7 +115,7 @@ export async function beginSession(i: BeginInput): Promise<BeginResult> {
  * server treats a missing key as "no commit SHA for any slug in this batch"
  * (back-compat with older clients).
  */
-export function buildAppendBody(opts: Omit<AppendInput, 'baseUrl' | 'apiKey'>): Record<string, unknown> {
+export function buildAppendBody(opts: Omit<AppendInput, 'baseUrl' | 'apiKey' | 'binaryBatch'>): Record<string, unknown> {
   const body: Record<string, unknown> = {
     sessionId: opts.sessionId,
     files: opts.files,
@@ -98,11 +124,92 @@ export function buildAppendBody(opts: Omit<AppendInput, 'baseUrl' | 'apiKey'>): 
     branchSpecs: opts.branchSpecs,
     sources: opts.sources,
     ...(opts.sourceCommits ? { sourceCommits: opts.sourceCommits } : {}),
+    ...(opts.sourceRepos ? { sourceRepos: opts.sourceRepos } : {}),
   };
   return body;
 }
 
+/**
+ * #3528 — Encode an append batch into the pure-Rust `TPB1` wire format
+ * (`bins/tutorials-publisher-rs/src/binary_batch.rs`):
+ *   - 4 bytes ASCII magic: `TPB1`
+ *   - 4 bytes little-endian u32: UTF-8 JSON header byte length
+ *   - UTF-8 JSON header (`{ sessionId, entries, metadata, bodyTexts, branchSpecs }`)
+ *   - Concatenated raw gzipped HTML + optional raw gzipped source bytes per entry
+ */
+export function encodeTpb1Batch(
+  opts: Omit<AppendInput, 'baseUrl' | 'apiKey' | 'binaryBatch'>
+): Buffer {
+  const entries: Array<{
+    slug: string;
+    htmlLen: number;
+    sourceLen: number;
+    sourceCommit?: string;
+    sourceRepo?: string;
+  }> = [];
+  const payloadChunks: Buffer[] = [];
+
+  for (const [slug, b64Html] of Object.entries(opts.files ?? {})) {
+    const htmlBuf = Buffer.from(b64Html, 'base64');
+    const b64Src = opts.sources?.[slug];
+    const srcBuf = b64Src ? Buffer.from(b64Src, 'base64') : null;
+
+    const desc: {
+      slug: string;
+      htmlLen: number;
+      sourceLen: number;
+      sourceCommit?: string;
+      sourceRepo?: string;
+    } = {
+      slug,
+      htmlLen: htmlBuf.length,
+      sourceLen: srcBuf ? srcBuf.length : 0,
+    };
+    if (opts.sourceCommits?.[slug]) desc.sourceCommit = opts.sourceCommits[slug];
+    if (opts.sourceRepos?.[slug]) desc.sourceRepo = opts.sourceRepos[slug];
+
+    entries.push(desc);
+    payloadChunks.push(htmlBuf);
+    if (srcBuf && srcBuf.length > 0) payloadChunks.push(srcBuf);
+  }
+
+  const headerBuf = Buffer.from(
+    JSON.stringify({
+      sessionId: opts.sessionId,
+      entries,
+      metadata: opts.metadata ?? {},
+      bodyTexts: opts.bodyTexts ?? {},
+      branchSpecs: opts.branchSpecs ?? {},
+    }),
+    'utf-8'
+  );
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32LE(headerBuf.length, 0);
+
+  return Buffer.concat([BINARY_BATCH_MAGIC, lenBuf, headerBuf, ...payloadChunks]);
+}
+
 export async function appendBatch(i: AppendInput): Promise<AppendResult> {
+  if (i.binaryBatch) {
+    const frame = encodeTpb1Batch(i);
+    const res = await fetch(`${i.baseUrl}/content/publish/append`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': BINARY_BATCH_CONTENT_TYPE,
+        Authorization: `Bearer ${i.apiKey}`,
+      },
+      body: frame,
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { detail = await res.text(); } catch { /* ignore */ }
+      const err: any = new Error(`HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+      err.status = res.status;
+      err.responseBody = detail;
+      throw err;
+    }
+    return res.json() as Promise<AppendResult>;
+  }
   return postJson(`${i.baseUrl}/content/publish/append`, i.apiKey, buildAppendBody(i));
 }
 
