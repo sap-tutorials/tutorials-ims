@@ -299,6 +299,9 @@ modules:
       XSUAA_MCP_XSAPPNAME: tutorials
       # Mirrors the default-off UUID flag in .deploy/mta.yaml; DEV opts in.
       GITHUB_OIDC_USER_UUID_ENABLED: "false"
+      # Rust AppRouter accelerator (#3523 PR 2/3). Mirrors .deploy/mta.yaml safe default;
+      # deploy/dev.mtaext overrides to "false" for DEV soak testing.
+      APPROUTER_RS_BYPASS: "true"
       # (#1659 C.4) The approuter's REBUILD_API_KEY env was removed along with the
       # retired POST /admin/rebuild handler — nothing on the approuter resolves it
       # anymore. The srv keeps its own REBUILD_API_KEY (credstore) to validate the

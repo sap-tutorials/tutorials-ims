@@ -58,6 +58,10 @@ modules:
     properties:
       XS_APP_LOG_LEVEL: debug
       DEBUG: "xs-approuter:*"
+      # Enable Rust AppRouter accelerator on DEV for soak testing (#3523 PR 2/3).
+      # Base .deploy/mta.yaml keeps APPROUTER_RS_BYPASS="true" for QA/PROD.
+      # Flip this back to "true" for a durable rollback across subsequent DEV deploys.
+      APPROUTER_RS_BYPASS: "false"
       # Staged SAP-default headless broker. Keep disabled until fresh DEV
       # deployment, SDK token/scope checks and client integration are verified.
       SAP_DEFAULT_OAUTH_ENABLED: "true"
