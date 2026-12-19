@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "cds-serve",
-    "start:edge": "sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve"
+    "start:edge": "node --input-type=commonjs -e \"try{require('fs').chmodSync(require.resolve('@sap-tutorials/cap-edge-rs-linux-x64-musl/bin/sap-cap-edge-rs'),0o755)}catch{}\" && sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve"
   },
   "dependencies": {
     "@cap-js/hana": "3.1.2",
