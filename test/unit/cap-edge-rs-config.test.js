@@ -203,6 +203,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
       expect(srv?.properties?.CAP_EDGE_RS_BYPASS, `${label} tutorials-srv bypass`).toBe('true');
       expect(srv?.properties?.CAP_EDGE_HANA_SERVICE).toBe('tutorials-hana');
       expect(srv?.properties?.CAP_READINESS_PATH).toBe('/health/ready');
+      expect(srv?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).toBe('true');
       expect(srv?.['build-parameters']?.commands).toContain('cp ../../srv/cap-edge.toml ./cap-edge.toml');
       expect(srv?.['build-parameters']?.commands).toContain('npm install --omit=dev --os=linux --cpu=x64 --libc=glibc');
 
@@ -210,6 +211,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
       expect(srvQa?.properties?.CAP_EDGE_RS_BYPASS, `${label} tutorials-srv-qa bypass`).toBe('true');
       expect(srvQa?.properties?.CAP_EDGE_HANA_SERVICE).toBe('tutorials-hana-qa');
       expect(srvQa?.properties?.CAP_READINESS_PATH).toBe('/health/ready');
+      expect(srvQa?.properties?.CAP_EDGE_DISABLE_REDIS_RATE_LIMIT).toBe('true');
       expect(srvQa?.['build-parameters']?.commands).toContain('cp ../../srv-qa/cap-edge.toml ./cap-edge.toml');
     }
 

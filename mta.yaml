@@ -203,6 +203,8 @@ modules:
       CAP_EDGE_RS_BYPASS: "true"
       CAP_EDGE_HANA_SERVICE: "tutorials-hana"
       CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x Cluster Mode; use local governor limiter cleanly (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
       # NOTE: CONTENT_API_KEY, GITHUB_DISPATCH_TOKEN, SMTP_HOST/PORT/USER/FROM
       # and REBUILD_TARGET_ENV used to live here. All resolved from the BTP
       # Credential Store now (via srv/lib/secret-resolver.js) or TenantSettings
@@ -257,6 +259,8 @@ modules:
       CAP_EDGE_RS_BYPASS: "true"
       CAP_EDGE_HANA_SERVICE: "tutorials-hana-qa"
       CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x Cluster Mode; use local governor limiter cleanly (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
     provides:
       - name: srv-qa-api
         properties:

@@ -168,6 +168,10 @@ modules:
       CAP_EDGE_RS_BYPASS: "true"
       CAP_EDGE_HANA_SERVICE: "tutorials-hana"
       CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x in Cluster Mode (rejects Redis 7 `PEXPIRE ... NX`
+      # and returns MOVED redirects to non-cluster client). Use local in-process governor limiter
+      # cleanly until upstream sap-btp-rs adds Redis 6 + Cluster support (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
       # NOTE: the on/off feature flags MCP_AUTH_ENABLED, MCP_PAT_MINT_ENABLED,
       # MCP_PHASE3_ENABLED, MCP_RESOURCES_ENABLED, MCP_PROMPTS_ENABLED,
       # MCP_ADMIN_TOOLS_ENABLED, METRICS_ENABLED, KG_PAGERANK_ENABLED,
@@ -269,6 +273,8 @@ modules:
       CAP_EDGE_RS_BYPASS: "true"
       CAP_EDGE_HANA_SERVICE: "tutorials-hana-qa"
       CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x Cluster Mode; use local governor limiter cleanly (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
     provides:
       - name: srv-qa-api
         properties:
