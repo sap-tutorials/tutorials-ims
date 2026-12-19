@@ -12,3 +12,4 @@ export const CHECK_TTL_MS = mod.CHECK_TTL_MS;
 export const GEN_KEY = mod.GEN_KEY;
 export const _resetForTest = mod._resetForTest;
 export const _setCachingForTest = mod._setCachingForTest;
+export const _setEdgeInvalidateFetchForTest = mod._setEdgeInvalidateFetchForTest;

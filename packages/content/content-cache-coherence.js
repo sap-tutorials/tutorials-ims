@@ -57,6 +57,35 @@ let _inFlight = null;      // coalesce concurrent refreshes into one read
 let _seq = 0;              // per-process disambiguator for bump tokens
 let _cachePromise = null;  // memoized cds.connect.to('caching')
 let _cachingOverride = null; // test seam
+let _edgeFetchOverride = null; // test seam for POST /_edge/invalidate
+
+/**
+ * Notify the co-located Rust cap-edge-rs process (when active) for 0ms same-instance
+ * cache invalidation alongside the 5s cross-instance HANA poller (#3523 PR 3/3).
+ * Strictly non-blocking and fail-open; only fires when CAP_EDGE_RS_BYPASS === 'false'
+ * so unit tests and local `cds watch` never touch loopback port 8080.
+ */
+function notifyLocalCapEdgeInvalidate() {
+  if (process.env.CAP_EDGE_RS_BYPASS !== 'false') return;
+  const fetchImpl = _edgeFetchOverride || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') return;
+  const port = Number(process.env.CAP_EDGE_EXTERNAL_PORT) || 8080;
+  const url = `http://127.0.0.1:${port}/_edge/invalidate`;
+  try {
+    Promise.resolve(
+      fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ all: true }),
+        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(500) : undefined,
+      }),
+    ).catch((err) => {
+      log.warn('cap-edge-rs local invalidate failed (fail-open):', err?.message ?? err);
+    });
+  } catch (err) {
+    log.warn('cap-edge-rs local invalidate threw (fail-open):', err?.message ?? err);
+  }
+}
 
 async function caching() {
   if (_cachingOverride) return _cachingOverride;
@@ -117,6 +146,8 @@ export async function bumpCacheGeneration() {
   const token = `${Date.now()}-${process.pid}-${++_seq}`;
   _lastGen = token;
   _lastCheck = Date.now();
+  // Fire-and-forget 0ms same-instance invalidation when cap-edge-rs is active (#3523).
+  notifyLocalCapEdgeInvalidate();
   try {
     const c = await caching();
     await c.set(GEN_KEY, token);
@@ -128,8 +159,9 @@ export async function bumpCacheGeneration() {
 
 // Test seams (mirrors kg-neighborhood-cache.js _resetConnection).
 export function _setCachingForTest(fake) { _cachingOverride = fake; _cachePromise = null; }
+export function _setEdgeInvalidateFetchForTest(fn) { _edgeFetchOverride = fn; }
 export function _resetForTest() {
-  _cachingOverride = null; _cachePromise = null;
+  _cachingOverride = null; _cachePromise = null; _edgeFetchOverride = null;
   _lastGen = undefined; _lastCheck = 0; _inFlight = null; _seq = 0;
   _invalidators.clear();
 }

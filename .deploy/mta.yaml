@@ -111,9 +111,11 @@ modules:
     build-parameters:
       builder: custom
       commands:
+        - cp ../../srv/cap-edge.toml ./cap-edge.toml
         - npm install --production
         - node ../../scripts/patch-cap-runtime.cjs
     parameters:
+      command: npm run start:edge
       # Bumped 1024M→2048M: the 1GB container OOM-crashed (V8 heap-limit
       # SIGABRT, exit 134) under concurrent load, crash-looping the single
       # instance and failing every in-flight request. Node auto-sizes its heap
@@ -156,6 +158,13 @@ modules:
       # #3217: independent image policy; no implicit PAT dependency.
       IMG_GITHUB_AUTH_MODE: 'app'
       IMG_GITHUB_OWNER: 'sap-tutorials'
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Safe default is bypassed ("true")
+      # for QA/PROD until DEV soak passes; deploy/dev.mtaext overrides to "false".
+      # Instant runtime rollback: `cf set-env tutorials-srv CAP_EDGE_RS_BYPASS true && cf restart`
+      # (for a durable rollback across DEV redeploys, also set "true" in deploy/dev.mtaext).
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana"
+      CAP_READINESS_PATH: "/health/ready"
       # NOTE: the on/off feature flags MCP_AUTH_ENABLED, MCP_PAT_MINT_ENABLED,
       # MCP_PHASE3_ENABLED, MCP_RESOURCES_ENABLED, MCP_PROMPTS_ENABLED,
       # MCP_ADMIN_TOOLS_ENABLED, METRICS_ENABLED, KG_PAGERANK_ENABLED,
@@ -193,6 +202,7 @@ modules:
     type: nodejs
     path: ../gen/srv-qa
     parameters:
+      command: npm run start:edge
       # 2048M (was 1536M, was 768M): parity with tutorials-srv. A full QA content
       # publish's COMMIT phase OOM-crashed the single srv-qa instance again at
       # 1536M (exit 134 / 502-503 "no available endpoints"), orphaning the publish
@@ -214,6 +224,7 @@ modules:
     build-parameters:
       builder: custom
       commands:
+        - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
         - mkdir -p hugo
         - cp -r ../../preview-site ./preview-site
         - cp -r ../../hugo/layouts ./hugo/layouts
@@ -248,6 +259,13 @@ modules:
       # cds.websocket.adapter.options.key="socket.io"; this env var wins at
       # runtime (CDS env override) for srv-qa only.
       CDS_WEBSOCKET_ADAPTER_OPTIONS_KEY: socket.io-qa
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Safe default is bypassed ("true")
+      # for QA/PROD until DEV soak passes; deploy/dev.mtaext overrides to "false".
+      # Instant runtime rollback: `cf set-env tutorials-srv-qa CAP_EDGE_RS_BYPASS true && cf restart`
+      # (for a durable rollback across DEV redeploys, also set "true" in deploy/dev.mtaext).
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana-qa"
+      CAP_READINESS_PATH: "/health/ready"
     provides:
       - name: srv-qa-api
         properties:

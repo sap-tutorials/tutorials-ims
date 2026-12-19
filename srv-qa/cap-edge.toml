@@ -1,0 +1,31 @@
+# Declarative configuration for @sap-tutorials/cap-edge-rs on tutorials-srv-qa (#3523 PR 3/3).
+# Copied into gen/srv-qa/cap-edge.toml during MTA build.
+# Set CAP_EDGE_RS_BYPASS=true to exec `npx cds-serve` directly on $PORT with zero redeploy.
+#
+# SECURITY: tutorials-srv-qa serves unpublished author-preview content from private
+# `-Contribution` repos behind `requireAuthorScope` (XSUAA Tutorial.Author in
+# srv-qa/server.js). Therefore `[[blob_routes]]` MUST NOT be configured here — all
+# `/content/tutorials/*` and `/content/pages/*` requests must pass through to CAP
+# `cds-serve` so XSUAA scope enforcement runs on every request.
+# On QA, cap-edge-rs operates purely as a pre-V8 rate-limiting + streaming reverse proxy.
+
+cache_max_bytes = 67108864
+cache_ttl_secs = 300
+max_concurrent_db_reads = 32
+load_shed_retry_after_secs = 5
+
+# No public BLOB cache on QA, so disable the HANA coherence poller.
+[coherence]
+enabled = false
+invalidate_endpoint = "/_edge/invalidate"
+
+# High-ceiling pre-V8 abuse protection (leftmost X-Forwarded-For IP keying).
+[[rate_limits]]
+path_prefix = "/content/tutorials/"
+requests_per_minute = 3000
+burst = 300
+
+[[rate_limits]]
+path_prefix = "/"
+requests_per_minute = 3600
+burst = 360

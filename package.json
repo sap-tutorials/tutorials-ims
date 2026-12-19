@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "cds-serve",
+    "start:edge": "sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve",
     "watch": "cds watch",
     "watch:hybrid": "cds watch --profile hybrid",
     "dev:hybrid": "npm run watch:hybrid & npm run start:approuter",
@@ -230,6 +231,7 @@
     "@sap-ai-sdk/foundation-models": "^2.12.0",
     "@sap-ai-sdk/orchestration": "^2.12.0",
     "@sap-cloud-sdk/connectivity": "^4.7.0",
+    "@sap-tutorials/cap-edge-rs": "^0.1.2",
     "@sap-tutorials/cap-native": "^0.1.1",
     "@sap-tutorials/cds-alert-notification": "https://npm.pkg.github.com/download/@sap-tutorials/cds-alert-notification/1.0.3/b4fc93ab32eb39ceb60b566d0bd3a89f28026463",
     "@sap/cds": "^10.2.0",
