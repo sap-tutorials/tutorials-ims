@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { userInfo, hostname } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import { parseChannel, type Channel } from './fetch-tutorials.js';
-import { beginSession, appendBatch, commitSession, abortSession, fetchRemoteHashes, fetchRemoteSourceHashes, renderConceptsPhase, renderTopicsPhase, renderChannelsPhase, resolvePublishSessionUrl } from './lib/publish-client.js';
+import { beginSession, appendBatch, commitSession, abortSession, fetchRemoteHashes, fetchRemoteSourceHashes, renderConceptsPhase, renderTopicsPhase, renderChannelsPhase, resolvePublishSessionUrl, resolveRustPublisherOptions } from './lib/publish-client.js';
 import { computePipelineToken } from './lib/pipeline-token.js';
 import { withRetry, formatErrorChain } from './lib/publish-retry.js';
 import { chunk, runConcurrent } from './lib/publish-batcher.js';
@@ -778,17 +778,7 @@ function parseArgs(argv: string[]): PublishOptions {
     return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
   };
   const has = (flag: string): boolean => argv.includes(flag);
-  const envTruthy = (v: string | undefined): boolean => v === 'true' || v === '1';
-
-  const publisherUrl = get('--publisher-url', process.env.PUBLISHER_URL || '');
-  const useRustPublisher =
-    has('--use-rust-publisher') ||
-    envTruthy(process.env.USE_RUST_PUBLISHER) ||
-    argv.includes('--publisher-url');
-  const explicitBinaryEnv = process.env.PUBLISH_BINARY_BATCH;
-  const binaryBatch =
-    has('--binary-batch') ||
-    (explicitBinaryEnv !== undefined ? envTruthy(explicitBinaryEnv) : useRustPublisher);
+  const { publisherUrl, useRustPublisher, binaryBatch } = resolveRustPublisherOptions(argv, process.env);
 
   return {
     hugoDir: get('--hugo-dir', 'hugo/public'),
@@ -1739,6 +1729,7 @@ async function main() {
     baseUrl: opts.baseUrl,
     publisherUrl: opts.publisherUrl,
     useRustPublisher: opts.useRustPublisher,
+    channel,
   });
   const useBinaryBatch = usingRustPublisher && opts.binaryBatch;
   if (usingRustPublisher) {

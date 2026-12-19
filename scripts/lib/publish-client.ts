@@ -35,20 +35,58 @@ const BINARY_BATCH_MAGIC = Buffer.from('TPB1', 'ascii');
 
 /**
  * #3528 — Resolve the target base URL for `/content/publish/{begin,append,render-*,commit,abort}`.
- * When `useRustPublisher` is true and `publisherUrl` is a non-empty `http(s)://` URL, routes
- * session-publish calls to `tutorials-publisher-rs`; otherwise falls back to CAP `baseUrl`.
+ *
+ * Explicit opt-in contract:
+ * - When `useRustPublisher` is falsy, always returns CAP `baseUrl` (`usingRustPublisher: false`).
+ * - When `useRustPublisher` is true:
+ *   - Rejects `channel === 'qa'` loudly so QA runs never send `CONTENT_API_KEY_QA` to a dev/prod publisher.
+ *   - Rejects missing/invalid `publisherUrl` loudly instead of silently falling back to CAP.
  */
 export function resolvePublishSessionUrl(opts: {
   baseUrl: string;
   publisherUrl?: string;
   useRustPublisher?: boolean;
+  channel?: string;
 }): { sessionBaseUrl: string; usingRustPublisher: boolean } {
   const fallback = opts.baseUrl.replace(/\/+$/, '');
-  const candidate = (opts.publisherUrl ?? '').trim().replace(/\/+$/, '');
-  if (opts.useRustPublisher && /^https?:\/\//i.test(candidate)) {
-    return { sessionBaseUrl: candidate, usingRustPublisher: true };
+  if (!opts.useRustPublisher) {
+    return { sessionBaseUrl: fallback, usingRustPublisher: false };
   }
-  return { sessionBaseUrl: fallback, usingRustPublisher: false };
+  if ((opts.channel ?? 'prod').toLowerCase() === 'qa') {
+    throw new Error('USE_RUST_PUBLISHER is not supported for channel=qa (tutorials-publisher-rs targets prod/dev only)');
+  }
+  const candidate = (opts.publisherUrl ?? '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(candidate)) {
+    throw new Error(
+      `USE_RUST_PUBLISHER is enabled but PUBLISHER_URL is missing or invalid (got ${JSON.stringify(opts.publisherUrl ?? '')})`
+    );
+  }
+  return { sessionBaseUrl: candidate, usingRustPublisher: true };
+}
+
+/**
+ * #3528 — Parse CLI flags + env vars for Rust publisher routing with consistent explicit opt-in
+ * semantics (`--publisher-url` / `PUBLISHER_URL` alone never enables routing).
+ */
+export function resolveRustPublisherOptions(
+  argv: string[],
+  env: Record<string, string | undefined>
+): { publisherUrl: string; useRustPublisher: boolean; binaryBatch: boolean } {
+  const get = (flag: string, fallback: string): string => {
+    const idx = argv.indexOf(flag);
+    return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
+  };
+  const has = (flag: string): boolean => argv.includes(flag);
+  const envTruthy = (v: string | undefined): boolean => v === 'true' || v === '1';
+
+  const publisherUrl = get('--publisher-url', env.PUBLISHER_URL || '');
+  const useRustPublisher = has('--use-rust-publisher') || envTruthy(env.USE_RUST_PUBLISHER);
+  const explicitBinaryEnv = env.PUBLISH_BINARY_BATCH;
+  const binaryBatch =
+    has('--binary-batch') ||
+    (explicitBinaryEnv !== undefined ? envTruthy(explicitBinaryEnv) : useRustPublisher);
+
+  return { publisherUrl, useRustPublisher, binaryBatch };
 }
 
 export interface CommitInput { baseUrl: string; apiKey: string; sessionId: string; allowRevertSlugs?: string[];
@@ -74,16 +112,17 @@ export interface CommitResult {
   carriedForward?: number;
 }
 
-async function postJson<T>(
+async function postRequest<T>(
   url: string,
   apiKey: string,
-  body: unknown,
+  contentType: string,
+  body: string | Uint8Array,
   extraHeaders: Record<string, string> = {}
 ): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, ...extraHeaders },
-    body: JSON.stringify(body),
+    headers: { 'Content-Type': contentType, Authorization: `Bearer ${apiKey}`, ...extraHeaders },
+    body,
   });
   if (!res.ok) {
     let detail = '';
@@ -94,6 +133,15 @@ async function postJson<T>(
     throw err;
   }
   return res.json() as Promise<T>;
+}
+
+async function postJson<T>(
+  url: string,
+  apiKey: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {}
+): Promise<T> {
+  return postRequest<T>(url, apiKey, 'application/json', JSON.stringify(body), extraHeaders);
 }
 
 export async function beginSession(i: BeginInput): Promise<BeginResult> {
@@ -116,6 +164,9 @@ export async function beginSession(i: BeginInput): Promise<BeginResult> {
  * (back-compat with older clients).
  */
 export function buildAppendBody(opts: Omit<AppendInput, 'baseUrl' | 'apiKey' | 'binaryBatch'>): Record<string, unknown> {
+  // Keep default CAP JSON payload strictly identical to origin/DEV; sourceRepos
+  // forwarding to CAP is intentionally left for a separate PR so enabling this PR
+  // with USE_RUST_PUBLISHER=false introduces zero behavior change on CAP.
   const body: Record<string, unknown> = {
     sessionId: opts.sessionId,
     files: opts.files,
@@ -124,7 +175,6 @@ export function buildAppendBody(opts: Omit<AppendInput, 'baseUrl' | 'apiKey' | '
     branchSpecs: opts.branchSpecs,
     sources: opts.sources,
     ...(opts.sourceCommits ? { sourceCommits: opts.sourceCommits } : {}),
-    ...(opts.sourceRepos ? { sourceRepos: opts.sourceRepos } : {}),
   };
   return body;
 }
@@ -191,24 +241,12 @@ export function encodeTpb1Batch(
 
 export async function appendBatch(i: AppendInput): Promise<AppendResult> {
   if (i.binaryBatch) {
-    const frame = encodeTpb1Batch(i);
-    const res = await fetch(`${i.baseUrl}/content/publish/append`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': BINARY_BATCH_CONTENT_TYPE,
-        Authorization: `Bearer ${i.apiKey}`,
-      },
-      body: frame,
-    });
-    if (!res.ok) {
-      let detail = '';
-      try { detail = await res.text(); } catch { /* ignore */ }
-      const err: any = new Error(`HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
-      err.status = res.status;
-      err.responseBody = detail;
-      throw err;
-    }
-    return res.json() as Promise<AppendResult>;
+    return postRequest<AppendResult>(
+      `${i.baseUrl}/content/publish/append`,
+      i.apiKey,
+      BINARY_BATCH_CONTENT_TYPE,
+      encodeTpb1Batch(i)
+    );
   }
   return postJson(`${i.baseUrl}/content/publish/append`, i.apiKey, buildAppendBody(i));
 }
