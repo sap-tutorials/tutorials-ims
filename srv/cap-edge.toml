@@ -1,6 +1,14 @@
 # Declarative configuration for @sap-tutorials/cap-edge-rs on tutorials-srv (#3523 PR 3/3).
 # Copied into gen/srv/cap-edge.toml during MTA build.
 # Set CAP_EDGE_RS_BYPASS=true to exec `npx cds-serve` directly on $PORT with zero redeploy.
+#
+# ROLLOUT PRECONDITIONS before flipping CAP_EDGE_RS_BYPASS="false" in an environment:
+#   1. Option B delta content flags (`content.delta.write` + `content.delta.read`) must be
+#      enabled and `COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT` populated so ContentCurrent is
+#      authoritative (fallback_table orders by VERSION DESC and does not join ContentManifest).
+#   2. `COM_SAP_DEVELOPERS_IMS_TUTORIALS.SLUG` must be lowercase-canonical
+#      (`SELECT COUNT(*) FROM COM_SAP_DEVELOPERS_IMS_TUTORIALS WHERE SLUG <> LOWER(SLUG)` == 0)
+#      because the single-roundtrip LEFT JOIN matches `v.SLUG = c.SLUG`.
 
 cache_max_bytes = 67108864
 cache_ttl_secs = 300
@@ -8,7 +16,9 @@ max_concurrent_db_reads = 32
 load_shed_retry_after_secs = 5
 
 # Public tutorial HTML BLOB fast-path (zero gunzip, off-heap moka cache, single-roundtrip
-# LEFT JOIN visibility + status guard).
+# LEFT JOIN visibility + status guard). Note: sap-cap-edge automatically emits
+# `Vary: Accept-Encoding, Accept` on 200 and 304 responses when `passthrough_accept_types`
+# is non-empty.
 # NOTE: /content/pages/ is intentionally left passthrough to CAP because pageServeHandler
 # transforms paths through pageKeyForPath() (e.g. "/" -> "page-index", "/sitemap.xml" ->
 # "page-sitemap-xml") rather than direct raw path keys.
@@ -39,24 +49,34 @@ bypass_status_values = ["INACTIVE"]
 [blob_routes.response_headers]
 Link = "</tutorials/{key}.md>; rel=\"alternate\"; type=\"text/markdown\""
 
-# Cross-instance cache-generation coherence (#1621): polls cds-caching HANA table every 5s
-# and exposes loopback-only POST /_edge/invalidate for 0ms same-instance invalidation from
-# packages/content/content-cache-coherence.js#bumpCacheGeneration().
+# Cross-instance cache-generation coherence (#1621): polls cds-caching's real HANA table
+# `PLUGIN_CDS_CACHING_CACHESTORE` (plugin.cds_caching.CacheStore) under Keyv's namespaced
+# key `kg:content-cache-generation` (cds.requires.caching.namespace = "kg" in package.json)
+# every 5s, plus loopback-only POST /_edge/invalidate for 0ms same-instance invalidation
+# from packages/content/content-cache-coherence.js#bumpCacheGeneration().
 [coherence]
 enabled = true
-table = "CDS_CACHING_CACHE"
+table = "PLUGIN_CDS_CACHING_CACHESTORE"
 key_column = "ID"
 value_column = "VALUE"
-generation_key = "content-cache-generation"
+generation_key = "kg:content-cache-generation"
 poll_interval_secs = 5
 invalidate_endpoint = "/_edge/invalidate"
 
 # High-ceiling pre-V8 DDoS/scraper abuse protection (Redis-backed via tutorials-redis-websocket
-# with 150ms fail-open to local governor). Ceilings are deliberately set above CAP's trusted
-# tier (DEFAULT_CONFIG.limits * tierMult.trusted = 20x in srv/lib/runtime-config/rate-limit-settings.js)
-# so DB-configurable CAP rate limits stay authoritative for normal/auth/trusted users.
+# with 150ms fail-open to local governor; keyed on leftmost X-Forwarded-For IP matching
+# srv/lib/ip-rate-limit.js). Ceilings are set strictly above CAP's trusted tier
+# (DEFAULT_CONFIG.limits * tierMult.trusted = 20x in srv/lib/runtime-config/rate-limit-settings.js)
+# so DB-configurable CAP rate limits remain authoritative for normal/auth/trusted users.
+# Scoped to /content/tutorials/ and /content/pages/ rather than broad /content/ so CI chunked
+# publishes (/content/publish/*) are not constrained by the public tutorial read bucket.
 [[rate_limits]]
-path_prefix = "/content/"
+path_prefix = "/content/tutorials/"
+requests_per_minute = 3000
+burst = 300
+
+[[rate_limits]]
+path_prefix = "/content/pages/"
 requests_per_minute = 3000
 burst = 300
 

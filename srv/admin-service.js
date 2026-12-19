@@ -27,6 +27,7 @@ import { attachTagsMdFormatHandlers } from './lib/tag-md-format-handlers.js';
 import { cleanupChangeLog, cleanupUnusedTags } from './jobs/cleanup.js';
 import { ensureDevtoberfestActiveFlagInvariant } from './lib/devtoberfest-active-flag.js';
 import { getTutorialSource } from './lib/content-store.js';
+import { bumpCacheGeneration } from './lib/content-cache-coherence.js';
 import { isDeltaRead, bustContentDeltaFlagsCache } from './lib/content-delta-flags.js';
 import {
   bustFeatureFlagsCache, managedFlagKeys, flagMeta,
@@ -1761,6 +1762,19 @@ export default class AdminService extends cds.ApplicationService {
       if (!existing) return req.reject(404, `Tutorial not found: ${ID}`);
       if (existing.status === 'INACTIVE') return; // already soft-deleted
       await UPDATE(Tutorials).set({ status: 'INACTIVE' }).where({ ID });
+      // Invalidate local + peer + cap-edge-rs caches immediately so soft-deleted
+      // tutorials stop serving from edge cache without waiting for TTL (#3523).
+      await bumpCacheGeneration();
+    });
+
+    // Invalidate content/edge caches immediately whenever an admin changes a tutorial's
+    // serving status, visibility (e.g. ROLE_GATED), or redirect target (#3523).
+    this.after('UPDATE', 'Tutorials', async (_data, req) => {
+      const d = req?.data;
+      if (!d) return;
+      if ('status' in d || 'visibility' in d || 'redirectTo_ID' in d || 'redirectTo' in d || 'redirectUrl' in d) {
+        await bumpCacheGeneration();
+      }
     });
 
     // Validate redirectTo / redirectUrl on save:

@@ -1,14 +1,17 @@
 // test/unit/cap-edge-rs-config.test.js
 // Verifies @sap-tutorials/cap-edge-rs configuration parity (#3523 PR 3/3):
 //   - package.json & srv-qa/package.json declare @sap-tutorials/cap-edge-rs@^0.1.2 + start:edge
-//   - srv/cap-edge.toml uses prod namespace tables (COM_SAP_DEVELOPERS_IMS_*) + CDS_CACHING_CACHE coherence
-//   - srv-qa/cap-edge.toml uses QA namespace tables (COM_SAP_DEVELOPERS_IMS_QA_*) + coherence poller disabled
-//   - Both keep /content/pages/ passthrough, lowercase_canonical_redirect=false, ROLE_GATED + INACTIVE guards,
-//     passthrough prefixes/suffixes/Accept:text/markdown, and markdown alternate Link header
-//   - Pre-V8 [[rate_limits]] ceilings stay strictly above CAP trusted-tier budgets (limit * tierMult.trusted)
-//   - MTA descriptors (.deploy/mta.yaml + mta.yaml) default CAP_EDGE_RS_BYPASS="true" and copy cap-edge.toml;
-//     deploy/dev.mtaext overrides CAP_EDGE_RS_BYPASS="false" on both tutorials-srv and tutorials-srv-qa
-//   - bumpCacheGeneration() fires non-blocking fail-open POST /_edge/invalidate ONLY when CAP_EDGE_RS_BYPASS==='false'
+//   - srv/cap-edge.toml table & column names match db/schema.cds, db/_content-shape.cds, and
+//     cds-caching's real HANA table (PLUGIN_CDS_CACHING_CACHESTORE) + Keyv key (kg:content-cache-generation)
+//   - srv-qa/cap-edge.toml has ZERO [[blob_routes]] so private -Contribution content NEVER
+//     bypasses srv-qa/server.js's requireAuthorScope (Tutorial.Author XSUAA gate)
+//   - Pre-V8 [[rate_limits]] ceilings stay strictly above CAP trusted-tier budgets and do not
+//     constrain CI /content/publish/* under the public /content/tutorials/ bucket
+//   - MTA descriptors (.deploy/mta.yaml + mta.yaml) default CAP_EDGE_RS_BYPASS="true" and copy
+//     cap-edge.toml; deploy/dev.mtaext overrides CAP_EDGE_RS_BYPASS="false" on both srv and srv-qa
+//   - bumpCacheGeneration() fires non-blocking fail-open POST /_edge/invalidate ONLY when
+//     CAP_EDGE_RS_BYPASS==='false' (with AbortSignal timeout, handles hanging/missing fetch)
+//   - srv/admin-service.js calls bumpCacheGeneration() on Tutorials DELETE and status/visibility UPDATE
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
@@ -31,29 +34,57 @@ function findModule(doc, name) {
   return (doc?.modules || []).find((m) => m.name === name);
 }
 
-function extractTomlStringArray(toml, key) {
-  const re = new RegExp(`${key}\\s*=\\s*\\[([\\s\\S]*?)\\]`);
-  const m = toml.match(re);
-  if (!m) return [];
-  return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-}
-
-function extractRateLimits(toml) {
-  const blocks = [];
-  const re = /\[\[rate_limits\]\]([\s\S]*?)(?=\n\[|$)/g;
-  for (const m of toml.matchAll(re)) {
-    const obj = {};
-    for (const line of m[1].split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t || t.startsWith('#')) continue;
-      const kv = t.match(/^([a-z0-9_]+)\s*=\s*(.+)$/);
-      if (!kv) continue;
-      const [, k, v] = kv;
-      obj[k] = v.startsWith('"') ? v.slice(1, -1) : Number(v);
+/**
+ * Minimal structured TOML parser covering the flat keys, [table], [table.subtable],
+ * and [[array_of_tables]] constructs used in cap-edge.toml.
+ */
+function parseSimpleToml(raw) {
+  const root = {};
+  let current = root;
+  const parseValue = (val) => {
+    const trimmed = val.trim();
+    if (trimmed === 'true') return true;
+    if (trimmed === 'false') return false;
+    if (/^\d+$/.test(trimmed)) return Number(trimmed);
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return JSON.parse(trimmed);
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      return [...trimmed.slice(1, -1).matchAll(/"((?:\\.|[^"\\])*)"/g)].map((m) => JSON.parse(`"${m[1]}"`));
     }
-    blocks.push(obj);
+    return trimmed;
+  };
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const arrHdr = line.match(/^\[\[([A-Za-z0-9_.-]+)\]\]$/);
+    if (arrHdr) {
+      const key = arrHdr[1];
+      if (!Array.isArray(root[key])) root[key] = [];
+      const obj = {};
+      root[key].push(obj);
+      current = obj;
+      continue;
+    }
+    const tblHdr = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
+    if (tblHdr) {
+      const parts = tblHdr[1].split('.');
+      if (parts.length === 2 && Array.isArray(root[parts[0]]) && root[parts[0]].length > 0) {
+        const parent = root[parts[0]][root[parts[0]].length - 1];
+        parent[parts[1]] = parent[parts[1]] || {};
+        current = parent[parts[1]];
+      } else {
+        let target = root;
+        for (const p of parts) {
+          target[p] = target[p] || {};
+          target = target[p];
+        }
+        current = target;
+      }
+      continue;
+    }
+    const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
+    if (kv) current[kv[1]] = parseValue(kv[2]);
   }
-  return blocks;
+  return root;
 }
 
 describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
@@ -66,60 +97,90 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
     }
   });
 
-  it('srv/cap-edge.toml targets prod HANA namespace, ROLE_GATED+INACTIVE guards, subroute/Accept passthroughs, and coherence poller', () => {
-    const toml = readText('srv/cap-edge.toml');
+  it('srv/cap-edge.toml matches real HANA tables/columns in db/schema.cds, db/_content-shape.cds, and cds-caching', () => {
+    const cfg = parseSimpleToml(readText('srv/cap-edge.toml'));
     const prodSchema = readText('db/schema.cds');
+    const contentShape = readText('db/_content-shape.cds');
+    const rootPkg = JSON.parse(readText('package.json'));
+
     expect(prodSchema).toContain('namespace com.sap.developers.ims;');
+    expect(prodSchema).toMatch(/entity\s+ContentCurrent\b/);
+    expect(prodSchema).toMatch(/entity\s+ContentFiles\b/);
+    expect(prodSchema).toMatch(/entity\s+Tutorials\b/);
+    expect(prodSchema).toMatch(/\bvisibility\s*:/);
+    expect(prodSchema).toMatch(/\bstatus\s*:/);
+    expect(contentShape).toMatch(/\bkey\s+slug\s*:/);
+    expect(contentShape).toMatch(/\bcontent\s*:\s*LargeBinary/);
+    expect(contentShape).toMatch(/\bcontentHash\s*:/);
+    expect(contentShape).toMatch(/\bmimeType\s*:/);
 
-    expect(toml).toContain('path_prefix = "/content/tutorials/"');
-    expect(toml).not.toContain('path_prefix = "/content/pages/"');
-    expect(toml).toContain('table = "COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT"');
-    expect(toml).toContain('fallback_table = "COM_SAP_DEVELOPERS_IMS_CONTENTFILES"');
-    expect(toml).toContain('fallback_version_column = "VERSION"');
-    expect(toml).toContain('visibility_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALS"');
-    expect(toml).toContain('visibility_key_column = "SLUG"');
-    expect(toml).toContain('visibility_column = "VISIBILITY"');
-    expect(toml).toContain('status_column = "STATUS"');
-    expect(toml).toContain('lowercase_canonical_redirect = false');
+    expect(cfg.cache_max_bytes).toBe(67108864);
+    expect(cfg.cache_ttl_secs).toBe(300);
+    expect(cfg.max_concurrent_db_reads).toBe(32);
 
-    expect(extractTomlStringArray(toml, 'bypass_visibility_values')).toContain('ROLE_GATED');
-    expect(extractTomlStringArray(toml, 'bypass_status_values')).toContain('INACTIVE');
-    expect(extractTomlStringArray(toml, 'passthrough_prefixes')).toEqual(
+    // Exactly one BLOB route (/content/tutorials/); /content/pages/ stays passthrough
+    expect(cfg.blob_routes).toHaveLength(1);
+    const route = cfg.blob_routes[0];
+    expect(route.path_prefix).toBe('/content/tutorials/');
+    expect(route.table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT');
+    expect(route.fallback_table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTFILES');
+    expect(route.fallback_version_column).toBe('VERSION');
+    expect(route.key_column).toBe('SLUG');
+    expect(route.blob_column).toBe('CONTENT');
+    expect(route.hash_column).toBe('CONTENTHASH');
+    expect(route.mime_column).toBe('MIMETYPE');
+    expect(route.stored_gzip).toBe(true);
+    expect(route.lowercase_canonical_redirect).toBe(false);
+    expect(route.visibility_table).toBe('COM_SAP_DEVELOPERS_IMS_TUTORIALS');
+    expect(route.visibility_key_column).toBe('SLUG');
+    expect(route.visibility_column).toBe('VISIBILITY');
+    expect(route.bypass_visibility_values).toContain('ROLE_GATED');
+    expect(route.status_column).toBe('STATUS');
+    expect(route.bypass_status_values).toContain('INACTIVE');
+    expect(route.passthrough_prefixes).toEqual(
       expect.arrayContaining(['group-', 'mission-', 'concept-', 'topic-', 'puzzle-', 'channel-', '__']),
     );
-    expect(extractTomlStringArray(toml, 'passthrough_suffixes')).toEqual(
+    expect(route.passthrough_suffixes).toEqual(
       expect.arrayContaining(['.md', '.html', '/provenance', '/skill']),
     );
-    expect(extractTomlStringArray(toml, 'passthrough_accept_types')).toContain('text/markdown');
-    expect(toml).toContain('Link = "</tutorials/{key}.md>; rel=\\"alternate\\"; type=\\"text/markdown\\""');
+    expect(route.passthrough_accept_types).toContain('text/markdown');
+    expect(route.response_headers?.Link).toBe('</tutorials/{key}.md>; rel="alternate"; type="text/markdown"');
 
-    // Coherence poller enabled on prod srv against CDS_CACHING_CACHE
-    expect(toml).toMatch(/\[coherence\][\s\S]*enabled\s*=\s*true/);
-    expect(toml).toContain('table = "CDS_CACHING_CACHE"');
-    expect(toml).toContain(`generation_key = "${coherence.GEN_KEY}"`);
-    expect(toml).toContain('invalidate_endpoint = "/_edge/invalidate"');
+    // Coherence poller targets real cds-caching table plugin.cds_caching.CacheStore
+    // and Keyv's namespaced key `<caching.namespace>:<GEN_KEY>`
+    const cachingNs = rootPkg.cds?.requires?.caching?.namespace;
+    expect(cachingNs).toBe('kg');
+    expect(cfg.coherence).toEqual({
+      enabled: true,
+      table: 'PLUGIN_CDS_CACHING_CACHESTORE',
+      key_column: 'ID',
+      value_column: 'VALUE',
+      generation_key: `${cachingNs}:${coherence.GEN_KEY}`,
+      poll_interval_secs: 5,
+      invalidate_endpoint: '/_edge/invalidate',
+    });
   });
 
-  it('srv-qa/cap-edge.toml targets QA HANA namespace (com.sap.developers.ims.qa) and disables HANA coherence poller', () => {
-    const toml = readText('srv-qa/cap-edge.toml');
-    const qaSchema = readText('db-qa/schema.cds');
-    expect(qaSchema).toContain('namespace com.sap.developers.ims.qa;');
+  it('srv-qa/cap-edge.toml defines ZERO [[blob_routes]] so private QA content never bypasses requireAuthorScope', () => {
+    const qaServer = readText('srv-qa/server.js');
+    expect(qaServer).toContain("app.get('/content/tutorials/*slug', requireAuthorScope, serveHandler)");
 
-    expect(toml).toContain('table = "COM_SAP_DEVELOPERS_IMS_QA_CONTENTCURRENT"');
-    expect(toml).toContain('fallback_table = "COM_SAP_DEVELOPERS_IMS_QA_CONTENTFILES"');
-    expect(toml).toContain('visibility_table = "COM_SAP_DEVELOPERS_IMS_QA_TUTORIALS"');
-    expect(toml).toContain('lowercase_canonical_redirect = false');
-    expect(toml).toMatch(/\[coherence\][\s\S]*enabled\s*=\s*false/);
-    expect(toml).toContain('invalidate_endpoint = "/_edge/invalidate"');
+    const qaCfg = parseSimpleToml(readText('srv-qa/cap-edge.toml'));
+    expect(qaCfg.blob_routes ?? []).toEqual([]);
+    expect(qaCfg.coherence?.enabled).toBe(false);
+    expect(qaCfg.coherence?.invalidate_endpoint).toBe('/_edge/invalidate');
+    expect(Array.isArray(qaCfg.rate_limits) && qaCfg.rate_limits.length).toBeGreaterThan(0);
   });
 
-  it('pre-V8 [[rate_limits]] ceilings stay strictly above CAP trusted-tier budgets', () => {
-    const toml = readText('srv/cap-edge.toml');
-    const rules = extractRateLimits(toml);
-    const byPrefix = new Map(rules.map((r) => [r.path_prefix, r]));
+  it('pre-V8 [[rate_limits]] ceilings stay strictly above CAP trusted-tier budgets and keep /content/publish/ out of the tutorial bucket', () => {
+    const cfg = parseSimpleToml(readText('srv/cap-edge.toml'));
+    const byPrefix = new Map((cfg.rate_limits || []).map((r) => [r.path_prefix, r]));
     const trustedMult = RATE_LIMIT_DEFAULTS.tierMult.trusted;
 
-    expect(byPrefix.get('/content/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.content * trustedMult);
+    // Must not use broad /content/ prefix that would capture CI /content/publish/*
+    expect(byPrefix.has('/content/')).toBe(false);
+    expect(byPrefix.get('/content/tutorials/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.content * trustedMult);
+    expect(byPrefix.get('/content/pages/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.page * trustedMult);
     expect(byPrefix.get('/build/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.build * trustedMult);
     expect(byPrefix.get('/graph/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.graph * trustedMult);
     expect(byPrefix.get('/search/')?.requests_per_minute).toBeGreaterThan(RATE_LIMIT_DEFAULTS.limits.search * trustedMult);
@@ -152,6 +213,13 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
 
     expect(findModule(devExt, 'tutorials-srv')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
     expect(findModule(devExt, 'tutorials-srv-qa')?.properties?.CAP_EDGE_RS_BYPASS).toBe('false');
+  });
+
+  it('srv/admin-service.js invalidates content/edge caches on Tutorials soft-delete and status/visibility updates', () => {
+    const adminSrc = readText('srv/admin-service.js');
+    expect(adminSrc).toMatch(/import\s+\{[^}]*bumpCacheGeneration[^}]*\}\s+from\s+'\.\/lib\/content-cache-coherence\.js'/);
+    expect(adminSrc).toMatch(/this\.on\('DELETE',\s*'Tutorials'[\s\S]*?bumpCacheGeneration\(\)/);
+    expect(adminSrc).toMatch(/this\.after\('UPDATE',\s*'Tutorials'[\s\S]*?'visibility'[\s\S]*?bumpCacheGeneration\(\)/);
   });
 });
 
@@ -186,22 +254,31 @@ describe('content-cache-coherence local cap-edge-rs invalidation (#3523 PR 3/3)'
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('fires non-blocking POST http://127.0.0.1:<port>/_edge/invalidate when CAP_EDGE_RS_BYPASS==="false" and fails open on error', async () => {
-    const fetchSpy = vi.fn().mockRejectedValue(new Error('edge not reachable'));
+  it('fires non-blocking POST with AbortSignal when CAP_EDGE_RS_BYPASS==="false" and never blocks on a hanging fetch', async () => {
+    const neverSettlingFetch = vi.fn(() => new Promise(() => {}));
     coherence._setCachingForTest({ async get() {}, async set() {} });
-    coherence._setEdgeInvalidateFetchForTest(fetchSpy);
+    coherence._setEdgeInvalidateFetchForTest(neverSettlingFetch);
     process.env.CAP_EDGE_RS_BYPASS = 'false';
     process.env.CAP_EDGE_EXTERNAL_PORT = '9090';
 
+    const token = await coherence.bumpCacheGeneration();
+    expect(token).toMatch(/^\d+-/);
+    expect(neverSettlingFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = neverSettlingFetch.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9090/_edge/invalidate');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe(JSON.stringify({ all: true }));
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('fails open when local invalidate rejects or throws synchronously', async () => {
+    coherence._setCachingForTest({ async get() {}, async set() {} });
+    process.env.CAP_EDGE_RS_BYPASS = 'false';
+
+    coherence._setEdgeInvalidateFetchForTest(vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
     await expect(coherence.bumpCacheGeneration()).resolves.toMatch(/^\d+-/);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).toHaveBeenCalledWith(
-      'http://127.0.0.1:9090/_edge/invalidate',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ all: true }),
-      }),
-    );
+
+    coherence._setEdgeInvalidateFetchForTest(vi.fn(() => { throw new Error('sync boom'); }));
+    await expect(coherence.bumpCacheGeneration()).resolves.toMatch(/^\d+-/);
   });
 });
