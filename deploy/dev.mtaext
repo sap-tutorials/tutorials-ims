@@ -61,6 +61,8 @@ modules:
       CAP_EDGE_RS_BYPASS: "false"
       # Enable distributed Redis 6 Cluster Mode rate limiting on DEV QA channel (#3533, cap-edge-rs >= 0.1.3).
       CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
+      # #3530 Track 1C: zero-Hugo preview rendering via tutorials-publisher-rs (retires 248 MB hugo/static).
+      RUST_PREVIEW_URL: https://tutorial-system-dev-tutorials-publisher-rs.cfapps.eu10-005.hana.ondemand.com
 
   - name: tutorials-approuter
     parameters:
