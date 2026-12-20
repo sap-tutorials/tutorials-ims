@@ -34,6 +34,11 @@ modules:
       # A2A agent card tokenUrl derivation (srv/lib/runtime-config/a2a-settings.js reads XSUAA_MCP_URL) — #2593
       XSUAA_MCP_URL: https://atxgsg7zi.accounts.ondemand.com
       MCP_ISSUER_KIND: ias
+      # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting
+      # activated live on PROD 2026-12-20 (#3535). Flip back to "true" for instant
+      # zero-redeploy kill-switch.
+      CAP_EDGE_RS_BYPASS: "false"
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
     parameters:
       # 2 instances: redundancy floor for prod (survives instance loss + rolling
       # deploys) without the downsides of higher counts. Was briefly 4 for the
@@ -53,6 +58,12 @@ modules:
       #      intended aggregate ceiling. See mta-deployment.md § Scaling
       #      Constraints and scaling-playbook.md row #2.
       instances: 2
+
+  - name: tutorials-srv-qa
+    properties:
+      # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting (#3535).
+      CAP_EDGE_RS_BYPASS: "false"
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
 
   - name: tutorials-approuter
     # REBUILD_API_KEY is credstore-only (PR #903 rollout step 3 / #871 follow-up);
@@ -108,6 +119,9 @@ modules:
       # the approuter's own (distinct identity instances — see dev.mtaext). Pin
       # PROD srv-mcp's clientid; resolveIasClientId() prefers this env over VCAP.
       MCP_RESOURCE_CLIENT_ID: "5a7cb5fd-a0f0-4678-8f51-f8c471e0ab34"
+      # Rust AppRouter + native /img-cdn accelerator activated live on PROD 2026-12-20 (#3535).
+      # Flip back to "true" for instant zero-redeploy kill-switch.
+      APPROUTER_RS_BYPASS: "false"
     parameters:
       app-name: tutorials-prod-approuter
       instances: 2
