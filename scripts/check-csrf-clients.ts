@@ -49,7 +49,12 @@ interface Violation {
 // value `false` is permitted even on the exempt ones (a stray `true` there is a
 // mistake worth surfacing).
 const CSRF_EXEMPT_SOURCES = new Set([
+  // #3531 Track 2 MCP offload: non-browser JSON-RPC MCP routes split between
+  // tutorials-mcp-rs (srv-mcp-public-api) and CAP AdminService (srv-api).
+  '^/mcp/(search|graph|homepage)(.*)$',
   '^/mcp/(.*)$',
+  '^/mcp-pat/admin(.*)$',
+  '^/mcp-pat/(api|search|graph|homepage)(.*)$',
   '^/mcp-pat/(.*)$',
   '^/mcp-auth/(.*)$',
   '^/mcp-admin/(.*)$',
