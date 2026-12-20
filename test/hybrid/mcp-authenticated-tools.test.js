@@ -156,11 +156,14 @@ describeIf('Phase 2 authenticated MCP tools (hybrid, real HANA)', { timeout: 60_
     const { port } = httpServer.address();
     const res = await fetch(`http://localhost:${port}${mountPath}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const text = await res.text();
+    const body = text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')
+      ? JSON.parse(text.split('\n').filter((l) => l.startsWith('data: ')).pop()?.slice(6) ?? '{}')
+      : JSON.parse(text);
     return (body?.result?.tools ?? []).map((t) => t.name);
   }
 
