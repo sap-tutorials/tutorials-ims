@@ -42,7 +42,17 @@ describe('Track 4 edge & img-cdn config parity (#3533)', () => {
     expect(raw).toContain('enabled = true');
     expect(raw).toContain('authorize_destination = "srv-api"');
     expect(raw).toContain('authorize_path = "/content/media-access"');
+    expect(raw).toContain('authorize_timeout_ms = 15000');
     expect(raw).toContain('qa = "/media-qa/img-cdn"');
     expect(raw).toContain('prerelease = "/media-prerelease/img-cdn"');
+  });
+
+  it('srv/cap-edge.toml enables native Rust [media_access] fast-path against IMS HANA tables', () => {
+    const raw = fs.readFileSync(path.join(ROOT, 'srv/cap-edge.toml'), 'utf-8');
+    expect(raw).toContain('[media_access]');
+    expect(raw).toContain('path = "/content/media-access"');
+    expect(raw).toContain('images_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALIMAGES"');
+    expect(raw).toContain('tutorials_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALS"');
+    expect(raw).toContain('repo_catalog_table = "COM_SAP_DEVELOPERS_IMS_REPOCATALOG"');
   });
 });

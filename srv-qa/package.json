@@ -14,7 +14,7 @@
     "@cap-js/hana": "3.1.2",
     "@sap-ai-sdk/foundation-models": "^2.12.0",
     "@sap-ai-sdk/orchestration": "^2.12.0",
-    "@sap-tutorials/cap-edge-rs": "^0.1.3",
+    "@sap-tutorials/cap-edge-rs": "^0.1.5",
     "@sap-tutorials/cap-native": "^0.1.3",
     "@sap/cds": "^10.2.0",
     "@sap/xsenv": "^6.2.1",
