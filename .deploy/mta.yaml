@@ -32,6 +32,10 @@ parameters:
   # config-cross-env-leak guard as gameboard-url. Each env MUST set its own value
   # in deploy/<env>.mtaext.
   srv-mcp-url: UNSET-see-env-mtaext
+  # URL for public (/mcp/{search,graph,homepage}) and PAT (/mcp-pat/{api,search,graph,homepage})
+  # MCP offload (#3531). Separate from srv-mcp-url so DEV can soak tutorials-mcp-rs across all
+  # MCP surfaces while PROD stays on tutorials-srv until signed off (instant 1-line mtaext flip).
+  srv-mcp-public-url: UNSET-see-env-mtaext
 
 # Full MTA for deploying: db-deployer + CAP srv + approuter (with admin UI).
 #
@@ -232,13 +236,8 @@ modules:
       builder: custom
       commands:
         - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
-        - mkdir -p hugo
-        - cp -r ../../preview-site ./preview-site
-        - cp -r ../../hugo/layouts ./hugo/layouts
-        - cp -r ../../hugo/static  ./hugo/static
-        - cp -r ../../hugo/assets  ./hugo/assets
-        - cp -r ../../hugo/data    ./hugo/data
-        - cp -r ../../hugo/i18n    ./hugo/i18n
+        # #3530 Track 1C: Hugo preview scaffold (preview-site/ + 248 MB hugo/static) retired;
+        # POST /preview/render now delegates zero-Hugo to tutorials-publisher-rs via RUST_PREVIEW_URL.
         # @tutorials/content and @tutorials/core are workspace packages resolved via
         # esbuild bundles in gen/srv-qa/srv/lib/_shared/ (built by bundle-shared.cjs
         # in before-all). Remove them from gen/srv-qa/package.json before mbt
@@ -250,10 +249,6 @@ modules:
     properties:
       EXPOSE_CAP_UI: false
       NODE_ENV: production
-      # Keep preview rendering on the reviewed binary with checksum verification.
-      HUGO_OVERRIDE_VERSION: "0.147.8"
-      HUGO_SKIP_CHECKSUM: "false"
-      HUGO_SKIP_DOWNLOAD: "false"
       # GitHub App runtime path (#1154) — default OFF, per-env mtaext flips to
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
@@ -447,6 +442,9 @@ modules:
       - name: srv-mcp-dest
         properties:
           srv-mcp-url: ${srv-mcp-url}
+      - name: srv-mcp-public-dest
+        properties:
+          srv-mcp-public-url: ${srv-mcp-public-url}
     requires:
       - name: tutorials-xsuaa
       # Dual auth binding (approuter 23.x). XSUAA is kept for authorization/scopes;
@@ -516,6 +514,11 @@ modules:
         properties:
           name: srv-mcp-api
           url: ~{srv-mcp-url}
+      - name: srv-mcp-public-dest
+        group: destinations
+        properties:
+          name: srv-mcp-public-api
+          url: ~{srv-mcp-public-url}
       # CF Autoscaler binding (#749 phase-1). Policy is inlined here per
       # SAP BTP convention — putting it on the resource block via path: is
       # silently ignored. Range 1..4, CPU 70% / 30% thresholds. Memory metric

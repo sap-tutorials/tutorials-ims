@@ -68,7 +68,7 @@ export function effectiveUrl(baseText: string, extText: string, key = 'gameboard
 // - srv-mcp-url   : /mcp-auth/* route; resolved at approuter BOOT, so a missing
 //                   override crash-loops the approuter (shipped once — this gate
 //                   exists so it can't recur). Added 2026-10.
-const GUARDED_PARAMS = ['gameboard-url', 'srv-mcp-url'] as const;
+const GUARDED_PARAMS = ['gameboard-url', 'srv-mcp-url', 'srv-mcp-public-url'] as const;
 
 function main(): number {
   const env = process.argv[2];

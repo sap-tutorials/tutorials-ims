@@ -20,6 +20,9 @@ parameters:
   # none). INVALID placeholder ON PURPOSE (config-cross-env-leak guard, like
   # gameboard-url) — each env sets its value in deploy/<env>.mtaext.
   srv-mcp-url: UNSET-see-env-mtaext
+  # URL for public (/mcp/{search,graph,homepage}) & PAT (/mcp-pat/{api,search,graph,homepage})
+  # MCP offload (#3531). Mirrors .deploy/mta.yaml.
+  srv-mcp-public-url: UNSET-see-env-mtaext
 
 build-parameters:
   before-all:
@@ -353,6 +356,9 @@ modules:
       - name: srv-mcp-dest
         properties:
           srv-mcp-url: ${srv-mcp-url}
+      - name: srv-mcp-public-dest
+        properties:
+          srv-mcp-public-url: ${srv-mcp-public-url}
     requires:
       - name: tutorials-xsuaa
       # approuter resolves runtime secrets from the BTP Credential Store via
@@ -403,6 +409,11 @@ modules:
         properties:
           name: srv-mcp-api
           url: ~{srv-mcp-url}
+      - name: srv-mcp-public-dest
+        group: destinations
+        properties:
+          name: srv-mcp-public-api
+          url: ~{srv-mcp-public-url}
       # CF Autoscaler binding (#749 phase-1). Policy is inlined here per
       # SAP BTP convention — putting it on the resource block via path: is
       # silently ignored. Range 1..4, CPU 70% / 30% thresholds. Memory metric

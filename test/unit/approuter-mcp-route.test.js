@@ -19,10 +19,24 @@ function findMcpRoute() {
 }
 
 describe('approuter /mcp/* route (#912)', () => {
-  it('registers a route matching /mcp/…', () => {
-    const route = findMcpRoute();
-    expect(route, 'no /mcp/* route in approuter/xs-app.json').toBeDefined();
-    expect(route.destination).toBe('srv-api');
+  it('registers /mcp/{search,graph,homepage} on srv-mcp-public-api and /mcp/* fallback on srv-api (#3531)', () => {
+    const publicRoute = xsapp.routes.find((r) => r.source === '^/mcp/(search|graph|homepage)(.*)$');
+    const fallbackRoute = xsapp.routes.find((r) => r.source === '^/mcp/(.*)$');
+    expect(publicRoute, 'no /mcp/(search|graph|homepage) route in approuter/xs-app.json').toBeDefined();
+    expect(publicRoute.destination).toBe('srv-mcp-public-api');
+    expect(publicRoute.authenticationType).toBe('none');
+    expect(publicRoute.csrfProtection).toBe(false);
+    expect(fallbackRoute, 'no /mcp/* fallback route in approuter/xs-app.json').toBeDefined();
+    expect(fallbackRoute.destination).toBe('srv-api');
+  });
+
+  it('keeps /mcp-pat/admin on CAP srv-api ahead of /mcp-pat/{api,search,graph,homepage} (#3531)', () => {
+    const adminIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/admin(.*)$');
+    const patPublicIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/(api|search|graph|homepage)(.*)$');
+    expect(adminIdx).toBeGreaterThan(-1);
+    expect(patPublicIdx).toBeGreaterThan(adminIdx);
+    expect(xsapp.routes[adminIdx].destination).toBe('srv-api');
+    expect(xsapp.routes[patPublicIdx].destination).toBe('srv-mcp-public-api');
   });
 
   it('is anonymous (authenticationType: none)', () => {

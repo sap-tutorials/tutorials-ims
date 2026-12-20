@@ -8,12 +8,12 @@ extends: tutorials-ims
 # prod gameboard-srv (sap-community-gameboard MTA, deployed into this space).
 parameters:
   gameboard-url: https://tutorial-system-prod-gameboard-srv.cfapps.eu10-005.hana.ondemand.com
-  # srv-mcp-url forwards the approuter's /mcp-auth/* route to the separately-
-  # deployed tutorials-mcp MTA's tutorials-srv-mcp app. Base mta.yaml sets an
-  # invalid placeholder (UNSET-see-env-mtaext) that each env MUST override — it
-  # is resolved into the srv-mcp-api destination at approuter BOOT, so a missing
-  # override crash-loops the approuter (not just the route). Mirrors dev.mtaext.
-  srv-mcp-url: https://tutorial-system-prod-tutorials-srv-mcp.cfapps.eu10-005.hana.ondemand.com
+  # Track 2 (#3531) PROD cutover: route /mcp-auth/*, /mcp/{search,graph,homepage}, and
+  # /mcp-pat/{api,search,graph,homepage} to pure-Rust tutorials-mcp-rs (v0.1.3, 1.8M RAM,
+  # 100% lossless CAP-tool pass-through). /mcp-pat/admin & /mcp-admin/* remain on CAP srv-api.
+  # Instant 1-line rollback: restore tutorials-srv-mcp / tutorials-srv URLs here.
+  srv-mcp-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
+  srv-mcp-public-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv
@@ -34,6 +34,11 @@ modules:
       # A2A agent card tokenUrl derivation (srv/lib/runtime-config/a2a-settings.js reads XSUAA_MCP_URL) — #2593
       XSUAA_MCP_URL: https://atxgsg7zi.accounts.ondemand.com
       MCP_ISSUER_KIND: ias
+      # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting
+      # activated live on PROD 2026-12-20 (#3535). Flip back to "true" for instant
+      # zero-redeploy kill-switch.
+      CAP_EDGE_RS_BYPASS: "false"
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
     parameters:
       # 2 instances: redundancy floor for prod (survives instance loss + rolling
       # deploys) without the downsides of higher counts. Was briefly 4 for the
@@ -53,6 +58,14 @@ modules:
       #      intended aggregate ceiling. See mta-deployment.md § Scaling
       #      Constraints and scaling-playbook.md row #2.
       instances: 2
+
+  - name: tutorials-srv-qa
+    properties:
+      # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting (#3535).
+      CAP_EDGE_RS_BYPASS: "false"
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
+      # #3530 Track 1C: zero-Hugo preview rendering via tutorials-publisher-rs (retires 248 MB hugo/static).
+      RUST_PREVIEW_URL: https://tutorial-system-prod-tutorials-publisher-rs.cfapps.eu10-005.hana.ondemand.com
 
   - name: tutorials-approuter
     # REBUILD_API_KEY is credstore-only (PR #903 rollout step 3 / #871 follow-up);
@@ -108,6 +121,9 @@ modules:
       # the approuter's own (distinct identity instances — see dev.mtaext). Pin
       # PROD srv-mcp's clientid; resolveIasClientId() prefers this env over VCAP.
       MCP_RESOURCE_CLIENT_ID: "5a7cb5fd-a0f0-4678-8f51-f8c471e0ab34"
+      # Rust AppRouter + native /img-cdn accelerator activated live on PROD 2026-12-20 (#3535).
+      # Flip back to "true" for instant zero-redeploy kill-switch.
+      APPROUTER_RS_BYPASS: "false"
     parameters:
       app-name: tutorials-prod-approuter
       instances: 2
