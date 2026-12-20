@@ -8,14 +8,12 @@ extends: tutorials-ims
 # prod gameboard-srv (sap-community-gameboard MTA, deployed into this space).
 parameters:
   gameboard-url: https://tutorial-system-prod-gameboard-srv.cfapps.eu10-005.hana.ondemand.com
-  # srv-mcp-url forwards the approuter's /mcp-auth/* route to the separately-
-  # deployed tutorials-mcp MTA's tutorials-srv-mcp app. Base mta.yaml sets an
-  # invalid placeholder (UNSET-see-env-mtaext) that each env MUST override — it
-  # is resolved into the srv-mcp-api destination at approuter BOOT, so a missing
-  # override crash-loops the approuter (not just the route). Mirrors dev.mtaext.
-  srv-mcp-url: https://tutorial-system-prod-tutorials-srv-mcp.cfapps.eu10-005.hana.ondemand.com
-  # PROD public/PAT MCP stays on CAP tutorials-srv until DEV soak of tutorials-mcp-rs completes (#3531).
-  srv-mcp-public-url: https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com
+  # Track 2 (#3531) PROD cutover: route /mcp-auth/*, /mcp/{search,graph,homepage}, and
+  # /mcp-pat/{api,search,graph,homepage} to pure-Rust tutorials-mcp-rs (v0.1.3, 1.8M RAM,
+  # 100% lossless CAP-tool pass-through). /mcp-pat/admin & /mcp-admin/* remain on CAP srv-api.
+  # Instant 1-line rollback: restore tutorials-srv-mcp / tutorials-srv URLs here.
+  srv-mcp-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
+  srv-mcp-public-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv
