@@ -78,6 +78,7 @@ enabled = true
 store_destination = "srv-api"
 authorize_destination = "srv-api"
 authorize_path = "/content/media-access"
+authorize_timeout_ms = 15000
 forward_auth_headers_to_authorize = false
 max_width = 2400
 cache_max_bytes = 67108864

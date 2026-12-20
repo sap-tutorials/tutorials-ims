@@ -152,3 +152,18 @@ burst = 60
 path_prefix = "/"
 requests_per_minute = 3600
 burst = 360
+
+# Native Rust `/content/media-access` public media authorization fast-path
+# (@sap-tutorials/cap-edge-rs >= 0.1.5, #3533). Answers public image policy checks
+# directly from HANA + a coherence-invalidated off-heap Moka cache (< 1 ms warm) so
+# pages with 20+ screenshots never block on Node/V8 or trip approuter auth timeouts.
+# Automatically invalidated on admin Tutorial visibility edits (/_edge/invalidate) and
+# content publishes (kg:content-cache-generation); fails open to CAP on HANA error.
+[media_access]
+enabled = true
+path = "/content/media-access"
+images_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALIMAGES"
+tutorials_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALS"
+repo_catalog_table = "COM_SAP_DEVELOPERS_IMS_REPOCATALOG"
+cache_ttl_secs = 30
+cache_max_entries = 16384

@@ -1,7 +1,7 @@
 {
   "name": "tutorials-approuter",
   "dependencies": {
-    "@sap-tutorials/approuter-rs": "^0.1.4",
+    "@sap-tutorials/approuter-rs": "^0.1.5",
     "@sap/approuter": "23.5.0",
     "@sap/xssec": "^4.12.2",
     "jose": "^5.10.0",
