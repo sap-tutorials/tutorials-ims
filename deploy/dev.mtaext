@@ -14,6 +14,9 @@ parameters:
   # Naming scheme: tutorial-system-dev-<cf-app-name> where cf-app-name=tutorials-mcp-rs.
   # Overrides the invalid base placeholder so the approuter's srv-mcp-api destination resolves.
   srv-mcp-url: https://tutorial-system-dev-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
+  # Offload DEV public (/mcp/{search,graph,homepage}) & PAT (/mcp-pat/{api,search,graph,homepage})
+  # MCP traffic to tutorials-mcp-rs (#3531). /mcp-pat/admin & /mcp-admin/* remain on CAP srv-api.
+  srv-mcp-public-url: https://tutorial-system-dev-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv
