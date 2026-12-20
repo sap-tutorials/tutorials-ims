@@ -106,11 +106,16 @@ describeIf('Phase 3 resources — compose router (hybrid, real HANA)', { timeout
   async function mcpRpc(method, params = {}) {
     const res = await fetch(`http://localhost:${port}/mcp/graph`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
     expect(res.status, `${method} HTTP status`).toBe(200);
-    return res.json();
+    const text = await res.text();
+    if (text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
+      const dataLines = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+      return JSON.parse(dataLines[dataLines.length - 1] ?? '{}');
+    }
+    return JSON.parse(text);
   }
 
   // ─── Criterion 3: resources/list non-empty against real HANA ───────────────

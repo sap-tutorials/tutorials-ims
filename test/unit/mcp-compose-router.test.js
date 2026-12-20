@@ -1,6 +1,6 @@
 // test/unit/mcp-compose-router.test.js
 import { expect, describe, it, vi, beforeEach } from 'vitest';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 // The compose router registers prompts capability + resources capability alongside tools.
 // We unit-test the capability wiring by invoking the exported buildServer() with fakes,

@@ -3,16 +3,13 @@ import cds from '@sap/cds';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import {
-  GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
+import { toNodeHandler } from '@modelcontextprotocol/node';
 // Adapter internals — deep imports (see spec "Deep-import risk").
-import {
-  registerGenericReadTool, registerCallActionTool, registerPerActionTools,
-  registerDescribeTool, getInstructions,
-} from '@cap-js/mcp/lib/tools.js';
+import { registerGenericReadTool } from '@cap-js/mcp/lib/tools/query.js';
+import { registerCallActionTool, registerPerActionTools } from '@cap-js/mcp/lib/tools/call.js';
+import { registerDescribeTool } from '@cap-js/mcp/lib/tools/describe.js';
+import { getInstructions } from '@cap-js/mcp/lib/utils/tools-shared.js';
 import { checkAuthorization } from '@cap-js/mcp/lib/auth.js';
 import { resolvePrefix } from '@cap-js/mcp/lib/utils/service-name.js';
 import { getDescription } from '@cap-js/mcp/lib/utils/cds-to-schema.js';
@@ -49,17 +46,20 @@ export function flags() {
 export async function buildServer(server, srv, { entities, actions }, deps = {}) {
   const f = flags();
   const prefix = resolvePrefix(srv.definition);
+  const usePerActionTools = cds.env.mcp?.per_action_tool === true;
   // Tools — reuse adapter fns (injected in tests).
   const registerTools = deps.registerTools ?? (() => {
     const entityCount = Object.keys(entities).length;
     const actionCount = Object.keys(actions).length;
     if (entityCount > 0 || actionCount > 0) {
+      if (entityCount > 0 || !usePerActionTools) {
+        registerDescribeTool(server, srv, entities, actions, prefix);
+      }
       registerGenericReadTool(server, srv, entities, prefix);
-      (cds.env.mcp?.per_action_tool ? registerPerActionTools : registerCallActionTool)(server, srv, actions, prefix);
-      registerDescribeTool(server, srv, entities, actions, prefix);
+      (usePerActionTools ? registerPerActionTools : registerCallActionTool)(server, srv, actions, prefix);
     } else {
       // Mirror adapter parity: empty service must still respond to tools/list with {tools:[]}.
-      server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
+      server.server.setRequestHandler('tools/list', () => ({ tools: [] }));
     }
   });
 
@@ -78,8 +78,8 @@ export async function buildServer(server, srv, { entities, actions }, deps = {})
   }
   if (f.prompts) {
     const map = deps.promptMap ?? promptMapSingleton();
-    server.server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: listPrompts(map) }));
-    server.server.setRequestHandler(GetPromptRequestSchema, (req) => getPrompt(map, req.params.name, req.params.arguments ?? {}));
+    server.server.setRequestHandler('prompts/list', () => ({ prompts: listPrompts(map) }));
+    server.server.setRequestHandler('prompts/get', (req) => getPrompt(map, req.params.name, req.params.arguments ?? {}));
   }
 
   return server;
@@ -96,6 +96,18 @@ export async function buildServer(server, srv, { entities, actions }, deps = {})
  */
 export default function makeComposeRouter(srv) {
   const router = express.Router();
+  // Mirror @cap-js/mcp/lib/index.js: stateless transport returns 405 on GET.
+  router.get('/', (_req, res) => {
+    res
+      .set('Allow', 'POST')
+      .status(405)
+      .json({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Method not allowed.' },
+        id: null,
+      });
+  });
+
   router.post('/', async (req, res) => {
     try {
       let requestService = srv;
@@ -108,25 +120,17 @@ export default function makeComposeRouter(srv) {
           id: req.body?.id || null,
         });
       }
-      const server = new McpServer(
-        { name: srv.name, version: '1.0.0', description: getDescription(srv.definition) || `MCP server for ${srv.name}` },
-        { instructions: getInstructions(srv.definition, null, resolvePrefix(srv.definition)) },
-      );
-      await buildServer(server, srv, { entities, actions });
-
-      // Accept-header patch (identical to adapter lib/index.js).
-      const accept = req.headers['accept'] || '';
-      const enableJsonResponse = accept.includes('application/json') && !accept.includes('text/event-stream');
-      if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
-        const newAccept = 'application/json, text/event-stream';
-        req.headers['accept'] = newAccept;
-        const idx = req.rawHeaders.findIndex((h) => h.toLowerCase() === 'accept');
-        if (idx !== -1) req.rawHeaders[idx + 1] = newAccept; else req.rawHeaders.push('Accept', newAccept);
-      }
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-      await server.close();
+      const prefix = resolvePrefix(srv.definition);
+      const factory = async () => {
+        const server = new McpServer(
+          { name: srv.name, version: '1.0.0', description: getDescription(srv.definition) || `MCP server for ${srv.name}` },
+          { instructions: getInstructions(srv.definition, null, prefix) },
+        );
+        await buildServer(server, srv, { entities, actions });
+        return server;
+      };
+      const handler = createMcpHandler(factory);
+      await toNodeHandler(handler)(req, res, req.body);
     } catch (err) {
       const correlationId = `mcpc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       LOG.error(`compose request failed [${correlationId}] — ${err.message}`);

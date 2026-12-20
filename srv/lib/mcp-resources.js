@@ -27,7 +27,7 @@
 // (#1106 Task 6)
 
 import cds from '@sap/cds';
-import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ResourceTemplate } from '@modelcontextprotocol/server';
 import * as defaultSlicer from './tutorial-step-slicer.js';
 
 const { SELECT } = cds.ql;
@@ -244,7 +244,7 @@ export { listResources };
  * Injects `db` and `slicer` for testability; defaults to `cds.db` and the
  * real tutorial-step-slicer at runtime.
  *
- * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
+ * @param {import('@modelcontextprotocol/server').McpServer} server
  * @param {{ db?: object, slicer?: object }} opts
  */
 export function registerResources(server, { db = cds.db, slicer = defaultSlicer } = {}) {
