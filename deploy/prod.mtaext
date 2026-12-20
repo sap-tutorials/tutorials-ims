@@ -66,6 +66,8 @@ modules:
       # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting (#3535).
       CAP_EDGE_RS_BYPASS: "false"
       CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
+      # #3530 Track 1C: zero-Hugo preview rendering via tutorials-publisher-rs (retires 248 MB hugo/static).
+      RUST_PREVIEW_URL: https://tutorial-system-prod-tutorials-publisher-rs.cfapps.eu10-005.hana.ondemand.com
 
   - name: tutorials-approuter
     # REBUILD_API_KEY is credstore-only (PR #903 rollout step 3 / #871 follow-up);

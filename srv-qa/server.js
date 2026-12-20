@@ -202,9 +202,46 @@ cds.on('bootstrap', (app) => {
           res.status(400).json({ error: 'rulesVr must be a string when provided' });
           return;
         }
+
+        // #3530 Track 1C: delegate zero-Hugo preview rendering to tutorials-publisher-rs
+        // when RUST_PREVIEW_URL is configured (eliminates Hugo subprocess + 248 MB hugo/static).
+        const rustPreviewUrl = (process.env.RUST_PREVIEW_URL || '').trim().replace(/\/+$/, '');
+        if (rustPreviewUrl) {
+          const apiKey = await resolveSecret('CONTENT_API_KEY', { logTag: '[srv-qa][preview]' });
+          const upstream = await fetch(`${rustPreviewUrl}/content/preview/render`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+            },
+            body: JSON.stringify(rulesVr !== undefined ? { markdown, rulesVr } : { markdown }),
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!upstream.ok) {
+            throw new Error(`tutorials-publisher-rs preview returned HTTP ${upstream.status}`);
+          }
+          const html = await upstream.text();
+          const durationMs = Date.now() - t0;
+          console.log(JSON.stringify({
+            event: 'preview.render',
+            engine: 'tutorials-renderer-rs',
+            status: 'ok',
+            ms: durationMs,
+            bytes: Buffer.byteLength(html, 'utf8'),
+            hasRulesVr: typeof rulesVr === 'string' && rulesVr.length > 0,
+            totalMs: durationMs,
+          }));
+          res.set('Content-Type', 'text/html; charset=utf-8')
+            .set('X-Render-Engine', 'tutorials-renderer-rs')
+            .status(200)
+            .send(html);
+          return;
+        }
+
         const { html, status, durationMs, bytes } = await renderPreview(markdown, rulesVr);
         console.log(JSON.stringify({
           event: 'preview.render',
+          engine: 'hugo',
           status,
           ms: durationMs,
           bytes,

@@ -236,13 +236,8 @@ modules:
       builder: custom
       commands:
         - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
-        - mkdir -p hugo
-        - cp -r ../../preview-site ./preview-site
-        - cp -r ../../hugo/layouts ./hugo/layouts
-        - cp -r ../../hugo/static  ./hugo/static
-        - cp -r ../../hugo/assets  ./hugo/assets
-        - cp -r ../../hugo/data    ./hugo/data
-        - cp -r ../../hugo/i18n    ./hugo/i18n
+        # #3530 Track 1C: Hugo preview scaffold (preview-site/ + 248 MB hugo/static) retired;
+        # POST /preview/render now delegates zero-Hugo to tutorials-publisher-rs via RUST_PREVIEW_URL.
         # @tutorials/content and @tutorials/core are workspace packages resolved via
         # esbuild bundles in gen/srv-qa/srv/lib/_shared/ (built by bundle-shared.cjs
         # in before-all). Remove them from gen/srv-qa/package.json before mbt
@@ -254,10 +249,6 @@ modules:
     properties:
       EXPOSE_CAP_UI: false
       NODE_ENV: production
-      # Keep preview rendering on the reviewed binary with checksum verification.
-      HUGO_OVERRIDE_VERSION: "0.147.8"
-      HUGO_SKIP_CHECKSUM: "false"
-      HUGO_SKIP_DOWNLOAD: "false"
       # GitHub App runtime path (#1154) — default OFF, per-env mtaext flips to
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
