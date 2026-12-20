@@ -24,11 +24,23 @@ async function mcpFetch(pathAndQuery, body) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      // JSON-only Accept → adapter uses JSON response mode (no SSE frame).
-      'accept': 'application/json',
+      // MCP Streamable HTTP spec (SDK v2 / @cap-js/mcp@1.6.0) requires both types.
+      'accept': 'application/json, text/event-stream',
     },
     body: JSON.stringify(body),
   });
+}
+
+async function parseMcpBody(res) {
+  const text = await res.text();
+  if (text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
+    const dataLines = text
+      .split('\n')
+      .filter((l) => l.startsWith('data: '))
+      .map((l) => l.slice(6));
+    return JSON.parse(dataLines[dataLines.length - 1] ?? '{}');
+  }
+  return JSON.parse(text);
 }
 
 describeIf('MCP smoke — Phase 2 routes and discovery', { timeout: 20_000 }, () => {
@@ -67,14 +79,14 @@ describeIf('MCP smoke — Phase 3 graph service (resources/prompts)', { timeout:
   it('prompts/list returns >= 4 prompts on /mcp/graph', async () => {
     const res = await mcpFetch(MCP_GRAPH, { jsonrpc: '2.0', id: 20, method: 'prompts/list', params: {} });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     expect(body?.result?.prompts.length).toBeGreaterThanOrEqual(4);
   });
 
   it('resources/list returns an array on /mcp/graph', async () => {
     const res = await mcpFetch(MCP_GRAPH, { jsonrpc: '2.0', id: 21, method: 'resources/list', params: {} });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     expect(Array.isArray(body?.result?.resources)).toBe(true);
   });
 
@@ -84,7 +96,7 @@ describeIf('MCP smoke — Phase 3 graph service (resources/prompts)', { timeout:
       params: { name: 'summarize_mission_for_beginner', arguments: { mission_slug: 'cap-intro' } },
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     const text = body?.result?.messages?.[0]?.content?.text ?? '';
     expect(text).toContain('cap-intro');
   });
@@ -111,7 +123,7 @@ describeIf('MCP smoke — deployed target', { timeout: 20_000 }, () => {
       },
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     // Adapter must echo the JSON-RPC envelope and expose a serverInfo block.
     expect(body?.result?.serverInfo?.name).toBeDefined();
   });
@@ -119,7 +131,7 @@ describeIf('MCP smoke — deployed target', { timeout: 20_000 }, () => {
   it('tools/list exposes search_tutorials on /mcp/search', async () => {
     const res = await mcpFetch(MCP_SEARCH, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     const tools = body?.result?.tools ?? [];
     const names = tools.map(t => t.name);
     expect(names, `expected search_tutorials in ${JSON.stringify(names)}`).toContain('search_tutorials');
@@ -133,7 +145,7 @@ describeIf('MCP smoke — deployed target', { timeout: 20_000 }, () => {
       params: { name: 'search_tutorials', arguments: { query: 'CAP', limit: 3 } },
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     // MCP `tools/call` returns { content: [{type: 'text', text: '...'}] } —
     // the text payload holds the tool's return value (JSON or TOON depending
     // on cds.mcp.toon_format). We just assert content exists and is non-empty.

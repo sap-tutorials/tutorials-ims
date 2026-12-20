@@ -113,10 +113,15 @@ describeIf('Phase 3 admin tools scope enforcement (hybrid, real HANA)', { timeou
   async function mcpRpc(method, params = {}) {
     const res = await fetch(`http://localhost:${port}/mcp/admin`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    return res.json();
+    const text = await res.text();
+    if (text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
+      const dataLines = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+      return JSON.parse(dataLines[dataLines.length - 1] ?? '{}');
+    }
+    return JSON.parse(text);
   }
 
   // ─── Criterion 2: admin tools hidden/rejected for non-admin ────────────────

@@ -33,12 +33,21 @@ async function mintPAT() {
   return res.json();
 }
 
+async function parseMcpBody(res) {
+  const text = await res.text();
+  if (text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')) {
+    const dataLines = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+    return JSON.parse(dataLines[dataLines.length - 1] ?? '{}');
+  }
+  return JSON.parse(text);
+}
+
 async function callMcpTool(patToken, tool, args) {
   return fetch(`${BASE}/mcp-pat/api`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Accept:         'application/json',
+      Accept:         'application/json, text/event-stream',
       Authorization:  `Bearer ${patToken}`,
     },
     body: JSON.stringify({
@@ -55,7 +64,7 @@ let serverReachable = false;
 try {
   const probe = await fetch(`${BASE}/mcp/search`, {
     method:  'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body:    JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize',
               params: { protocolVersion: '2025-06', capabilities: {}, clientInfo: { name: 'probe', version: '1' } } }),
     signal: AbortSignal.timeout(3000),
@@ -88,13 +97,13 @@ describeIf('PAT end-to-end (hybrid, real HANA)', { timeout: 30_000 }, () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept:         'application/json',
+        Accept:         'application/json, text/event-stream',
         Authorization:  `Bearer ${mintedToken}`,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     // tools/list result — authenticated tools should now appear
     const tools = body?.result?.tools ?? [];
     expect(Array.isArray(tools)).toBe(true);
@@ -105,7 +114,7 @@ describeIf('PAT end-to-end (hybrid, real HANA)', { timeout: 30_000 }, () => {
   it('calls get_my_tutorials via PAT and gets valid shape', async () => {
     const res = await callMcpTool(mintedToken, 'get_my_tutorials', { status: 'all', limit: 5 });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await parseMcpBody(res);
     // tools/call response — content array wrapping the result.
     expect(body?.result?.content ?? body?.result).toBeDefined();
   });
@@ -113,7 +122,7 @@ describeIf('PAT end-to-end (hybrid, real HANA)', { timeout: 30_000 }, () => {
   it('/mcp-pat/api returns 401 without a PAT', async () => {
     const res = await fetch(`${BASE}/mcp-pat/api`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     expect(res.status).toBe(401);

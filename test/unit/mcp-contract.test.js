@@ -181,8 +181,8 @@ async function mcpPost(svcPath, body) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      // Pure JSON Accept → adapter uses JSON response mode (no SSE wrapping).
-      'accept': 'application/json',
+      // MCP Streamable HTTP spec (SDK v2 / @cap-js/mcp@1.6.0) requires both types.
+      'accept': 'application/json, text/event-stream',
     },
     body: JSON.stringify(body),
   });
