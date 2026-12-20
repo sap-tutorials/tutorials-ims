@@ -72,6 +72,16 @@ on:
         required: false
         default: false
         type: boolean
+      use-rust-webhook:
+        description: '[#3529] Attempt zero-Hugo server-side single/multi-slug publish via tutorials-publisher-rs (POST /content/webhook/tutorial-updated) before running Hugo. Automatic fail-open fallback to the standard rebuild job on any ineligible input or error. Default false.'
+        required: false
+        default: false
+        type: boolean
+      source-repo:
+        description: '[#3529] Optional owner/repo (e.g. sap-tutorials/abap-core-development) for manual use-rust-webhook dispatches. Automatically populated on repository_dispatch.'
+        required: false
+        default: ''
+        type: string
       mode:
         description: |
           Rebuild scope (pick the SMALLEST that fits the change to keep wall-clock down).
@@ -137,7 +147,175 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # [#3529] Track 1B zero-Hugo server-side fast-path.
+  # Opt-in via workflow_dispatch input `use-rust-webhook: true` OR repository
+  # variable `USE_RUST_WEBHOOK_FASTPATH == 'true'` for `repository_dispatch`.
+  # Strictly fail-open: any ineligible event (full rebuild, deletions, snippets,
+  # QA target, missing repo, HTTP error) sets handled=false so the standard Hugo
+  # `rebuild` job runs normally with zero disruption.
+  rust-webhook:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.use-rust-webhook == true)
+      || (github.event_name == 'repository_dispatch' && vars.USE_RUST_WEBHOOK_FASTPATH == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      handled: ${{ steps.dispatch.outputs.handled }}
+    steps:
+      - name: Attempt zero-Hugo publish via tutorials-publisher-rs
+        id: dispatch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_SLUG: ${{ inputs.slug }}
+          INPUT_SLUGS: ${{ inputs.slugs }}
+          INPUT_SOURCE_REPO: ${{ inputs.source-repo }}
+          INPUT_FORCE_PUBLISH: ${{ inputs.force-publish }}
+          INPUT_ALLOW_REVERT: ${{ inputs.allow-revert }}
+          INPUT_PURGE_ORPHANS: ${{ inputs.purge-orphans }}
+          PAYLOAD_ENV: ${{ github.event.client_payload.environment }}
+          PAYLOAD_REPO: ${{ github.event.client_payload.repository }}
+          PAYLOAD_REF: ${{ github.event.client_payload.ref }}
+          PAYLOAD_SHA: ${{ github.event.client_payload.sha }}
+          PAYLOAD_ACTOR: ${{ github.event.client_payload.actor }}
+          PAYLOAD_SLUG: ${{ github.event.client_payload.slug }}
+          PAYLOAD_SLUGS: ${{ github.event.client_payload.slugs }}
+          PAYLOAD_DELETED_SLUGS: ${{ github.event.client_payload.deleted_slugs }}
+          PUBLISHER_URL_DEV: ${{ secrets.PUBLISHER_URL_DEV }}
+          PUBLISHER_URL_PROD: ${{ secrets.PUBLISHER_URL_PROD }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
+          GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          echo "handled=false" >> "$GITHUB_OUTPUT"
+
+          # Resolve target env (only dev and prod have standalone tutorials-publisher-rs).
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            case "$PAYLOAD_ENV" in
+              dev|qa|prod) TARGET="$PAYLOAD_ENV" ;;
+              *)           TARGET="prod" ;;
+            esac
+            SRC_REPO="$PAYLOAD_REPO"
+            SRC_REF="${PAYLOAD_REF:-refs/heads/main}"
+            SRC_SHA="${PAYLOAD_SHA:-HEAD}"
+            SRC_ACTOR="${PAYLOAD_ACTOR:-$GH_ACTOR}"
+            SLUG="$PAYLOAD_SLUG"
+            SLUGS="$PAYLOAD_SLUGS"
+            DELETED="$PAYLOAD_DELETED_SLUGS"
+          else
+            TARGET="${INPUT_ENV:-dev}"
+            SRC_REPO="$INPUT_SOURCE_REPO"
+            SRC_REF="refs/heads/main"
+            SRC_SHA="HEAD"
+            SRC_ACTOR="$GH_ACTOR"
+            SLUG="$INPUT_SLUG"
+            SLUGS="$INPUT_SLUGS"
+            DELETED=""
+            if [ "$INPUT_FORCE_PUBLISH" = "true" ] || [ "$INPUT_ALLOW_REVERT" = "true" ] || [ "$INPUT_PURGE_ORPHANS" = "true" ]; then
+              echo "::notice::rust-webhook fast-path skipped (force-publish / allow-revert / purge-orphans requested); falling back to Hugo rebuild."
+              exit 0
+            fi
+          fi
+
+          if [ "$TARGET" = "dev" ]; then
+            PUB_URL="$PUBLISHER_URL_DEV"
+          elif [ "$TARGET" = "prod" ]; then
+            PUB_URL="$PUBLISHER_URL_PROD"
+          else
+            echo "::notice::rust-webhook fast-path skipped for target=$TARGET; falling back to Hugo rebuild."
+            exit 0
+          fi
+
+          if [ -z "$PUB_URL" ] || [ -z "$CONTENT_API_KEY" ]; then
+            echo "::notice::rust-webhook fast-path skipped (PUBLISHER_URL or CONTENT_API_KEY not configured); falling back to Hugo rebuild."
+            exit 0
+          fi
+
+          if [ -n "$DELETED" ]; then
+            echo "::notice::rust-webhook fast-path skipped (deleted_slugs present); falling back to Hugo rebuild unpublish lane."
+            exit 0
+          fi
+
+          if [ -z "$SRC_REPO" ] || { [ -z "$SLUG" ] && [ -z "$SLUGS" ]; }; then
+            echo "::notice::rust-webhook fast-path skipped (missing source repo or targeted slug(s)); falling back to Hugo rebuild."
+            exit 0
+          fi
+
+          PAYLOAD=$(jq -n \
+            --arg repo "$SRC_REPO" \
+            --arg ref "$SRC_REF" \
+            --arg sha "$SRC_SHA" \
+            --arg actor "$SRC_ACTOR" \
+            --arg env "$TARGET" \
+            --arg slug "$SLUG" \
+            --arg slugs "$SLUGS" \
+            --arg runId "$GH_RUN_ID" \
+            --argjson runNumber "$GH_RUN_NUMBER" \
+            --arg runUrl "$GH_RUN_URL" \
+            '{
+              event_type: "tutorial-updated",
+              client_payload: {
+                repository: $repo,
+                ref: $ref,
+                sha: $sha,
+                actor: $actor,
+                environment: $env,
+                slug: $slug,
+                slugs: $slugs,
+                githubRunId: $runId,
+                githubRunNumber: $runNumber,
+                githubRunUrl: $runUrl
+              }
+            }')
+
+          RESP_FILE=$(mktemp)
+          HTTP_CODE=$(curl -sS --max-time 60 -o "$RESP_FILE" -w "%{http_code}" \
+            -X POST "${PUB_URL%/}/content/webhook/tutorial-updated" \
+            -H "Authorization: Bearer ${CONTENT_API_KEY}" \
+            -H "Content-Type: application/json" \
+            --data-binary "$PAYLOAD" || echo "000")
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::notice::rust-webhook fast-path returned HTTP $HTTP_CODE; falling back to Hugo rebuild."
+            head -c 500 "$RESP_FILE" || true
+            exit 0
+          fi
+
+          if jq -e '.publishedVersion != null and (.failed | length) == 0 and (.deletedSlugs | length) == 0 and (.snippetFiles | length) == 0' "$RESP_FILE" >/dev/null 2>&1; then
+            VER=$(jq -r '.publishedVersion' "$RESP_FILE")
+            DUR=$(jq -r '.durationMs' "$RESP_FILE")
+            PM_ID=$(jq -r '.publishMonitorRunId // "n/a"' "$RESP_FILE")
+            COUNT=$(jq -r '.processed | length' "$RESP_FILE")
+            {
+              echo "### Rust Zero-Hugo Fast-Path Succeeded"
+              echo ""
+              echo "| Metric | Value |"
+              echo "|---|---|"
+              echo "| Target | \`$TARGET\` |"
+              echo "| Source Repo | \`$SRC_REPO\` |"
+              echo "| Tutorials Published | \`$COUNT\` |"
+              echo "| Manifest Version | \`v$VER\` |"
+              echo "| Server Duration | \`${DUR}ms\` |"
+              echo "| Publish Monitor Run ID | \`$PM_ID\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "handled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::rust-webhook fast-path returned non-publishable response; falling back to Hugo rebuild."
+            head -c 500 "$RESP_FILE" || true
+          fi
+
   rebuild:
+    needs: [rust-webhook]
+    if: >-
+      !cancelled()
+      && (
+        needs.rust-webhook.result == 'skipped'
+        || needs.rust-webhook.result == 'failure'
+        || (needs.rust-webhook.result == 'success' && needs.rust-webhook.outputs.handled != 'true')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
