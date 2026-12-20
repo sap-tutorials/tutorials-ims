@@ -9,10 +9,11 @@ extends: tutorials-ims
 # guard; see .deploy/mta.yaml parameters).
 parameters:
   gameboard-url: https://tutorial-system-dev-gameboard-srv.cfapps.eu10-005.hana.ondemand.com
-  # DEV host for the separately-deployed tutorials-mcp MTA's tutorials-srv-mcp app.
-  # Naming scheme: tutorial-system-dev-<cf-app-name> where cf-app-name=tutorials-srv-mcp.
+  # DEV host for the pure-Rust tutorials-mcp-rs microservice (#3531 DEV soak;
+  # prod.mtaext remains on Node tutorials-srv-mcp until DEV soak is signed off).
+  # Naming scheme: tutorial-system-dev-<cf-app-name> where cf-app-name=tutorials-mcp-rs.
   # Overrides the invalid base placeholder so the approuter's srv-mcp-api destination resolves.
-  srv-mcp-url: https://tutorial-system-dev-tutorials-srv-mcp.cfapps.eu10-005.hana.ondemand.com
+  srv-mcp-url: https://tutorial-system-dev-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv
@@ -40,9 +41,23 @@ modules:
       # A2A agent card tokenUrl derivation (srv/lib/runtime-config/a2a-settings.js reads XSUAA_MCP_URL) — #2593
       XSUAA_MCP_URL: https://atxgsg7zi.accounts.ondemand.com
       MCP_ISSUER_KIND: ias
+      # Enable Rust CAP data-plane edge accelerator on DEV for soak testing (#3523 PR 3/3).
+      # Base .deploy/mta.yaml keeps CAP_EDGE_RS_BYPASS="true" for QA/PROD.
+      # Flip this back to "true" for a durable rollback across subsequent DEV deploys.
+      CAP_EDGE_RS_BYPASS: "false"
+      # Enable distributed Redis 6 Cluster Mode rate limiting on DEV (#3533, cap-edge-rs >= 0.1.3).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
       # NOTE: KG_PATH_V2_ENABLED moved to DB-driven config (ImsConfig
       # flag.kg.pathV2, issue #2060). Enable it for DEV from the Admin UI /
       # setFeatureFlag action instead of pinning an env override here.
+
+  - name: tutorials-srv-qa
+    properties:
+      # Enable Rust CAP data-plane edge accelerator on DEV QA channel for soak testing (#3523 PR 3/3).
+      # Base .deploy/mta.yaml keeps CAP_EDGE_RS_BYPASS="true" for QA/PROD.
+      CAP_EDGE_RS_BYPASS: "false"
+      # Enable distributed Redis 6 Cluster Mode rate limiting on DEV QA channel (#3533, cap-edge-rs >= 0.1.3).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
 
   - name: tutorials-approuter
     parameters:
@@ -58,6 +73,10 @@ modules:
     properties:
       XS_APP_LOG_LEVEL: debug
       DEBUG: "xs-approuter:*"
+      # Enable Rust AppRouter accelerator on DEV for soak testing (#3523 PR 2/3).
+      # Base .deploy/mta.yaml keeps APPROUTER_RS_BYPASS="true" for QA/PROD.
+      # Flip this back to "true" for a durable rollback across subsequent DEV deploys.
+      APPROUTER_RS_BYPASS: "false"
       # Staged SAP-default headless broker. Keep disabled until fresh DEV
       # deployment, SDK token/scope checks and client integration are verified.
       SAP_DEFAULT_OAUTH_ENABLED: "true"

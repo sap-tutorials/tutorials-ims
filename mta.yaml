@@ -155,9 +155,14 @@ modules:
     build-parameters:
       builder: custom
       commands:
-        - npm install --production
+        - cp ../../srv/cap-edge.toml ./cap-edge.toml
+        # Target CF cflinuxfs5 (linux/x64/glibc) explicitly so local Windows `mbt build`
+        # packages Linux optionalDependencies (cap-native-linux-x64-gnu,
+        # cap-edge-rs-linux-x64-musl, sharp-linux-x64) instead of win32 binaries (#3523).
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
         - node ../../scripts/patch-cap-runtime.cjs
     parameters:
+      command: npm run start:edge
       # Bumped 1024M→2048M: the 1GB container OOM-crashed (V8 heap-limit
       # SIGABRT, exit 134) under concurrent load, crash-looping the single
       # instance and failing every in-flight request. Node auto-sizes its heap
@@ -193,6 +198,13 @@ modules:
       # Actions:write + Contents:write for this path to succeed; see
       # docs/developers/operations/github-app-setup.md.
       USE_GITHUB_APP: 'false'
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Mirrors .deploy/mta.yaml safe
+      # default ("true" for QA/PROD); deploy/dev.mtaext overrides to "false" for DEV soak.
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana"
+      CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x Cluster Mode; use local governor limiter cleanly (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
       # NOTE: CONTENT_API_KEY, GITHUB_DISPATCH_TOKEN, SMTP_HOST/PORT/USER/FROM
       # and REBUILD_TARGET_ENV used to live here. All resolved from the BTP
       # Credential Store now (via srv/lib/secret-resolver.js) or TenantSettings
@@ -217,7 +229,12 @@ modules:
   - name: tutorials-srv-qa
     type: nodejs
     path: gen/srv-qa
+    build-parameters:
+      builder: custom
+      commands:
+        - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
     parameters:
+      command: npm run start:edge
       # 2048M: parity with tutorials-srv and with .deploy/mta.yaml. See #1932 /
       # #1893 — the QA content-publish commit OOM-crashed srv-qa (exit 134) at
       # lower ceilings. Keep this in sync with .deploy/mta.yaml (deploy-authoritative).
@@ -237,6 +254,13 @@ modules:
       # 'true'. Mirrors tutorials-srv; srv-qa runs the same srv/ code and can
       # exercise resolveGithubToken via the shared fetch/cron libs.
       USE_GITHUB_APP: 'false'
+      # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Mirrors .deploy/mta.yaml safe
+      # default ("true" for QA/PROD); deploy/dev.mtaext overrides to "false" for DEV soak.
+      CAP_EDGE_RS_BYPASS: "true"
+      CAP_EDGE_HANA_SERVICE: "tutorials-hana-qa"
+      CAP_READINESS_PATH: "/health/ready"
+      # BTP ElastiCache Redis runs Redis 6.x Cluster Mode; use local governor limiter cleanly (#3523).
+      CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "true"
     provides:
       - name: srv-qa-api
         properties:
@@ -299,6 +323,9 @@ modules:
       XSUAA_MCP_XSAPPNAME: tutorials
       # Mirrors the default-off UUID flag in .deploy/mta.yaml; DEV opts in.
       GITHUB_OIDC_USER_UUID_ENABLED: "false"
+      # Rust AppRouter accelerator (#3523 PR 2/3). Mirrors .deploy/mta.yaml safe default;
+      # deploy/dev.mtaext overrides to "false" for DEV soak testing.
+      APPROUTER_RS_BYPASS: "true"
       # (#1659 C.4) The approuter's REBUILD_API_KEY env was removed along with the
       # retired POST /admin/rebuild handler — nothing on the approuter resolves it
       # anymore. The srv keeps its own REBUILD_API_KEY (credstore) to validate the

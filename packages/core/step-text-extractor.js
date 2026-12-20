@@ -1,5 +1,44 @@
 import { gunzipSync } from 'node:zlib';
+import { createRequire } from 'node:module';
 import * as cheerio from 'cheerio';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeStepTextExtractor() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.extractStepText === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override native addon resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeStepTextExtractorLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeStepTextExtractorActiveForTest() {
+  return getNativeStepTextExtractor() !== null;
+}
 
 export const MAX_CHUNK_CHARS = 8000;
 
@@ -15,6 +54,16 @@ export const MAX_CHUNK_CHARS = 8000;
  * @returns {Array<{stepNumber: number, text: string, charCount: number}>}
  */
 export function extractStepText(gzBuffer) {
+  const native = getNativeStepTextExtractor();
+  if (native) {
+    try {
+      const res = native.extractStepText(gzBuffer, MAX_CHUNK_CHARS);
+      if (Array.isArray(res)) return res;
+    } catch {
+      // Fall back seamlessly to Cheerio JS path on native failure
+    }
+  }
+
   let html;
   try {
     html = gunzipSync(gzBuffer).toString('utf8');
