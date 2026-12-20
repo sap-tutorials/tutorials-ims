@@ -67,6 +67,11 @@ on:
         required: false
         default: false
         type: boolean
+      use-rust-cli:
+        description: '[#3529/#3534] Use prebuilt static Rust CLIs (tutorials-lint-cli and tutorials-highlight-cds from sap-tutorials/tutorials-rs Releases) with automatic fail-open fallback to Node scripts. Default false.'
+        required: false
+        default: false
+        type: boolean
       mode:
         description: |
           Rebuild scope (pick the SMALLEST that fits the change to keep wall-clock down).
@@ -849,6 +854,30 @@ jobs:
       - name: Guard - verb pages have shelf content
         run: npm run check-verb-shelves
 
+      # [#3529/#3534] Optional download of prebuilt static Rust build CLIs
+      # (tutorials-lint-cli + tutorials-highlight-cds) from sap-tutorials/tutorials-rs
+      # GitHub Releases with SHA-256 verification. Fail-open: if download or checksum
+      # fails, downstream steps fall back cleanly to the Node scripts.
+      - name: Install Rust build CLIs (optional fast-path)
+        if: ${{ inputs.use-rust-cli == true }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tutorials-rs-bin
+          gh release download --repo sap-tutorials/tutorials-rs \
+            --pattern 'tutorials-lint-cli-linux-x64-musl' \
+            --pattern 'tutorials-highlight-cds-linux-x64-musl' \
+            --pattern 'SHA256SUMS.txt' \
+            --dir /tmp/tutorials-rs-bin
+          (
+            cd /tmp/tutorials-rs-bin
+            grep -E ' (tutorials-lint-cli|tutorials-highlight-cds)-linux-x64-musl$' SHA256SUMS.txt | sha256sum -c -
+            chmod +x tutorials-lint-cli-linux-x64-musl tutorials-highlight-cds-linux-x64-musl
+          )
+          echo "Installed verified Rust CLIs into /tmp/tutorials-rs-bin"
+
       # Author-side smell detector. Runs against raw tutorial markdown in
       # .tutorial-cache/ and warns on patterns that produce malformed DOM
       # downstream (see scripts/lint-tutorial-markdown.ts). Non-blocking by
@@ -859,11 +888,22 @@ jobs:
         env:
           TUTORIAL_AUTHOR_TOKEN: ${{ secrets.TUTORIAL_AUTHOR_TOKEN }}
           ANALYTICS_BASE_URL: ${{ vars.ANALYTICS_BASE_URL || 'https://tutorial-system-dev-tutorials-srv.cfapps.eu10-005.hana.ondemand.com/author' }}
+          USE_RUST_CLI: ${{ inputs.use-rust-cli == true && 'true' || 'false' }}
+          LINT_CHANNEL: ${{ steps.env.outputs.target == 'qa' && 'qa' || 'prod' }}
         # XSUAA client-credentials tokens expire ~12h. v1 path is
         # workflow_dispatch only; cron-triggered runs may find the token
         # expired, in which case the staleness rule silently skips. This is
         # acceptable because the rule emits non-blocking notices.
-        run: npm run lint:tutorial-markdown
+        run: |
+          if [ "$USE_RUST_CLI" = "true" ] && [ -x /tmp/tutorials-rs-bin/tutorials-lint-cli-linux-x64-musl ]; then
+            echo "[lint] Using pure-Rust tutorials-lint-cli (channel=$LINT_CHANNEL)"
+            /tmp/tutorials-rs-bin/tutorials-lint-cli-linux-x64-musl \
+              --dir .tutorial-cache \
+              --channel "$LINT_CHANNEL" \
+              --report-out .tutorial-cache/lint-report.json
+          else
+            npm run lint:tutorial-markdown
+          fi
         continue-on-error: true
 
       - name: Upload tutorial-markdown lint report
@@ -1081,8 +1121,16 @@ jobs:
       # content-drift-check.yml). Runs in ALL modes so slug-targeted single-slug
       # publishes are corrected too; the script no-ops on pages without CDS blocks
       # and fails the run if the marker is present but no block matched.
-      - name: Highlight CDS code blocks (Shiki)
-        run: npm run build:highlight
+      - name: Highlight CDS code blocks (Shiki / Rust fast-path)
+        env:
+          USE_RUST_CLI: ${{ inputs.use-rust-cli == true && 'true' || 'false' }}
+        run: |
+          if [ "$USE_RUST_CLI" = "true" ] && [ -x /tmp/tutorials-rs-bin/tutorials-highlight-cds-linux-x64-musl ]; then
+            echo "[highlight-cds] Using pure-Rust tutorials-highlight-cds"
+            /tmp/tutorials-rs-bin/tutorials-highlight-cds-linux-x64-musl --dir hugo/public
+          else
+            npm run build:highlight
+          fi
 
       # [#1604/#1628] Belt-and-suspenders island-fingerprint guard for the
       # runtime-push path. #1628 added "Build island manifest" above so
