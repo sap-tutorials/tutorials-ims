@@ -128,7 +128,7 @@ describe('Hosted MCP Server — Prompt Optimizer (#3477 Step 5)', () => {
         },
         {
           headers: {
-            Accept: 'application/json',
+            Accept: 'application/json, text/event-stream',
             'Content-Type': 'application/json',
           },
           responseType: 'text',

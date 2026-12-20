@@ -81,12 +81,15 @@ async function fetchTools() {
     try {
       const res = await fetch(`${LOCAL_BASE}${route}`, {
         method:  'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
         body:    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
         signal:  AbortSignal.timeout(5000),
       });
       if (!res.ok) continue;
-      const body = await res.json();
+      const text = await res.text();
+      const body = text.trimStart().startsWith('event:') || text.trimStart().startsWith('data:')
+        ? JSON.parse(text.split('\n').filter((l) => l.startsWith('data: ')).pop()?.slice(6) ?? '{}')
+        : JSON.parse(text);
       const tools = body?.result?.tools ?? body?.tools ?? [];
       combined.push(...tools);
     } catch {
