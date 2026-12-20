@@ -14,6 +14,8 @@ parameters:
   # is resolved into the srv-mcp-api destination at approuter BOOT, so a missing
   # override crash-loops the approuter (not just the route). Mirrors dev.mtaext.
   srv-mcp-url: https://tutorial-system-prod-tutorials-srv-mcp.cfapps.eu10-005.hana.ondemand.com
+  # PROD public/PAT MCP stays on CAP tutorials-srv until DEV soak of tutorials-mcp-rs completes (#3531).
+  srv-mcp-public-url: https://tutorial-system-prod-tutorials-srv.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv

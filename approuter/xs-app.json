@@ -743,9 +743,30 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/mcp/(search|graph|homepage)(.*)$",
+      "target": "/mcp/$1$2",
+      "destination": "srv-mcp-public-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
       "source": "^/mcp/(.*)$",
       "target": "/mcp/$1",
       "destination": "srv-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
+      "source": "^/mcp-pat/admin(.*)$",
+      "target": "/mcp-pat/admin$1",
+      "destination": "srv-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
+      "source": "^/mcp-pat/(api|search|graph|homepage)(.*)$",
+      "target": "/mcp-pat/$1$2",
+      "destination": "srv-mcp-public-api",
       "authenticationType": "none",
       "csrfProtection": false
     },
