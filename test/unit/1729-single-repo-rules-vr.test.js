@@ -439,6 +439,8 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('sap-conversational-ai-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('sap-btp-sdk-android')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('sap-btp-sdk-android-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('xpa-tutorials')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('xpa-tutorials-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
