@@ -1025,6 +1025,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'btp-dev-guidance',
   'sap-build-apps',
   'sap-mobile-development-kit',
+  'btp-foundation',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
