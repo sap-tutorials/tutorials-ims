@@ -435,6 +435,8 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('data-warehouse-cloud-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('eda')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('eda-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-conversational-ai')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-conversational-ai-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 

@@ -91,4 +91,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for sap-conversational-ai by default (#1729)', () => {
+    expect(isSingleRepoMigrated('sap-conversational-ai')).toBe(true);
+    expect(isSingleRepoMigrated('sap-conversational-ai-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'sap-conversational-ai' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/sap-conversational-ai/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });

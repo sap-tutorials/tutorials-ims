@@ -1018,6 +1018,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'community',
   'data-warehouse-cloud',
   'eda',
+  'sap-conversational-ai',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
