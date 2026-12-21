@@ -2,14 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { buildTutorialLinks, isSingleRepoMigrated } from '../../srv/lib/tutorial-links.js';
 
 describe('buildTutorialLinks', () => {
-  const base = { status: 'ACTIVE', slug: 'my-tut', owner: 'sap-tutorials', repo: 'Tutorials', branch: 'main' };
+  const base = { status: 'ACTIVE', slug: 'my-tut', owner: 'sap-tutorials', repo: 'unmigrated-fixture-repo', branch: 'main' };
 
   it('builds all 8 fields for an ACTIVE row with a full catalog entry', () => {
     expect(buildTutorialLinks(base)).toEqual({
-      sourceRepoUrl:    'https://github.com/sap-tutorials/Tutorials/tree/main/tutorials/my-tut',
-      sourceRepoLabel:  'sap-tutorials/Tutorials',
-      contribRepoUrl:   'https://github.com/sap-tutorials/Tutorials-Contribution/tree/main/tutorials/my-tut',
-      contribRepoLabel: 'sap-tutorials/Tutorials-Contribution',
+      sourceRepoUrl:    'https://github.com/sap-tutorials/unmigrated-fixture-repo/tree/main/tutorials/my-tut',
+      sourceRepoLabel:  'sap-tutorials/unmigrated-fixture-repo',
+      contribRepoUrl:   'https://github.com/sap-tutorials/unmigrated-fixture-repo-Contribution/tree/main/tutorials/my-tut',
+      contribRepoLabel: 'sap-tutorials/unmigrated-fixture-repo-Contribution',
       qaPreviewUrl:     '/tutorials-qa/my-tut',
       qaPreviewLabel:   'View QA Preview',
       mainPreviewUrl:   '/tutorials/my-tut',
@@ -207,6 +207,17 @@ describe('buildTutorialLinks', () => {
     expect(isSingleRepoMigrated('abap-core-development-Contribution')).toBe(true);
     const out = buildTutorialLinks({ ...base, repo: 'abap-core-development' });
     expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/abap-core-development/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
+
+  it('omits the retired Contribution link for Tutorials by default (#1729)', () => {
+    expect(isSingleRepoMigrated('Tutorials')).toBe(true);
+    expect(isSingleRepoMigrated('Tutorials-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'Tutorials' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/Tutorials/tree/main/tutorials/my-tut');
     expect(out.contribRepoUrl).toBeUndefined();
     expect(out.contribRepoLabel).toBeUndefined();
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
