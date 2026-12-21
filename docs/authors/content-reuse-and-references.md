@@ -58,9 +58,15 @@ references fail the build when the corresponding catalog is available; without
 a catalog the link text falls back to the slug. These links do not show tutorial
 completion status.
 
-### Bare-slug Markdown links
+### Bare-slug and legacy AEM shorthand Markdown links
 
-A plain Markdown link whose destination is just a tutorial slug, for example `[Get started](hana-cloud-tutorial-1)`, is rewritten to `/tutorials/hana-cloud-tutorial-1` in the tutorial body, the Prerequisites section, and the You will learn list (#2752). The destination must be lowercase letters, digits, and hyphens only (no slash, `#`, `?`, or file extension). Prefer `:tutorial[...]` in new content, which also shows completion status; this rule keeps older tutorials' links working.
+Plain Markdown links using legacy AEM shorthand destinations are rewritten automatically in the tutorial body, the Prerequisites section, and the You will learn list (#2752):
+
+- `[Get started](hana-cloud-tutorial-1)` → `/tutorials/hana-cloud-tutorial-1`
+- `[Data Replication](group.hana-cloud-extend-2-data-replication)` → `/tutorials/group-hana-cloud-extend-2-data-replication`
+- `[Use Clients](mission.hana-cloud-clients)` → `/tutorials/mission-hana-cloud-clients`
+
+Slugs must be lowercase letters, digits, and hyphens only (no slash, `#`, `?`, or file extension). Note that `tutorials.<slug>` and `tutorial.<slug>` are **not** valid shorthands and render as dead `#` links (flagged by the `unresolved-link` lint rule). Prefer `:tutorial[...]`, `:group[...]`, and `:mission[...]` in new content, which validate slugs against the catalog and auto-resolve titles.
 
 ### :note — SAP Note link
 

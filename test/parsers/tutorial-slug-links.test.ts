@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { resolveTutorialSlugLinks, isBareTutorialSlug } from '../../scripts/parsers/tutorial-slug-links.js'
+import {
+  resolveTutorialSlugLinks,
+  isBareTutorialSlug,
+  resolveLegacySlugTarget,
+} from '../../scripts/parsers/tutorial-slug-links.js'
 
 describe('resolveTutorialSlugLinks', () => {
   it('rewrites a bare tutorial slug to a site-relative /tutorials/<slug> URL (#2752)', () => {
@@ -52,9 +56,77 @@ describe('resolveTutorialSlugLinks', () => {
     expect(resolveTutorialSlugLinks(src)).toBe(src)
   })
 
+  it('rewrites legacy AEM group.<slug> and mission.<slug> links to /tutorials/<type>-<slug>', () => {
+    expect(
+      resolveTutorialSlugLinks(
+        'For further information, see [Data Replication and Data Virtualization](group.hana-cloud-extend-2-data-replication).'
+      )
+    ).toBe(
+      'For further information, see [Data Replication and Data Virtualization](/tutorials/group-hana-cloud-extend-2-data-replication).'
+    )
+
+    expect(
+      resolveTutorialSlugLinks(
+        'See [Use Clients to Query an SAP HANA Database](mission.hana-cloud-clients).'
+      )
+    ).toBe(
+      'See [Use Clients to Query an SAP HANA Database](/tutorials/mission-hana-cloud-clients).'
+    )
+  })
+
+  it('rewrites links whose label contains balanced brackets or inline code', () => {
+    expect(
+      resolveTutorialSlugLinks(
+        'Follow [Build an App – Beginner [RAP100]](group.abap-build-fiori-element-rap) first.'
+      )
+    ).toBe(
+      'Follow [Build an App – Beginner [RAP100]](/tutorials/group-abap-build-fiori-element-rap) first.'
+    )
+
+    expect(
+      resolveTutorialSlugLinks(
+        'See the [`hdbsql` client guide](mission.hana-cloud-clients).'
+      )
+    ).toBe(
+      'See the [`hdbsql` client guide](/tutorials/mission-hana-cloud-clients).'
+    )
+  })
+
+  it('does not touch links inside inline code spans', () => {
+    const src = 'Write `[text](hana-cloud-tutorial-1)` or ``[g](group.my-group)`` as examples, and visit [real](group.my-group).'
+    expect(resolveTutorialSlugLinks(src)).toBe(
+      'Write `[text](hana-cloud-tutorial-1)` or ``[g](group.my-group)`` as examples, and visit [real](/tutorials/group-my-group).'
+    )
+  })
+
+  it('leaves unsupported prefixes like tutorials.<slug> and tutorial.<slug> untouched', () => {
+    for (const s of [
+      '[Access Remote Sources](tutorials.hana-dbx-remote-sources)',
+      '[Connect RFC](tutorial.abap-env-rfc)',
+      '[Bad group](group.Upper-Case)',
+      '[Group html](group.foo.html)',
+    ]) {
+      expect(resolveTutorialSlugLinks(s)).toBe(s)
+    }
+  })
+
   it('is idempotent (already-rewritten /tutorials/<slug> is left as-is)', () => {
-    const once = resolveTutorialSlugLinks('[a](hana-cloud-mission-trial-2)')
+    const once = resolveTutorialSlugLinks('[a](hana-cloud-mission-trial-2) and [b](group.btp-setup) and [c](mission.hana-cloud-clients)')
     expect(resolveTutorialSlugLinks(once)).toBe(once)
+  })
+})
+
+describe('resolveLegacySlugTarget', () => {
+  it('resolves bare slugs, group.<slug>, and mission.<slug>', () => {
+    expect(resolveLegacySlugTarget('hana-cloud-mission-trial-2')).toBe('/tutorials/hana-cloud-mission-trial-2')
+    expect(resolveLegacySlugTarget('group.btp-setup')).toBe('/tutorials/group-btp-setup')
+    expect(resolveLegacySlugTarget('mission.hana-cloud-clients')).toBe('/tutorials/mission-hana-cloud-clients')
+  })
+
+  it('returns null for unsupported prefixes or non-slug shapes', () => {
+    for (const s of ['tutorials.foo', 'tutorial.foo', 'group.Foo', 'group.a.b', 'mission.', 'file.html', '/tutorials/x', 'https://example.com']) {
+      expect(resolveLegacySlugTarget(s)).toBeNull()
+    }
   })
 })
 

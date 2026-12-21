@@ -35,6 +35,7 @@ import { deprecatedCliRule } from './lint-rules/deprecated-cli.js'
 import { authorNotesInProdRule, qaOnlyInProdRule, promotionWarningRule } from './lint-rules/authoring-aids.js'
 import { directiveSuggestUiRule } from './lint-rules/directive-suggest-ui'
 import { directiveSuggestKbdRule } from './lint-rules/directive-suggest-kbd'
+import { unresolvedLinkRule } from './lint-rules/unresolved-link'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -209,7 +210,7 @@ const fenceIndentDiscipline: Rule = {
   },
 }
 
-const RULES: Rule[] = [indentedNumberedListItem, fenceIndentDiscipline, iframeNonAllowlistedHostRule, authorNameWithoutProfileRule, directiveUnknownRule, deprecatedCliRule, authorNotesInProdRule, qaOnlyInProdRule, promotionWarningRule, directiveSuggestUiRule, directiveSuggestKbdRule]
+const RULES: Rule[] = [indentedNumberedListItem, fenceIndentDiscipline, iframeNonAllowlistedHostRule, authorNameWithoutProfileRule, directiveUnknownRule, deprecatedCliRule, authorNotesInProdRule, qaOnlyInProdRule, promotionWarningRule, directiveSuggestUiRule, directiveSuggestKbdRule, unresolvedLinkRule]
 
 /**
  * Rule: branch-syntax (issue #172 PR 3).

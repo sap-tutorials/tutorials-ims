@@ -387,6 +387,44 @@ describe('composeTutorial bare-slug tutorial links in Prerequisites / You will l
     expect(r.prerequisites).toContain('(https://example.com/x)')
     expect(r.youWillLearn.join('\n')).toContain('(/tutorials/learn-slug)')
   })
+
+  it('rewrites legacy AEM group.<slug> and mission.<slug> links in body, prerequisites, and youWillLearn', () => {
+    const gmMd = [
+      '---',
+      'parser: v2',
+      'title: Remote Sources',
+      'time: 10',
+      'tags: [tutorial>beginner]',
+      'primary_tag: tutorial>beginner',
+      'author_name: Tester',
+      'author_profile: https://example.com',
+      '---',
+      '',
+      '# Remote Sources',
+      '',
+      '## You will learn',
+      '- Explore [clients](mission.hana-cloud-clients)',
+      '',
+      '## Prerequisites',
+      '- Completed [Setup [RAP100]](group.abap-build-fiori-element-rap)',
+      '',
+      '### Step 1',
+      '',
+      'See [Data Replication](group.hana-cloud-extend-2-data-replication) and [Clients](mission.hana-cloud-clients).',
+    ].join('\n')
+
+    const r = composeTutorial(gmMd, {
+      repo: 'Tutorials',
+      branch: 'master',
+      slug: 'remote-sources',
+      target: 'hugo',
+      rewriteImages: true,
+    })
+    expect(r.prerequisites).toContain('[Setup [RAP100]](/tutorials/group-abap-build-fiori-element-rap)')
+    expect(r.youWillLearn.join('\n')).toContain('[clients](/tutorials/mission-hana-cloud-clients)')
+    expect(r.steps[0].content).toContain('[Data Replication](/tutorials/group-hana-cloud-extend-2-data-replication)')
+    expect(r.steps[0].content).toContain('[Clients](/tutorials/mission-hana-cloud-clients)')
+  })
 })
 
 describe('composeTutorial inline directives in Prerequisites / You will learn', () => {
