@@ -124,4 +124,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for sap-btp-sdk-ios by default (#1729)', () => {
+    expect(isSingleRepoMigrated('sap-btp-sdk-ios')).toBe(true);
+    expect(isSingleRepoMigrated('sap-btp-sdk-ios-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'sap-btp-sdk-ios' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/sap-btp-sdk-ios/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });
