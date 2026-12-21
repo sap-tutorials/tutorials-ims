@@ -201,4 +201,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for abap-core-development by default (#1729)', () => {
+    expect(isSingleRepoMigrated('abap-core-development')).toBe(true);
+    expect(isSingleRepoMigrated('abap-core-development-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'abap-core-development' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/abap-core-development/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });
