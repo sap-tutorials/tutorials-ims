@@ -424,11 +424,13 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
-  it('enables the meta-tutorials pilot by default without enabling other topics', () => {
+  it('enables migrated single-repo topics by default without enabling other topics', () => {
     delete process.env.SINGLE_REPO_RULES_VR_REPOS;
     expect(isSingleRepoRulesVrEnabled('meta-tutorials')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('meta-tutorials-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('developer-advocates')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('community')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('community-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 

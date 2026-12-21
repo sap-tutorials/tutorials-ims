@@ -1014,6 +1014,7 @@ function fallback(): GitHubMeta {
 export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'developer-advocates',
   'meta-tutorials',
+  'community',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
