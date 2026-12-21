@@ -1029,6 +1029,8 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'btp-adai',
   'sap-build-process-automation',
   'abap-core-development',
+  'Tutorials',
+  'tutorials',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
