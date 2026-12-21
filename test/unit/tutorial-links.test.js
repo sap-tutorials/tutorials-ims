@@ -58,4 +58,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for community by default (#1729)', () => {
+    expect(isSingleRepoMigrated('community')).toBe(true);
+    expect(isSingleRepoMigrated('community-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'community' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/community/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });
