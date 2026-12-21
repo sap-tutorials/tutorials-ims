@@ -1017,6 +1017,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'meta-tutorials',
   'community',
   'data-warehouse-cloud',
+  'eda',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
