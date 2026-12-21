@@ -32,6 +32,7 @@ const MAX_DELAY_MS = 60_000
 export const EXCLUDED_REPOS = new Set([
   'tutorials-ims', 'sandbox', 'sandbox-Contribution',
   'btp-onboarding', 'btp-onboarding-Contribution',
+  'sapcommunity',
 ])
 
 // Private repos that SHOULD be discovered + fetched despite being non-public.
@@ -1015,6 +1016,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'developer-advocates',
   'meta-tutorials',
   'community',
+  'data-warehouse-cloud',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {

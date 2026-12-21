@@ -116,7 +116,7 @@ if [ "$ALL_REPOS" -eq 1 ]; then
   )
   for r in "${DISCOVERED[@]}"; do
     case "$r" in
-      tutorials-ims|tutorial-ci|tutorial-snippets|sandbox|sandbox-Contribution|btp-onboarding|btp-onboarding-Contribution|.github)
+      tutorials-ims|tutorial-ci|tutorial-snippets|sandbox|sandbox-Contribution|btp-onboarding|btp-onboarding-Contribution|sapcommunity|.github)
         continue
         ;;
       *)

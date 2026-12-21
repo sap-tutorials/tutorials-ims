@@ -431,6 +431,8 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('developer-advocates')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('community')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('community-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('data-warehouse-cloud')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('data-warehouse-cloud-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
