@@ -447,6 +447,8 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('btp-dev-guidance-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('sap-build-apps')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('sap-build-apps-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-mobile-development-kit')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-mobile-development-kit-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
