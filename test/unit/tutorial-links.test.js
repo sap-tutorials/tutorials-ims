@@ -168,4 +168,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for btp-foundation by default (#1729)', () => {
+    expect(isSingleRepoMigrated('btp-foundation')).toBe(true);
+    expect(isSingleRepoMigrated('btp-foundation-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'btp-foundation' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/btp-foundation/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });

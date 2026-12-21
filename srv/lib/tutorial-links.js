@@ -19,7 +19,7 @@ const EMPTY = {
 // [#1729] Mirror of SINGLE_REPO_RULES_VR_DEFAULT_REPOS / SINGLE_REPO_RULES_VR_REPOS
 // so migrated repos omit the retired `<repo>-Contribution` link on the Admin
 // Lifecycle tab.
-const SINGLE_REPO_DEFAULTS = new Set(['developer-advocates', 'meta-tutorials', 'community', 'data-warehouse-cloud', 'eda', 'sap-conversational-ai', 'sap-btp-sdk-android', 'xpa-tutorials', 'sap-btp-sdk-ios', 'btp-dev-guidance', 'sap-build-apps', 'sap-mobile-development-kit']);
+const SINGLE_REPO_DEFAULTS = new Set(['developer-advocates', 'meta-tutorials', 'community', 'data-warehouse-cloud', 'eda', 'sap-conversational-ai', 'sap-btp-sdk-android', 'xpa-tutorials', 'sap-btp-sdk-ios', 'btp-dev-guidance', 'sap-build-apps', 'sap-mobile-development-kit', 'btp-foundation']);
 
 export function isSingleRepoMigrated(repo) {
   if (!repo) return false;
