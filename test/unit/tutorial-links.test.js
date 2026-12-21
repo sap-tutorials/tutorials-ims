@@ -69,4 +69,15 @@ describe('buildTutorialLinks', () => {
     expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
     expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
   });
+
+  it('omits the retired Contribution link for data-warehouse-cloud by default (#1729)', () => {
+    expect(isSingleRepoMigrated('data-warehouse-cloud')).toBe(true);
+    expect(isSingleRepoMigrated('data-warehouse-cloud-Contribution')).toBe(true);
+    const out = buildTutorialLinks({ ...base, repo: 'data-warehouse-cloud' });
+    expect(out.sourceRepoUrl).toBe('https://github.com/sap-tutorials/data-warehouse-cloud/tree/main/tutorials/my-tut');
+    expect(out.contribRepoUrl).toBeUndefined();
+    expect(out.contribRepoLabel).toBeUndefined();
+    expect(out.qaPreviewUrl).toBe('/tutorials-qa/my-tut');
+    expect(out.mainPreviewUrl).toBe('/tutorials/my-tut');
+  });
 });

@@ -1016,6 +1016,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'developer-advocates',
   'meta-tutorials',
   'community',
+  'data-warehouse-cloud',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
