@@ -453,6 +453,8 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('btp-foundation-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('btp-adai')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('btp-adai-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-build-process-automation')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('sap-build-process-automation-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
   });
 
