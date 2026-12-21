@@ -5614,11 +5614,6 @@
     "repo": "Tutorials",
     "branch": "master"
   },
-  "sapcommunity-start": {
-    "slug": "sapcommunity-start",
-    "repo": "sapcommunity",
-    "branch": "main"
-  },
   "sapui5-101-add-routing": {
     "slug": "sapui5-101-add-routing",
     "repo": "Tutorials",
@@ -6337,11 +6332,6 @@
   "teched2025-sapbpa-basic-trial": {
     "slug": "teched2025-sapbpa-basic-trial",
     "repo": "developer-advocates",
-    "branch": "main"
-  },
-  "test": {
-    "slug": "test",
-    "repo": "sapcommunity",
     "branch": "main"
   },
   "tutorial-first-steps": {
