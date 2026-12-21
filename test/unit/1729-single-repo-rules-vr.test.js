@@ -421,7 +421,7 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('developer-advocates')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('developer-advocates-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('eda')).toBe(true);
-    expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
+    expect(isSingleRepoRulesVrEnabled('unmigrated-fixture-repo')).toBe(false);
   });
 
   it('enables migrated single-repo topics by default without enabling other topics', () => {
@@ -457,7 +457,9 @@ describe('#1729 Task 3 — PR-ref QA override & contributor history preservation
     expect(isSingleRepoRulesVrEnabled('sap-build-process-automation-Contribution')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('abap-core-development')).toBe(true);
     expect(isSingleRepoRulesVrEnabled('abap-core-development-Contribution')).toBe(true);
-    expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(false);
+    expect(isSingleRepoRulesVrEnabled('Tutorials')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('Tutorials-Contribution')).toBe(true);
+    expect(isSingleRepoRulesVrEnabled('unmigrated-fixture-repo')).toBe(false);
   });
 
   it('applySourceOverride points target QA slug at public repo + PR commit SHA', () => {
