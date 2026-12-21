@@ -56,6 +56,7 @@ const REST_API_BASE = 'https://api.github.com'
 export const EXCLUDED_REPOS = new Set([
   'tutorials-ims', 'sandbox', 'sandbox-Contribution',
   'btp-onboarding', 'btp-onboarding-Contribution',
+  'sapcommunity',
   '.github', 'tutorial-actions', 'tutorial-ci',
 ])
 
