@@ -181,4 +181,36 @@ describe('lint-tutorial-markdown', () => {
       expect(branchFinding.severity).toBe('error')
     })
   })
+
+  describe('rule: unresolved-link', () => {
+    it('warns on invalid tutorials.<slug> prefix while allowing valid group./mission./bare slugs', () => {
+      const md = [
+        '### Step 1',
+        '',
+        'Broken: [Remote](tutorials.hana-dbx-remote-sources).',
+        'Valid: [Group](group.hana-cloud-extend-2-data-replication), [Mission](mission.hana-cloud-clients), [Bare](hana-dbx-remote-sources).',
+      ].join('\n')
+      const findings = lintTutorial('hana-cloud-sqltools-remote-sources', md)
+      const linkFindings = findings.filter(f => f.rule === 'unresolved-link')
+      expect(linkFindings).toHaveLength(1)
+      expect(linkFindings[0]).toMatchObject({
+        rule: 'unresolved-link',
+        line: 3,
+        severity: 'warning',
+      })
+      expect(linkFindings[0].message).toContain(':tutorial[hana-dbx-remote-sources]')
+    })
+
+    it('ignores unresolved link syntax inside fenced code blocks', () => {
+      const md = [
+        '### Step 1',
+        '',
+        '```markdown',
+        '[Example](tutorials.some-slug)',
+        '```',
+      ].join('\n')
+      const findings = lintTutorial('slug', md)
+      expect(findings.filter(f => f.rule === 'unresolved-link')).toHaveLength(0)
+    })
+  })
 })
