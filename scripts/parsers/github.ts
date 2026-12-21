@@ -1020,6 +1020,7 @@ export const SINGLE_REPO_RULES_VR_DEFAULT_REPOS = new Set<string>([
   'eda',
   'sap-conversational-ai',
   'sap-btp-sdk-android',
+  'xpa-tutorials',
 ])
 
 export function isSingleRepoRulesVrEnabled(repo: string): boolean {
