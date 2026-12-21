@@ -29,6 +29,7 @@ function res(status: number, body = '', etag?: string): Response {
   } as unknown as Response
 }
 
+const UNMIGRATED_REPO = 'unmigrated-fixture-repo'
 const PLACEHOLDER = '[VALIDATE_1]\n###Rule\nexact-match\n###Match\n81ljashljf\n[VALIDATE_1]\n'
 const REAL = '[VALIDATE_1]\n###Rule\nexact-match\n###Match\n30\n[VALIDATE_1]\n'
 
@@ -58,10 +59,10 @@ describe('fetchRulesVr — cache revalidation (#1940)', () => {
       .mockResolvedValueOnce(res(200, REAL, '"etag-real"'))
     vi.stubGlobal('fetch', fetchMock)
 
-    const first = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    const first = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
     expect(first).toBe(PLACEHOLDER)
 
-    const second = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    const second = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
     // Pre-fix, this returned the cached PLACEHOLDER forever. Now it reflects the edit.
     expect(second).toBe(REAL)
   })
@@ -72,24 +73,28 @@ describe('fetchRulesVr — cache revalidation (#1940)', () => {
       .mockResolvedValueOnce(res(304))
     vi.stubGlobal('fetch', fetchMock)
 
-    await fetchRulesVr(SLUG, 'btp-adai', 'main')
-    const second = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
+    const second = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
 
     expect(second).toBe(REAL)
     const secondHeaders = fetchMock.mock.calls[1][1].headers as Record<string, string>
     expect(secondHeaders['If-None-Match']).toBe('"etag-real"')
   })
 
-  it('fetches from the -Contribution repo for unmigrated repos, and public-first for developer-advocates (#1729)', async () => {
+  it('fetches from the -Contribution repo for unmigrated repos, and public-first for migrated repos (#1729)', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(res(200, REAL, '"e"'))
       .mockResolvedValueOnce(res(200, REAL, '"e2"'))
+      .mockResolvedValueOnce(res(200, REAL, '"e3"'))
     vi.stubGlobal('fetch', fetchMock)
-    await fetchRulesVr(SLUG, 'btp-adai', 'main')
-    expect(fetchMock.mock.calls[0][0]).toContain('btp-adai-Contribution')
+    await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
+    expect(fetchMock.mock.calls[0][0]).toContain(`${UNMIGRATED_REPO}-Contribution`)
 
     await fetchRulesVr(SLUG, 'developer-advocates', 'main')
     expect(fetchMock.mock.calls[1][0]).toContain('/developer-advocates/main/')
+
+    await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    expect(fetchMock.mock.calls[2][0]).toContain('/btp-adai/main/')
   })
 
   it('returns null when rules.vr is removed at source (404), not stale cache', async () => {
@@ -98,8 +103,8 @@ describe('fetchRulesVr — cache revalidation (#1940)', () => {
       .mockResolvedValueOnce(res(404))
     vi.stubGlobal('fetch', fetchMock)
 
-    await fetchRulesVr(SLUG, 'btp-adai', 'main')
-    const gone = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
+    const gone = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
     expect(gone).toBeNull()
   })
 
@@ -109,8 +114,8 @@ describe('fetchRulesVr — cache revalidation (#1940)', () => {
       .mockResolvedValueOnce(res(500))
     vi.stubGlobal('fetch', fetchMock)
 
-    await fetchRulesVr(SLUG, 'btp-adai', 'main')
-    const resilient = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
+    const resilient = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
     expect(resilient).toBe(REAL)
   })
 
@@ -120,7 +125,7 @@ describe('fetchRulesVr — cache revalidation (#1940)', () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(res(200, REAL, '"etag-real"'))
     vi.stubGlobal('fetch', fetchMock)
 
-    const out = await fetchRulesVr(SLUG, 'btp-adai', 'main')
+    const out = await fetchRulesVr(SLUG, UNMIGRATED_REPO, 'main')
     expect(out).toBe(REAL)
     // No conditional header on the heal fetch.
     const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>
