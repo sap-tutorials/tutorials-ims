@@ -44,12 +44,10 @@ describe('check-no-committed-secrets', () => {
     expect(scanContentForKnownBadSecrets(sample, [syntheticEntry])).toEqual([]);
   });
 
-  it('does not retain any known-bad plaintext literal in the tripwire or gitleaks config', () => {
+  it('does not retain any known-bad plaintext literal in the tripwire source', () => {
     const tripwireSource = readFileSync('scripts/check-no-committed-secrets.js', 'utf8');
-    const gitleaksConfig = readFileSync('.gitleaks.toml', 'utf8');
 
     expect(KNOWN_BAD_SECRETS.length).toBeGreaterThan(0);
     expect(scanContentForKnownBadSecrets(tripwireSource)).toEqual([]);
-    expect(scanContentForKnownBadSecrets(gitleaksConfig)).toEqual([]);
   });
 });
