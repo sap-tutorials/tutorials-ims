@@ -268,66 +268,121 @@ export function composeShell({ before, after }, bodyHtml, meta) {
   return `${patchedBefore}${bodyHtml}${after}`;
 }
 
-// Stateful loader. Reads the active shell from ContentFiles once per
-// manifest version and caches the parsed halves. Exported as a factory so
-// content-store.js can pass in its already-bound namespace + getActiveVersion.
+// Stateful loader. Reads the active shell from ContentCurrent (when Option B
+// read is active) or ContentFiles once per manifest version and caches the
+// parsed halves. Exported as a factory so content-store.js and other callers
+// can pass in their already-bound namespace + getActiveVersion.
+//
+// #3595: derive default HANA table names from `namespace` when callers omit
+// `hanaTableName` / `hanaCurrentTableName`. Previously, callers that omitted
+// `hanaCurrentTableName` silently disabled Option B `ContentCurrent` reads and
+// returned `null` whenever the latest ACTIVE version was sparse (e.g. a
+// zero-Hugo webhook publish with `CONTENT_DELTA_SKIP_CARRY_FORWARD=true`).
 export function createShellLoader({ namespace, hanaTableName, hanaCurrentTableName, getActiveVersion }) {
   let cached = null;  // { version, parsed }
+  const resolveFilesTable = typeof hanaTableName === 'function'
+    ? hanaTableName
+    : () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTFILES`;
+  const resolveCurrentTable = typeof hanaCurrentTableName === 'function'
+    ? hanaCurrentTableName
+    : () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTCURRENT`;
 
-  async function loadShellBlob(version) {
-    const { ContentFiles, ContentCurrent } = cds.entities(namespace);
+  async function drainContent(b) {
+    if (!b) return null;
+    if (b instanceof Readable) {
+      const chunks = [];
+      for await (const c of b) chunks.push(c);
+      return Buffer.concat(chunks);
+    }
+    if (typeof b.read === 'function') {
+      return new Promise((resolve, reject) => {
+        const chunks = [];
+        b.on('data', c => chunks.push(c));
+        b.on('end', () => resolve(Buffer.concat(chunks)));
+        b.on('error', reject);
+      });
+    }
+    return b;
+  }
+
+  async function readShellFromFiles(version) {
+    const { ContentFiles } = cds.entities(namespace);
     const db = await cds.connect.to('db');
     const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+    if (isHana) {
+      const [row] = await db.run(
+        `SELECT TOP 1 "CONTENT" FROM "${resolveFilesTable()}" WHERE "SLUG" = ? AND "VERSION" = ?`,
+        [SHELL_SLUG, version],
+      );
+      return row?.CONTENT ?? null;
+    }
+    const row = await SELECT.one.from(ContentFiles).where({ slug: SHELL_SLUG, version }).columns('content');
+    return drainContent(row?.content ?? null);
+  }
+
+  async function readShellFromCurrent() {
+    const { ContentCurrent } = cds.entities(namespace);
+    if (!ContentCurrent) return null;
+    const db = await cds.connect.to('db');
+    const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+    if (isHana) {
+      const [row] = await db.run(
+        `SELECT TOP 1 "CONTENT" FROM "${resolveCurrentTable()}" WHERE "SLUG" = ?`,
+        [SHELL_SLUG],
+      );
+      return row?.CONTENT ?? null;
+    }
+    const row = await SELECT.one.from(ContentCurrent).where({ slug: SHELL_SLUG }).columns('content');
+    return drainContent(row?.content ?? null);
+  }
+
+  async function loadShellBlob(version) {
     // Option B: prefer the mutable ContentCurrent when the read flag is on, with
     // a per-slug fallback to the legacy version-pinned ContentFiles snapshot.
-    const useCurrent = isDeltaRead() && ContentCurrent && typeof hanaCurrentTableName === 'function';
-
-    async function readBuf(fromCurrent) {
-      let b;
-      if (isHana) {
-        const [row] = fromCurrent
-          ? await db.run(`SELECT TOP 1 "CONTENT" FROM "${hanaCurrentTableName()}" WHERE "SLUG" = ?`, [SHELL_SLUG])
-          : await db.run(`SELECT TOP 1 "CONTENT" FROM "${hanaTableName()}" WHERE "SLUG" = ? AND "VERSION" = ?`, [SHELL_SLUG, version]);
-        return row?.CONTENT ?? null;
-      }
-      const row = fromCurrent
-        ? await SELECT.one.from(ContentCurrent).where({ slug: SHELL_SLUG }).columns('content')
-        : await SELECT.one.from(ContentFiles).where({ slug: SHELL_SLUG, version }).columns('content');
-      if (!row) return null;
-      b = row.content;
-      if (b instanceof Readable) {
-        const chunks = [];
-        for await (const c of b) chunks.push(c);
-        b = Buffer.concat(chunks);
-      } else if (b && typeof b.read === 'function') {
-        b = await new Promise((resolve, reject) => {
-          const chunks = [];
-          b.on('data', c => chunks.push(c));
-          b.on('end', () => resolve(Buffer.concat(chunks)));
-          b.on('error', reject);
-        });
-      }
-      return b;
-    }
-
-    let buf = useCurrent ? await readBuf(true) : null;
-    if (!buf) buf = await readBuf(false);
+    let buf = isDeltaRead() ? await readShellFromCurrent() : null;
+    if (!buf) buf = await readShellFromFiles(version);
     if (!buf) return null;
     return gunzipSync(buf).toString('utf-8');
   }
 
+  async function get() {
+    const version = await getActiveVersion();
+    if (version === null) return null;
+    if (cached && cached.version === version) return { ...cached.parsed, version };
+    const html = await loadShellBlob(version);
+    if (!html) return null;
+    const parsed = parseShell(html);
+    cached = { version, parsed };
+    return { ...parsed, version };
+  }
+
+  // Publish-phase helper (#3595): prefer a freshly-appended `__shell__` in the
+  // open PUBLISHING session (so server-side render phases compose with the new
+  // session's chrome even on a cold DB or when the prior ACTIVE version is
+  // sparse), falling back to the active shell (`ContentCurrent` → `ContentFiles`).
+  // Mirrors `load_effective_shell` in `tutorials-publisher-rs`.
+  async function getForSession(sessionId) {
+    if (sessionId) {
+      const { ContentManifest } = cds.entities(namespace);
+      const [session] = await SELECT.from(ContentManifest)
+        .where({ sessionId, status: 'PUBLISHING' })
+        .columns('version');
+      if (session?.version != null) {
+        const buf = await readShellFromFiles(session.version);
+        if (buf) {
+          const html = gunzipSync(buf).toString('utf-8');
+          const parsed = parseShell(html);
+          return { ...parsed, version: session.version };
+        }
+      }
+    }
+    return get();
+  }
+
   return {
     // Returns { before, after, version } or null if unavailable.
-    async get() {
-      const version = await getActiveVersion();
-      if (version === null) return null;
-      if (cached && cached.version === version) return { ...cached.parsed, version };
-      const html = await loadShellBlob(version);
-      if (!html) return null;
-      const parsed = parseShell(html);
-      cached = { version, parsed };
-      return { ...parsed, version };
-    },
+    get,
+    getForSession,
     invalidate() { cached = null; },
   };
 }

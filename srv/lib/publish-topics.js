@@ -15,6 +15,7 @@ import { loadLiveTags, buildTopicDetailPayload, loadTopicCorpus } from './topics
 import { renderTopicDetail } from './topic-detail-render.js';
 import { composeShell, createShellLoader } from './chrome-shell.js';
 import { createSessionHelpers } from './content-publish-session.js';
+import { isDeltaRead } from './content-delta-flags.js';
 import * as metrics from './metrics.js';
 
 const DEFAULT_NAMESPACE = 'com.sap.developers.ims';
@@ -120,11 +121,40 @@ export async function renderTopicsIntoSession({ db, sessionId, helpers, priorHas
 }
 
 /**
+ * Load prior stored `topic-<slug>` → contentHash map for the per-topic delta skip.
+ * #3595: reads ContentCurrent when Option-B read is active (ContentFiles @ activeVersion
+ * is sparse under skip-carry-forward), mirroring loadPriorConceptHashesFor (#3135).
+ */
+export async function loadPriorTopicHashesFor({ namespace = DEFAULT_NAMESPACE } = {}) {
+  const ents = cds.entities(namespace);
+  const toTopicMap = (rows) => {
+    const out = {};
+    for (const r of rows) {
+      if (typeof r.slug === 'string' && r.slug.startsWith('topic-')) out[r.slug] = r.contentHash;
+    }
+    return out;
+  };
+  if (isDeltaRead() && ents.ContentCurrent) {
+    const rows = await SELECT.from(ents.ContentCurrent).columns('slug', 'contentHash');
+    return toTopicMap(rows);
+  }
+  const { ContentManifest, ContentFiles } = ents;
+  const [m] = await SELECT.from(ContentManifest).where({ status: 'ACTIVE' }).columns('version');
+  const activeVersion = m?.version ?? null;
+  if (activeVersion === null) return {};
+  const rows = await SELECT.from(ContentFiles)
+    .where({ version: activeVersion })
+    .columns('slug', 'contentHash');
+  return toTopicMap(rows);
+}
+
+/**
  * Express handler factory for POST /content/publish/render-topics. Bound to
  * a namespace; owns getActiveVersion + shellLoader + prior-hash lookup.
  */
 export function createRenderTopics({ namespace = DEFAULT_NAMESPACE } = {}) {
   const hanaTableName = () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTFILES`;
+  const hanaCurrentTableName = () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTCURRENT`;
 
   async function getActiveVersion() {
     const { ContentManifest } = cds.entities(namespace);
@@ -132,23 +162,11 @@ export function createRenderTopics({ namespace = DEFAULT_NAMESPACE } = {}) {
     return row?.version ?? null;
   }
 
-  const shellLoader = createShellLoader({ namespace, hanaTableName, getActiveVersion });
+  const shellLoader = createShellLoader({ namespace, hanaTableName, hanaCurrentTableName, getActiveVersion });
   const helpers = createSessionHelpers({ namespace });
 
-  // Prior stored hashes for topic-* slugs at the current ACTIVE version, for
-  // delta skip. Same source as hashesHandler.
   async function loadPriorTopicHashes() {
-    const activeVersion = await getActiveVersion();
-    if (activeVersion === null) return {};
-    const { ContentFiles } = cds.entities(namespace);
-    const rows = await SELECT.from(ContentFiles)
-      .where({ version: activeVersion })
-      .columns('slug', 'contentHash');
-    const out = {};
-    for (const r of rows) {
-      if (typeof r.slug === 'string' && r.slug.startsWith('topic-')) out[r.slug] = r.contentHash;
-    }
-    return out;
+    return loadPriorTopicHashesFor({ namespace });
   }
 
   async function renderTopicsHandler(req, res) {
@@ -156,7 +174,7 @@ export function createRenderTopics({ namespace = DEFAULT_NAMESPACE } = {}) {
     if (!sessionId) return res.status(400).json({ error: 'sessionId is required' });
     try {
       const db = await cds.connect.to('db');
-      const shell = await shellLoader.get(); // { before, after, version } | null
+      const shell = await shellLoader.getForSession(sessionId); // { before, after, version } | null
       const priorHashes = await loadPriorTopicHashes();
       const counts = await renderTopicsIntoSession({ db, sessionId, helpers, priorHashes, shell });
       return res.status(200).json(counts);

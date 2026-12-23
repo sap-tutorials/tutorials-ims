@@ -336,6 +336,7 @@ export async function loadPriorConceptHashesFor({ namespace = DEFAULT_NAMESPACE 
  */
 export function createRenderConcepts({ namespace = DEFAULT_NAMESPACE } = {}) {
   const hanaTableName = () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTFILES`;
+  const hanaCurrentTableName = () => `${namespace.replace(/\./g, '_').toUpperCase()}_CONTENTCURRENT`;
 
   async function getActiveVersion() {
     const { ContentManifest } = cds.entities(namespace);
@@ -343,7 +344,7 @@ export function createRenderConcepts({ namespace = DEFAULT_NAMESPACE } = {}) {
     return row?.version ?? null;
   }
 
-  const shellLoader = createShellLoader({ namespace, hanaTableName, getActiveVersion });
+  const shellLoader = createShellLoader({ namespace, hanaTableName, hanaCurrentTableName, getActiveVersion });
   const helpers = createSessionHelpers({ namespace });
 
   // Prior stored hashes for concept-* slugs, for the per-concept delta skip.
@@ -368,7 +369,7 @@ export function createRenderConcepts({ namespace = DEFAULT_NAMESPACE } = {}) {
     if (!sessionId) return res.status(400).json({ error: 'sessionId is required' });
     try {
       const db = await cds.connect.to('db');
-      const shell = await shellLoader.get(); // { before, after, version } | null
+      const shell = await shellLoader.getForSession(sessionId); // { before, after, version } | null
       const priorHashes = await loadPriorConceptHashes();
       // #2802: load prior conceptPhaseToken and carry-forward flag for Level-1 skip.
       const priorPhaseToken = await loadPriorPhaseToken();
