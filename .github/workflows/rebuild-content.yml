@@ -1420,7 +1420,10 @@ jobs:
           PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
           PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
           # #3528 — Opt-in Rust publisher routing (instant zero-redeploy kill-switch).
-          USE_RUST_PUBLISHER: ${{ inputs.use-rust-publisher == true && 'true' || 'false' }}
+          # Enable per-run via workflow_dispatch input `use-rust-publisher: true` OR
+          # repo-wide for dev/prod via repository variable `USE_RUST_PUBLISHER == 'true'`
+          # (mirrors `USE_RUST_WEBHOOK_FASTPATH`; QA stays on srv-qa).
+          USE_RUST_PUBLISHER: ${{ (inputs.use-rust-publisher == true || (vars.USE_RUST_PUBLISHER == 'true' && steps.env.outputs.target != 'qa')) && 'true' || 'false' }}
           PUBLISHER_URL: ${{ steps.env.outputs.target == 'dev' && secrets.PUBLISHER_URL_DEV || (steps.env.outputs.target == 'prod' && secrets.PUBLISHER_URL_PROD || '') }}
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
