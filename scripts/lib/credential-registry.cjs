@@ -21,7 +21,7 @@ const CREDENTIAL_REGISTRY = [
   record('TUTORIALS_GITHUB_TOKEN', 'github-pat', 'Tutorial org PAT; runtime, CI and local copies require coordinated cutover.', ['srv/jobs/fetch-samples-job.js', 'scripts/parsers/github.ts'], { location: 'credstore+github+local' }),
   record('TUTORIALS_APP_ID', 'github-app-config', 'GitHub App identifier; not a credential to rotate.', ['srv/lib/github-app-token.js'], { secret: false }),
   record('TUTORIALS_APP_INSTALLATION_ID', 'github-app-config', 'GitHub installation identifier; not a credential to rotate.', ['srv/lib/github-app-token.js'], { secret: false }),
-  record('TUTORIALS_APP_PRIVATE_KEY', 'github-app-key', 'Builder App private key; update runtime and CI copies before provider revocation.', ['srv/lib/github-app-token.js', '.github/workflows/rebuild-content.yml'], { location: 'credstore+github' }),
+  record('TUTORIALS_APP_PRIVATE_KEY', 'github-app-key', 'Builder App private key for CAP/approuter runtime (tutorials-ims CI migrated to keyless GitHub Actions OIDC).', ['srv/lib/github-app-token.js'], { location: 'credstore' }),
   record('AI_AUTHOR_AICORE_SERVICE_KEY', 'service-key', 'CI-only AI Core credential; not a Credential Store value. Use the ai-author rotation adapter.', ['.github/workflows/rebuild-content.yml', '.github/workflows/rebuild-content-qa.yml', '.github/workflows/mcp-ux-weekly.yml'], { location: 'github' }),
   record('YOUTUBE_API_KEY', 'youtube-api-key', 'YouTube Data API key for video content.', ['srv/lib/youtube-fetcher.js']),
   record('PROVENANCE_SIGNING_KEY', 'signing-key', 'Provenance private signing key; old public-key overlap is required.', ['srv/lib/provenance-keys.js']),

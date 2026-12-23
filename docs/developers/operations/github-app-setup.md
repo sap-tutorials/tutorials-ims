@@ -99,19 +99,22 @@ All five `tutorials-ims` workflows (`content-drift-check.yml`, `rebuild-content.
    - Each job that calls `actions/create-github-app-token` must grant `permissions: { id-token: write }`. Workflows that also trigger on `pull_request` (e.g. `security-txt-drift.yml`) isolate OIDC minting into a separate job gated on `github.event_name != 'pull_request'` so PR jobs never receive `id-token: write`.
    - Each workflow scopes its minted token via explicit `permission-*` inputs (e.g. `permission-contents: read`, `permission-metadata: read`; `permission-issues: write` only where cross-repo issues are filed; `permission-contents: write` + `permission-pull-requests: write` + `repositories: tutorials-ims` for `security-txt-drift.yml`).
 
-> **Runtime boundary:** The CAP backend (`tutorials-srv`, `tutorials-srv-qa`) and approuter run on SAP BTP Cloud Foundry outside GitHub Actions and cannot use GitHub Actions OIDC. Keep `TUTORIALS_APP_ID`, `TUTORIALS_APP_INSTALLATION_ID`, and `TUTORIALS_APP_PRIVATE_KEY` in the **BTP Credential Store** (Part 3 & Part 6). Once all OIDC workflows are promoted and verified on `main`, `TUTORIALS_APP_PRIVATE_KEY`, `TUTORIALS_APP_ID`, and `TUTORIALS_APP_INSTALLATION_ID` can be removed from `tutorials-ims` Actions secrets.
+> **Runtime boundary:** The CAP backend (`tutorials-srv`, `tutorials-srv-qa`) and approuter run on SAP BTP Cloud Foundry outside GitHub Actions and cannot use GitHub Actions OIDC. Keep `TUTORIALS_APP_ID`, `TUTORIALS_APP_INSTALLATION_ID`, and `TUTORIALS_APP_PRIVATE_KEY` in the **BTP Credential Store** (Part 3 & Part 6). The legacy `tutorials-ims` Actions secrets (`TUTORIALS_APP_PRIVATE_KEY`, `TUTORIALS_APP_ID`, `TUTORIALS_APP_INSTALLATION_ID`) have been retired.
 
-### 2.2 Legacy private-key Actions secrets (source repos / fallback only)
+### 2.2 Source-repo templates (`v3.5.0` OIDC-ready + transitional private-key fallback)
 
-Tutorial source repos (`notify-qa.yml` / `tutorial-pr.yml` templates) still use private-key auth until migrated to `v3.5.0` + OIDC:
+The three distributed source-repo workflow templates (`docs/authors/tutorial-repo-dispatch.yml`, `.github/workflows/notify-qa.yml.template`, and `.github/workflows/tutorial-pr.yml.template`) all pin `actions/create-github-app-token@v3.5.0`, grant `id-token: write`, default `client-id` to `Iv23liDSGThl5z20wQbt` (overridable via `vars.TUTORIALS_APP_CLIENT_ID`), and scope minted tokens to `repositories: tutorials-ims`, `permission-contents: write`, and `permission-metadata: read`:
+
+- **Push-on-default-branch workflows (`notify-tutorials-ims.yml` and `notify-qa.yml`):** Ready for keyless OIDC immediately. Add a Workload Federation policy on `sap-tutorials-builder` for `(repo, workflow file, main/master)`, set `USE_GITHUB_APP=true`, and omit/delete `TUTORIALS_APP_PRIVATE_KEY` on that repo. While `TUTORIALS_APP_PRIVATE_KEY` is still populated during rollout, `v3.5.0` transparently uses private-key auth so repos can migrate one by one with zero downtime.
+- **PR-triggered workflow (`tutorial-pr.yml`):** Runs on `pull_request` (same-repo branches only — never forks), where GitHub emits `ref: refs/pull/<n>/merge`. GitHub's Workload Federation preview UI currently requires a fixed branch name, so `tutorial-pr.yml` remains on `TUTORIALS_APP_PRIVATE_KEY` (or PAT fallback) until GitHub supports `pull_request` base-branch / wildcard federation rules, at which point dropping the secret switches it to keyless OIDC automatically with no workflow change.
+
+Legacy private-key Actions secrets (only needed on source repos not yet using OIDC):
 
 | Name | Value |
 |---|---|
-| `TUTORIALS_APP_ID` | App ID from 1.3 |
-| `TUTORIALS_APP_PRIVATE_KEY` | Full `.pem` contents from 1.2 (including BEGIN/END lines) |
-| `TUTORIALS_APP_INSTALLATION_ID` | Installation ID from 1.4 *(optional — see note)* |
+| `TUTORIALS_APP_PRIVATE_KEY` | Full `.pem` contents from 1.2 (including BEGIN/END lines); omit for OIDC |
 
-> `actions/create-github-app-token` resolves the installation ID from `client-id`/`app-id` + `owner` automatically. Workflows do **not** pass `installation-id`.
+> `actions/create-github-app-token@v3.5.0` resolves the installation ID from `client-id` + `owner` automatically and defaults `client-id` to `Iv23liDSGThl5z20wQbt`, so neither `TUTORIALS_APP_ID` nor `TUTORIALS_APP_INSTALLATION_ID` is needed in source repos.
 
 ### 2.3 Verify with a manual run
 
