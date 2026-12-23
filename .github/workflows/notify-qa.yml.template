@@ -18,6 +18,9 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0 }
@@ -78,8 +81,11 @@ jobs:
           echo "slug=$slug" >> "$GITHUB_OUTPUT"
           echo "slugs=$slugs" >> "$GITHUB_OUTPUT"
       # GitHub App token (preferred). Activates when this Contribution repo has
-      # USE_GITHUB_APP=true and the TUTORIALS_APP_* secrets populated. Falls
-      # back to the classic TUTORIALS_POC_DISPATCH_TOKEN PAT while unset.
+      # USE_GITHUB_APP=true. Uses keyless GitHub Actions OIDC when
+      # TUTORIALS_APP_PRIVATE_KEY is omitted (requires a workload federation
+      # policy on sap-tutorials-builder for this repo + default branch), or
+      # private-key auth during transitional rollout if TUTORIALS_APP_PRIVATE_KEY
+      # is still set. Falls back to TUTORIALS_POC_DISPATCH_TOKEN PAT while unset.
       # Requires the App to hold Contents:write on sap-tutorials/tutorials-ims
       # (repository_dispatch permission). See docs/developers/operations/github-app-setup.md.
       # NOTE: the || fallback below only engages if App-token GENERATION fails —
@@ -88,12 +94,14 @@ jobs:
       - name: Generate GitHub App token
         id: app-token
         if: ${{ vars.USE_GITHUB_APP == 'true' }}
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.TUTORIALS_APP_ID }}
+          client-id: ${{ vars.TUTORIALS_APP_CLIENT_ID || 'Iv23liDSGThl5z20wQbt' }}
           private-key: ${{ secrets.TUTORIALS_APP_PRIVATE_KEY }}
           owner: sap-tutorials
           repositories: tutorials-ims
+          permission-contents: write
+          permission-metadata: read
       - name: Fire repository_dispatch
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.TUTORIALS_POC_DISPATCH_TOKEN }}
