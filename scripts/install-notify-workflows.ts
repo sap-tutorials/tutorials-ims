@@ -58,6 +58,7 @@ export const EXCLUDED_REPOS = new Set([
   'btp-onboarding', 'btp-onboarding-Contribution',
   'sapcommunity',
   '.github', 'tutorial-actions', 'tutorial-ci',
+  'sap-btp-rs', 'star-paws', 'tutorials-rs',
 ])
 
 // Mirror scripts/parsers/github.ts INCLUDED_PRIVATE_REPOS: private repos are

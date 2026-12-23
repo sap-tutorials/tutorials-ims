@@ -40,17 +40,23 @@ describe('classifyRepos', () => {
     expect(contributionRepos).toEqual(['abap-core-Contribution'])
   })
 
-  it('excludes shared tooling repos from content publication (.github, tutorial-actions, tutorial-ci)', () => {
+  it('excludes shared tooling and non-content repos (.github, tutorial-actions, tutorial-ci, sap-btp-rs, star-paws, tutorials-rs)', () => {
     const { sourceRepos } = classifyRepos([
       { name: '.github', isArchived: false, isFork: false, isDisabled: false },
       { name: 'tutorial-actions', isArchived: false, isFork: false, isDisabled: false },
       { name: 'tutorial-ci', isArchived: false, isFork: false, isDisabled: false },
+      { name: 'sap-btp-rs', isArchived: false, isFork: false, isDisabled: false },
+      { name: 'star-paws', isArchived: false, isFork: false, isDisabled: false },
+      { name: 'tutorials-rs', isArchived: false, isFork: false, isDisabled: false },
       { name: 'abap-core-development', isArchived: false, isFork: false, isDisabled: false },
     ])
-    expect(sourceRepos).toEqual(['abap-core-development'])   // shared tooling repos dropped
+    expect(sourceRepos).toEqual(['abap-core-development'])   // non-content repos dropped
     expect(EXCLUDED_REPOS.has('.github')).toBe(true)
     expect(EXCLUDED_REPOS.has('tutorial-actions')).toBe(true)
     expect(EXCLUDED_REPOS.has('tutorial-ci')).toBe(true)
+    expect(EXCLUDED_REPOS.has('sap-btp-rs')).toBe(true)
+    expect(EXCLUDED_REPOS.has('star-paws')).toBe(true)
+    expect(EXCLUDED_REPOS.has('tutorials-rs')).toBe(true)
   })
 
   it('excludes sandbox-Contribution (test fixture, not real)', () => {
