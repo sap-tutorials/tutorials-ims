@@ -79,11 +79,31 @@ Use a secure channel (e.g. SAP password vault, encrypted email, in-person). Trea
 
 ## Part 2 — Repo maintainer steps (tutorials-ims)
 
-These also run once, after Part 1 is complete. Estimated time: 5 minutes.
+### 2.1 GitHub Actions OIDC (Workload Federation) — current default
 
-### 2.1 Add three Actions secrets
+All five `tutorials-ims` workflows (`content-drift-check.yml`, `rebuild-content.yml`, `rebuild-content-qa.yml`, `retire-btp-onboarding.yml`, and `security-txt-drift.yml`) authenticate via keyless **GitHub Actions OIDC** (`actions/create-github-app-token@v3.5.0`+) rather than storing `TUTORIALS_APP_PRIVATE_KEY` in `tutorials-ims` Actions secrets:
 
-`Settings` → `Secrets and variables` → `Actions` → `New repository secret`. Add:
+1. **Workload federation policies on `sap-tutorials-builder`** (`https://github.com/organizations/sap-tutorials/settings/apps/sap-tutorials-builder` → **Credentials** → **Workload federation**):
+   - Issuer: `https://token.actions.githubusercontent.com`
+   - Audience: `https://github.com/login/oauth`
+   - Repository: `sap-tutorials/tutorials-ims`
+   - One policy per `(workflow file, branch)` pair (`DEV` and `main`) for each workflow that mints an App token. Untrusted feature branches are rejected with `HTTP 401: Federated credential authentication failed`.
+2. **Repository variables** (`Settings` → `Secrets and variables` → `Actions` → **Variables**):
+
+| Name | Value |
+|---|---|
+| `TUTORIALS_APP_CLIENT_ID` | `Iv23liDSGThl5z20wQbt` (public Client ID from App settings; OIDC rejects legacy numeric `app-id`) |
+| `USE_GITHUB_APP` | `true` |
+
+3. **Workflow requirements:**
+   - Each job that calls `actions/create-github-app-token` must grant `permissions: { id-token: write }`. Workflows that also trigger on `pull_request` (e.g. `security-txt-drift.yml`) isolate OIDC minting into a separate job gated on `github.event_name != 'pull_request'` so PR jobs never receive `id-token: write`.
+   - Each workflow scopes its minted token via explicit `permission-*` inputs (e.g. `permission-contents: read`, `permission-metadata: read`; `permission-issues: write` only where cross-repo issues are filed; `permission-contents: write` + `permission-pull-requests: write` + `repositories: tutorials-ims` for `security-txt-drift.yml`).
+
+> **Runtime boundary:** The CAP backend (`tutorials-srv`, `tutorials-srv-qa`) and approuter run on SAP BTP Cloud Foundry outside GitHub Actions and cannot use GitHub Actions OIDC. Keep `TUTORIALS_APP_ID`, `TUTORIALS_APP_INSTALLATION_ID`, and `TUTORIALS_APP_PRIVATE_KEY` in the **BTP Credential Store** (Part 3 & Part 6). Once all OIDC workflows are promoted and verified on `main`, `TUTORIALS_APP_PRIVATE_KEY`, `TUTORIALS_APP_ID`, and `TUTORIALS_APP_INSTALLATION_ID` can be removed from `tutorials-ims` Actions secrets.
+
+### 2.2 Legacy private-key Actions secrets (source repos / fallback only)
+
+Tutorial source repos (`notify-qa.yml` / `tutorial-pr.yml` templates) still use private-key auth until migrated to `v3.5.0` + OIDC:
 
 | Name | Value |
 |---|---|
@@ -91,17 +111,7 @@ These also run once, after Part 1 is complete. Estimated time: 5 minutes.
 | `TUTORIALS_APP_PRIVATE_KEY` | Full `.pem` contents from 1.2 (including BEGIN/END lines) |
 | `TUTORIALS_APP_INSTALLATION_ID` | Installation ID from 1.4 *(optional — see note)* |
 
-> The `actions/create-github-app-token@v1` action can resolve the installation ID from `app-id + owner` automatically. The current workflow does **not** pass `installation-id`, so this secret is optional. Add it only if you later want to pin a specific installation.
-
-### 2.2 Flip the activation switch
-
-Same page, **Variables** tab → **New repository variable**:
-
-| Name | Value |
-|---|---|
-| `USE_GITHUB_APP` | `true` |
-
-This is a non-secret variable on purpose — it's a feature flag, not a credential, and being non-secret means it shows up clearly in workflow logs.
+> `actions/create-github-app-token` resolves the installation ID from `client-id`/`app-id` + `owner` automatically. Workflows do **not** pass `installation-id`.
 
 ### 2.3 Verify with a manual run
 

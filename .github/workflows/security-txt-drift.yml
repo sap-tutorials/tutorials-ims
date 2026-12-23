@@ -39,6 +39,8 @@ jobs:
   drift:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      exit_code: ${{ steps.check.outputs.exit_code }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,8 +51,7 @@ jobs:
           node-version: '22'
 
       # Run the drift check. Exit codes: 0 = match, 1 = tooling/connectivity
-      # failure, 2 = drift. We capture the log so the drift branch can extract
-      # the new upstream content from the ===UPSTREAM=== block.
+      # failure, 2 = drift.
       - name: Check security.txt against upstream (www.sap.com)
         id: check
         run: |
@@ -79,19 +80,60 @@ jobs:
           echo "::error title=security.txt drift check failed::check-security-txt-drift.cjs exited $EXIT (not a drift signal — see log). Common cause: www.sap.com unreachable."
           exit "$EXIT"
 
-      # On a scheduled/dispatch run with drift (exit 2), open (or update) a PR
-      # that updates the served copy to the new upstream content.
+      # If drift was detected on a scheduled run but the GitHub App isn't
+      # configured, still surface it loudly (no silent expiry).
+      - name: Warn if drift detected but no App token to open a PR
+        if: ${{ steps.check.outputs.exit_code == '2' && github.event_name != 'pull_request' && vars.USE_GITHUB_APP != 'true' }}
+        run: |
+          echo "::warning title=security.txt drift (no auto-PR)::Upstream security.txt changed but USE_GITHUB_APP is not 'true', so no PR was opened. Update approuter/lib/security-txt.js manually to match https://www.sap.com/.well-known/security.txt."
+          exit 1
+
+  # Separate job so `id-token: write` is NEVER granted to pull_request runs.
+  # On a scheduled/dispatch run with drift (exit 2), mint a tightly-scoped OIDC
+  # App token for tutorials-ims and open (or update) the sync PR.
+  open-drift-pr:
+    needs: drift
+    if: ${{ needs.drift.outputs.exit_code == '2' && github.event_name != 'pull_request' && vars.USE_GITHUB_APP == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
       - name: Generate GitHub App token
         id: app-token
-        if: ${{ steps.check.outputs.exit_code == '2' && github.event_name != 'pull_request' && vars.USE_GITHUB_APP == 'true' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.TUTORIALS_APP_ID }}
-          private-key: ${{ secrets.TUTORIALS_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.TUTORIALS_APP_CLIENT_ID }}
           owner: sap-tutorials
+          repositories: tutorials-ims
+          permission-contents: write
+          permission-metadata: read
+          permission-pull-requests: write
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Fetch upstream security.txt
+        run: |
+          set +e
+          node scripts/check-security-txt-drift.cjs > drift.log 2>&1
+          EXIT=$?
+          set -e
+          if [ "$EXIT" != "2" ]; then
+            echo "::error::expected drift (exit 2) on re-fetch, got exit $EXIT"
+            cat drift.log
+            exit 1
+          fi
 
       - name: Open or update drift PR
-        if: ${{ steps.check.outputs.exit_code == '2' && github.event_name != 'pull_request' && vars.USE_GITHUB_APP == 'true' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -159,11 +201,3 @@ jobs:
           else
             echo "Existing open PR for $BRANCH updated via force-push."
           fi
-
-      # If drift was detected on a scheduled run but the GitHub App isn't
-      # configured, still surface it loudly (no silent expiry).
-      - name: Warn if drift detected but no App token to open a PR
-        if: ${{ steps.check.outputs.exit_code == '2' && github.event_name != 'pull_request' && vars.USE_GITHUB_APP != 'true' }}
-        run: |
-          echo "::warning title=security.txt drift (no auto-PR)::Upstream security.txt changed but USE_GITHUB_APP is not 'true', so no PR was opened. Update approuter/lib/security-txt.js manually to match https://www.sap.com/.well-known/security.txt."
-          exit 1
