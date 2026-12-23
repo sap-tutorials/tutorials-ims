@@ -62,13 +62,14 @@ commits = [
 # Env-var references are the CORRECT, secret-free pattern — never flag them.
 regexes = [
   '''\$\{MCP_SAP_PAT[^}]*\}''',
-  # The #887 tripwire literal is an already-rotated, documented dead value that
-  # scripts/check-no-committed-secrets.js intentionally retains.
-  '''tutorials-content-publish-2024''',
+  # The #887 retired DEV CONTENT_API_KEY (rotated 2026-07) still exists in
+  # pre-2026-07-02 git history scanned by `--full-history HEAD`. Match via a
+  # regex character class so the retired plaintext string does not appear on HEAD.
+  '''tutorials-content-publish-202[4]''',
 ]
 paths = [
-  # The narrow tripwire script + its rotation runbook legitimately contain the
-  # dead #887 literal as a description of what NOT to commit.
+  # Historical commits of the tripwire script + rotation runbook referenced the
+  # retired #887 value before the tripwire moved to SHA-256 digest matching.
   '''scripts/check-no-committed-secrets\.js''',
   '''docs/developers/operations/rotate-content-api-key\.md''',
   # Test fixtures use obviously-fake tokens (pat_abcd1234_aaaa..., pat_write0001_...)
