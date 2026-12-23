@@ -324,6 +324,8 @@ jobs:
       # #1373 — the failure/recovery notifier opens, comments on, and closes a
       # deduplicated GitHub issue; assignment triggers GitHub's native email.
       issues: write
+      # GitHub Actions OIDC token exchange for sap-tutorials-builder App token.
+      id-token: write
     # DEV rebuilds are ENABLED: once the DEV approuter Credential Store is seeded
     # with REBUILD_API_KEY / CONTENT_API_KEY, `gh workflow run rebuild-content.yml
     # -f environment=dev` publishes DEV content server-side — no local key paste,
@@ -753,18 +755,20 @@ jobs:
             tutorial-cache-${{ hashFiles('.github/workflows/rebuild-content.yml') }}-
             tutorial-cache-
 
-      # GitHub App token (preferred). Activates when repo variable
-      # USE_GITHUB_APP=true and the TUTORIALS_APP_* secrets are populated.
-      # See docs/developers/operations/github-app-setup.md. While the variable is unset/false the step
-      # is skipped and the fetch falls back to the classic PAT below.
+      # GitHub App token via keyless GitHub Actions OIDC (preferred). Activates
+      # when repo variable USE_GITHUB_APP=true and TUTORIALS_APP_CLIENT_ID is
+      # set, backed by workload federation policies on sap-tutorials-builder.
+      # See docs/developers/operations/github-app-setup.md. While USE_GITHUB_APP
+      # is unset/false this step is skipped and the fetch falls back to the PAT.
       - name: Generate GitHub App token
         id: app-token
         if: ${{ vars.USE_GITHUB_APP == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.TUTORIALS_APP_ID }}
-          private-key: ${{ secrets.TUTORIALS_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.TUTORIALS_APP_CLIENT_ID }}
           owner: sap-tutorials
+          permission-contents: read
+          permission-metadata: read
 
       # [#208/#312] Construct VCAP_SERVICES for the AI-quiz fetch path. The
       # @sap-ai-sdk/orchestration SDK reads aicore credentials from
