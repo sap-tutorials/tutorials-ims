@@ -236,6 +236,10 @@ modules:
       builder: custom
       commands:
         - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
+        # Standalone QA staging must retain the same reviewed DOM adapter
+        # compatibility fix as the root runtime's patch-package preparation.
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
         # #3530 Track 1C: Hugo preview scaffold (preview-site/ + 248 MB hugo/static) retired;
         # POST /preview/render now delegates zero-Hugo to tutorials-publisher-rs via RUST_PREVIEW_URL.
         # @tutorials/content and @tutorials/core are workspace packages resolved via
@@ -245,7 +249,9 @@ modules:
         # those packages don't exist on the registry, causing staging to fail.
         # bundle-shared.cjs runs in before-all (ahead of all per-module builds),
         # so the bundles are already present when this strip runs.
-        - bash -c "node -e \"const p=require('./package.json'); delete p.dependencies['@tutorials/content']; delete p.dependencies['@tutorials/core']; require('fs').writeFileSync('./package.json', JSON.stringify(p,null,2)+'\n');\""
+        - bash -c "node -e \"const p=require('./package.json'); delete p.dependencies['@tutorials/content']; delete p.dependencies['@tutorials/core']; p.scripts={...p.scripts,postinstall:'node scripts/apply-domutils-compat.cjs'}; require('fs').writeFileSync('./package.json', JSON.stringify(p,null,2)+'\n');\""
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
     properties:
       EXPOSE_CAP_UI: false
       NODE_ENV: production

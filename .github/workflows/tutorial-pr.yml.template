@@ -376,12 +376,15 @@ jobs:
 
       - name: Commit sanitized rules.vr back to PR branch
         if: ${{ steps.sanitize.outputs.modified != '' && steps.sanitize.outputs.modified != '0' }}
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          git check-ref-format --branch "$HEAD_REF" >/dev/null
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add 'tutorials/*/rules.vr'
           git commit -m "chore(rules): sync quiz answers to HANA and strip cleartext (#1729)"
-          git push origin HEAD:${{ github.event.pull_request.head.ref }}
+          git push origin "HEAD:${HEAD_REF}"
 
       - name: Mint GitHub App token (when configured)
         id: app-token

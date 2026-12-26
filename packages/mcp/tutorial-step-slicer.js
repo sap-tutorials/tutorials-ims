@@ -18,6 +18,7 @@ import { isFlagEnabled } from '@tutorials/core/feature-flags/db-flags.js';
 import { parseMarkdownSteps } from '@tutorials/core/tutorial-markdown-steps.js';
 import { absolutizeImagePaths } from '@tutorials/core/tutorial-markdown.js';
 import { filterVariants } from './option-filter.js';
+import { canReadTutorial } from '../../srv/lib/tutorial-authorization.js';
 import { collectTroubleshootEntries } from '../../scripts/parsers/blockquote-troubleshoot-collect.js';
 // `renderDirectivesAsText` lives in scripts/parsers/directives.ts. Imported
 // statically (same as collectTroubleshootEntries above): esbuild inlines it into
@@ -88,8 +89,9 @@ async function getActiveVersion() {
   return row?.version ?? null;
 }
 
-async function loadAndParse(slug) {
+async function loadAndParse(slug, user) {
   if (!isFlagEnabled('KG_STEP_SLICER_ENABLED')) return null;
+  if (!await canReadTutorial(slug, user)) return null;
 
   const version = await getActiveVersion();
   if (!version) return null;
@@ -173,8 +175,8 @@ async function loadAndParse(slug) {
   return result;
 }
 
-export async function sliceStep(slug, stepNumber) {
-  const parsed = await loadAndParse(slug);
+export async function sliceStep(slug, stepNumber, user) {
+  const parsed = await loadAndParse(slug, user);
   if (!parsed) return null;
   const step = parsed.steps.get(stepNumber);
   if (!step) return null;
@@ -212,8 +214,9 @@ async function getRepoProvenance(slug) {
   }
 }
 
-async function loadAndParseMarkdown(slug) {
+async function loadAndParseMarkdown(slug, user) {
   if (!isFlagEnabled('KG_STEP_SLICER_ENABLED')) return null;
+  if (!await canReadTutorial(slug, user)) return null;
 
   const version = await getActiveVersion();
   if (!version) return null;
@@ -301,8 +304,8 @@ async function loadAndParseMarkdown(slug) {
  *    e.g. `{ runtime: 'java' }`. When provided, OPTION blocks in the markdown
  *    are filtered so that only the matching variant's content is returned
  *    (unmatched groups fall back to all variants with labelled headers). */
-export async function sliceStepMarkdown(slug, stepNumber, variants) {
-  const parsed = await loadAndParseMarkdown(slug);
+export async function sliceStepMarkdown(slug, stepNumber, variants, user) {
+  const parsed = await loadAndParseMarkdown(slug, user);
   if (!parsed) return null;
   const step = parsed.steps.get(stepNumber);
   if (!step) return null;
@@ -317,8 +320,8 @@ export async function sliceStepMarkdown(slug, stepNumber, variants) {
   return result;
 }
 
-export async function sliceAllSteps(slug) {
-  const parsed = await loadAndParse(slug);
+export async function sliceAllSteps(slug, user) {
+  const parsed = await loadAndParse(slug, user);
   if (!parsed) return null;
   return [...parsed.steps.entries()]
     .sort(([a], [b]) => a - b)

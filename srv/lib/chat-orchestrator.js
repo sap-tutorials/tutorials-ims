@@ -709,7 +709,7 @@ export async function dispatchTool(name, args, user, context = {}) {
         // fail-open: use raw question
       }
       const { findRelevantSteps } = await import('./embedding-query.js');
-      const hits = await findRelevantSteps({ query: effectiveQuestion, settings });
+      const hits = await findRelevantSteps({ query: effectiveQuestion, settings, user });
       return (hits || []).map(h => ({
         tutorialSlug: h.tutorialSlug,
         tutorialTitle: h.tutorialTitle,
@@ -774,7 +774,7 @@ export async function dispatchTool(name, args, user, context = {}) {
       const { dispatchCheckCode } = await import('./code-check-tool.js');
       const { defaultCallModel }     = await import('./code-check-llm.js');
       const { defaultLoadStepText }  = await import('./code-check-step-loader.js');
-      return await dispatchCheckCode(args, { user, callModel: defaultCallModel, loadStepText: defaultLoadStepText });
+      return await dispatchCheckCode(args, { user, callModel: defaultCallModel, loadStepText: (slug, stepNumber) => defaultLoadStepText(slug, stepNumber, user) });
     } catch (err) {
       LOG.warn('checkCode dispatch failed', err.message);
       return { verdict: 'error', errorReason: 'upstream' };

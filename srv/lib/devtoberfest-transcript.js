@@ -19,6 +19,25 @@ const IT_USER_AGENT =
   'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 const IT_PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const IT_VISITOR_URL = 'https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false';
+export const TRANSCRIPT_TIMEOUT_MS = 12000;
+export const TRANSCRIPT_CONCURRENCY = 4;
+const REQUEST_TIMEOUT_MS = 5000;
+const MAX_CAPTION_ATTEMPTS = 8;
+const inFlight = new Map();
+
+async function request(url, init, signal, read) {
+  signal.throwIfAborted();
+  const response = await fetch(url, {
+    ...init,
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+  });
+  try {
+    return response.ok ? await read(response) : null;
+  } finally {
+    try { await response.body?.cancel(); } catch { /* already consumed */ }
+  }
+}
 
 // Build the ANDROID_VR client context. A `visitorData` session id is required
 // for many videos (SAP/Devtoberfest talks + livestreams return playability
@@ -133,15 +152,13 @@ function extractCaptionTracks(playerJson) {
 
 // Bootstrap a visitorData session id (lifts LOGIN_REQUIRED on gated videos).
 // Returns null on any failure — the player call still works for many videos.
-async function fetchVisitorData() {
+async function fetchVisitorData(signal) {
   try {
-    const res = await fetch(IT_VISITOR_URL, {
+    const j = await request(IT_VISITOR_URL, {
       method: 'POST',
       headers: itHeaders(),
       body: JSON.stringify({ context: { client: itClient() } }),
-    });
-    if (!res.ok) return null;
-    const j = await res.json();
+    }, signal, res => res.json());
     return j?.responseContext?.visitorData || null;
   } catch {
     return null;
@@ -149,9 +166,9 @@ async function fetchVisitorData() {
 }
 
 // Call the ANDROID_VR InnerTube player API and return its parsed JSON (or null).
-async function fetchPlayerResponse(videoId, visitorData) {
+async function fetchPlayerResponse(videoId, visitorData, signal) {
   try {
-    const res = await fetch(IT_PLAYER_URL, {
+    return await request(IT_PLAYER_URL, {
       method: 'POST',
       headers: itHeaders(visitorData),
       body: JSON.stringify({
@@ -160,9 +177,7 @@ async function fetchPlayerResponse(videoId, visitorData) {
         contentCheckOk: true,
         racyCheckOk: true,
       }),
-    });
-    if (!res.ok) return null;
-    return await res.json();
+    }, signal, res => res.json());
   } catch {
     // Network throw, DNS, non-JSON body — fail soft; caller treats as no tracks.
     return null;
@@ -170,26 +185,30 @@ async function fetchPlayerResponse(videoId, visitorData) {
 }
 
 // Returns [{ url, kind, lang }] for the video, via the modern player API.
-async function listCaptionTracks(videoId) {
-  const visitorData = await fetchVisitorData();
-  const player = await fetchPlayerResponse(videoId, visitorData);
+async function listCaptionTracks(videoId, signal = AbortSignal.timeout(TRANSCRIPT_TIMEOUT_MS)) {
+  const visitorData = await fetchVisitorData(signal);
+  const player = await fetchPlayerResponse(videoId, visitorData, signal);
   return extractCaptionTracks(player);
 }
 
 // Fetch one track's caption content and return normalized segments ([] on fail).
-async function fetchTrackSegments(track) {
+async function fetchTrackSegments(track, signal) {
   try {
     // baseUrl already carries `?v=...`; request the srv3 timed-text format.
-    const res = await fetch(`${track.url}&fmt=srv3`, { headers: { 'user-agent': IT_USER_AGENT } });
-    if (!res.ok) return [];
-    return parseTimedText(await res.text());
+    const url = new URL(track.url);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        !['www.youtube.com', 'youtube.com'].includes(url.hostname)) return [];
+    url.searchParams.set('fmt', 'srv3');
+    const xml = await request(url.toString(), { headers: { 'user-agent': IT_USER_AGENT } }, signal, res => res.text());
+    return parseTimedText(xml);
   } catch {
     return [];
   }
 }
 
-async function fetchTranscript(videoId) {
-  const tracks = await listCaptionTracks(videoId);
+async function fetchTranscriptOnce(videoId) {
+  const signal = AbortSignal.timeout(TRANSCRIPT_TIMEOUT_MS);
+  const tracks = await listCaptionTracks(videoId, signal);
   if (!tracks.length) return { source: 'none', lang: '', segments: [] };
 
   // Build an ordered, de-duplicated candidate list. Within both the uploaded and
@@ -206,8 +225,9 @@ async function fetchTranscript(videoId) {
   // Last-resort: anything we have not already queued (non-English uploaded/auto).
   for (const t of tracks) add(t);
 
-  for (const track of candidates) {
-    const segments = await fetchTrackSegments(track);
+  for (const track of candidates.slice(0, MAX_CAPTION_ATTEMPTS)) {
+    if (signal.aborted) break;
+    const segments = await fetchTrackSegments(track, signal);
     if (segments.length) {
       return {
         source: track.kind === 'asr' ? 'auto' : 'uploaded',
@@ -217,6 +237,16 @@ async function fetchTranscript(videoId) {
     }
   }
   return { source: 'none', lang: '', segments: [] };
+}
+
+function fetchTranscript(videoId) {
+  if (inFlight.has(videoId)) return inFlight.get(videoId);
+  if (inFlight.size >= TRANSCRIPT_CONCURRENCY) {
+    return Promise.reject(Object.assign(new Error('Transcript capacity reached'), { code: 'TRANSCRIPT_BUSY' }));
+  }
+  const pending = fetchTranscriptOnce(videoId).finally(() => inFlight.delete(videoId));
+  inFlight.set(videoId, pending);
+  return pending;
 }
 
 export {

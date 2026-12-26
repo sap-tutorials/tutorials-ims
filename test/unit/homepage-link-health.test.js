@@ -1,5 +1,9 @@
-import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import cds from '@sap/cds';
+import { _setLookupForTests } from '../../srv/lib/safe-fetch.js';
+
+beforeEach(() => _setLookupForTests(async () => [{ address: '93.184.216.34', family: 4 }]));
+afterEach(() => { _setLookupForTests(null); vi.unstubAllGlobals(); });
 
 cds.test('serve', '--project', '.', '--in-memory');
 

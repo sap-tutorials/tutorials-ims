@@ -63,7 +63,7 @@ function cosine(a, b) {
  *   score: number
  * }>>} Rows sorted by score descending, length ≤ topK, all scores ≥ minScore.
  */
-export async function findRelevantSteps({ query, settings }) {
+export async function findRelevantSteps({ query, settings, user = cds.context?.user }) {
   if (!query || !query.trim()) return [];
   const topK = Math.min(Math.max(settings.embeddingTopK ?? 4, 1), 10);
   const minScore = settings.embeddingMinScore ?? 0.25;
@@ -73,6 +73,7 @@ export async function findRelevantSteps({ query, settings }) {
   const [qVec] = await embed([query.trim()], model);
   const db = cds.db;
   const isHana = db.options?.kind === 'hana' || db.constructor?.name === 'HANAService';
+  const canSeePreRelease = Boolean(user?.is?.('Tutorial.PreRelease'));
 
   if (isHana) {
     // Identifiers must be quoted-uppercase: the .hdbtable declares them unquoted,
@@ -87,6 +88,8 @@ export async function findRelevantSteps({ query, settings }) {
       FROM "COM_SAP_DEVELOPERS_IMS_TUTORIALEMBEDDING" e
       JOIN "COM_SAP_DEVELOPERS_IMS_TUTORIALS" t ON t."ID" = e."TUTORIAL_ID"
       WHERE e."EMBEDDINGMODEL" = ?
+        AND (t."STATUS" IS NULL OR t."STATUS" NOT IN ('INACTIVE', 'DELETED'))
+        ${canSeePreRelease ? '' : 'AND (t."VISIBILITY" IS NULL OR t."VISIBILITY" <> \'ROLE_GATED\')'}
       ORDER BY "score" DESC`;
     const rows = await db.run(sql, [JSON.stringify(Array.from(qVec)), model]);
     return rows
@@ -106,11 +109,14 @@ export async function findRelevantSteps({ query, settings }) {
   // inline with the row. Cost scales with total embedding rows for the model,
   // which is fine for a test corpus.
   const { TutorialEmbedding, Tutorials } = cds.entities('com.sap.developers.ims');
+  const tutorialIndex = await SELECT.from(Tutorials).columns('ID', 'slug', 'title', 'status', 'visibility');
+  const readable = tutorialIndex.filter(t => t.status !== 'INACTIVE' && t.status !== 'DELETED'
+    && (canSeePreRelease || t.visibility !== 'ROLE_GATED'));
+  if (!readable.length) return [];
   const rows = await SELECT.from(TutorialEmbedding).columns(
     'tutorial_ID', 'stepNumber', 'stepText', 'embedding'
-  ).where({ embeddingModel: model });
-  const tutorialIndex = await SELECT.from(Tutorials).columns('ID', 'slug', 'title');
-  const tMap = new Map(tutorialIndex.map((t) => [t.ID, t]));
+  ).where({ embeddingModel: model, tutorial_ID: { in: readable.map(t => t.ID) } });
+  const tMap = new Map(readable.map((t) => [t.ID, t]));
   const scored = rows.map((r) => {
     const buf = Buffer.isBuffer(r.embedding) ? r.embedding : Buffer.from(r.embedding);
     const v = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);

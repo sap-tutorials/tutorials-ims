@@ -1,105 +1,119 @@
-# .gitleaks.toml — config for the "secret scan (gitleaks)" workflow.
-#
-# Extends gitleaks' built-in default ruleset (broad coverage of AWS/GCP/GitHub
-# tokens, private keys, generic high-entropy assignments, etc.) and layers on a
-# project-specific allowlist so known-safe patterns don't produce false
-# positives that would train reviewers to ignore the check.
-#
-# See .github/workflows/secret-scan.yml. This is the BROAD scanner; the narrow
-# known-value tripwire is scripts/check-no-committed-secrets.js.
-
 title = "tutorials-ims gitleaks config"
 
-# Inherit gitleaks' default rules; the [[rules]] / [allowlist] below are additive.
 [extend]
 useDefault = true
 
-# Add a rule for SAP MCP Personal Access Tokens (pat_<8hex>_<base64url>), so a
-# real PAT literal is caught even if it slips past the generic entropy rules.
 [[rules]]
 id = "sap-mcp-pat"
 description = "SAP MCP Personal Access Token"
-# pat_ + 8 hex chars + _ + a long base64url secret. Matches the real-token
-# shape; the ${MCP_SAP_PAT} env reference does NOT match (no hex block).
 regex = '''pat_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}'''
 keywords = ["pat_"]
 
-[allowlist]
-description = "Project-specific false positives"
-# Suppress a specific historical finding by commit: docs/github-app-setup.md
-# (line 71, RuleID private-key) in commit 5153670f was an illustrative
-# GitHub App private-key EXAMPLE, not a live credential — and the file has
-# since been deleted from the tree. gitleaks scans full history (fetch-depth
-# 0), so without this the finding fails every PR. Confirmed a placeholder,
-# not a real key (2026-07-14).
-#
-# Suppress srv/lib/github-app-token.js (line 40, RuleID private-key) in commit
-# 5a6dedf4: the `normalizePem` JSDoc contains an ILLUSTRATIVE single-line PEM
-# ("-----BEGIN RSA PRIVATE KEY----- MIIE... -----END RSA PRIVATE KEY-----")
-# documenting the malformed shape the admin Secrets UI produces. The "MIIE..."
-# is a literal ellipsis, not a key body — no real secret. gitleaks' private-key
-# rule matches the header/footer literal in the comment. Because history is
-# scanned (fetch-depth 0), this failed every PR after #1277 merged to main.
-# NOTE: the finding is anchored to the commit that introduced line 40; if that
-# comment is ever reworded, re-add the new introducing commit here (or drop the
-# literal PEM markers from the doc). Confirmed a placeholder (2026-07-23).
-# Suppress approuter/lib/github-oidc-keys.js (line 48, RuleID private-key) in
-# commit 75778103a: the `ensurePem()` helper contains the literal PEM armor
-# ("-----BEGIN PRIVATE KEY-----\n${wrapped}\n-----END PRIVATE KEY-----") it
-# uses to WRAP a credstore-sourced key string into PEM form. The literal is a
-# template, not a key body — no real secret (the actual signing key lives only
-# in the BTP Credential Store, alias GITHUB_OIDC_SIGNING_KEY). gitleaks'
-# private-key rule matches the header/footer literal in the code. Because
-# history is scanned (fetch-depth 0), this fails every PR after #2618 merged to
-# DEV. Same class as the srv/lib/github-app-token.js entry above. NOTE: anchored
-# to the introducing commit; if the helper is reworded, re-add the new commit
-# (or drop the literal PEM markers). Confirmed a placeholder (2026-10-03).
+# Exceptions must match BOTH a specific location and a reviewed non-secret
+# value. Never exempt a test/doc directory, a whole commit, or every rule.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Generated tutorial content hashes, not API keys"
+condition = "AND"
+paths = ['''^hashes\.json$''']
+regexes = ['''^[a-f0-9]{64}$''']
+
+[[rules.allowlists]]
+description = "Reviewed feature-flag identifiers"
+condition = "AND"
+paths = [
+  '''^(packages/core|srv/lib)/feature-flags/registry\.js$''',
+  '''^docs/superpowers/plans/(2026-07-15-feature-flag-viewer|2026-09-27-explore-3d-graph)\.md$''',
+  '''^test/unit/srv/build-explore-data\.test\.js$''',
+  '''.*/lib/_shared/.*''',
+]
+regexes = ['''^(KG_EXPLORE_3D_ENABLED|flag\.kg\.explore3d|MCP_PHASE3_ENABLED|flag\.mcp\.phase3)$''']
+
+[[rules.allowlists]]
+description = "Documented UI5 topic IDs"
+condition = "AND"
+paths = [
+  '''^docs/superpowers/plans/2026-07-01-748-phase4\.7-task1-chassis\.md$''',
+  '''^test/unit/srv/__fixtures__/ui5-topics-index\.json$''',
+]
+regexes = ['''^(8591ff45464a40dda698b719fecbdccb|91f0652b6f4fc0cec4cb8d5b4a1e6e6d|a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6)$''']
+
+[[rules.allowlists]]
+description = "UI5 bundle manifest key fixture"
+condition = "AND"
+paths = ['''^test/unit/check-ui5-single-copy\.test\.js$''']
+regexes = ['''^_ui5-vendor-LIVE\.js$''']
+
+[[rules.allowlists]]
+description = "Documented public CF API hostname"
+condition = "AND"
+paths = ['''^docs/superpowers/plans/2026-06-17-fix-duplicate-slugs\.md$''']
+regexes = ['''^api\.cf\.eu10-005\.hana\.ondemand\.com$''']
+
+[[rules.allowlists]]
+description = "Fixed synthetic values used to test token handling"
+condition = "AND"
+paths = [
+  '''^test/unit/commit-conceptphasetoken-wire\.test\.js$''',
+  '''^test/unit/memory-guardrails\.test\.js$''',
+  '''^test/unit/prompt-optimizer-service\.test\.js$''',
+  '''^test/unit/prompt-optimizer-naming\.test\.js$''',
+]
+regexes = [
+  '''^cpt-11223344556677889900aabbccddeeff11223344556677889900aabbccddee$''',
+  '''^abcd1234efgh5678ijkl$''',
+  '''^sk_live_secret_1234567890$''',
+  '''^sk_test_1234567890abcdef$''',
+]
+
+[[rules]]
+id = "curl-auth-user"
+
+[[rules.allowlists]]
+description = "Local mock auth and explicitly placeholder OAuth examples"
+condition = "AND"
+paths = ['''^docs/superpowers/plans/.*\.md$''', '''^hugo/content/api-docs/.*''']
+regexes = ['''^["']?(admin:admin|developer:developer|display:display|<client-id>:<client-secret>|\$CLIENT_ID:)["']?$''']
+
+[[rules]]
+id = "stripe-access-token"
+
+[[rules.allowlists]]
+description = "Fixed prompt-redaction fixture, not a Stripe token"
+condition = "AND"
+paths = ['''^test/unit/prompt-optimizer-naming\.test\.js$''']
+regexes = ['''^sk_test_1234567890abcdef$''']
+
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "Historical illustrative PEM templates only"
+condition = "AND"
 commits = [
   "5153670f57cb30d9322af3603642fdaf980add74",
   "5a6dedf4345733040e9148dd503b6a62ed5a2b4c",
   "75778103a5b7c54be258feba8f268cc2fa41b687",
 ]
-# Env-var references are the CORRECT, secret-free pattern — never flag them.
-regexes = [
-  '''\$\{MCP_SAP_PAT[^}]*\}''',
-  # The #887 retired DEV CONTENT_API_KEY (rotated 2026-07) still exists in
-  # pre-2026-07-02 git history scanned by `--full-history HEAD`. Match via a
-  # regex character class so the retired plaintext string does not appear on HEAD.
-  '''tutorials-content-publish-202[4]''',
-]
 paths = [
-  # Historical commits of the tripwire script + rotation runbook referenced the
-  # retired #887 value before the tripwire moved to SHA-256 digest matching.
-  '''scripts/check-no-committed-secrets\.js''',
-  '''docs/developers/operations/rotate-content-api-key\.md''',
-  # Test fixtures use obviously-fake tokens (pat_abcd1234_aaaa..., pat_write0001_...)
-  # to exercise auth paths; they are not real credentials.
-  '''test/.*\.(test|spec)\.[jt]s''',
-  '''srv/.*__tests__/.*''',
-  '''test/.*__fixtures__/.*''',
-  # hashes.json is a generated slug→SHA-256 content-hash map for delta publish.
-  # The 64-hex values trip the generic high-entropy rule but are not secrets.
-  '''hashes\.json''',
-  # Superpowers plan docs contain illustrative `curl -u user:pass` snippets and
-  # example hashes, not live credentials.
-  '''docs/superpowers/plans/.*\.md''',
-  # API-docs content contains illustrative auth examples, not real secrets.
-  '''hugo/content/api-docs/.*''',
-  # Feature-flag registry: each entry has a `key:` property whose value is a
-  # flag IDENTIFIER (env-var name or DB column), never a secret value. The
-  # `key:` keyword + a name like 'MCP_PHASE3_ENABLED' (the digit nudges entropy
-  # over the generic-api-key threshold) is a false positive. The file holds
-  # only flag metadata by design; the narrow tripwire in
-  # scripts/check-no-committed-secrets.js remains the real secret backstop.
-  '''srv/lib/feature-flags/registry\.js''',
-  # Same registry, moved to @tutorials/core in the package carve (T6). The
-  # srv/lib path above is the retained shim; the real file now lives here.
-  '''packages/core/feature-flags/registry\.js''',
-  # Generated esbuild workspace bundles (srv/lib/_shared, srv-mcp/lib/_shared,
-  # srv-qa/lib/_shared) — build output of scripts/bundle-shared.cjs, gitignored
-  # going forward. They inline @tutorials/* source incl. feature-flag registry
-  # identifiers (same generic-api-key false positive as registry.js above), not
-  # secrets. A couple of these blobs also exist in history (commits 75489ca4f /
-  # c9eb11cc9) before they were untracked; this path rule covers the scan.
-  '''.*/lib/_shared/.*''',
+  '''^docs/github-app-setup\.md$''',
+  '''^srv/lib/github-app-token\.js$''',
+  '''^approuter/lib/github-oidc-keys\.js$''',
 ]
+
+[[rules.allowlists]]
+description = "Two generated RSA test fixtures, matched by their fixed modulus prefix"
+condition = "AND"
+paths = ['''^test/unit/lib/credstore\.test\.js$''']
+regexes = [
+  '''^-----BEGIN PRIVATE KEY-----\r?\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDVPO88Mb278Gk/\r?\nC28Rjh1OLd/OLhhg3je7sx9G5cyUtWbBJmytK1/a1klpKTbsF94rkRcyOLN/7D2z''',
+  '''^-----BEGIN PRIVATE KEY-----\r?\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDKnDQCafQ7KBOH\r?\nTcSEnzt3gQ9jaJXy1RhoJskjPqa8kVw3H7/x51KRNHLKkhHR7OHnhvQRGfn4BqBL''',
+]
+
+# The retired #887 credential remains in history. No current credential or
+# file/commit is excluded globally.
+[allowlist]
+description = "Retired credential and environment placeholder"
+regexes = ['''tutorials-content-publish-202[4]''', '''\$\{MCP_SAP_PAT[^}]*\}''']

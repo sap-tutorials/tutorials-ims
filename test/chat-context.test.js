@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+// These formatting tests do not boot a DB; access enforcement is covered by
+// tutorial-step-slicer.test.js with real tutorial metadata and cache entries.
+vi.mock('../srv/lib/tutorial-authorization.js', () => ({ canReadTutorial: vi.fn(async () => true) }));
 import { buildSystemPrompt } from '../srv/lib/chat-context.js';
 
 describe('buildSystemPrompt', () => {

@@ -41,6 +41,13 @@ modules:
   - name: tutorials-srv-mcp
     type: nodejs
     path: gen/srv-mcp
+    build-parameters:
+      builder: custom
+      commands:
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
     parameters:
       memory: 1024M
       disk-quota: 1024M

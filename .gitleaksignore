@@ -3,3 +3,6 @@
 # fingerprints do not suppress findings in later commits or other locations.
 f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/profile.dev.json:generic-api-key:17
 f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/src/config.mjs:generic-api-key:27
+# Historical JSDoc PEM armor in a test that generates its keys at runtime.
+# This exact finding is not a key; later credentials in the same file still scan.
+efe195ce959fb759771aaee7ce1ec453ac1127f2:test/unit/github-app-token.test.js:private-key:57

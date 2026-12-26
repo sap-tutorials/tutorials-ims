@@ -65,6 +65,22 @@ In `legacy` mode, human tokens whose signed origin is not `sap.default` have pri
 
 [#3299](https://github.com/sap-tutorials/tutorials-ims/issues/3299) (tag cleanup / dangling-reference repair) and [#3330](https://github.com/sap-tutorials/tutorials-ims/issues/3330) (GraphQL association boundary, service projections, CI script interpolation) are tracked separately; this reference is not updated for them until they merge.
 
+## Fresh DEV review — December 2026 source remediations
+
+The follow-up review of `origin/DEV` at `1bc768677` identified seven source-level findings, new dependency advisories, and a scanner coverage gap. **These changes require reviewed DEV deployment and verification; source tests do not establish deployed protection.**
+
+- Tutorial sanitization processes complete multiline HTML and distinguishes raw HTML blocks from literal Markdown code, preventing script/attribute bypasses without breaking fenced examples. Lazy iframe URLs are checked for HTTPS before conversion to `data-src`, so an allowlisted hostname cannot hide a JavaScript URL.
+- Joule filters restricted/inactive tutorials before RAG ranking and checks access before HTML/Markdown slice-cache reads. The requester is forwarded through context and code-check fallbacks.
+- Author ownership no longer derives from display/full names. Explicit author IDs and owner emails remain supported; legacy owner-email matching is used only when explicit owner email is blank.
+- PAT mutation policy is enforced at the underlying DeveloperService boundary for both legacy and curated MCP action names.
+- Link-health requests use guarded public-address/DNS and redirect checks, preserving public external links and HEAD-to-GET fallback while cancelling unused bodies.
+- Anonymous transcripts require canonical IDs from visible published planner sessions, coalesce concurrent work, enforce fixed budgets/deadlines, and retain bounded, expiring negative results in memory rather than writing arbitrary negative records.
+- Tutorial PR workflows pass branch metadata through an environment variable, validate the ref, and quote the push refspec. **Already-installed tutorial-repository workflows still need the approved installer rollout; changing the template alone does not update them.**
+- The HTML parser/selector stack is upgraded alongside cron-parser, QA semver and Hono. Domutils 4 removes legacy DOM adapter exports still used by Cheerio 1: the reviewed `domutils+4.1.2.patch` restores only those exports, not vulnerable v3 algorithms. Root/main runtime patch preparation and explicit standalone QA/MCP/SAGE/admin preparation apply it; changed upstream bytes/version fail closed. Re-run parser compatibility tests after any related dependency bump.
+- Gitleaks exceptions match specific rules, locations and reviewed fixture values rather than whole directories/commits. `scripts/check-secret-scan-coverage.cjs` proves detection of synthetic GitHub/SAP tokens in previously excluded documentation and test paths and runs in the secret-scan workflow.
+
+Before promotion, test allowed and denied prerelease reads (including warmed caches), same-name distinct authors, both PAT tool naming variants, transcript allow/deny and capacity behavior, guarded outbound redirects, and all standalone package/build paths. The MCP and SAGE MTAs are separate releases. Historical persistent negative transcript rows are **not deleted** by this source change; inventory and any cleanup require separate target/scope approval.
+
 ## Architecture decision: BTP Role Collections + `sap.default` origin enforcement
 
 Privileged access (BTP administration, authoring, application administration) uses **BTP Role Collections assigned to users' SAP-default identities**, with `PROVIDER_PRINCIPAL_MODE=legacy` **by design**. Alternative providers (GitHub, local IAS) are end-user only; the signed `origin` must be `sap.default` for any privileged scope. CAP `@requires`/`@restrict` remain the authorization layer. SAP-default authentication alone grants nothing.

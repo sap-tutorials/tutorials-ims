@@ -17,7 +17,7 @@ describe('buildChatInvocation', () => {
     expect(out.system).toBe('SYSTEM PROMPT');
     expect(out.tools).toHaveLength(1);
     expect(out.effectivePageContext.kind).toBe('generic');
-    expect(buildSystemPrompt).toHaveBeenCalledWith({ kind: 'generic' }, { firstName: 'Ada', lastName: 'Lovelace' }, {});
+    expect(buildSystemPrompt).toHaveBeenCalledWith({ kind: 'generic' }, { firstName: 'Ada', lastName: 'Lovelace' }, {}, { user });
   });
 
   it('degrades a forged admin pageContext to generic for non-admins', async () => {
