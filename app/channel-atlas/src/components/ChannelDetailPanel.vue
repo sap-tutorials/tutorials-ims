@@ -14,6 +14,24 @@ const panelLabel = computed(() =>
   `channel-detail-${props.selectedNode?.id ?? 'none'}`,
 )
 
+function safeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  // eslint-disable-next-line no-control-regex
+  if (!raw || raw.length > 2048 || /[\u0000-\u001f\u007f\\]/.test(raw)) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
+    if (!parsed.hostname || parsed.username || parsed.password) return undefined
+    return trimmed
+  } catch {
+    return undefined
+  }
+}
+
+const safeChannelUrl = computed(() => safeHttpUrl(props.selectedNode?.url))
+
 function colorFor(node: AtlasNode) {
   return ownerTypeColor(node.ownerType)
 }
@@ -55,7 +73,8 @@ defineExpose({ panelLabel })
         <li v-for="tag in selectedNode.topicTags" :key="tag">{{ tag }}</li>
       </ul>
       <a
-        :href="selectedNode.url"
+        v-if="safeChannelUrl"
+        :href="safeChannelUrl"
         class="channel-panel__link"
         target="_blank"
         rel="noopener noreferrer"

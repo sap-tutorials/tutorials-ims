@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
+import { safeHttpUrl } from '@shared/safe-http-url';
 
 interface Channel {
   name: string;
@@ -91,8 +92,9 @@ const matchedTotal = computed(() => ranked.value.length);
           </p>
 
           <ul v-if="results.length" class="media-diet__results" data-testid="results">
-            <li v-for="ch in results" :key="ch.url" class="media-diet-result" data-testid="result-item">
-              <a :href="ch.url" target="_blank" rel="noopener" class="media-diet-result__name">{{ ch.name }}</a>
+            <li v-for="ch in results" :key="ch.url || ch.name" class="media-diet-result" data-testid="result-item">
+              <a v-if="safeHttpUrl(ch.url)" :href="safeHttpUrl(ch.url)" target="_blank" rel="noopener noreferrer" class="media-diet-result__name">{{ ch.name }}</a>
+              <span v-else class="media-diet-result__name">{{ ch.name }}</span>
               <p v-if="ch.purpose" class="media-diet-result__purpose">{{ ch.purpose }}</p>
             </li>
           </ul>
