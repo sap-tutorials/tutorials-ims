@@ -343,3 +343,117 @@ describe('well-known-oauth: consent-proxy flip (MCP_CONSENT_ENABLED)', () => {
     expect(m.authorization_servers).toEqual(['https://atxgsg7zi.accounts.ondemand.com']);
   });
 });
+
+describe('well-known-oauth: host-header & cache-poisoning defense (#3610)', () => {
+  const ENV_KEYS = [
+    'VCAP_SERVICES',
+    'VCAP_APPLICATION',
+    'APPROUTER_PUBLIC_BASE_URL',
+    'APPROUTER_TRUSTED_HOSTS',
+    'SAP_DEFAULT_OAUTH_BASE_URL',
+    'MCP_CONSENT_ENABLED',
+    'MCP_ISSUER_KIND',
+    'XSUAA_MCP_URL',
+  ];
+  let savedEnv;
+  const CF_APP_HOST = 'tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com';
+
+  beforeEach(() => {
+    savedEnv = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
+    for (const k of ENV_KEYS) delete process.env[k];
+    setXsuaaBinding('https://tutorial-system.authentication.eu10-005.hana.ondemand.com', 'tutorials!t676072');
+  });
+
+  afterEach(() => {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it('prevents X-Forwarded-Host cache poisoning across all three /.well-known OAuth paths when VCAP_APPLICATION is set', () => {
+    process.env.VCAP_APPLICATION = JSON.stringify({
+      application_uris: [CF_APP_HOST, 'developers.sap.com'],
+    });
+    for (const url of [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/openid-configuration',
+    ]) {
+      const res = mockRes();
+      wellKnownOAuthHandler(
+        {
+          method: 'GET',
+          url,
+          headers: {
+            'x-forwarded-proto': 'https',
+            'x-forwarded-host': 'attacker.example',
+            host: 'developers.sap.com',
+          },
+        },
+        res,
+        () => {},
+      );
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['Cache-Control']).toBe('public, max-age=300');
+      expect(res.headers['Vary']).toBe('Host, X-Forwarded-Host');
+      expect(res.headers['X-Content-Type-Options']).toBe('nosniff');
+      expect(res.body).not.toContain('attacker.example');
+      expect(res.body).toContain('https://developers.sap.com');
+    }
+  });
+
+  it('falls back to canonical application_uris[0] when both X-Forwarded-Host and Host are untrusted', () => {
+    process.env.VCAP_APPLICATION = JSON.stringify({
+      application_uris: [CF_APP_HOST, 'developers.sap.com'],
+    });
+    const res = mockRes();
+    wellKnownOAuthHandler(
+      {
+        method: 'GET',
+        url: '/.well-known/oauth-protected-resource',
+        headers: {
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'attacker.example',
+          host: 'evil.example',
+        },
+      },
+      res,
+      () => {},
+    );
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).resource).toBe(`https://${CF_APP_HOST}/mcp-auth`);
+    expect(res.body).not.toContain('attacker.example');
+    expect(res.body).not.toContain('evil.example');
+  });
+
+  it('marks unpinned fallback responses private, no-store with Vary and nosniff headers', () => {
+    const res = mockRes();
+    wellKnownOAuthHandler(
+      { method: 'GET', url: '/.well-known/oauth-authorization-server', headers: { host: 'x.example' } },
+      res,
+      () => {},
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['Cache-Control']).toBe('private, no-store');
+    expect(res.headers['Vary']).toBe('Host, X-Forwarded-Host');
+    expect(res.headers['X-Content-Type-Options']).toBe('nosniff');
+  });
+
+  it.each([
+    'attacker.example/evil',
+    'user:pass@developers.sap.com',
+    'developers.sap.com\r\nX-Injected: 1',
+  ])('rejects malformed Host %j with 503 and private, no-store', (badHost) => {
+    const res = mockRes();
+    wellKnownOAuthHandler(
+      { method: 'GET', url: '/.well-known/oauth-authorization-server', headers: { host: badHost } },
+      res,
+      () => {},
+    );
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['Cache-Control']).toBe('private, no-store');
+    expect(res.headers['Vary']).toBe('Host, X-Forwarded-Host');
+    expect(res.headers['X-Content-Type-Options']).toBe('nosniff');
+  });
+});
