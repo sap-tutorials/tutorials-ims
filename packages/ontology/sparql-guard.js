@@ -46,9 +46,11 @@ export function _isNativeSparqlGuardActiveForTest() {
 }
 
 const ALLOWED_QUERY_TYPES = new Set(['SELECT', 'ASK', 'CONSTRUCT']);
+const UNBOUNDED_PATH_TYPES = new Set(['*', '+', 'ZeroOrMorePath', 'OneOrMorePath']);
 export const MAX_PUBLIC_SPARQL_LIMIT = 100;
 export const MAX_PUBLIC_SPARQL_OFFSET = 10_000;
 export const MAX_PUBLIC_SPARQL_CHARS = 16_000;
+export const MAX_PUBLIC_TRIPLE_PATTERNS = 30;
 
 export class SparqlGuardError extends Error {
   constructor(message, code = 'SPARQL_GUARD_REJECTED') {
@@ -80,10 +82,10 @@ function validateFromClause(fromObj, allowedGraphs) {
  * nested subqueries), checking every node for disallowed SERVICE federation,
  * GRAPH ?var wildcards, unauthorized named-graph IRIs, or uncapped limits/offsets.
  */
-function walkAstNode(node, allowedGraphs, cap, isRoot = false) {
+function walkAstNode(node, allowedGraphs, cap, isRoot = false, state = { tripleCount: 0 }) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const item of node) walkAstNode(item, allowedGraphs, cap, false);
+    for (const item of node) walkAstNode(item, allowedGraphs, cap, false, state);
     return;
   }
 
@@ -92,6 +94,34 @@ function walkAstNode(node, allowedGraphs, cap, isRoot = false) {
       'SPARQL SERVICE federation is not permitted on the public endpoint.',
       'SPARQL_SERVICE_FORBIDDEN'
     );
+  }
+
+  if (node.type === 'path') {
+    if (UNBOUNDED_PATH_TYPES.has(node.pathType)) {
+      throw new SparqlGuardError(
+        `Unbounded transitive property path operator '${node.pathType}' is not permitted on the public endpoint.`,
+        'SPARQL_UNBOUNDED_PATH_FORBIDDEN'
+      );
+    }
+    if ((node.pathType === '/' || node.pathType === '|') && Array.isArray(node.items) && node.items.length > 1) {
+      state.tripleCount += node.items.length - 1;
+      if (state.tripleCount > MAX_PUBLIC_TRIPLE_PATTERNS) {
+        throw new SparqlGuardError(
+          `SPARQL query exceeds maximum of ${MAX_PUBLIC_TRIPLE_PATTERNS} triple patterns on the public endpoint.`,
+          'SPARQL_TOO_MANY_TRIPLE_PATTERNS'
+        );
+      }
+    }
+  }
+
+  if (node.type === 'bgp' && Array.isArray(node.triples)) {
+    state.tripleCount += node.triples.length;
+    if (state.tripleCount > MAX_PUBLIC_TRIPLE_PATTERNS) {
+      throw new SparqlGuardError(
+        `SPARQL query exceeds maximum of ${MAX_PUBLIC_TRIPLE_PATTERNS} triple patterns on the public endpoint.`,
+        'SPARQL_TOO_MANY_TRIPLE_PATTERNS'
+      );
+    }
   }
 
   if (node.type === 'graph') {
@@ -139,7 +169,7 @@ function walkAstNode(node, allowedGraphs, cap, isRoot = false) {
     if (key === 'termType' || key === 'value' || key === 'prefixes' || key === 'base') continue;
     const val = node[key];
     if (val && typeof val === 'object') {
-      walkAstNode(val, allowedGraphs, cap, false);
+      walkAstNode(val, allowedGraphs, cap, false, state);
     }
   }
 }

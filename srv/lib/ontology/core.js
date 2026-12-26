@@ -45,6 +45,7 @@ export const {
   MAX_PUBLIC_SPARQL_LIMIT,
   MAX_PUBLIC_SPARQL_OFFSET,
   MAX_PUBLIC_SPARQL_CHARS,
+  MAX_PUBLIC_TRIPLE_PATTERNS,
   SparqlGuardError,
   guardPublicSparql,
   inspectAdminSparql,

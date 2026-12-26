@@ -33,6 +33,23 @@ describe('accomplishment-evaluator', () => {
       expect(validateRule("")).toBe(false);
       expect(validateRule(null)).toBe(false);
     });
+
+    it('rejects non-allowlisted tables, system views, UNION exfil, functions, and locking (#3615)', () => {
+      const hostileRules = [
+        'SELECT 100 as score FROM COM_SAP_DEVELOPERS_IMS_USERS WHERE ID = ?',
+        'SELECT 100 as score FROM COM_SAP_DEVELOPERS_IMS_SECRETS',
+        'SELECT 100 as score FROM SYS.M_DATABASE',
+        'SELECT 100 as score FROM COM_SAP_DEVELOPERS_IMS_TASKRECORDS UNION SELECT 1 FROM COM_SAP_DEVELOPERS_IMS_SECRETS',
+        "SELECT os_command('id') as score FROM DUMMY",
+        'SELECT SESSION_USER as score FROM DUMMY',
+        'SELECT 100 INTO evil_tbl FROM DUMMY',
+        'SELECT 100 as score FROM COM_SAP_DEVELOPERS_IMS_TASKRECORDS FOR UPDATE',
+        'SELECT 100 as score FROM DUMMY -- comment',
+      ];
+      for (const r of hostileRules) {
+        expect(validateRule(r), r).toBe(false);
+      }
+    });
   });
 
   describe('evaluateRules', () => {
@@ -79,10 +96,11 @@ describe('accomplishment-evaluator', () => {
         run: vi.fn().mockRejectedValue(new Error('SQL syntax error'))
       };
       const accomplishments = [
-        { ID: 'acc-1', rule: "SELECT 100 as score FROM NONEXISTENT" }
+        { ID: 'acc-1', rule: "SELECT 100 as score FROM COM_SAP_DEVELOPERS_IMS_TASKRECORDS WHERE USER_ID = ?" }
       ];
 
       const result = await evaluateRules(accomplishments, 'user-id-123', mockDb);
+      expect(mockDb.run).toHaveBeenCalledOnce();
       expect(result).toEqual([]);
     });
   });

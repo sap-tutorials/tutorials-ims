@@ -76,6 +76,8 @@ const ALLOWED_FUNCTIONS = new Set([
   'COALESCE', 'NULLIF', 'IFNULL',
   // string scalar
   'UPPER', 'LOWER', 'TRIM', 'LENGTH', 'SUBSTRING', 'SUBSTR', 'CONCAT', 'REPLACE',
+  // subquery boolean predicate (node-sql-parser emits EXISTS(...) as a function node)
+  'EXISTS',
   // conditional (note: CASE/WHEN/THEN/ELSE/END are AST nodes, not function calls — handled separately)
 ])
 
@@ -104,7 +106,79 @@ const DENIED_BARE_IDENTIFIERS = new Set([
   'SYSUUID',
 ])
 
-function validateSelect(sql, allowedTableNames) {
+function stripSqlQuotes(sql) {
+  let out = ''
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const q = ch
+      i++
+      while (i < sql.length) {
+        if (sql[i] === '\\') { i += 2; continue }
+        if (sql[i] === q) {
+          if (sql[i + 1] === q) { i += 2; continue }
+          i++
+          break
+        }
+        i++
+      }
+      out += ' '
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+const FORBIDDEN_CLAUSE_TOKENS_RE =
+  /\b(?:FOR\s+(?:UPDATE|SHARE|NO\s+KEY\s+UPDATE|KEY\s+SHARE)|LOCK\s+IN\s+SHARE\s+MODE|INTO\s+(?:OUTFILE|DUMPFILE))\b/i
+
+function assertNoIntoOrLocking(node) {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const item of node) assertNoIntoOrLocking(item)
+    return
+  }
+  if (node.type === 'select') {
+    if (node.locking_read || node.for_update || node.lock_in_share_mode) {
+      throw new Error('Only SELECT statements are allowed')
+    }
+    if (
+      node.into &&
+      (node.into.position !== null && node.into.position !== undefined ||
+        node.into.type === 'into' ||
+        node.into.expr !== undefined ||
+        (node.into.keyword !== null && node.into.keyword !== undefined))
+    ) {
+      throw new Error('Only SELECT statements are allowed')
+    }
+    for (const cte of cteEntries(node)) {
+      if (cte.body && cte.body.type && cte.body.type !== 'select') {
+        throw new Error('Only SELECT statements are allowed')
+      }
+    }
+  }
+  for (const v of Object.values(node)) assertNoIntoOrLocking(v)
+}
+
+function normalizeColumnMap(mapLike) {
+  if (!mapLike) return null
+  const out = new Map()
+  const entries = mapLike instanceof Map ? mapLike.entries() : Object.entries(mapLike)
+  for (const [tbl, cols] of entries) {
+    if (!tbl || !cols) continue
+    const colSet = new Set()
+    for (const c of cols) {
+      if (typeof c === 'string' && c) colSet.add(c.toUpperCase())
+    }
+    if (colSet.size > 0) out.set(String(tbl).toUpperCase(), colSet)
+  }
+  return out.size > 0 ? out : null
+}
+
+function validateSelect(sql, allowedTableNames, opts = {}) {
   if (!sql || !sql.trim()) {
     throw new Error('SQL is empty or missing')
   }
@@ -114,6 +188,14 @@ function validateSelect(sql, allowedTableNames) {
   // Deliberately strict: rejecting a literal '--' is safer than risking a missed comment injection.
   if (sql.includes('--') || sql.includes('/*')) {
     throw new Error('SQL comments are not allowed')
+  }
+
+  // Independent JS token guard (outside string literals / quoted identifiers)
+  // for locking clauses (including Postgres/HANA FOR SHARE / FOR KEY SHARE that
+  // MySQL-dialect node-sql-parser rejects as syntax error) and INTO OUTFILE/DUMPFILE.
+  const strippedTokens = stripSqlQuotes(sql)
+  if (FORBIDDEN_CLAUSE_TOKENS_RE.test(strippedTokens)) {
+    throw new Error('Only SELECT statements are allowed')
   }
 
   // Fast native Rust sqlparser AST pre-check (#3523): rejects DDL/DML, stacked
@@ -155,12 +237,26 @@ function validateSelect(sql, allowedTableNames) {
     throw new Error('Only SELECT statements are allowed')
   }
 
+  // JS-side AST parity check (#3615): reject SELECT ... INTO, FOR UPDATE,
+  // LOCK IN SHARE MODE, and non-SELECT CTE bodies even when native guardrails
+  // are bypassed or unavailable.
+  assertNoIntoOrLocking(ast)
+
   // #1233 (+ follow-up): validate every referenced table against the allowlist,
   // scope-aware. A CTE name is a LOCAL alias only within the scope where it is
   // in scope — NOT globally. Walking with a scope stack prevents a CTE named
   // after a forbidden table (anywhere, incl. nested subqueries) from masking a
   // real read of that table. See validateTableScopes.
   validateTableScopes(ast, allowedTableNames, new Set())
+
+  // #3615: Enforce per-table column-projection guards (rejecting unprojected
+  // sensitive columns and SELECT * / alias.* on tables whose projection omits
+  // base columns).
+  const disallowedMap = normalizeColumnMap(opts?.disallowedColumnsByTable)
+  const allowedMap = normalizeColumnMap(opts?.allowedColumnsByTable)
+  if (disallowedMap) {
+    validateColumnProjections(ast, disallowedMap, allowedMap, new Set(), [], new Map())
+  }
 
   // Function-call allowlist: traverse the entire AST and reject any function
   // not in ALLOWED_FUNCTIONS. Catches os_command, dbms_pipe.*, custom UDFs, etc.
@@ -339,6 +435,184 @@ function collectBareIdentifiers(node, out) {
     }
   }
   for (const v of Object.values(node)) collectBareIdentifiers(v, out)
+}
+
+function validateColumnProjections(node, disallowedMap, allowedMap, inScope, outerSources, outerAliases) {
+  if (!node || typeof node !== 'object') return
+
+  if (node.type === 'select') {
+    const siblings = cteEntries(node)
+    for (let i = 0; i < siblings.length; i++) {
+      const bodyScope = new Set(inScope)
+      for (let j = 0; j < i; j++) bodyScope.add(siblings[j].name)
+      if (siblings[i].recursive) bodyScope.add(siblings[i].name)
+      validateColumnProjections(siblings[i].body, disallowedMap, allowedMap, bodyScope, outerSources, outerAliases)
+    }
+
+    const selfScope = new Set(inScope)
+    for (const s of siblings) selfScope.add(s.name)
+
+    const ownSources = []
+    const visibleAliases = new Map(outerAliases)
+    const fromArr = Array.isArray(node.from) ? node.from : []
+
+    for (const f of fromArr) {
+      if (f && f.table && typeof f.table === 'string') {
+        const tUpper = f.table.toUpperCase()
+        const aliasUpper = (typeof f.as === 'string' && f.as ? f.as : f.table).toUpperCase()
+        if (selfScope.has(tUpper)) {
+          const entry = {
+            rawName: f.table,
+            aliasUpper,
+            bareTableUpper: tUpper,
+            isRestricted: false,
+            isCteOrSubquery: true,
+            disallowed: null,
+            allowed: null,
+          }
+          ownSources.push(entry)
+          visibleAliases.set(aliasUpper, entry)
+          if (!f.as) visibleAliases.set(tUpper, entry)
+        } else {
+          const disallowed = disallowedMap.get(tUpper) || null
+          const allowed = allowedMap ? (allowedMap.get(tUpper) || null) : null
+          const entry = {
+            rawName: f.table,
+            aliasUpper,
+            bareTableUpper: tUpper,
+            isRestricted: Boolean(disallowed && disallowed.size > 0),
+            isCteOrSubquery: false,
+            disallowed,
+            allowed,
+          }
+          ownSources.push(entry)
+          visibleAliases.set(aliasUpper, entry)
+          if (!f.as) visibleAliases.set(tUpper, entry)
+        }
+      } else if (f) {
+        const aliasUpper = typeof f.as === 'string' && f.as ? f.as.toUpperCase() : null
+        const entry = {
+          rawName: f.as || '<subquery>',
+          aliasUpper,
+          bareTableUpper: null,
+          isRestricted: false,
+          isCteOrSubquery: true,
+          disallowed: null,
+          allowed: null,
+        }
+        ownSources.push(entry)
+        if (aliasUpper) visibleAliases.set(aliasUpper, entry)
+      }
+    }
+
+    if (node.columns === '*') {
+      const restricted = ownSources.find(s => s.isRestricted)
+      if (restricted) {
+        throw new Error(`SELECT * is not allowed on table '${restricted.rawName}' because excluded columns are not exposed in AnalyticsService`)
+      }
+    } else if (Array.isArray(node.columns)) {
+      for (const col of node.columns) {
+        if (col?.expr?.type === 'column_ref' && col.expr.column === '*') {
+          if (!col.expr.table) {
+            const restricted = ownSources.find(s => s.isRestricted)
+            if (restricted) {
+              throw new Error(`SELECT * is not allowed on table '${restricted.rawName}' because excluded columns are not exposed in AnalyticsService`)
+            }
+          } else {
+            const qUpper = String(col.expr.table).toUpperCase()
+            const target = visibleAliases.get(qUpper) || ownSources.find(s => s.bareTableUpper === qUpper)
+            if (target?.isRestricted) {
+              throw new Error(`SELECT * is not allowed on table '${target.rawName}' because excluded columns are not exposed in AnalyticsService`)
+            }
+          }
+        }
+      }
+    }
+
+    const selectAliases = new Set()
+    if (Array.isArray(node.columns)) {
+      for (const col of node.columns) {
+        const asName = typeof col?.as === 'string' ? col.as : col?.as?.value
+        if (asName) selectAliases.add(asName.toUpperCase())
+      }
+    }
+
+    const combinedSources = [...ownSources, ...outerSources]
+
+    const checkExpr = (expr, inOrderBy) => {
+      if (!expr || typeof expr !== 'object') return
+      if (Array.isArray(expr)) {
+        for (const item of expr) checkExpr(item, inOrderBy)
+        return
+      }
+      if (expr.type === 'select') {
+        validateColumnProjections(expr, disallowedMap, allowedMap, selfScope, combinedSources, visibleAliases)
+        return
+      }
+      if (expr.type === 'column_ref') {
+        const rawCol = typeof expr.column === 'string'
+          ? expr.column
+          : (expr.column?.expr?.value ?? null)
+        if (rawCol && typeof rawCol === 'string' && rawCol !== '*') {
+          const colUpper = rawCol.toUpperCase()
+          if (expr.table && expr.table !== '') {
+            const qUpper = String(expr.table).toUpperCase()
+            const target =
+              visibleAliases.get(qUpper) ||
+              ownSources.find(s => s.bareTableUpper === qUpper) ||
+              outerSources.find(s => s.bareTableUpper === qUpper)
+            if (target?.isRestricted && target.disallowed.has(colUpper)) {
+              throw new Error(`Column '${rawCol}' is not exposed on table '${target.rawName}' in AnalyticsService`)
+            }
+          } else if (!(inOrderBy && selectAliases.has(colUpper))) {
+            const ownHit = ownSources.find(s => s.isRestricted && s.disallowed.has(colUpper))
+            if (ownHit) {
+              throw new Error(`Column '${rawCol}' is not exposed on table '${ownHit.rawName}' in AnalyticsService`)
+            }
+            const shadowedByOwn = ownSources.some(
+              s => s.isCteOrSubquery || (s.allowed && s.allowed.has(colUpper))
+            )
+            if (!shadowedByOwn) {
+              const outerHit = outerSources.find(s => s.isRestricted && s.disallowed.has(colUpper))
+              if (outerHit) {
+                throw new Error(`Column '${rawCol}' is not exposed on table '${outerHit.rawName}' in AnalyticsService`)
+              }
+            }
+          }
+        }
+      }
+      for (const v of Object.values(expr)) checkExpr(v, inOrderBy)
+    }
+
+    for (const f of fromArr) {
+      if (!f || typeof f !== 'object') continue
+      for (const [fk, fv] of Object.entries(f)) {
+        if (fk === 'table' || fk === 'as' || fk === 'db') continue
+        checkExpr(fv, false)
+      }
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (!['with', 'from', '_next'].includes(key)) {
+        checkExpr(value, key === 'orderby')
+      }
+    }
+
+    if (node._next && typeof node._next === 'object') {
+      validateColumnProjections(node._next, disallowedMap, allowedMap, selfScope, outerSources, outerAliases)
+    }
+    return
+  }
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      validateColumnProjections(item, disallowedMap, allowedMap, inScope, outerSources, outerAliases)
+    }
+    return
+  }
+  for (const v of Object.values(node)) {
+    validateColumnProjections(v, disallowedMap, allowedMap, inScope, outerSources, outerAliases)
+  }
 }
 
 module.exports = {

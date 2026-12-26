@@ -56,4 +56,21 @@ describe('POST /admin/analytics/export', () => {
     })
     expect(res.status).toBe(403)
   })
+
+  it('rejects excluded columns and SELECT * on restricted projections (#3615)', async () => {
+    for (const sql of [
+      'SELECT submittedCode FROM com_sap_developers_ims_CodeCheckSubmissions',
+      'SELECT * FROM com_sap_developers_ims_ValidateAnswerSubmissions',
+    ]) {
+      const res = await fetch(`${baseUrl}/admin/analytics/export`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Basic ' + Buffer.from('admin:admin').toString('base64'),
+        },
+        body: JSON.stringify({ sql }),
+      })
+      expect(res.status, sql).toBe(400)
+    }
+  })
 })

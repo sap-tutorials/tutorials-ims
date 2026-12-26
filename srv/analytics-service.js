@@ -47,6 +47,21 @@ export default class AnalyticsService extends cds.ApplicationService {
       return out
     }
 
+    function collectEntityPhysicalColumns(entityDef) {
+      const cols = new Set()
+      for (const [name, elem] of Object.entries(entityDef?.elements || {})) {
+        if (!elem || elem.virtual) continue
+        if (elem.target) {
+          for (const k of elem.keys || []) {
+            if (k?.$generatedFieldName) cols.add(k.$generatedFieldName.toUpperCase())
+          }
+          continue
+        }
+        cols.add(name.toUpperCase())
+      }
+      return cols
+    }
+
     function getAllowedTableNames() {
       const set = new Set()
       for (const { def, projectionName } of getExposedEntries()) {
@@ -61,6 +76,26 @@ export default class AnalyticsService extends cds.ApplicationService {
       return set
     }
 
+    function getColumnGuardOptions() {
+      const disallowedColumnsByTable = new Map()
+      const allowedColumnsByTable = new Map()
+      for (const { def, projection, projectionName } of getExposedEntries()) {
+        const baseCols = collectEntityPhysicalColumns(def)
+        const projCols = collectEntityPhysicalColumns(projection)
+        const excluded = new Set([...baseCols].filter(c => !projCols.has(c)))
+        const hanaName = def.name.replace(/\./g, '_').toUpperCase()
+        const sqliteName = def.name.replace(/\./g, '_')
+        for (const tbl of [projectionName, hanaName, sqliteName]) {
+          const upper = tbl.toUpperCase()
+          allowedColumnsByTable.set(upper, projCols)
+          if (excluded.size > 0) {
+            disallowedColumnsByTable.set(upper, excluded)
+          }
+        }
+      }
+      return { disallowedColumnsByTable, allowedColumnsByTable }
+    }
+
     function stringify(value) {
       if (value === null || value === undefined) return null
       if (value instanceof Date) return value.toISOString()
@@ -72,6 +107,7 @@ export default class AnalyticsService extends cds.ApplicationService {
     // Expose for the express bridge (analytics-export-handler.js).
     // Single-underscore prefix is the project's "internal but reachable" convention.
     this._getAllowedTableNames = getAllowedTableNames
+    this._getColumnGuardOptions = getColumnGuardOptions
 
     this.on('listExposedEntities', () => {
       // The SQL tab needs the name that actually executes at runtime. On HANA
@@ -121,7 +157,7 @@ export default class AnalyticsService extends cds.ApplicationService {
       const { sql } = req.data || {}
       let validated
       try {
-        validated = validateSelect(sql, getAllowedTableNames())
+        validated = validateSelect(sql, getAllowedTableNames(), getColumnGuardOptions())
       } catch (err) {
         cds.log('analytics-sql').warn({
           user: req.user.id,
