@@ -1,4 +1,16 @@
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const SHARED_STORE_KEY = Symbol.for('com.sap.developers.ims:chat-rate-limit');
+
+function getSharedStore() {
+  if (!(globalThis[SHARED_STORE_KEY] instanceof Map)) {
+    globalThis[SHARED_STORE_KEY] = new Map();
+  }
+  return globalThis[SHARED_STORE_KEY];
+}
+
+export function resetSharedRateLimiter() {
+  getSharedStore().clear();
+}
 
 export class RateLimitError extends Error {
   constructor(retryAfterSec) {
@@ -9,8 +21,15 @@ export class RateLimitError extends Error {
   }
 }
 
-export function createRateLimiter({ now = () => Date.now(), windowMs = DEFAULT_WINDOW_MS } = {}) {
-  const counters = new Map();
+export function createRateLimiter(options) {
+  const hasCustomOptions =
+    options !== undefined &&
+    options !== null &&
+    (options.now !== undefined || options.windowMs !== undefined || options.store !== undefined);
+  const { now = () => Date.now(), windowMs = DEFAULT_WINDOW_MS, store } = options ?? {};
+  // [#3614] Default call sites (/chat/stream + /a2a) share one process-wide
+  // per-user quota store; callers supplying custom windowMs/now/store stay isolated.
+  const counters = store instanceof Map ? store : hasCustomOptions ? new Map() : getSharedStore();
 
   return {
     check(userId, limit) {
@@ -26,6 +45,9 @@ export function createRateLimiter({ now = () => Date.now(), windowMs = DEFAULT_W
         throw new RateLimitError(retryAfterSec);
       }
       entry.count += 1;
+    },
+    reset() {
+      counters.clear();
     }
   };
 }

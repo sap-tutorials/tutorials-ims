@@ -14,10 +14,25 @@ import { resolveA2aSettings } from '../runtime-config/a2a-settings.js';
 
 const LOG = cds.log('a2a');
 const SETTINGS_ID = '00000000-0000-0000-0000-00000000c8a7';
+const M2M_GRANT_TYPES = new Set(['client_credentials', 'client_x509']);
 
 // FIX 1: module-level singleton so window is shared across all requests, just
 // like the rateLimiter in the /chat/stream handler in server.js.
 const rateLimiter = createRateLimiter();
+
+export function isAuthorizedA2aCaller(user) {
+  if (!user?.id || user.id === 'anonymous') return false;
+  if (user.is?.('Tutorial.MCP') || user.is?.('Admin')) return true;
+
+  const token = user.authInfo?.token;
+  const payload = typeof token?.getPayload === 'function' ? (token.getPayload() || {}) : (token?.payload || {});
+  const grantType = payload.grant_type || token?.grantType || user.authInfo?.getGrantType?.();
+  if (M2M_GRANT_TYPES.has(grantType)) return true;
+  if (token?.idType === 'app' || payload.sap_id_type === 'app') return true;
+  // Basic tech-user auth (srv/lib/tech-user-auth.js) constructs a non-SDK cds.User with attr.techUser.
+  if (!token && Boolean(user.attr?.techUser)) return true;
+  return false;
+}
 
 function rpcError(res, httpStatus, id, code, message) {
   if (httpStatus === 401) res.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');
@@ -43,6 +58,9 @@ export function makeA2aRouter() {
       const user = cds.context?.user;
       if (!user?.id || user.id === 'anonymous') {
         return rpcError(res, 401, id, -32001, 'Authentication required (Tutorial.MCP scope).');
+      }
+      if (!isAuthorizedA2aCaller(user)) {
+        return rpcError(res, 403, id, -32003, 'Insufficient scope (Tutorial.MCP or M2M client required).');
       }
 
       if (method === 'tasks/get') {
@@ -151,8 +169,9 @@ export function makeA2aRouter() {
       return rpcError(res, 200, id, -32601, `Unknown method '${method}'`);
     } catch (err) {
       if (err instanceof A2aError) {
+        const status = err.code === -32001 ? 401 : err.code === -32003 ? 403 : 200;
         return res
-          .status(err.code === -32001 ? 401 : 200)
+          .status(status)
           .json({ jsonrpc: '2.0', error: { code: err.code, message: err.message }, id: id ?? null });
       }
       const cid = `a2a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
