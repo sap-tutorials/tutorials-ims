@@ -28,7 +28,13 @@ import {
   _resetForTest as _resetCfg,
 } from '../../srv/lib/runtime-config/input-validation-settings.js';
 import { inputValidationMiddleware } from '../../srv/lib/input-validation/register.js';
-import { costLimitRule, buildPublicValidationRules } from '../../srv/lib/graphql-guard.js';
+import {
+  costLimitRule,
+  buildPublicValidationRules,
+  buildAuthValidationRules,
+  BASELINE_GQL_MAX_DEPTH,
+  BASELINE_GQL_MAX_COMPLEXITY,
+} from '../../srv/lib/graphql-guard.js';
 
 const LIMITS = { maxJsonDepth: 5, maxJsonKeys: 10, maxArrayLen: 4 };
 
@@ -295,16 +301,31 @@ describe('graphql-guard: buildPublicValidationRules', () => {
     else process.env.VCAP_APPLICATION = OLD_VCAP;
   });
 
-  it('returns the default rules unchanged when the flag is OFF', async () => {
+  it('enforces the baseline cost ceiling (without introspection block) when the flag is OFF (#3615)', async () => {
     const rules = await buildPublicValidationRules(null, null, specifiedRules);
-    expect(rules).toBe(specifiedRules);
+    expect(rules.length).toBe(specifiedRules.length + 1);
+    expect(rules).not.toContain(NoSchemaIntrospectionCustomRule);
+
+    const schema = buildSchema('type Node { child: Node, name: String } type Query { root: Node }');
+    // Build nesting deeper than BASELINE_GQL_MAX_DEPTH (15)
+    let q = 'name';
+    for (let i = 0; i <= BASELINE_GQL_MAX_DEPTH; i++) q = `child { ${q} }`;
+    const errs = validate(schema, parse(`{ root { ${q} } }`), rules);
+    expect(errs.some((e) => /maximum depth/.test(e.message))).toBe(true);
   });
 
-  it('adds the cost rule (but NOT the introspection block) when ON and not prod', async () => {
+  it('applies runtime-configured cost rule (but NOT the introspection block) when ON and not prod', async () => {
     h.flag = true;
     const rules = await buildPublicValidationRules(null, null, specifiedRules);
     expect(rules.length).toBe(specifiedRules.length + 1);
     expect(rules).not.toContain(NoSchemaIntrospectionCustomRule);
+
+    const schema = buildSchema('type Node { child: Node, name: String } type Query { root: Node }');
+    // Depth 13 exceeds DEFAULT_CONFIG.gqlMaxDepth (12) even though <= BASELINE_GQL_MAX_DEPTH (15)
+    let q = 'name';
+    for (let i = 0; i < DEFAULT_CONFIG.gqlMaxDepth; i++) q = `child { ${q} }`;
+    const errs = validate(schema, parse(`{ root { ${q} } }`), rules);
+    expect(errs.some((e) => /maximum depth/.test(e.message))).toBe(true);
   });
 
   it('adds the introspection block in prod', async () => {
@@ -315,9 +336,52 @@ describe('graphql-guard: buildPublicValidationRules', () => {
     expect(rules.length).toBe(specifiedRules.length + 2);
   });
 
-  it('fails open (returns default rules) when the flag check throws', async () => {
+  it('falls back to baseline cost ceiling when the flag check throws (#3615)', async () => {
     h.throwFlag = true;
     const rules = await buildPublicValidationRules(null, null, specifiedRules);
-    expect(rules).toBe(specifiedRules);
+    expect(rules.length).toBe(specifiedRules.length + 1);
+    expect(BASELINE_GQL_MAX_COMPLEXITY).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('graphql-guard: buildAuthValidationRules & graphql-config (#3615)', () => {
+  const OLD_VCAP = process.env.VCAP_APPLICATION;
+  beforeEach(() => {
+    h.flag = false;
+    h.throwFlag = false;
+    _resetCfg();
+    delete process.env.VCAP_APPLICATION;
+  });
+  afterEach(() => {
+    if (OLD_VCAP === undefined) delete process.env.VCAP_APPLICATION;
+    else process.env.VCAP_APPLICATION = OLD_VCAP;
+  });
+
+  it('enforces baseline depth/complexity ceiling on authenticated /graphql even when flag is OFF', async () => {
+    const rules = await buildAuthValidationRules(null, null, specifiedRules);
+    expect(rules.length).toBe(specifiedRules.length + 1);
+    expect(rules).not.toContain(NoSchemaIntrospectionCustomRule);
+
+    const schema = buildSchema('type Node { child: Node, name: String } type Query { root: Node }');
+    let q = 'name';
+    for (let i = 0; i <= BASELINE_GQL_MAX_DEPTH; i++) q = `child { ${q} }`;
+    const errs = validate(schema, parse(`{ root { ${q} } }`), rules);
+    expect(errs.some((e) => /maximum depth/.test(e.message))).toBe(true);
+  });
+
+  it('honors runtime config when ON without blocking authenticated introspection in prod', async () => {
+    h.flag = true;
+    process.env.VCAP_APPLICATION = JSON.stringify({ space_name: 'prod' });
+    const rules = await buildAuthValidationRules(null, null, specifiedRules);
+    expect(rules.length).toBe(specifiedRules.length + 1);
+    expect(rules).not.toContain(NoSchemaIntrospectionCustomRule);
+  });
+
+  it('srv/graphql-config.js wires buildAuthValidationRules and disables graphiql in production', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync('srv/graphql-config.js', 'utf8');
+    expect(src).toContain('validationRules: buildAuthValidationRules');
+    expect(src).toContain("graphiql: process.env.NODE_ENV !== 'production'");
+    expect(src).not.toContain('graphiql: true');
   });
 });

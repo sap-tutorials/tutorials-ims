@@ -32,17 +32,17 @@ LIMIT 25`,
   },
   {
     id: 'portfolio-hierarchy',
-    label: '#3480 SAP Portfolio Hierarchy (kg:partOfPortfolio+)',
+    label: '#3480 SAP Portfolio Hierarchy (kg:partOfPortfolio)',
     description:
-      'Traverses transitive kg:partOfPortfolio+ chains across kg:Concept nodes to inspect SAP product portfolio lineage.',
+      'Traverses bounded 1-to-2 hop kg:partOfPortfolio chains across kg:Concept nodes to inspect SAP product portfolio lineage.',
     tag: '#3480 Naming',
     query: `PREFIX kg: <${NS.KG}>
 PREFIX rdfs: <${NS.RDFS}>
 
-# #3480 Transitive SAP portfolio hierarchy (filtered against umbrella denylist)
+# #3480 Bounded SAP portfolio hierarchy (filtered against umbrella denylist)
 SELECT ?concept ?conceptLabel ?portfolio ?portfolioLabel
 WHERE {
-  ?concept kg:partOfPortfolio+ ?portfolio .
+  ?concept (kg:partOfPortfolio/kg:partOfPortfolio?) ?portfolio .
   OPTIONAL { ?concept rdfs:label ?conceptLabel }
   OPTIONAL { ?portfolio rdfs:label ?portfolioLabel }
 }

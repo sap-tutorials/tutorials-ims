@@ -568,6 +568,7 @@ import { computeLearningPath } from './lib/kg/learning-path.js';
 import { assembleLearningPathGraph } from './lib/kg/learning-path-graph.js';
 import { resolveDbUserScoped } from './lib/resolve-db-user.js';
 import { registerOntologyHandlers } from './lib/ontology/ontology-service-handlers.js';
+import { inspectAdminSparql } from './lib/ontology/core.js';
 
 const NAMESPACE = 'com.sap.developers.ims';
 
@@ -622,7 +623,7 @@ const TUTORIAL_IRI_PREFIX = 'https://developers.sap.com/kg/tutorial/';
 // and to set the procedure's audit flag.
 const SPARQL_UPDATE_RE = /^\s*(INSERT|DELETE|CLEAR|DROP|CREATE|LOAD|COPY|MOVE|ADD)\b/i;
 function detectUpdate(sparql) {
-  return SPARQL_UPDATE_RE.test(sparql);
+  return SPARQL_UPDATE_RE.test(sparql) || inspectAdminSparql(sparql).isUpdate;
 }
 
 /**
@@ -1664,6 +1665,16 @@ export default cds.service.impl(async function () {
 
   // ─── runSparql — admin raw SPARQL passthrough ──────────────────────────
   this.on('runSparql', async (req) => {
+    const { query } = req.data || {};
+    if (typeof query !== 'string' || query.trim().length === 0) {
+      return req.error(400, 'Query required');
+    }
+    if (query.length > 8 * 1024) {
+      return req.error(400, 'Query too long (max 8KB)');
+    }
+
+    const truncatedForLog = query.length > 1024 ? query.slice(0, 1024) + '…' : query;
+    const isUpdate = detectUpdate(query);
     log.info(`kg-service: runSparql by ${req.user?.id ?? 'unknown'} (${query.length} chars)`);
     await audit('KnowledgeGraphRunSparql', {
       user: req.user?.id ?? 'unknown',
@@ -1677,6 +1688,10 @@ export default cds.service.impl(async function () {
       ({ response } = await kgAdminRunSparql({ db, sparql: query, isUpdate }));
     } catch (err) {
       return mapSparqlError(err, req, log);
+    }
+
+    if ((!response || !response.trim()) && isUpdate) {
+      return { columns: [], rows: [] };
     }
 
     // Parse the SPARQL JSON results into { columns, rows-as-strings }.

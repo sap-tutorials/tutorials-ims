@@ -71,4 +71,37 @@ describe('AnalyticsService', () => {
     expect(data).toHaveProperty('metadata.durationMs')
     expect(typeof data.metadata.truncated).toBe('boolean')
   })
+
+  it('runSelectQuery blocks columns excluded from AnalyticsService projections and SELECT * on restricted tables (#3615)', async () => {
+    for (const sql of [
+      'SELECT submittedCode FROM com_sap_developers_ims_CodeCheckSubmissions',
+      'SELECT * FROM com_sap_developers_ims_CodeCheckSubmissions',
+      'SELECT submittedAnswer FROM com_sap_developers_ims_ValidateAnswerSubmissions',
+      'SELECT questionText FROM com_sap_developers_ims_ValidateAnswerSubmissions',
+      'SELECT * FROM com_sap_developers_ims_ValidateAnswerSubmissions',
+    ]) {
+      const { status } = await project.post('/admin/analytics/runSelectQuery',
+        { sql }, { ...auth, validateStatus: () => true })
+      expect(status, sql).toBe(400)
+    }
+
+    // Projected columns + COUNT(*) continue to succeed
+    const ok = await project.post('/admin/analytics/runSelectQuery',
+      { sql: 'SELECT tutorialSlug, verdict, COUNT(*) AS cnt FROM com_sap_developers_ims_CodeCheckSubmissions GROUP BY tutorialSlug, verdict' },
+      auth)
+    expect(ok.status).toBe(200)
+  })
+
+  it('all canonical AI-grading SavedQueries pass AnalyticsService column-projection validation (#3615)', async () => {
+    const { QUERIES } = await import('../lib/ai-grading-saved-queries.js')
+    const { createRequire } = await import('node:module')
+    const req = createRequire(import.meta.url)
+    const { validateSelect } = req('../lib/analytics-sql-validator.cjs')
+    const srv = await cds.connect.to('AnalyticsService')
+    const allowed = srv._getAllowedTableNames()
+    const colOpts = srv._getColumnGuardOptions()
+    for (const q of QUERIES) {
+      expect(() => validateSelect(q.sql, allowed, colOpts), q.name).not.toThrow()
+    }
+  })
 })

@@ -32,9 +32,10 @@ export async function exportSelectQueryHandler(req, res) {
     if (!allowed) {
       return res.status(500).json({ error: 'AnalyticsService not initialized' })
     }
+    const columnGuardOpts = srv._getColumnGuardOptions?.()
     let validated
     try {
-      validated = validateSelect(sql, allowed)
+      validated = validateSelect(sql, allowed, columnGuardOpts)
     } catch (err) {
       return res.status(400).json({ error: err.message })
     }

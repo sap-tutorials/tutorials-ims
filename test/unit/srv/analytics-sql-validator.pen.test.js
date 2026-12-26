@@ -348,4 +348,115 @@ describe('analytics-sql-validator: injection fuzz (#797)', () => {
       expect(() => validator.validateSelect('SELECT id AS SYSTEM_USER FROM Users', ALLOWED)).not.toThrow();
     });
   });
+
+  describe('rejects SELECT ... INTO and locking clauses in JS fallback (#3615)', () => {
+    const hostileIntoAndLocking = [
+      'SELECT id INTO backup_tbl FROM Users',
+      "SELECT id FROM Users INTO OUTFILE '/tmp/dump.csv'",
+      "SELECT id FROM Users INTO DUMPFILE '/tmp/dump.bin'",
+      'SELECT id FROM Users FOR UPDATE',
+      'SELECT id FROM Users FOR SHARE',
+      'SELECT id FROM Users FOR KEY SHARE',
+      'SELECT id FROM Users FOR NO KEY UPDATE',
+      'SELECT id FROM Users LOCK IN SHARE MODE',
+      'SELECT * FROM (SELECT id FROM Users FOR UPDATE) sub',
+    ];
+
+    it.each(hostileIntoAndLocking)('rejects under CAP_NATIVE_GUARDRAILS_BYPASS=true: %s', (sql) => {
+      const prev = process.env.CAP_NATIVE_GUARDRAILS_BYPASS;
+      process.env.CAP_NATIVE_GUARDRAILS_BYPASS = 'true';
+      try {
+        expect(() => validator.validateSelect(sql, ALLOWED)).toThrow(/Only SELECT statements are allowed/i);
+      } finally {
+        if (prev === undefined) delete process.env.CAP_NATIVE_GUARDRAILS_BYPASS;
+        else process.env.CAP_NATIVE_GUARDRAILS_BYPASS = prev;
+      }
+    });
+
+    it('allows string literals containing FOR UPDATE or LOCK IN SHARE MODE under JS fallback', () => {
+      const prev = process.env.CAP_NATIVE_GUARDRAILS_BYPASS;
+      process.env.CAP_NATIVE_GUARDRAILS_BYPASS = 'true';
+      try {
+        expect(() =>
+          validator.validateSelect("SELECT id FROM Users WHERE name = 'FOR UPDATE'", ALLOWED),
+        ).not.toThrow();
+        expect(() =>
+          validator.validateSelect("SELECT id FROM Users WHERE name = 'LOCK IN SHARE MODE'", ALLOWED),
+        ).not.toThrow();
+      } finally {
+        if (prev === undefined) delete process.env.CAP_NATIVE_GUARDRAILS_BYPASS;
+        else process.env.CAP_NATIVE_GUARDRAILS_BYPASS = prev;
+      }
+    });
+  });
+
+  describe('enforces column-projection exclusions & wildcard restrictions (#3615)', () => {
+    const TABLES = new Set([
+      'Tutorials',
+      'CodeCheckSubmissions',
+      'COM_SAP_DEVELOPERS_IMS_CODECHECKSUBMISSIONS',
+      'ValidateAnswerSubmissions',
+    ]);
+    const OPTS = {
+      disallowedColumnsByTable: new Map([
+        ['CODECHECKSUBMISSIONS', new Set(['SUBMITTEDCODE', 'SUMMARY', 'CREATEDBY'])],
+        ['COM_SAP_DEVELOPERS_IMS_CODECHECKSUBMISSIONS', new Set(['SUBMITTEDCODE', 'SUMMARY', 'CREATEDBY'])],
+        ['VALIDATEANSWERSUBMISSIONS', new Set(['SUBMITTEDANSWER', 'QUESTIONTEXT', 'CORRECTANSWER'])],
+      ]),
+      allowedColumnsByTable: new Map([
+        ['TUTORIALS', new Set(['ID', 'SLUG', 'TITLE', 'CREATEDBY'])],
+        ['CODECHECKSUBMISSIONS', new Set(['ID', 'TUTORIALSLUG', 'VERDICT', 'PROMPTTOKENS', 'COMPLETIONTOKENS'])],
+        ['COM_SAP_DEVELOPERS_IMS_CODECHECKSUBMISSIONS', new Set(['ID', 'TUTORIALSLUG', 'VERDICT', 'PROMPTTOKENS', 'COMPLETIONTOKENS'])],
+        ['VALIDATEANSWERSUBMISSIONS', new Set(['ID', 'TUTORIALSLUG', 'VERDICT', 'PROMPTTOKENS', 'COMPLETIONTOKENS'])],
+      ]),
+    };
+
+    const rejectedQueries = [
+      ['SELECT * on restricted table', 'SELECT * FROM CodeCheckSubmissions', /SELECT \* is not allowed/i],
+      ['SELECT alias.* on restricted table', 'SELECT c.* FROM CodeCheckSubmissions c JOIN Tutorials t ON c.tutorialSlug = t.slug', /SELECT \* is not allowed/i],
+      ['unqualified excluded column in SELECT', 'SELECT submittedCode FROM COM_SAP_DEVELOPERS_IMS_CODECHECKSUBMISSIONS', /not exposed/i],
+      ['qualified excluded column in SELECT', 'SELECT c.submittedCode FROM CodeCheckSubmissions c', /not exposed/i],
+      ['excluded column in WHERE', "SELECT ID FROM CodeCheckSubmissions WHERE submittedCode LIKE '%key%'", /not exposed/i],
+      ['excluded column in GROUP BY', 'SELECT COUNT(*) FROM ValidateAnswerSubmissions GROUP BY submittedAnswer', /not exposed/i],
+      ['excluded column in ORDER BY', 'SELECT ID FROM ValidateAnswerSubmissions ORDER BY questionText', /not exposed/i],
+      ['CTE body SELECT * on restricted table', 'WITH x AS (SELECT * FROM ValidateAnswerSubmissions) SELECT ID FROM x', /SELECT \* is not allowed/i],
+      ['derived subquery reading excluded column', 'SELECT leak FROM (SELECT correctAnswer AS leak FROM ValidateAnswerSubmissions) sub', /not exposed/i],
+      ['UNION arm reading excluded column', 'SELECT slug FROM Tutorials UNION ALL SELECT submittedCode FROM CodeCheckSubmissions', /not exposed/i],
+      ['correlated outer excluded column', 'SELECT c.ID FROM CodeCheckSubmissions c WHERE EXISTS (SELECT 1 FROM Tutorials t WHERE submittedCode = t.slug)', /not exposed/i],
+    ];
+
+    it.each(rejectedQueries)('rejects %s', (_label, sql, pattern) => {
+      expect(() => validator.validateSelect(sql, TABLES, OPTS)).toThrow(pattern);
+    });
+
+    it('allows projected columns + COUNT(*) on restricted tables and SELECT * on unrestricted tables', () => {
+      expect(() =>
+        validator.validateSelect(
+          'SELECT tutorialSlug, verdict, COUNT(*) AS cnt, SUM(promptTokens) AS tok FROM CodeCheckSubmissions GROUP BY tutorialSlug, verdict',
+          TABLES,
+          OPTS,
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        validator.validateSelect('SELECT * FROM Tutorials', TABLES, OPTS),
+      ).not.toThrow();
+
+      expect(() =>
+        validator.validateSelect(
+          'SELECT t.* FROM CodeCheckSubmissions c JOIN Tutorials t ON c.tutorialSlug = t.slug',
+          TABLES,
+          OPTS,
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        validator.validateSelect(
+          'SELECT createdBy FROM Tutorials WHERE EXISTS (SELECT 1 FROM CodeCheckSubmissions c WHERE c.tutorialSlug = Tutorials.slug)',
+          TABLES,
+          OPTS,
+        ),
+      ).not.toThrow();
+    });
+  });
 });

@@ -648,7 +648,7 @@ export async function dispatchTool(name, args, user, context = {}) {
     if (!spec || typeof spec !== 'object') {
       return { error: 'spec is required (QuerySpec v1 object)' };
     }
-    const { entityMap, sqlNames } = getAnalyticsContext();
+    const { entityMap, sqlNames, disallowedColumnsByTable, allowedColumnsByTable } = getAnalyticsContext();
     // Wrap the validator + SQL gen in a try/catch defense-in-depth — the LLM
     // can emit shapes the validator's individual guards don't anticipate
     // (missing nested fields, wrong types). Returning structured errors keeps
@@ -660,7 +660,10 @@ export async function dispatchTool(name, args, user, context = {}) {
     let sql;
     try {
       sql = specToSql(spec, sqlNames);
-      validateSelect(sql, new Set(Object.values(sqlNames)));
+      validateSelect(sql, new Set(Object.values(sqlNames)), {
+        disallowedColumnsByTable,
+        allowedColumnsByTable,
+      });
     }
     catch (e) { return { errors: [{ chipId: null, message: `spec-to-sql failed: ${e.message}` }], spec }; }
     // Generation is not execution: the administrator reviews/runs the query
