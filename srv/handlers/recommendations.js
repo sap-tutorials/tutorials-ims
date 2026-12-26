@@ -5,6 +5,7 @@ import { computeCoCompletions } from '../lib/co-completion.js';
 import { getUserProgress } from '../lib/user-progress.js';
 import { getCentroid } from '../lib/tutorial-centroid.js';
 import { loadStepVectors } from '../lib/step-vectors.js';
+import { resolveUser } from '../lib/resolve-user.js';
 
 const LOG = cds.log('recommend');
 
@@ -45,7 +46,8 @@ export async function recommendationsHandler(req, res) {
     const limitRaw = parseInt(req.query?.limit, 10);
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(6, limitRaw)) : 3;
 
-    const user = (req.user && req.user.id && req.user.id !== 'anonymous') ? req.user : null;
+    const candidate = resolveUser(req, cds);
+    const user = (candidate && !candidate._is_anonymous) ? candidate : null;
 
     const result = await recommend({ currentSlug: slug, user, limit }, DEPS);
     if (result.reason === 'unknown_slug') {

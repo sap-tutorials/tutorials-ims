@@ -11,7 +11,7 @@
 export { mediaAccess } from './media-access.js';
 export { createContentHandlers, toBuffer, isCatalogSlug, dropCatalogSlugs, recomputeTutorialProgress, triggerPostPublishEmbeddings, DEFAULT_CONTENT_CACHE_TTL_MS, ContentCache, invalidateRenderCache, invalidateContentCache, contentAuthMiddleware, publishHandler, serveHandler, markdownServeHandler, hashesHandler, sourceHashesHandler, excludedSlugsHandler, getTutorialSource, navHandler, rollbackHandler, orphanPurgeHandler, beginHandler, appendHandler, commitHandler, abortHandler, pipelineLogFailureHandler, quarantineIngestHandler, pageServeHandler, authorServeHandler, advocateServeHandler } from './content-store.js';
 // content-publish-session.js
-export { createSessionHelpers, classifyTouchedTutorials } from './content-publish-session.js';
+export { createSessionHelpers, classifyTouchedTutorials, MAX_DECOMPRESSED_CONTENT_BYTES, gunzipBounded } from './content-publish-session.js';
 // catalog-data.js
 export { loadGroupContext, loadMissionContext, resolveSmTechIds } from './catalog-data.js';
 // catalog-renderer.js

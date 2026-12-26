@@ -16,7 +16,7 @@
 // Spec: docs/superpowers/specs/2026-06-27-639-developer-homepage-design.md
 
 import cds from '@sap/cds';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { fetchSapDevsVideos } from './lib/youtube-fetcher.js';
 import { fetchRssItems } from './lib/homepage-rss-fetcher.js';
 import { handleGetNewsDetail } from './lib/mcp-news-detail.js';
@@ -755,17 +755,57 @@ export default class HomepageService extends cds.ApplicationService {
     // (#639) recordRedirectHits(hits) — approuter batches hit counters and flushes every 60s.
     // Increments hitCount for each valid { id, count } entry. Returns the number of rows updated.
     // Per CLAUDE.md "Never write raw SQL — use cds.ql or CQL"; read-then-update pattern used.
+    const MAX_REDIRECT_HITS_BATCH = 500;
+    const MAX_REDIRECT_HIT_INCREMENT = 10_000;
+    const MAX_HANA_INT32 = 2_147_483_647;
     this.on('recordRedirectHits', async (req) => {
+      if (process.env.REQUIRE_REDIRECT_HITS_AUTH === 'true') {
+        const expected = (process.env.REDIRECT_HITS_TOKEN || '').trim()
+          || await resolveSecret('CONTENT_API_KEY', { logTag: '[redirect-hits]' });
+        if (!expected) {
+          return req.reject(503, 'Redirect hits authentication not configured');
+        }
+        const headers = req.headers || req.req?.headers || {};
+        const authHeader = typeof headers.authorization === 'string' ? headers.authorization : '';
+        const provided = typeof headers['x-redirect-hits-token'] === 'string'
+          ? headers['x-redirect-hits-token']
+          : (authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '');
+        if (!provided) {
+          return req.reject(401, 'Missing redirect hits token');
+        }
+        const expectedBuf = Buffer.from(expected);
+        const providedBuf = Buffer.from(provided);
+        if (expectedBuf.length !== providedBuf.length || !timingSafeEqual(expectedBuf, providedBuf)) {
+          return req.reject(403, 'Forbidden');
+        }
+      }
+
       const hits = Array.isArray(req.data?.hits) ? req.data.hits : [];
+      if (hits.length > MAX_REDIRECT_HITS_BATCH) {
+        return req.reject(400, `Too many redirect hit entries (max ${MAX_REDIRECT_HITS_BATCH})`);
+      }
       if (hits.length === 0) return 0;
+
+      const byId = new Map();
+      for (const entry of hits) {
+        const id = entry?.id;
+        const count = entry?.count;
+        if (typeof id !== 'string' || !id.trim()) continue;
+        if (!Number.isSafeInteger(count) || count < 1) continue;
+        const clamped = Math.min(count, MAX_REDIRECT_HIT_INCREMENT);
+        byId.set(id, Math.min((byId.get(id) || 0) + clamped, MAX_REDIRECT_HIT_INCREMENT));
+      }
+      if (byId.size === 0) return 0;
+
       const db = await cds.connect.to('db');
       let updated = 0;
-      for (const { id, count } of hits) {
-        if (!id || !Number.isFinite(count) || count <= 0) continue;
+      for (const [id, count] of byId) {
         const row = await db.run(SELECT.one`hitCount`.from('com.sap.developers.ims.LegacyRedirects').where({ ID: id }));
         if (!row) continue;
+        const currentHits = Number.isSafeInteger(row.hitCount) && row.hitCount > 0 ? row.hitCount : 0;
+        const nextHits = Math.min(currentHits + count, MAX_HANA_INT32);
         await db.run(UPDATE('com.sap.developers.ims.LegacyRedirects')
-          .set({ hitCount: (row.hitCount || 0) + count })
+          .set({ hitCount: nextHits })
           .where({ ID: id }));
         updated++;
       }

@@ -144,21 +144,21 @@ cds.on('bootstrap', (app) => {
   // Legacy single-shot publish (kept for compatibility); CLI now uses the
   // chunked begin/append/commit pipeline by default (publish-content.ts via
   // scripts/lib/publish-client.ts). Spec: 2026-05-29-publish-content-hardening-design.md.
-  app.post('/content/publish',         express.json({ limit: '100mb' }), contentAuthMiddleware, publishHandler);
-  app.post('/content/publish/begin',   express.json({ limit: '1mb' }),   contentAuthMiddleware, beginHandler);
-  app.post('/content/publish/append',  express.json({ limit: '100mb' }), contentAuthMiddleware, appendHandler);
-  app.post('/content/publish/commit',  express.json({ limit: '1mb' }),   contentAuthMiddleware, commitHandler);
-  app.post('/content/publish/abort',   express.json({ limit: '1mb' }),   contentAuthMiddleware, abortHandler);
+  app.post('/content/publish',         contentAuthMiddleware, express.json({ limit: '100mb' }), publishHandler);
+  app.post('/content/publish/begin',   contentAuthMiddleware, express.json({ limit: '1mb' }),   beginHandler);
+  app.post('/content/publish/append',  contentAuthMiddleware, express.json({ limit: '100mb' }), appendHandler);
+  app.post('/content/publish/commit',  contentAuthMiddleware, express.json({ limit: '1mb' }),   commitHandler);
+  app.post('/content/publish/abort',   contentAuthMiddleware, express.json({ limit: '1mb' }),   abortHandler);
   // CI QA rebuild-failure reporter (#observability) — mirrors the prod srv
   // endpoint. Writes a FAILED PipelineLog row in the QA namespace so QA build/
   // publish failures show up in the admin dashboard, not just a red CI run.
-  app.post('/content/pipeline-log',    express.json({ limit: '256kb' }),  contentAuthMiddleware, pipelineLogFailureHandler);
+  app.post('/content/pipeline-log',    contentAuthMiddleware, express.json({ limit: '256kb' }), pipelineLogFailureHandler);
   // CI quarantine-snapshot reporter (#2585) — mirrors the prod srv endpoint.
   // A full QA rebuild posts its pre-publish quarantine snapshot into the QA
   // namespace (QuarantineSnapshots/QuarantineEvents, cloned in db-qa/schema.cds)
   // so QA parity matches prod. Handler resolves entities via the QA namespace.
-  app.post('/content/quarantine-events', express.json({ limit: '2mb' }), contentAuthMiddleware, quarantineIngestHandler);
-  app.post('/content/rollback', express.json(),                    contentAuthMiddleware, rollbackHandler);
+  app.post('/content/quarantine-events', contentAuthMiddleware, express.json({ limit: '2mb' }), quarantineIngestHandler);
+  app.post('/content/rollback', contentAuthMiddleware, express.json({ limit: '64kb' }), rollbackHandler);
   // NOTE (#1375): /content/validate-answer-specs is intentionally NOT
   // registered on srv-qa. The handler resolves entities from the prod
   // namespace `com.sap.developers.ims`, which the QA CDS model

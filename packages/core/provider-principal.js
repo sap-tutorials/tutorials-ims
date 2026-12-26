@@ -10,6 +10,7 @@ const HUMAN_GRANTS = new Set([
 
 export const PRIVILEGED_PRINCIPAL_ROLES = Object.freeze([
   'Admin', 'SuperAdmin', 'ContentAuthor', 'Tutorial.Author', 'KnowledgeGraph.Admin',
+  'PersonalDataManagerUser', 'DataRetentionManagerUser', 'ConsolidationScope', 'MobileApp',
 ]);
 export const MANAGED_PRINCIPAL_ROLES = Object.freeze([
   ...PRIVILEGED_PRINCIPAL_ROLES, 'Tutorial.PreRelease',

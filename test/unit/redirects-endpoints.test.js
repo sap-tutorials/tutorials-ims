@@ -64,4 +64,89 @@ describe('Redirect endpoints', () => {
     const updated = await svc.send('recordRedirectHits', { hits: [] });
     expect(updated).toBe(0);
   });
+
+  it('recordRedirectHits rejects batches exceeding 500 entries (#3611)', async () => {
+    const oversized = Array.from({ length: 501 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      count: 1,
+    }));
+    await expect(svc.send('recordRedirectHits', { hits: oversized }))
+      .rejects.toMatchObject({ code: 400 });
+  });
+
+  it('recordRedirectHits rejects non-safe-integer counts, dedupes ids, and clamps count <= 10_000 and hitCount <= INT32_MAX (#3611)', async () => {
+    const db = await cds.connect.to('db');
+    const idClamp = cds.utils.uuid();
+    const idOverflow = cds.utils.uuid();
+    await db.run(INSERT.into('com.sap.developers.ims.LegacyRedirects').entries([
+      {
+        ID: idClamp,
+        fromPath: '/__test_clamp__.html',
+        toPath: '/clamp/',
+        statusCode: 301,
+        isPattern: false,
+        isActive: true,
+        hitCount: 0,
+      },
+      {
+        ID: idOverflow,
+        fromPath: '/__test_overflow__.html',
+        toPath: '/overflow/',
+        statusCode: 301,
+        isPattern: false,
+        isActive: true,
+        hitCount: 2_147_483_640,
+      },
+    ]));
+
+    // Non-integer floats bypass CDS Integer check on JS send() and are ignored
+    // by our Number.isSafeInteger guard; duplicate idClamp entries are
+    // deduplicated and clamped to 10_000 total; idOverflow clamps at 2_147_483_647.
+    expect(await svc.send('recordRedirectHits', {
+      hits: [{ id: idClamp, count: 1.5 }],
+    })).toBe(0);
+
+    const updated = await svc.send('recordRedirectHits', {
+      hits: [
+        { id: idClamp, count: 8_000 },
+        { id: idClamp, count: 9_000 },
+        { id: idOverflow, count: 500 },
+      ],
+    });
+    expect(updated).toBe(2);
+
+    const afterClamp = await db.run(SELECT.one.from('com.sap.developers.ims.LegacyRedirects').where({ ID: idClamp }));
+    const afterOverflow = await db.run(SELECT.one.from('com.sap.developers.ims.LegacyRedirects').where({ ID: idOverflow }));
+    expect(afterClamp.hitCount).toBe(10_000);
+    expect(afterOverflow.hitCount).toBe(2_147_483_647);
+  });
+
+  it('recordRedirectHits enforces optional token when REQUIRE_REDIRECT_HITS_AUTH=true (#3611)', async () => {
+    const db = await cds.connect.to('db');
+    const row = await db.run(SELECT.one.from('com.sap.developers.ims.LegacyRedirects').where({ fromPath: '/index.html' }));
+    const prevRequire = process.env.REQUIRE_REDIRECT_HITS_AUTH;
+    const prevToken = process.env.REDIRECT_HITS_TOKEN;
+    process.env.REQUIRE_REDIRECT_HITS_AUTH = 'true';
+    process.env.REDIRECT_HITS_TOKEN = 'secret-redirect-token';
+    try {
+      await expect(svc.send({ event: 'recordRedirectHits', data: { hits: [{ id: row.ID, count: 1 }] }, headers: {} }))
+        .rejects.toMatchObject({ code: 401 });
+      await expect(svc.send({
+        event: 'recordRedirectHits',
+        data: { hits: [{ id: row.ID, count: 1 }] },
+        headers: { 'x-redirect-hits-token': 'wrong-token' },
+      })).rejects.toMatchObject({ code: 403 });
+      const ok = await svc.send({
+        event: 'recordRedirectHits',
+        data: { hits: [{ id: row.ID, count: 2 }] },
+        headers: { authorization: 'Bearer secret-redirect-token' },
+      });
+      expect(ok).toBe(1);
+    } finally {
+      if (prevRequire === undefined) delete process.env.REQUIRE_REDIRECT_HITS_AUTH;
+      else process.env.REQUIRE_REDIRECT_HITS_AUTH = prevRequire;
+      if (prevToken === undefined) delete process.env.REDIRECT_HITS_TOKEN;
+      else process.env.REDIRECT_HITS_TOKEN = prevToken;
+    }
+  });
 });
