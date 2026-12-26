@@ -43,16 +43,56 @@ const attachmentStore = require('./lib/attachment-store.cjs');
 
 // Process-level safety net. Unhandled promise rejections under Node 22 default
 // to a non-zero exit — a single rejected promise must not take the whole
-// instance down. These handlers log the full error + stack (surfaces in SAP
-// Cloud Logging) and keep the process alive. If a future error genuinely
-// warrants a restart, make THAT exit explicit.
+// instance down, so unhandledRejection logs and keeps serving. Conversely, a
+// synchronous uncaughtException leaves process state undefined (#3616): log
+// diagnostics and perform a bounded graceful shutdown so Cloud Foundry restarts
+// a clean instance.
 // Registered at module top-level so coverage starts before `cds.server` boots.
+const UNCAUGHT_SHUTDOWN_TIMEOUT_MS = 250;
+let activeServer = null;
+let shuttingDownOnUncaught = false;
+
+cds.on('listening', ({ server }) => {
+  activeServer = server ?? null;
+});
+
+export function handleUncaughtException(err, {
+  log = cds.log('sage'),
+  server = activeServer ?? cds.app?.server,
+  exit = process.exit,
+  isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test'),
+  timeoutMs = UNCAUGHT_SHUTDOWN_TIMEOUT_MS,
+} = {}) {
+  const error = err instanceof Error ? err : new Error(String(err));
+  log.error('uncaughtException (shutting down) —', error);
+  if (isTestEnv) return;
+  process.exitCode = 1;
+  if (shuttingDownOnUncaught) return;
+  shuttingDownOnUncaught = true;
+  const finish = () => {
+    shuttingDownOnUncaught = false;
+    exit(1);
+  };
+  const timer = setTimeout(finish, timeoutMs);
+  timer.unref?.();
+  if (server && typeof server.close === 'function') {
+    try {
+      server.close(() => {
+        clearTimeout(timer);
+        finish();
+      });
+    } catch {
+      // Fallback timer will still terminate the process.
+    }
+  }
+}
+
 process.on('unhandledRejection', (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
   cds.log('sage').error('unhandledRejection (survived, not exiting) —', err);
 });
 process.on('uncaughtException', (err) => {
-  cds.log('sage').error('uncaughtException (survived, not exiting) —', err);
+  handleUncaughtException(err);
 });
 
 const previewSemaphore = createSemaphore(Number(process.env.PREVIEW_MAX_CONCURRENT ?? 4));
