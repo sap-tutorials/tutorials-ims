@@ -336,40 +336,67 @@ describe('per-step rate limit', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Test 7: Upstream errors do NOT count toward rate cap
+// Test 7: LLM error invocations DO count toward quota; pre-flight exits do NOT (#3614)
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('upstream errors are not rate-counted', () => {
-  it('dispatch returning verdict:error / errorReason:upstream does not increment counter', async () => {
-    // A callModel that always throws → dispatchValidateAnswer returns
-    // { verdict: 'error', errorReason: 'upstream' }
+describe('LLM error quota accounting (#3614)', () => {
+  it('upstream and schema LLM failures count toward quota so callers cannot burn unlimited inference', async () => {
     const failModel = vi.fn().mockRejectedValue(new Error('upstream timeout'));
     const handler = makeValidateAnswerHandler({ callModel: failModel, loadQuestion });
 
-    for (let i = 0; i < 5; i++) {
-      const req = mockReq();
+    for (let i = 0; i < 3; i++) {
       const res = mockRes();
-      await handler(req, res);
+      await handler(mockReq(), res);
       expect(res.statusCode).toBe(200);
       expect(res.jsonBody.verdict).toBe('error');
       expect(res.jsonBody.errorReason).toBe('upstream');
     }
 
-    // Switch to pass model — step counter should still have full capacity
+    const badSchemaModel = vi.fn().mockResolvedValue({
+      verdict: { verdict: 'invalid', summary: null },
+      promptTokens: 200,
+      completionTokens: 20,
+      modelName: 'mock-gpt',
+    });
+    const schemaHandler = makeValidateAnswerHandler({ callModel: badSchemaModel, loadQuestion });
+    for (let i = 0; i < 2; i++) {
+      const res = mockRes();
+      await schemaHandler(mockReq(), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.jsonBody.verdict).toBe('error');
+      expect(res.jsonBody.errorReason).toBe('schema');
+    }
+
+    // 6th attempt on the same step hits 429 without invoking callModel again
+    const sixthModel = passModel();
+    const goodHandler = makeValidateAnswerHandler({ callModel: sixthModel, loadQuestion });
+    const blocked = mockRes();
+    await goodHandler(mockReq(), blocked);
+    expect(blocked.statusCode).toBe(429);
+    expect(sixthModel).not.toHaveBeenCalled();
+  });
+
+  it('pre-flight non-LLM rejections (question_missing / not_ai_graded) do NOT consume quota', async () => {
+    const missingLoader = vi.fn().mockResolvedValue(null);
+    const missingModel = passModel();
+    const missingHandler = makeValidateAnswerHandler({ callModel: missingModel, loadQuestion: missingLoader });
+
+    for (let i = 0; i < 6; i++) {
+      const res = mockRes();
+      await missingHandler(mockReq(), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.jsonBody.errorReason).toBe('question_missing');
+    }
+    expect(missingModel).not.toHaveBeenCalled();
+
+    // Real AI-graded calls on the same step still have full 5-call capacity
     const goodHandler = makeValidateAnswerHandler({ callModel: passModel(), loadQuestion });
     for (let i = 0; i < 5; i++) {
-      const req = mockReq();
       const res = mockRes();
-      await goodHandler(req, res);
+      await goodHandler(mockReq(), res);
       expect(res.statusCode).toBe(200);
       expect(res.jsonBody.verdict).toBe('pass');
     }
-
-    // 6th successful call — step limit kicks in now
-    const req = mockReq();
-    const res = mockRes();
-    await goodHandler(req, res);
-    expect(res.statusCode).toBe(429);
   });
 });
 

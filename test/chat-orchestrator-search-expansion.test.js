@@ -91,6 +91,13 @@ describe('#1125 findRelatedContent gating', () => {
     const off = buildSystemPromptLines({ settings: { kgRelatedContentEnabled: false } });
     expect(off.some(l => /findRelatedContent/.test(l))).toBe(false);
   });
+  it('includes untrusted reference-data guardrail in system prompt lines and tool description (#3614)', () => {
+    const lines = buildSystemPromptLines({ settings: {} });
+    expect(lines.some(l => /untrusted reference data/i.test(l))).toBe(true);
+    const tools = buildToolRegistry({ settings: { kgRelatedContentEnabled: true } });
+    const related = tools.find(t => t.function?.name === 'findRelatedContent');
+    expect(related.function.description).toMatch(/untrusted reference data/i);
+  });
 });
 
 describe('#1125 dispatchTool findRelatedContent', () => {
