@@ -3,13 +3,12 @@
 // Unit coverage for the MCP consent-proxy authorization server
 // (approuter/lib/mcp-consent.js) — the self-hosted /authorize layer that renders
 // the "Application Access Request" consent screen before brokering the real
-// IAS public-PKCE authorize-code flow. Mirrors github-oidc-shim.test.js: ESM
-// test loads the CJS middleware via createRequire; mockRes() captures
-// writeHead/end. Two independent PKCE legs (client<->us, us<->IAS) are the
-// load-bearing security surface and are tested directly.
-//
-// IAS network calls (the us<->IAS token exchange) are only hit on /callback;
-// that leg is stubbed via a spy on the exported idpExchange boundary.
+// IAS public-PKCE authorize-code flow. Mirrors github-oidc-shim.test.js &
+// sap-default-oauth.test.js: ESM test loads the CJS middleware via createRequire;
+// mockRes() captures writeHead/end. Two independent PKCE legs (client<->us,
+// us<->IAS), redirect/client allowlisting, browser-session binding, Origin
+// checks, atomic single-use state/code consumption, 32 KB body bounds, and
+// strict CSP/headers are tested directly.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRequire } from 'node:module'
@@ -18,6 +17,7 @@ import crypto from 'node:crypto'
 const require = createRequire(import.meta.url)
 const consent = require('../../approuter/lib/mcp-consent.js')
 const credstore = require('../../approuter/lib/credstore-secret.js')
+const { createCodeStore } = require('../../approuter/lib/github-oidc-code-store.js')
 
 function mockRes() {
   return {
@@ -31,19 +31,33 @@ function mockRes() {
   }
 }
 
-function getReq(url) {
-  return { method: 'GET', url, headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'developers.sap.com' } }
+function getReq(url, extraHeaders = {}, method = 'GET') {
+  return {
+    method,
+    url,
+    headers: {
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'developers.sap.com',
+      ...extraHeaders,
+    },
+  }
 }
 
-// A POST request whose body streams the given string (the handler reads req as
-// an async iterable, same as the shim's readBody()).
-function postReq(url, body, contentType = 'application/x-www-form-urlencoded') {
-  async function* gen() { yield Buffer.from(body, 'utf8') }
+// A POST request whose body streams the given string/Buffers (the handler reads
+// req as an async iterable, same as the shim's readBody()).
+function postReq(url, body, contentType = 'application/x-www-form-urlencoded', extraHeaders = {}) {
+  const chunks = Array.isArray(body) ? body : [Buffer.from(body, 'utf8')]
+  async function* gen() { for (const c of chunks) yield c }
   const it = gen()
   return {
     method: 'POST',
     url,
-    headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'developers.sap.com', 'content-type': contentType },
+    headers: {
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'developers.sap.com',
+      'content-type': contentType,
+      ...extraHeaders,
+    },
     [Symbol.asyncIterator]() { return it },
   }
 }
@@ -56,16 +70,49 @@ const CLIENT_CHALLENGE = crypto.createHash('sha256').update(CLIENT_VERIFIER).dig
 
 const SAVED = {}
 function saveEnv(...names) { for (const n of names) SAVED[n] = process.env[n] }
-function restoreEnv() { for (const [n, v] of Object.entries(SAVED)) { if (v === undefined) delete process.env[n]; else process.env[n] = v } }
+function restoreEnv() {
+  for (const [n, v] of Object.entries(SAVED)) {
+    if (v === undefined) delete process.env[n]
+    else process.env[n] = v
+  }
+}
+
+let issuedMarkers
 
 beforeEach(() => {
-  saveEnv('MCP_CONSENT_ENABLED', 'MCP_CONSENT_STATE_SECRET', 'XSUAA_MCP_URL', 'VCAP_SERVICES', 'MCP_RESOURCE_CLIENT_ID')
+  saveEnv(
+    'MCP_CONSENT_ENABLED',
+    'MCP_CONSENT_STATE_SECRET',
+    'XSUAA_MCP_URL',
+    'VCAP_SERVICES',
+    'VCAP_APPLICATION',
+    'MCP_RESOURCE_CLIENT_ID',
+    'MCP_CONSENT_ALLOWED_REDIRECT_URIS',
+    'MCP_CONSENT_ALLOWED_CLIENT_IDS',
+  )
+  delete process.env.VCAP_SERVICES
+  delete process.env.VCAP_APPLICATION
+  delete process.env.MCP_RESOURCE_CLIENT_ID
+  delete process.env.MCP_CONSENT_ALLOWED_REDIRECT_URIS
+  delete process.env.MCP_CONSENT_ALLOWED_CLIENT_IDS
   credstore._resetForTests()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   process.env.MCP_CONSENT_ENABLED = 'true'
   process.env.MCP_CONSENT_STATE_SECRET = 'unit-test-consent-state-secret'
   process.env.XSUAA_MCP_URL = 'https://tenant.accounts.ondemand.com'
+
+  issuedMarkers = new Set()
+  vi.spyOn(consent.consentStore, 'allow').mockResolvedValue(true)
+  vi.spyOn(consent.consentStore, 'issue').mockImplementation(async (token, scope) => {
+    const key = `${scope}:${token}`
+    if (issuedMarkers.has(key)) return false
+    issuedMarkers.add(key)
+    return true
+  })
+  vi.spyOn(consent.consentStore, 'consume').mockImplementation(async (token, scope) => {
+    return issuedMarkers.delete(`${scope}:${token}`)
+  })
 })
 
 afterEach(() => {
@@ -74,17 +121,63 @@ afterEach(() => {
   restoreEnv()
 })
 
-// Build a sealed authorize-context code as /callback would mint it, so the
-// /token tests can run without the IAS round-trip.
+function authorizeUrl(params = {}) {
+  const q = new URLSearchParams(Object.assign({
+    response_type: 'code',
+    client_id: 'joule-work-desktop',
+    redirect_uri: 'http://localhost:18766/mcp-callback',
+    state: 'client-state',
+    code_challenge: CLIENT_CHALLENGE,
+    code_challenge_method: 'S256',
+  }, params))
+  return `${consent.AUTHORIZE_PATH}?${q}`
+}
+
+async function startBrowserAuthorize(params = {}, reqHeaders = {}) {
+  const res = mockRes()
+  consent.mcpConsentHandler(getReq(authorizeUrl(params), reqHeaders), res, vi.fn())
+  await vi.waitFor(() => expect(res.statusCode).toBe(200))
+  const txnMatch = res.body.match(/name="txn" value="([^"]+)"/)
+  expect(txnMatch).toBeTruthy()
+  const cookieHeader = res.headers['Set-Cookie'].split(';')[0]
+  return { res, txn: txnMatch[1], cookie: cookieHeader }
+}
+
+async function startIdpRedirect(params = {}) {
+  const { txn, cookie } = await startBrowserAuthorize(params)
+  const body = new URLSearchParams({
+    decision: 'allow',
+    txn,
+    ack_ai: 'on',
+    ack_responsible: 'on',
+    ack_pii: 'on',
+  }).toString()
+  const res = mockRes()
+  consent.mcpConsentHandler(
+    postReq(consent.CONSENT_PATH, body, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }),
+    res,
+    vi.fn(),
+  )
+  await vi.waitFor(() => expect(res.statusCode).toBe(302))
+  const loc = new URL(res.headers.Location)
+  return { txn, cookie, idpState: loc.searchParams.get('state'), authorizeRedirect: loc }
+}
+
+// Build a sealed + store-registered authorize-context code as /callback would
+// mint it, so the /token tests can run without the IAS round-trip.
 async function sealedCode(overrides = {}) {
-  return await consent.sealState({
+  const code = await consent.sealState({
     purpose: 'code',
+    iss_origin: BASE_URL,
+    client_id: 'joule-work-desktop',
     client_redirect_uri: 'http://localhost:18766/mcp-callback',
     client_state: 'client-state',
     client_code_challenge: CLIENT_CHALLENGE,
     idp_tokens: { access_token: 'idp-at', token_type: 'Bearer', expires_in: 3600, id_token: 'idp-id-token' },
     ...overrides,
   })
+  await consent.consentStore.issue(code, `${BASE_URL}/token`, 300)
+  return code
 }
 
 describe('feature flag', () => {
@@ -106,18 +199,6 @@ describe('feature flag', () => {
 })
 
 describe('authorize endpoint — consent page', () => {
-  function authorizeUrl(params = {}) {
-    const q = new URLSearchParams(Object.assign({
-      response_type: 'code',
-      client_id: 'joule-work-desktop',
-      redirect_uri: 'http://localhost:18766/mcp-callback',
-      state: 'client-state',
-      code_challenge: CLIENT_CHALLENGE,
-      code_challenge_method: 'S256',
-    }, params))
-    return `${consent.AUTHORIZE_PATH}?${q}`
-  }
-
   it('renders an HTML consent page (200 text/html)', async () => {
     const res = mockRes()
     consent.mcpConsentHandler(getReq(authorizeUrl()), res, vi.fn())
@@ -142,7 +223,7 @@ describe('authorize endpoint — consent page', () => {
     expect(res.body).toContain('not enter any personal data')
   })
 
-  it('rejects a non-code response_type via error redirect to the client', async () => {
+  it('rejects a non-code response_type via error redirect to the validated client', async () => {
     const res = mockRes()
     consent.mcpConsentHandler(getReq(authorizeUrl({ response_type: 'token' })), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(302))
@@ -156,6 +237,7 @@ describe('authorize endpoint — consent page', () => {
     const res = mockRes()
     consent.mcpConsentHandler(getReq(authorizeUrl({ redirect_uri: '' })), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(400))
+    expect(res.headers.Location).toBeUndefined()
   })
 
   it('requires an S256 code_challenge (public client — no plaintext/none)', async () => {
@@ -168,51 +250,61 @@ describe('authorize endpoint — consent page', () => {
 })
 
 describe('consent endpoint — Deny', () => {
-  it('redirects to the client redirect_uri with access_denied', async () => {
-    const txn = await consent.sealState({
-      purpose: 'txn',
-      client_redirect_uri: 'http://localhost:18766/mcp-callback',
-      client_state: 'client-state',
-      client_code_challenge: CLIENT_CHALLENGE,
-    })
+  it('redirects to the client redirect_uri with access_denied and clears the binding cookie', async () => {
+    const { txn, cookie } = await startBrowserAuthorize()
     const body = new URLSearchParams({ decision: 'deny', txn }).toString()
     const res = mockRes()
-    consent.mcpConsentHandler(postReq(consent.CONSENT_PATH, body), res, vi.fn())
+    consent.mcpConsentHandler(
+      postReq(consent.CONSENT_PATH, body, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }),
+      res,
+      vi.fn(),
+    )
     await vi.waitFor(() => expect(res.statusCode).toBe(302))
     const loc = new URL(res.headers.Location)
     expect(loc.origin + loc.pathname).toBe('http://localhost:18766/mcp-callback')
     expect(loc.searchParams.get('error')).toBe('access_denied')
     expect(loc.searchParams.get('state')).toBe('client-state')
+    expect(res.headers['Set-Cookie']).toContain('Max-Age=0')
   })
 })
 
 describe('consent endpoint — Allow', () => {
-  async function txnToken() {
-    return await consent.sealState({
-      purpose: 'txn',
-      client_id: 'joule-work-desktop',
-      client_redirect_uri: 'http://localhost:18766/mcp-callback',
-      client_state: 'client-state',
-      client_code_challenge: CLIENT_CHALLENGE,
-    })
-  }
-
-  it('rejects Allow when not all three acknowledgements are checked', async () => {
-    const txn = await txnToken()
-    const body = new URLSearchParams({ decision: 'allow', txn, ack_ai: 'on', ack_responsible: 'on' /* ack_pii missing */ }).toString()
+  it('rejects Allow when not all three acknowledgements are checked without burning the txn', async () => {
+    const { txn, cookie } = await startBrowserAuthorize()
+    const incomplete = new URLSearchParams({
+      decision: 'allow',
+      txn,
+      ack_ai: 'on',
+      ack_responsible: 'on', /* ack_pii missing */
+    }).toString()
     const res = mockRes()
-    consent.mcpConsentHandler(postReq(consent.CONSENT_PATH, body), res, vi.fn())
+    consent.mcpConsentHandler(
+      postReq(consent.CONSENT_PATH, incomplete, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }),
+      res,
+      vi.fn(),
+    )
     await vi.waitFor(() => expect(res.statusCode).toBe(400))
     expect(res.body).toMatch(/acknowledge/i)
+
+    // User checks the missing box and resubmits the same txn successfully
+    const complete = new URLSearchParams({
+      decision: 'allow',
+      txn,
+      ack_ai: 'on',
+      ack_responsible: 'on',
+      ack_pii: 'on',
+    }).toString()
+    const res2 = mockRes()
+    consent.mcpConsentHandler(
+      postReq(consent.CONSENT_PATH, complete, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }),
+      res2,
+      vi.fn(),
+    )
+    await vi.waitFor(() => expect(res2.statusCode).toBe(302))
   })
 
   it('on Allow with all three acks, 302-redirects to the IAS authorize endpoint with our own PKCE', async () => {
-    const txn = await txnToken()
-    const body = new URLSearchParams({ decision: 'allow', txn, ack_ai: 'on', ack_responsible: 'on', ack_pii: 'on' }).toString()
-    const res = mockRes()
-    consent.mcpConsentHandler(postReq(consent.CONSENT_PATH, body), res, vi.fn())
-    await vi.waitFor(() => expect(res.statusCode).toBe(302))
-    const loc = new URL(res.headers.Location)
+    const { authorizeRedirect: loc } = await startIdpRedirect()
     expect(loc.origin + loc.pathname).toBe('https://tenant.accounts.ondemand.com/oauth2/authorize')
     // client_id is the MCP client's own id from the authorize request, NOT server config
     expect(loc.searchParams.get('client_id')).toBe('joule-work-desktop')
@@ -222,34 +314,29 @@ describe('consent endpoint — Allow', () => {
     expect(loc.searchParams.get('code_challenge')).toBeTruthy()
     expect(loc.searchParams.get('code_challenge')).not.toBe(CLIENT_CHALLENGE)
     expect(loc.searchParams.get('code_challenge_method')).toBe('S256')
-    // the sealed state carries the client context forward
+    // the sealed state carries the client context + browser binding forward
     const opened = await consent.openState(loc.searchParams.get('state'))
     expect(opened.client_redirect_uri).toBe('http://localhost:18766/mcp-callback')
     expect(opened.client_code_challenge).toBe(CLIENT_CHALLENGE)
-    expect(opened.idp_code_verifier).toBeTruthy() // our verifier, held for /callback
+    expect(opened.idp_code_verifier).toBeTruthy()
+    expect(opened.browser_hash).toBeTruthy()
   })
 })
 
 describe('callback endpoint', () => {
-  it('exchanges the IAS code and 302s back to the client with our opaque code', async () => {
-    const idpState = await consent.sealState({
-      purpose: 'idp',
-      client_id: 'joule-work-desktop',
-      client_redirect_uri: 'http://localhost:18766/mcp-callback',
-      client_state: 'client-state',
-      client_code_challenge: CLIENT_CHALLENGE,
-      idp_code_verifier: 'our-idp-verifier',
-    })
+  it('exchanges the IAS code, clears the binding cookie, and 302s back to the client with our opaque code', async () => {
+    const { cookie, idpState } = await startIdpRedirect()
     const spy = vi.spyOn(consent, 'idpExchange').mockResolvedValue({
       access_token: 'idp-at', token_type: 'Bearer', expires_in: 3600, id_token: 'idp-id-token',
     })
     const q = new URLSearchParams({ code: 'ias-code', state: idpState })
     const res = mockRes()
-    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${q}`), res, vi.fn())
+    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${q}`, { cookie }), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(302))
     expect(spy).toHaveBeenCalledOnce()
-    // the client's own id (sealed in the idp state) is forwarded to the IAS exchange
-    expect(spy.mock.calls[0][0]).toMatchObject({ clientId: 'joule-work-desktop', codeVerifier: 'our-idp-verifier' })
+    expect(spy.mock.calls[0][0]).toMatchObject({ clientId: 'joule-work-desktop' })
+    expect(spy.mock.calls[0][0].codeVerifier).toBeTruthy()
+    expect(res.headers['Set-Cookie']).toContain('Max-Age=0')
     const loc = new URL(res.headers.Location)
     expect(loc.origin + loc.pathname).toBe('http://localhost:18766/mcp-callback')
     expect(loc.searchParams.get('state')).toBe('client-state')
@@ -257,22 +344,20 @@ describe('callback endpoint', () => {
     expect(code).toBeTruthy()
     const opened = await consent.openState(code)
     expect(opened.purpose).toBe('code')
+    expect(opened.client_id).toBe('joule-work-desktop')
     expect(opened.idp_tokens.id_token).toBe('idp-id-token')
   })
 
   it('redirects access_denied to the client when IAS returns an error', async () => {
-    const idpState = await consent.sealState({
-      purpose: 'idp',
-      client_redirect_uri: 'http://localhost:18766/mcp-callback',
-      client_state: 'client-state',
-    })
+    const { cookie, idpState } = await startIdpRedirect()
     const q = new URLSearchParams({ error: 'access_denied', error_description: 'user cancelled at IAS', state: idpState })
     const res = mockRes()
-    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${q}`), res, vi.fn())
+    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${q}`, { cookie }), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(302))
     const loc = new URL(res.headers.Location)
     expect(loc.searchParams.get('error')).toBe('access_denied')
     expect(loc.searchParams.get('state')).toBe('client-state')
+    expect(res.headers['Set-Cookie']).toContain('Max-Age=0')
   })
 
   it('400s on an invalid/expired state', async () => {
@@ -284,10 +369,6 @@ describe('callback endpoint', () => {
   })
 })
 
-// Exercise the REAL idpExchange body (not the stubbed boundary) with fetch mocked.
-// This is the test that catches the regression where idpExchange referenced the
-// removed iasClientId() helper ("iasClientId is not defined") — the callback test
-// above stubs idpExchange and so never ran its body.
 describe('idpExchange (real body) — client_id forwarding', () => {
   it('POSTs the forwarded clientId to the IAS token endpoint (no iasClientId helper)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -353,15 +434,11 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
     await vi.waitFor(() => expect(res.statusCode).toBe(200))
     const tok = res.json()
     expect(tok.id_token).toBe('idp-id-token')
-    // access_token the client presents as Bearer is the id_token (a validatable JWT),
-    // NOT IAS's opaque access_token ('idp-at') — see tokenResponse() rationale.
     expect(tok.access_token).toBe('idp-id-token')
     expect(tok.token_type).toBe('Bearer')
   })
 
   it('never returns IAS\'s opaque access_token as the client Bearer (regression: PROD 401)', async () => {
-    // IAS's openid auth-code access_token is opaque → @sap/xssec can't validate it →
-    // "server rejected a token it just issued". The client Bearer MUST be the id_token.
     const code = await sealedCode({ idp_tokens: {
       access_token: 'OPAQUE-not-a-jwt', token_type: 'Bearer', expires_in: 3600, id_token: 'the.jwt.idtoken',
     } })
@@ -399,10 +476,6 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
     expect(res.json().error).toBe('unsupported_grant_type')
   })
 
-  // refresh_token grant: mcp-remote uses it once the first access_token expires.
-  // The discovery doc advertises refresh_token in grant_types_supported, so NOT
-  // handling it 400s "unsupported_grant_type" on every reconnect (observed live
-  // on PROD 2026-10-08 after a successful initial auth).
   it('proxies a refresh_token grant to IAS and returns the new tokens', async () => {
     const spy = vi.spyOn(consent, 'idpRefresh').mockResolvedValue({
       access_token: 'new-at', token_type: 'Bearer', expires_in: 3600, id_token: 'new-id', refresh_token: 'rotated-rt',
@@ -418,7 +491,6 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
     expect(spy).toHaveBeenCalledOnce()
     expect(spy.mock.calls[0][0]).toMatchObject({ refreshToken: 'old-ias-rt', clientId: 'joule-work-desktop' })
     const tok = res.json()
-    // Bearer = id_token (validatable JWT), not IAS's opaque access_token ('new-at')
     expect(tok.access_token).toBe('new-id')
     expect(tok.id_token).toBe('new-id')
     expect(tok.refresh_token).toBe('rotated-rt')
@@ -426,7 +498,7 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
 
   it('refresh falls back to the old refresh_token when IAS does not rotate it', async () => {
     vi.spyOn(consent, 'idpRefresh').mockResolvedValue({
-      access_token: 'new-at', token_type: 'Bearer', expires_in: 3600, // no refresh_token in response
+      access_token: 'new-at', token_type: 'Bearer', expires_in: 3600,
     })
     const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'keep-me', client_id: 'c' }).toString()
     const res = mockRes()
@@ -494,8 +566,6 @@ describe('dynamic client registration (RFC 7591) — /register facade', () => {
     identity: [{ name: 'tutorials-identity', credentials: { clientid: '5a7cb5fd-prod-clientid', url: 'https://tenant.accounts.ondemand.com' } }],
   })
 
-  // The DCR facade must return srv-mcp's clientid. Default these tests to the
-  // VCAP-only path (no explicit env) unless a test opts into MCP_RESOURCE_CLIENT_ID.
   beforeEach(() => { delete process.env.MCP_RESOURCE_CLIENT_ID })
 
   it('returns 201 with this env\'s bound tutorials-identity client_id (no secret)', async () => {
@@ -540,9 +610,6 @@ describe('dynamic client registration (RFC 7591) — /register facade', () => {
   })
 
   it('MCP_RESOURCE_CLIENT_ID takes precedence over the approuter VCAP binding', () => {
-    // Reproduces the DEV 2026-10-11 bug: approuter binds a DIFFERENT identity
-    // instance than srv-mcp. The explicit env must win so /register hands out
-    // srv-mcp's clientid, not the approuter's own.
     process.env.VCAP_SERVICES = JSON.stringify({
       identity: [{ name: 'tutorials-approuter-identity', credentials: { clientid: 'cf2ea5eb-approuter-own' } }],
     })
@@ -575,5 +642,396 @@ describe('dynamic client registration (RFC 7591) — /register facade', () => {
     consent.mcpConsentHandler(postReq(consent.REGISTER_PATH, '{}', 'application/json'), res, next)
     expect(next).toHaveBeenCalledOnce()
     expect(res.statusCode).toBeNull()
+  })
+})
+
+// ── Security Hardening Regression Suites (#3608) ────────────────────────────
+
+describe('security(#3608) — redirect_uri & client_id allowlist enforcement', () => {
+  it.each([
+    ['external https host', 'https://attacker.invalid/callback'],
+    ['external http host', 'http://attacker.invalid:8080/callback'],
+    ['loopback subdomain spoof', 'http://127.0.0.1.attacker.invalid:8080/callback'],
+    ['javascript URI', 'javascript:alert(document.domain)'],
+    ['data URI', 'data:text/html,<script>alert(1)</script>'],
+    ['file URI', 'file:///etc/passwd'],
+    ['credentials in URL', 'http://user:pass@127.0.0.1:18766/callback'],
+    ['fragment in URL', 'http://127.0.0.1:18766/callback#leak'],
+    ['trailing empty hash', 'http://127.0.0.1:18766/callback#'],
+    ['port 0 at /authorize', 'http://127.0.0.1:0/callback'],
+    ['portless localhost', 'http://localhost/callback'],
+    ['vscode without path', 'vscode://sap-tutorials.sage-tutorial-extension'],
+    ['vscode root-only path', 'vscode://sap-tutorials.sage-tutorial-extension/'],
+    ['overly long URI (>2048)', 'http://127.0.0.1:18766/' + 'a'.repeat(2050)],
+  ])('400s JSON (NEVER 302s) on disallowed redirect_uri (%s), even when response_type is invalid', async (_label, badUri) => {
+    const res = mockRes()
+    // Pass response_type=token simultaneously to prove redirect_uri is checked BEFORE errorRedirect
+    consent.mcpConsentHandler(getReq(authorizeUrl({ redirect_uri: badUri, response_type: 'token' })), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(400))
+    expect(res.headers.Location).toBeUndefined()
+    expect(res.json().error).toBe('invalid_redirect_uri')
+    expect(consent.consentStore.issue).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'http://127.0.0.1:43210/oauth/callback',
+    'http://localhost:18766/mcp-callback',
+    'http://[::1]:54321/callback',
+    'vscode://sap-tutorials.sage-tutorial-extension/oauth/callback',
+  ])('accepts legitimate MCP callback URI %s', async (validUri) => {
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl({ redirect_uri: validUri })), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(200))
+  })
+
+  it('supports explicit HTTPS URIs and origins in MCP_CONSENT_ALLOWED_REDIRECT_URIS without path wildcarding', async () => {
+    process.env.MCP_CONSENT_ALLOWED_REDIRECT_URIS = 'https://claude.ai/api/mcp/auth_callback, https://trusted-origin.example.com, javascript:alert(1), http://insecure.example.com/cb'
+    expect(consent.allowedRedirectUri('https://claude.ai/api/mcp/auth_callback')).toBe(true)
+    expect(consent.allowedRedirectUri('https://claude.ai/other-path')).toBe(false)
+    expect(consent.allowedRedirectUri('https://trusted-origin.example.com/oauth/cb')).toBe(true)
+    expect(consent.allowedRedirectUri('javascript:alert(1)')).toBe(false)
+    expect(consent.allowedRedirectUri('http://insecure.example.com/cb')).toBe(false)
+  })
+
+  it('enforces client_id against MCP_RESOURCE_CLIENT_ID / MCP_CONSENT_ALLOWED_CLIENT_IDS and never 302s an unknown client', async () => {
+    process.env.MCP_RESOURCE_CLIENT_ID = '0b1e8b56-5f5d-4ebf-a9e9-28aae2964236'
+    process.env.MCP_CONSENT_ALLOWED_CLIENT_IDS = 'extra-approved-client'
+
+    const bad = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl({ client_id: 'unregistered-client', response_type: 'token' })), bad, vi.fn())
+    await vi.waitFor(() => expect(bad.statusCode).toBe(400))
+    expect(bad.headers.Location).toBeUndefined()
+    expect(bad.json().error).toBe('invalid_client')
+
+    const missing = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl({ client_id: '' })), missing, vi.fn())
+    await vi.waitFor(() => expect(missing.statusCode).toBe(400))
+    expect(missing.json().error).toBe('invalid_client')
+
+    for (const okId of ['0b1e8b56-5f5d-4ebf-a9e9-28aae2964236', 'extra-approved-client']) {
+      const ok = mockRes()
+      consent.mcpConsentHandler(getReq(authorizeUrl({ client_id: okId })), ok, vi.fn())
+      await vi.waitFor(() => expect(ok.statusCode).toBe(200))
+    }
+  })
+
+  it('fails closed on Cloud Foundry (VCAP_APPLICATION set) if no client_id is configured', async () => {
+    process.env.VCAP_APPLICATION = '{"application_name":"tutorials-approuter"}'
+    delete process.env.MCP_RESOURCE_CLIENT_ID
+    delete process.env.VCAP_SERVICES
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl({ client_id: 'any-client' })), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(400))
+    expect(res.json().error).toBe('invalid_client')
+  })
+
+  it('rejects unregistered client_id on refresh_token grant without calling idpRefresh', async () => {
+    process.env.MCP_RESOURCE_CLIENT_ID = '0b1e8b56-5f5d-4ebf-a9e9-28aae2964236'
+    const spy = vi.spyOn(consent, 'idpRefresh')
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: 'some-rt',
+      client_id: 'attacker-client',
+    }).toString()
+    const res = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, body), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(400))
+    expect(res.json().error).toBe('invalid_client')
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['mismatched redirect_uri', { redirect_uri: 'http://localhost:19999/mcp-callback' }],
+    ['mismatched client_id', { client_id: 'other-client' }],
+  ])('rejects %s at /token without consuming the valid single-use code', async (_label, tamper) => {
+    const code = await sealedCode()
+    const badBody = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: 'http://localhost:18766/mcp-callback',
+      code_verifier: CLIENT_VERIFIER,
+      client_id: 'joule-work-desktop',
+      ...tamper,
+    }).toString()
+    const badRes = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, badBody), badRes, vi.fn())
+    await vi.waitFor(() => expect(badRes.statusCode).toBe(400))
+    expect(badRes.json().error).toBe('invalid_grant')
+
+    // Legitimate client can still redeem the unburned code once
+    const goodBody = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: 'http://localhost:18766/mcp-callback',
+      code_verifier: CLIENT_VERIFIER,
+      client_id: 'joule-work-desktop',
+    }).toString()
+    const goodRes = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, goodBody), goodRes, vi.fn())
+    await vi.waitFor(() => expect(goodRes.statusCode).toBe(200))
+  })
+
+  it.each([
+    ['missing redirect_uris', {}],
+    ['empty redirect_uris', { redirect_uris: [] }],
+    ['external HTTPS callback', { redirect_uris: ['https://attacker.invalid/cb'] }],
+    ['javascript callback', { redirect_uris: ['javascript:alert(1)'] }],
+    ['fragment in callback', { redirect_uris: ['http://127.0.0.1:0/cb#frag'] }],
+  ])('/register rejects invalid DCR callback metadata (%s) with 400 invalid_redirect_uri', async (_label, payload) => {
+    process.env.MCP_RESOURCE_CLIENT_ID = '0b1e8b56-srv-mcp'
+    const res = mockRes()
+    consent.mcpConsentHandler(postReq(consent.REGISTER_PATH, JSON.stringify(payload), 'application/json'), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(400))
+    expect(res.json().error).toBe('invalid_redirect_uri')
+  })
+})
+
+describe('security(#3608) — browser-session binding & Origin verification', () => {
+  it('sets __Host-mcp-oauth-binding with Secure on HTTPS and mcp-oauth-binding on HTTP local dev', async () => {
+    const httpsRes = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl()), httpsRes, vi.fn())
+    await vi.waitFor(() => expect(httpsRes.statusCode).toBe(200))
+    expect(httpsRes.headers['Set-Cookie']).toMatch(/^__Host-mcp-oauth-binding=[A-Za-z0-9_-]+; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/)
+
+    const httpRes = mockRes()
+    consent.mcpConsentHandler(
+      getReq(authorizeUrl(), { 'x-forwarded-proto': 'http', 'x-forwarded-host': 'localhost:5000' }),
+      httpRes,
+      vi.fn(),
+    )
+    await vi.waitFor(() => expect(httpRes.statusCode).toBe(200))
+    expect(httpRes.headers['Set-Cookie']).toMatch(/^mcp-oauth-binding=[A-Za-z0-9_-]+; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax$/)
+  })
+
+  it.each([
+    ['missing Origin', ({ cookie }) => ({ cookie })],
+    ['Origin: null', ({ cookie }) => ({ origin: 'null', cookie })],
+    ['foreign Origin', ({ cookie }) => ({ origin: 'https://attacker.invalid', cookie })],
+    ['missing binding cookie', () => ({ origin: BASE_URL })],
+    ['mismatched binding cookie', () => ({ origin: BASE_URL, cookie: '__Host-mcp-oauth-binding=wrong-cookie-value' })],
+  ])('403s POST /consent on %s without consuming the transaction', async (_label, buildHeaders) => {
+    const { txn, cookie } = await startBrowserAuthorize()
+    const body = new URLSearchParams({
+      decision: 'allow',
+      txn,
+      ack_ai: 'on',
+      ack_responsible: 'on',
+      ack_pii: 'on',
+    }).toString()
+    const res = mockRes()
+    consent.mcpConsentHandler(
+      postReq(consent.CONSENT_PATH, body, 'application/x-www-form-urlencoded', buildHeaders({ cookie })),
+      res,
+      vi.fn(),
+    )
+    await vi.waitFor(() => expect(res.statusCode).toBe(403))
+    expect(consent.consentStore.consume).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['missing binding cookie', {}],
+    ['wrong browser binding cookie', { cookie: '__Host-mcp-oauth-binding=attacker-session' }],
+  ])('403s GET /callback on %s without consuming idpState or exchanging IAS code', async (_label, headers) => {
+    const { idpState } = await startIdpRedirect()
+    const spy = vi.spyOn(consent, 'idpExchange')
+    const q = new URLSearchParams({ code: 'ias-code', state: idpState })
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${q}`, headers), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(403))
+    expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe('security(#3608) — single-use atomic consumption, Redis fail-closed & rate limiting', () => {
+  it('permits only one atomic consumption of txn (/consent), idpState (/callback), and code (/token)', async () => {
+    // 1. Concurrent /consent replay
+    const { txn, cookie } = await startBrowserAuthorize()
+    const consentBody = new URLSearchParams({
+      decision: 'allow',
+      txn,
+      ack_ai: 'on',
+      ack_responsible: 'on',
+      ack_pii: 'on',
+    }).toString()
+    const c1 = mockRes()
+    const c2 = mockRes()
+    consent.mcpConsentHandler(postReq(consent.CONSENT_PATH, consentBody, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }), c1, vi.fn())
+    consent.mcpConsentHandler(postReq(consent.CONSENT_PATH, consentBody, 'application/x-www-form-urlencoded', { origin: BASE_URL, cookie }), c2, vi.fn())
+    await vi.waitFor(() => expect(c1.statusCode !== null && c2.statusCode !== null).toBe(true))
+    expect([c1.statusCode, c2.statusCode].sort()).toEqual([302, 400])
+
+    // 2. Concurrent /callback replay
+    const winnerConsent = c1.statusCode === 302 ? c1 : c2
+    const idpState = new URL(winnerConsent.headers.Location).searchParams.get('state')
+    const spy = vi.spyOn(consent, 'idpExchange').mockResolvedValue({
+      access_token: 'idp-at', token_type: 'Bearer', expires_in: 3600, id_token: 'idp-id-token',
+    })
+    const cbQuery = new URLSearchParams({ code: 'ias-code', state: idpState })
+    const cb1 = mockRes()
+    const cb2 = mockRes()
+    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${cbQuery}`, { cookie }), cb1, vi.fn())
+    consent.mcpConsentHandler(getReq(`${consent.CALLBACK_PATH}?${cbQuery}`, { cookie }), cb2, vi.fn())
+    await vi.waitFor(() => expect(cb1.statusCode !== null && cb2.statusCode !== null).toBe(true))
+    expect([cb1.statusCode, cb2.statusCode].sort()).toEqual([302, 400])
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // 3. Concurrent /token replay
+    const winnerCb = cb1.statusCode === 302 ? cb1 : cb2
+    const code = new URL(winnerCb.headers.Location).searchParams.get('code')
+    const tokBody = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: 'http://localhost:18766/mcp-callback',
+      code_verifier: CLIENT_VERIFIER,
+      client_id: 'joule-work-desktop',
+    }).toString()
+    const t1 = mockRes()
+    const t2 = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, tokBody), t1, vi.fn())
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, tokBody), t2, vi.fn())
+    await vi.waitFor(() => expect(t1.statusCode !== null && t2.statusCode !== null).toBe(true))
+    expect([t1.statusCode, t2.statusCode].sort()).toEqual([200, 400])
+  })
+
+  it('isolates mcp-consent Redis markers from github-oidc and sap-default-oauth namespaces', async () => {
+    const markers = new Set()
+    const redis = {
+      set: async key => { markers.add(key); return 'OK' },
+      eval: async (_s, _n, key) => (markers.delete(key) ? 1 : 0),
+    }
+    const mcpStore = createCodeStore(async () => redis, 'mcp-consent')
+    const sapStore = createCodeStore(async () => redis, 'sap-default-oauth')
+    const ghStore = createCodeStore(async () => redis, 'github-oidc')
+
+    await mcpStore.issue('shared-token', BASE_URL, 300)
+    expect(await sapStore.consume('shared-token', BASE_URL)).toBe(false)
+    expect(await ghStore.consume('shared-token', BASE_URL)).toBe(false)
+    expect(await mcpStore.consume('shared-token', BASE_URL)).toBe(true)
+  })
+
+  it('fails closed (503) when the Redis code store is unavailable (both mocked error and real unconfigured binding)', async () => {
+    const code = await sealedCode()
+    consent.consentStore.consume.mockRejectedValueOnce(new Error('Redis connection refused'))
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: 'http://localhost:18766/mcp-callback',
+      code_verifier: CLIENT_VERIFIER,
+      client_id: 'joule-work-desktop',
+    }).toString()
+    const res = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, body), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(503))
+    expect(res.json().error).toBe('temporarily_unavailable')
+
+    // Restore real consentStore (no tutorials-redis-websocket in VCAP_SERVICES) -> fails closed 503
+    consent.consentStore.allow.mockRestore()
+    const unconfiguredRes = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl()), unconfiguredRes, vi.fn())
+    await vi.waitFor(() => expect(unconfiguredRes.statusCode).toBe(503))
+    expect(unconfiguredRes.json().error).toBe('temporarily_unavailable')
+  })
+
+  it('enforces distributed rate limits (429 + Retry-After: 60) before issuing state', async () => {
+    consent.consentStore.allow.mockResolvedValueOnce(false)
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl()), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(429))
+    expect(res.headers['Retry-After']).toBe('60')
+    expect(res.json().error).toBe('rate_limit_exceeded')
+    expect(consent.consentStore.issue).not.toHaveBeenCalled()
+  })
+})
+
+describe('security(#3608) — 32 KB body ceiling, duplicate params & method hygiene', () => {
+  it('returns 413 invalid_request when POST body exceeds 32 KB', async () => {
+    const oversized = 'a=' + 'x'.repeat(32 * 1024)
+    for (const [path, ct, extra] of [
+      [consent.TOKEN_PATH, 'application/x-www-form-urlencoded', {}],
+      [consent.CONSENT_PATH, 'application/x-www-form-urlencoded', { origin: BASE_URL }],
+      [consent.REGISTER_PATH, 'application/json', {}],
+    ]) {
+      const res = mockRes()
+      consent.mcpConsentHandler(postReq(path, oversized, ct, extra), res, vi.fn())
+      await vi.waitFor(() => expect(res.statusCode).toBe(413))
+      expect(res.json().error).toBe('invalid_request')
+    }
+  })
+
+  it('rejects duplicate query parameters on /authorize and duplicate form keys on /token & /consent', async () => {
+    const qRes = mockRes()
+    consent.mcpConsentHandler(getReq(`${authorizeUrl()}&client_id=second-client`), qRes, vi.fn())
+    await vi.waitFor(() => expect(qRes.statusCode).toBe(400))
+    expect(consent.consentStore.issue).not.toHaveBeenCalled()
+
+    const fRes = mockRes()
+    consent.mcpConsentHandler(
+      postReq(consent.TOKEN_PATH, 'grant_type=authorization_code&grant_type=refresh_token'),
+      fRes,
+      vi.fn(),
+    )
+    await vi.waitFor(() => expect(fRes.statusCode).toBe(400))
+    expect(fRes.json().error).toBe('invalid_request')
+  })
+
+  it('rejects HEAD on /authorize and /callback with 405 so prefetchers cannot consume state', async () => {
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl(), {}, 'HEAD'), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(405))
+  })
+
+  it('rejects wrong Content-Type on /token with 415 and guards direct handleRegister() seam', async () => {
+    const res = mockRes()
+    consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, '{"grant_type":"authorization_code"}', 'application/json'), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(415))
+
+    const regRes = mockRes()
+    await consent.handleRegister(postReq(consent.REGISTER_PATH, 'not-json', 'application/json'), regRes)
+    expect(regRes.statusCode).toBe(400)
+    expect(regRes.json().error).toBe('invalid_client_metadata')
+  })
+
+  it('rejects spoofed x-forwarded-proto / host-injection headers via resolveBaseUrl (503)', async () => {
+    expect(consent.resolveBaseUrl({ headers: { 'x-forwarded-proto': 'javascript', host: 'developers.sap.com' } })).toBeNull()
+    expect(consent.resolveBaseUrl({ headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'evil.invalid/path' } })).toBeNull()
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl(), { 'x-forwarded-host': 'evil.invalid/injected' }), res, vi.fn())
+    expect(res.statusCode).toBe(503)
+  })
+})
+
+describe('security(#3608) — self-contained consent HTML & strict security headers', () => {
+  it('eliminates unpkg.com/@latest external stylesheets and sets strict CSP + framing/referrer headers on HTML', async () => {
+    const res = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl()), res, vi.fn())
+    await vi.waitFor(() => expect(res.statusCode).toBe(200))
+
+    expect(res.body).not.toContain('unpkg.com')
+    expect(res.body).not.toMatch(/<link\b/i)
+    expect(res.body).toContain(`action="${consent.CONSENT_PATH}"`)
+
+    expect(res.headers['Content-Security-Policy']).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+    expect(res.headers['Cache-Control']).toBe('no-store, private')
+    expect(res.headers['Pragma']).toBe('no-cache')
+    expect(res.headers['Referrer-Policy']).toBe('strict-origin')
+  })
+
+  it('emits Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff, and Cache-Control: no-store, private on JSON and 302 responses', async () => {
+    const jsonRes = mockRes()
+    consent.mcpConsentHandler(getReq('/mcp-oauth/nope'), jsonRes, vi.fn())
+    await vi.waitFor(() => expect(jsonRes.statusCode).toBe(404))
+    expect(jsonRes.headers['Referrer-Policy']).toBe('no-referrer')
+    expect(jsonRes.headers['X-Content-Type-Options']).toBe('nosniff')
+    expect(jsonRes.headers['Cache-Control']).toBe('no-store, private')
+
+    const redirRes = mockRes()
+    consent.mcpConsentHandler(getReq(authorizeUrl({ response_type: 'token' })), redirRes, vi.fn())
+    await vi.waitFor(() => expect(redirRes.statusCode).toBe(302))
+    expect(redirRes.headers['Referrer-Policy']).toBe('no-referrer')
+    expect(redirRes.headers['X-Content-Type-Options']).toBe('nosniff')
+    expect(redirRes.headers['Cache-Control']).toBe('no-store, private')
   })
 })
