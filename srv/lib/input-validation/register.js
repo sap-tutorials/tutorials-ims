@@ -64,9 +64,9 @@ function shapeCheckAndContinue(req, res, next, cfg) {
 
 /**
  * Build an input-validation middleware.
- * @param {{ mode?: 'size'|'full', exclude?: RegExp|null }} opts
+ * @param {{ mode?: 'size'|'full', exclude?: RegExp|null, maxBytes?: number|null }} opts
  */
-export function inputValidationMiddleware({ mode = 'size', exclude = null } = {}) {
+export function inputValidationMiddleware({ mode = 'size', exclude = null, maxBytes = null } = {}) {
   return async function inputValidation(req, res, next) {
     let cfg;
     try {
@@ -79,12 +79,17 @@ export function inputValidationMiddleware({ mode = 'size', exclude = null } = {}
       return next();
     }
 
+    const limitBytes =
+      maxBytes !== null && Number.isFinite(maxBytes) && maxBytes > 0
+        ? Math.min(cfg.maxBodyBytes, maxBytes)
+        : cfg.maxBodyBytes;
+
     try {
       // 1. Body-size cap from the declared Content-Length (cheap, pre-parse).
       const clen = Number(req.headers['content-length']);
-      if (Number.isFinite(clen) && clen > cfg.maxBodyBytes) {
+      if (Number.isFinite(clen) && clen > limitBytes) {
         counter('inputvalidation.blocked[reason=size]');
-        return res.status(413).json({ error: 'payload_too_large', maxBytes: cfg.maxBodyBytes });
+        return res.status(413).json({ error: 'payload_too_large', maxBytes: limitBytes });
       }
 
       // 2. size-only mode, non-JSON, or a non-object body → nothing more to do.
@@ -98,12 +103,12 @@ export function inputValidationMiddleware({ mode = 'size', exclude = null } = {}
       // Bounded pre-parse. The byte limit backstops a lying/absent Content-Length.
       // strict:false keeps express.json's acceptance set (primitives allowed) so
       // we don't reject payloads a handler would otherwise accept.
-      const parser = express.json({ limit: cfg.maxBodyBytes, strict: false });
+      const parser = express.json({ limit: limitBytes, strict: false });
       parser(req, res, (err) => {
         if (err) {
           if (err.type === 'entity.too.large' || err.status === 413 || err.statusCode === 413) {
             counter('inputvalidation.blocked[reason=size]');
-            return res.status(413).json({ error: 'payload_too_large', maxBytes: cfg.maxBodyBytes });
+            return res.status(413).json({ error: 'payload_too_large', maxBytes: limitBytes });
           }
           // Malformed JSON: the stream is already consumed, so we cannot fall
           // through to a downstream parser. CAP would itself answer 400 here
@@ -120,10 +125,16 @@ export function inputValidationMiddleware({ mode = 'size', exclude = null } = {}
   };
 }
 
+// Privileged CI / ops write paths under /content (CONTENT_API_KEY gated,
+// legitimate multi-MB payloads up to 100 MB). Anonymous POST /content/validate-rule
+// is intentionally NOT excluded so it gets bounded here too.
+export const CONTENT_PRIVILEGED_WRITE_EXCLUDE =
+  /^\/(publish(?:-(?:monitor|contributors(?:-bulk)?|validation-rules(?:-bulk)?))?|rollback|image|attachment|pipeline-log|quarantine-events|orphan-purge|code-check-specs|assert-specs|validate-answer-specs|challenge-answers|staged-rules-vr(?:-slugs)?)(?:\/|$)/;
+
 // Broad anon POST surface — size cap only (stream-safe, no loosening).
-const SIZE_MOUNTS = [
-  // Spare the privileged publish/rollback write paths (API-key auth, low volume).
-  { prefix: '/content', exclude: /^\/(publish|rollback)\b/ },
+export const SIZE_MOUNTS = Object.freeze([
+  // Spare privileged CI/ops write paths under /content (API-key auth, multi-MB).
+  { prefix: '/content', exclude: CONTENT_PRIVILEGED_WRITE_EXCLUDE },
   // Spare /build/repo-catalog — authenticated, intentionally large (10mb) writes.
   { prefix: '/build', exclude: /^\/repo-catalog\b/ },
   { prefix: '/graph' },
@@ -131,15 +142,19 @@ const SIZE_MOUNTS = [
   { prefix: '/homepage' },
   { prefix: '/api' },
   { prefix: '/graphql/public' },
-];
+]);
 
 // Agentic JSON-RPC surface — size cap PLUS pre-parse depth/shape check.
-const FULL_MOUNTS = [
+// Includes pre-rewrite /mcp-auth and /mcp-admin prefixes; preserves the stricter
+// inline 64 KB limit on /a2a and /chat/stream so pre-parsing never loosens them.
+export const FULL_MOUNTS = Object.freeze([
   { prefix: '/mcp' },
   { prefix: '/mcp-pat' },
-  { prefix: '/a2a' },
-  { prefix: '/chat/stream' },
-];
+  { prefix: '/mcp-auth' },
+  { prefix: '/mcp-admin' },
+  { prefix: '/a2a', maxBytes: 64 * 1024 },
+  { prefix: '/chat/stream', maxBytes: 64 * 1024 },
+]);
 
 /**
  * Mount the input validator on the anon/agentic surface. Call from
@@ -147,10 +162,10 @@ const FULL_MOUNTS = [
  */
 export function register(app) {
   for (const m of SIZE_MOUNTS) {
-    app.use(m.prefix, inputValidationMiddleware({ mode: 'size', exclude: m.exclude }));
+    app.use(m.prefix, inputValidationMiddleware({ mode: 'size', exclude: m.exclude, maxBytes: m.maxBytes }));
   }
   for (const m of FULL_MOUNTS) {
-    app.use(m.prefix, inputValidationMiddleware({ mode: 'full', exclude: m.exclude }));
+    app.use(m.prefix, inputValidationMiddleware({ mode: 'full', exclude: m.exclude, maxBytes: m.maxBytes }));
   }
   LOG.info(
     `input validator mounted (size:${SIZE_MOUNTS.length}, full:${FULL_MOUNTS.length}; flag-gated, default off)`

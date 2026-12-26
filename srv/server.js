@@ -351,6 +351,15 @@ cds.on('bootstrap', (app) => {
     }
   });
 
+  // (#3609) Origin-side abuse protection MUST sit immediately after /health*
+  // probes and BEFORE custom Express routes (/api/*, /build/*, /content/*,
+  // /graph/*, /feedback/*, /chat/stream, /a2a, /mcp*) — Express runs routes in
+  // registration order and custom handlers respond directly without next().
+  // Flag-gated (RATE_LIMIT_ENABLED / INPUT_VALIDATION_ENABLED), default OFF,
+  // fail-open; rate limiter sits ahead of input validator to shed floods first.
+  registerRateLimit(app);
+  registerInputValidation(app);
+
   // [#204] POST /api/ui-event — anonymous A/B telemetry batch endpoint.
   // Registered BEFORE basicAuthMiddleware because the tracker fires from
   // anonymous browser sessions (no XSUAA token, no basic auth). Behind
@@ -1467,17 +1476,18 @@ cds.on('bootstrap', (app) => {
   // bootstrap before CAP mounts A2aService at /a2a. (#1220)
   app.post('/a2a', express.json({ limit: '64kb' }), (req, res, next) => a2aHandler(req, res, next));
 
-  // MCP_AUTH_ENABLED kill switch — when the flag is off, return 503
-  // for all /mcp-auth and /mcp-pat routes. This must come BEFORE the PAT
-  // middleware registration so the kill switch short-circuits the whole stack.
-  // (Phase 2 Task 15 #1105; DB-driven ImsConfig flag.mcp.auth since #2060 —
-  // NOTE: this bootstrap-time read runs on a cold flag cache and so honors the
-  // declared default (ON); the DB value gates the warm per-request paths.)
-  if (!isFlagEnabled('MCP_AUTH_ENABLED')) {
-    app.use('/mcp-auth', (_req, res) => res.status(503).send('Phase 2 MCP auth disabled'));
-    app.use('/mcp-pat',  (_req, res) => res.status(503).send('Phase 2 MCP auth disabled'));
-    cds.log('mcp').warn('MCP_AUTH_ENABLED flag off — /mcp-auth and /mcp-pat return 503');
-  }
+  // MCP_AUTH_ENABLED kill switch — evaluated per-request so toggling DB-backed
+  // ImsConfig flag.mcp.auth takes effect within the flag cache TTL without a
+  // process restart (#1105, #2060, #3609). Must sit BEFORE both /mcp-auth and
+  // /mcp-pat rewrites/auth so disabling short-circuits the whole stack with 503.
+  const mcpAuthKillSwitch = (_req, res, next) => {
+    if (!isFlagEnabled('MCP_AUTH_ENABLED')) {
+      return res.status(503).send('Phase 2 MCP auth disabled');
+    }
+    return next();
+  };
+  app.use('/mcp-auth', mcpAuthKillSwitch);
+  app.use('/mcp-pat',  mcpAuthKillSwitch);
 
   // /mcp-auth/* (OAuth tier) → /mcp/* rewrite (Phase 2 #1105). The approuter
   // fronts /mcp-auth/* with authenticationType:'xsuaa' and forwards the real
@@ -2084,19 +2094,6 @@ cds.on('bootstrap', (app) => {
     const limiter = await getSearchLimiter();
     return ipRateLimitMiddleware(limiter, { logName: 'search-rate-limit' })(req, res, next);
   });
-
-  // Origin-side abuse protection: shared-store (cross-instance) rate limiter on
-  // the anon / expensive surface (/content, /build, /graph, /mcp*, …). Flag-
-  // gated (RATE_LIMIT_ENABLED, ImsConfig flag.ratelimit), default OFF, fail-open.
-  // Complements the always-on legacy /search limiter above.
-  registerRateLimit(app);
-
-  // Origin-side abuse protection: WAF-equivalent input validation on the anon /
-  // agentic write surface — body-size caps everywhere, plus a JSON depth/shape
-  // check on the agentic JSON-RPC surface (/mcp*, /a2a, /chat/stream). Flag-
-  // gated (INPUT_VALIDATION_ENABLED, ImsConfig flag.inputvalidation), default
-  // OFF, fail-open. Mounted after the rate limiter so floods are shed first.
-  registerInputValidation(app);
 });
 
 cds.on('served', async () => {
