@@ -1,6 +1,13 @@
 import QRCode from 'qrcode';
+import cds from '@sap/cds';
+import { resolveUser } from './resolve-user.js';
 
 export async function qrcodeHandler(req, res) {
+  const user = resolveUser(req, cds);
+  if (!user || user._is_anonymous) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+
   const { imsId, type, eventId, recordId } = req.query;
 
   if (!imsId || !type || !eventId) {
@@ -23,7 +30,7 @@ export async function qrcodeHandler(req, res) {
     });
 
     res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.send(buffer);
   } catch (err) {
     res.status(500).json({ error: 'QR code generation failed' });

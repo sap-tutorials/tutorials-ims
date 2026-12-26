@@ -1,13 +1,17 @@
 // Workspace-first: full surface (incl. test seams) in local dev; bundle fallback at CF deploy.
 let mod;
-try { mod = await import('@tutorials/content/content-store.js'); }
-catch { mod = await import('./_shared/content.bundle.mjs'); }
+try { mod = await import(new URL('../../packages/content/content-store.js', import.meta.url).href); }
+catch {
+  try { mod = await import('@tutorials/content/content-store.js'); }
+  catch { mod = await import('./_shared/content.bundle.mjs'); }
+}
 export const toBuffer = mod.toBuffer;
 export const isCatalogSlug = mod.isCatalogSlug;
 export const dropCatalogSlugs = mod.dropCatalogSlugs;
 export const recomputeTutorialProgress = mod.recomputeTutorialProgress;
 export const triggerPostPublishEmbeddings = mod.triggerPostPublishEmbeddings;
 export const DEFAULT_CONTENT_CACHE_TTL_MS = mod.DEFAULT_CONTENT_CACHE_TTL_MS;
+export const MAX_DECOMPRESSED_CONTENT_BYTES = mod.MAX_DECOMPRESSED_CONTENT_BYTES;
 export const ContentCache = mod.ContentCache;
 export const invalidateRenderCache = mod.invalidateRenderCache;
 export const invalidateContentCache = mod.invalidateContentCache;
@@ -66,7 +70,7 @@ export async function snippetDepsHandler(req, res) {
     // content is stored as gzip; decompress on the way out
     const { gunzipSync } = await import('node:zlib');
     const buf = Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content);
-    const json = gunzipSync(buf).toString('utf-8');
+    const json = gunzipSync(buf, { maxOutputLength: MAX_DECOMPRESSED_CONTENT_BYTES || 25 * 1024 * 1024 }).toString('utf-8');
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.status(200).send(json);

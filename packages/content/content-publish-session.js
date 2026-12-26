@@ -21,6 +21,20 @@ import { upsertTutorialVariables } from '../../srv/lib/variables-publish.js';
 // AI-Core embedding call) OOM-killed tutorials-srv mid-publish. See memory
 // srv-category-selfheal-bulk-publish-oom.
 const SELF_HEAL_MAX_TUTORIALS = 25;
+export const MAX_DECOMPRESSED_CONTENT_BYTES = 25 * 1024 * 1024;
+
+export function gunzipBounded(compressed, { slug, field = 'content', maxOutputLength = MAX_DECOMPRESSED_CONTENT_BYTES } = {}) {
+  try {
+    return gunzipSync(compressed, { maxOutputLength });
+  } catch (err) {
+    const isTooLarge = err?.code === 'ERR_BUFFER_TOO_LARGE';
+    const statusCode = isTooLarge ? 413 : 400;
+    const message = isTooLarge
+      ? `Decompressed ${field} for "${slug}" exceeds ${maxOutputLength} bytes`
+      : `Invalid gzip ${field} for "${slug}": ${err?.message ?? err}`;
+    throw Object.assign(new Error(message), { statusCode, code: err?.code });
+  }
+}
 
 // Exported for unit testing; classifies touched tutorials without ever throwing
 // into the publish tx (publish bypasses the CAP after('CREATE') classifier hook).
@@ -213,7 +227,7 @@ export function createSessionHelpers({ namespace }) {
 
     for (const slug of writeSlugs) {
       const compressed = Buffer.from(files[slug], 'base64');
-      const decompressed = gunzipSync(compressed);
+      const decompressed = gunzipBounded(compressed, { slug, field: 'content' });
       // Capture HTML for image warming (fire-and-forget after INSERTs).
       slugHtmlMap.set(slug, decompressed.toString('utf8'));
       const contentHash = createHash('sha256').update(decompressed).digest('hex');
@@ -228,7 +242,7 @@ export function createSessionHelpers({ namespace }) {
       let sourceHash = null;
       if (sources && typeof sources[slug] === 'string') {
         const srcCompressed = Buffer.from(sources[slug], 'base64');
-        const srcDecompressed = gunzipSync(srcCompressed);
+        const srcDecompressed = gunzipBounded(srcCompressed, { slug, field: 'source' });
         sourceContent = srcCompressed;
         sourceHash = createHash('sha256').update(srcDecompressed).digest('hex');
       }

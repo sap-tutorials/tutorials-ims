@@ -46,6 +46,6 @@ async function handler(req, res) {
 
 export function register(app, { authMw } = {}) {
   const parse = express.json({ limit: '16kb' });
-  const chain = authMw ? [parse, authMw, handler] : [parse, handler];
+  const chain = authMw ? [authMw, parse, handler] : [parse, handler];
   app.post('/ops/deploy-event', ...chain);
 }

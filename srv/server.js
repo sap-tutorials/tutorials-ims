@@ -371,7 +371,9 @@ cds.on('bootstrap', (app) => {
   app.get('/preview/pages/:token', homepagePreviewHandler);
 
   app.use(basicAuthMiddleware);
-  app.get('/api/qrcode', qrcodeHandler);
+  const _barcodeContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
+  const _barcodeAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
+  app.get('/api/qrcode', _barcodeContextMw, _barcodeAuthMw, qrcodeHandler);
   // #2861 follow-up — /api/my-prize-barcode mints an identity-bearing QR for the
   // authenticated visitor. Mount CAP's context+auth middleware in front of the
   // handler (same pattern as /api/alerts/me and /admin/analytics/export) so the
@@ -379,19 +381,22 @@ cds.on('bootstrap', (app) => {
   // resolves identity from cds.context.user (NOT req.user, which is unset on a
   // raw Express route). The `|| no-op` fallback only applies in unit harnesses
   // where cds.middlewares is unavailable.
-  const _barcodeContextMw = cds.middlewares?.context?.() || ((req, res, next) => next());
-  const _barcodeAuthMw    = principalAuthMiddleware()    || ((req, res, next) => next());
   app.get('/api/my-prize-barcode', _barcodeContextMw, _barcodeAuthMw, prizeBarcodeHandler);
-  app.get('/api/recommendations', recommendationsHandler);
+  app.get('/api/recommendations', _barcodeContextMw, _barcodeAuthMw, recommendationsHandler);
   app.get('/api/branches/decide', decideHandler);
 
   // channels-hub Phase 2 — signed-in media-diet picks derived from user completions.
   // XSUAA-gated in xs-app.json; resolveUserSapId extracts sapId from JWT user_uuid claim.
-  app.get('/api/media-diet/my-picks', async (req, res) => {
+  app.get('/api/media-diet/my-picks', _barcodeContextMw, _barcodeAuthMw, async (req, res) => {
     try {
-      const sapId = resolveUserSapId(req.user);
+      const user = resolveUser(req, cds);
+      if (!user || user._is_anonymous) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const sapId = resolveUserSapId(user);
       const db = await cds.connect.to('db');
       const result = await mediaDietMyPicksLogic(db, sapId);
+      res.setHeader('Cache-Control', 'private, no-store');
       res.json(result);
     } catch (err) {
       cds.log('media-diet').error('my-picks failed', err);
@@ -484,7 +489,7 @@ cds.on('bootstrap', (app) => {
     res.json(mapping);
   });
   app.get('/build/repo-catalog', repoCatalogReadHandler);
-  app.post('/build/repo-catalog', express.json({ limit: '10mb' }), contentAuthMiddleware, repoCatalogWriteHandler);
+  app.post('/build/repo-catalog', contentAuthMiddleware, express.json({ limit: '10mb' }), repoCatalogWriteHandler);
 
   // (#639) Build-time data for Hugo homepage shelves — consumed by fetch-tutorials.ts at build time.
   // Public, unauthenticated. Cache-Control 60s (Hugo fetches once per build, not per request).
@@ -1166,37 +1171,37 @@ cds.on('bootstrap', (app) => {
   app.post('/content/image', contentAuthMiddleware, express.raw({ type: '*/*', limit: '25mb' }), imageIngestHandler);
   app.get('/content/attachment-source', attachmentSourceHandler);
   app.post('/content/attachment', contentAuthMiddleware, express.raw({ type: '*/*', limit: '25mb' }), attachmentIngestHandler);
-  app.post('/content/publish', express.json({ limit: '100mb' }), contentAuthMiddleware, publishHandler);
-  app.post('/content/publish/begin',  express.json({ limit: '1mb' }),   contentAuthMiddleware, beginHandler);
-  app.post('/content/publish/append', express.json({ limit: '100mb' }), contentAuthMiddleware, appendHandler);
+  app.post('/content/publish', contentAuthMiddleware, express.json({ limit: '100mb' }), publishHandler);
+  app.post('/content/publish/begin',  contentAuthMiddleware, express.json({ limit: '1mb' }),   beginHandler);
+  app.post('/content/publish/append', contentAuthMiddleware, express.json({ limit: '100mb' }), appendHandler);
   // #1327 Task 3 — render concept detail pages into an open publish session
   // (Thread B). Dark launch: no publish-content.ts caller yet (Task 5 wires
   // it). Auth like the other publish routes.
-  app.post('/content/publish/render-concepts', express.json({ limit: '1mb' }), contentAuthMiddleware, renderConceptsHandler);
+  app.post('/content/publish/render-concepts', contentAuthMiddleware, express.json({ limit: '1mb' }), renderConceptsHandler);
   // tag-tree-topics Task 7 — render topic detail pages alongside concepts.
   // Auth and sequencing mirror render-concepts exactly.
-  app.post('/content/publish/render-topics', express.json({ limit: '1mb' }), contentAuthMiddleware, renderTopicsHandler);
+  app.post('/content/publish/render-topics', contentAuthMiddleware, express.json({ limit: '1mb' }), renderTopicsHandler);
   // channels-hub Phase 2 — render per-channel detail BLOBs into a publish session.
   // Mirrors render-topics exactly: prod-only (not registered on srv-qa — see
   // check-srv-qa-route-drift.ts ALLOWLIST_ONLY_ON_SRV), auth'd, sequenced after
   // render-topics and before commit.
-  app.post('/content/publish/render-channels', express.json({ limit: '1mb' }), contentAuthMiddleware, renderChannelsHandler);
-  app.post('/content/publish/commit', express.json({ limit: '1mb' }),   contentAuthMiddleware, commitHandler);
-  app.post('/content/publish/abort',  express.json({ limit: '1mb' }),   contentAuthMiddleware, abortHandler);
+  app.post('/content/publish/render-channels', contentAuthMiddleware, express.json({ limit: '1mb' }), renderChannelsHandler);
+  app.post('/content/publish/commit', contentAuthMiddleware, express.json({ limit: '1mb' }),   commitHandler);
+  app.post('/content/publish/abort',  contentAuthMiddleware, express.json({ limit: '1mb' }),   abortHandler);
 
   // CI rebuild-failure reporter (#observability): lets rebuild-content(-qa).yml
   // `if: failure()` steps record a FAILED PipelineLog row for failures that
   // happen in CI BEFORE content reaches the srv (Hugo build gate, verify-qa-
   // build, auth 503) — so they surface in the admin PipelineLog instead of only
   // going red in an unwatched CI tab. Same auth as /content/publish.
-  app.post('/content/pipeline-log', express.json({ limit: '256kb' }), contentAuthMiddleware, pipelineLogFailureHandler);
+  app.post('/content/pipeline-log', contentAuthMiddleware, express.json({ limit: '256kb' }), pipelineLogFailureHandler);
 
   // Real-time Content Publishing Monitor event ingestion (#3447).
   // Both rebuild-content.yml (DEV/PROD) and rebuild-content-qa.yml (QA) POST
   // phase checkpoints, publish batch progress, and structured error logs here
   // so Admin-UI (AuthorService/AdminService) and SAGE (AuthorSageService) share
   // one live monitor backed by tutorials-hana.
-  app.post('/content/publish-monitor/event', express.json({ limit: '1mb' }), contentAuthMiddleware, async (req, res) => {
+  app.post('/content/publish-monitor/event', contentAuthMiddleware, express.json({ limit: '1mb' }), async (req, res) => {
     try {
       const result = await recordPublishMonitorEvent(req.body);
       res.status(200).json({ ok: true, ...result });
@@ -1210,7 +1215,7 @@ cds.on('bootstrap', (app) => {
   });
 
   // #2585 — CI full-rebuild quarantine snapshot. Same auth as /content/publish.
-  app.post('/content/quarantine-events', express.json({ limit: '2mb' }), contentAuthMiddleware, quarantineIngestHandler);
+  app.post('/content/quarantine-events', contentAuthMiddleware, express.json({ limit: '2mb' }), quarantineIngestHandler);
 
   // Deploy lifecycle alerts (#deploy-alerts): scripts/deploy-mta.cjs pings this
   // at start/end/fail of a deploy → ANS. Same bearer auth (CONTENT_API_KEY) as
@@ -1220,11 +1225,11 @@ cds.on('bootstrap', (app) => {
   // Analytics Builder Phase 1 — streaming CSV export. Mounted later in this
   // bootstrap block (after contextMw/authMw are defined) so req.user is
   // populated by CAP's auth chain before the handler runs.
-  app.post('/content/rollback', express.json(), contentAuthMiddleware, rollbackHandler);
+  app.post('/content/rollback', contentAuthMiddleware, express.json({ limit: '64kb' }), rollbackHandler);
   // Issue #orphan-purge — CI-only batched soft-delete. Same auth as /content/publish.
-  app.post('/content/orphan-purge', express.json({ limit: '1mb' }), contentAuthMiddleware, orphanPurgeHandler);
-  app.post('/content/code-check-specs', express.json({ limit: '5mb' }), contentAuthMiddleware, codeCheckSpecPublishHandler);
-  app.post('/content/assert-specs', express.json({ limit: '5mb' }), contentAuthMiddleware, assertSpecPublishHandler);
+  app.post('/content/orphan-purge', contentAuthMiddleware, express.json({ limit: '1mb' }), orphanPurgeHandler);
+  app.post('/content/code-check-specs', contentAuthMiddleware, express.json({ limit: '5mb' }), codeCheckSpecPublishHandler);
+  app.post('/content/assert-specs', contentAuthMiddleware, express.json({ limit: '5mb' }), assertSpecPublishHandler);
 
   // Validate-answer specs publish endpoint (issue #209). Now uses
   // contentAuthMiddleware (#242) for symmetry with /content/code-check-specs
@@ -1233,8 +1238,8 @@ cds.on('bootstrap', (app) => {
   // REPLACE-per-slug semantics: each call clears and re-inserts the slug's
   // ValidateAnswerSpecs rows in one transaction.
   app.post('/content/validate-answer-specs',
-    express.json({ limit: '5mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '5mb' }),
     publishValidateAnswerSpecs
   );
 
@@ -1242,24 +1247,24 @@ cds.on('bootstrap', (app) => {
   // reference answers, #2441). Same auth guard and body parser as the
   // validate-answer-specs sibling it mirrors.
   app.post('/content/challenge-answers',
-    express.json({ limit: '5mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '5mb' }),
     publishChallengeAnswers
   );
 
   // REPLACE-per-slug handler for TutorialContributors (WS2 #task-6).
   // Same auth guard and body parser as the validate-answer-specs sibling.
   app.post('/content/publish-contributors',
-    express.json({ limit: '1mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '1mb' }),
     publishContributors
   );
 
   // REPLACE-per-slug handler for TutorialValidationRules (WS3 #task-13).
   // Same auth guard and body parser shape as publish-contributors.
   app.post('/content/publish-validation-rules',
-    express.json({ limit: '4mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '4mb' }),
     publishValidationRules
   );
 
@@ -1267,13 +1272,13 @@ cds.on('bootstrap', (app) => {
   // a handful of batched requests on full publishes. Same auth guard; larger
   // body limits since a batch carries many slugs. Body: { items: [{ slug, ... }] }.
   app.post('/content/publish-contributors-bulk',
-    express.json({ limit: '16mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '16mb' }),
     publishContributorsBulk
   );
   app.post('/content/publish-validation-rules-bulk',
-    express.json({ limit: '32mb' }),
     contentAuthMiddleware,
+    express.json({ limit: '32mb' }),
     publishValidationRulesBulk
   );
 
@@ -1502,10 +1507,45 @@ cds.on('bootstrap', (app) => {
   // tools at the adapter level. Kill switch: MCP_PHASE3_ENABLED=false or
   // MCP_ADMIN_TOOLS_ENABLED=false both return 503 before the rewrite so no requests reach
   // the mount. Docs guarantee: MCP_PHASE3_ENABLED=false → /mcp-admin/* returns 503.
-  app.use((req, res, next) => {
+  app.use(async (req, res, next) => {
     if (!req.url.startsWith('/mcp-admin/') && req.url !== '/mcp-admin') return next();
     const f = mcpFlags();
     if (f.phase3 === false || f.adminTools === false) { return res.status(503).send('Phase 3 admin MCP disabled'); }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+      if (secFetchSite === 'cross-site') {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          error: { code: -32003, message: 'Forbidden: cross-site request rejected.' },
+          id: null,
+        });
+      }
+      const origin = req.headers.origin;
+      if (origin !== undefined) {
+        let originHost = null;
+        try {
+          const parsed = new URL(String(origin));
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            originHost = parsed.host.toLowerCase();
+          }
+        } catch { /* invalid or "null" origin */ }
+        const reqHost = String(req.headers.host || '').split(',')[0].trim().toLowerCase();
+        const isSameHost = Boolean(originHost && reqHost && originHost === reqHost);
+        if (!isSameHost) {
+          const { allowedCorsOrigins } = await resolveTenantSettings();
+          const allowed = new Set(
+            String(allowedCorsOrigins || '').split(',').map((s) => s.trim()).filter(Boolean),
+          );
+          if (!allowed.has(origin)) {
+            return res.status(403).json({
+              jsonrpc: '2.0',
+              error: { code: -32003, message: 'Forbidden: untrusted Origin rejected.' },
+              id: null,
+            });
+          }
+        }
+      }
+    }
     const rest = req.url.slice('/mcp-admin'.length) || '/';
     req.url = '/mcp/admin' + (rest === '/' ? '' : rest);
     if (req.originalUrl) req.originalUrl = req.url;
@@ -1607,7 +1647,14 @@ cds.on('bootstrap', (app) => {
         if (composed === null) {
           const srv = cds.services[name];
           if (!srv) return next(); // service not up → let CAP/plain adapter handle it
-          composed = makeComposeRouter(srv);
+          const handlers = [
+            ...(cds.middlewares?.before ?? []),
+            makeComposeRouter(srv),
+            ...(cds.middlewares?.after ?? []),
+          ].flat(Infinity).filter(Boolean);
+          const router = express.Router();
+          router.use(...handlers);
+          composed = router;
           cds.log('mcp-compose').info(`compose router mounted for ${name} at ${mcpPath}`);
         }
         return composed(req, res, next);

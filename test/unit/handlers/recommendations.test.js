@@ -1,5 +1,6 @@
 // test/unit/handlers/recommendations.test.js
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import cds from '@sap/cds';
 import { __resetForTest } from '../../../srv/lib/recommend.js';
 
 const recommendMock = vi.fn();
@@ -60,5 +61,21 @@ describe('GET /api/recommendations handler', () => {
     const res = makeRes();
     await recommendationsHandler({ query: { slug: 'a' }, user: { id: 'anonymous' } }, res);
     expect(recommendMock).toHaveBeenCalledWith(expect.objectContaining({ user: null }), expect.any(Object));
+  });
+
+  it('resolves authenticated user from cds.context.user when req.user is unset (#3611)', async () => {
+    recommendMock.mockResolvedValueOnce({ currentSlug: 'a', personalized: true, recommendations: [] });
+    const res = makeRes();
+    const prevCtx = cds.context;
+    try {
+      cds.context = { user: { id: 'jwt-user-42' } };
+      await recommendationsHandler({ query: { slug: 'a' } }, res);
+      expect(recommendMock).toHaveBeenCalledWith(
+        expect.objectContaining({ user: expect.objectContaining({ id: 'jwt-user-42' }) }),
+        expect.any(Object),
+      );
+    } finally {
+      cds.context = prevCtx;
+    }
   });
 });

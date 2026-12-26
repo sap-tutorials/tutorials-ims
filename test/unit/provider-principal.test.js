@@ -4,6 +4,7 @@ import {
   verifiedPrincipalFromUser, principalKey, isSapDefaultPrincipal,
   principalMayHoldRole, principalMode, observedPrincipalRoles,
   enforceSapDefaultPrivilegedRoles, isHumanProviderToken,
+  PRIVILEGED_PRINCIPAL_ROLES,
 } from '../../packages/core/provider-principal.js';
 
 describe('verified provider principal', () => {
@@ -125,26 +126,48 @@ describe('legacy-mode privileged-role enforcement (#3306)', () => {
     }
   });
 
-  it('strips privileged roles from a non-sap.default human token but keeps others', () => {
+  it('strips privileged roles (including DPP, Consolidation, MobileApp) from a non-sap.default human token but keeps others (#3611)', () => {
+    expect(PRIVILEGED_PRINCIPAL_ROLES).toEqual(expect.arrayContaining([
+      'Admin', 'SuperAdmin', 'ContentAuthor', 'Tutorial.Author', 'KnowledgeGraph.Admin',
+      'PersonalDataManagerUser', 'DataRetentionManagerUser', 'ConsolidationScope', 'MobileApp',
+    ]));
     const user = withRoles(xsuaaUser({ origin: 'sap.custom',
-      user_uuid: '22222222-2222-4222-8222-222222222222' }), ['Admin', 'SuperAdmin', 'ContentAuthor',
-      'Tutorial.Author', 'KnowledgeGraph.Admin', 'authenticated-user']);
-    expect(enforceSapDefaultPrivilegedRoles(user).sort()).toEqual(
-      ['Admin', 'ContentAuthor', 'KnowledgeGraph.Admin', 'SuperAdmin', 'Tutorial.Author']);
+      user_uuid: '22222222-2222-4222-8222-222222222222' }), [
+      'Admin', 'SuperAdmin', 'ContentAuthor', 'Tutorial.Author', 'KnowledgeGraph.Admin',
+      'PersonalDataManagerUser', 'DataRetentionManagerUser', 'ConsolidationScope', 'MobileApp',
+      'authenticated-user',
+    ]);
+    expect(enforceSapDefaultPrivilegedRoles(user).sort()).toEqual([
+      'Admin', 'ConsolidationScope', 'ContentAuthor', 'DataRetentionManagerUser',
+      'KnowledgeGraph.Admin', 'MobileApp', 'PersonalDataManagerUser', 'SuperAdmin', 'Tutorial.Author',
+    ]);
     expect(user.roles.Admin).toBeUndefined();
+    expect(user.roles.PersonalDataManagerUser).toBeUndefined();
+    expect(user.roles.DataRetentionManagerUser).toBeUndefined();
+    expect(user.roles.ConsolidationScope).toBeUndefined();
+    expect(user.roles.MobileApp).toBeUndefined();
     expect(user.roles['authenticated-user']).toBe(1);
   });
 
   it('strips privileged roles from an IAS human token (IAS can never be sap.default)', () => {
-    const user = withRoles(iasUser(), ['Admin']);
-    expect(enforceSapDefaultPrivilegedRoles(user)).toEqual(['Admin']);
+    const user = withRoles(iasUser(), ['Admin', 'PersonalDataManagerUser', 'DataRetentionManagerUser', 'ConsolidationScope', 'MobileApp']);
+    expect(enforceSapDefaultPrivilegedRoles(user).sort()).toEqual([
+      'Admin', 'ConsolidationScope', 'DataRetentionManagerUser', 'MobileApp', 'PersonalDataManagerUser',
+    ]);
   });
 
   it('leaves technical client-credential tokens and non-SDK users alone', () => {
-    const tech = withRoles(xsuaaUser({ grant_type: 'client_credentials' }), ['Admin']);
+    const tech = withRoles(
+      xsuaaUser({ grant_type: 'client_credentials' }),
+      ['Admin', 'PersonalDataManagerUser', 'DataRetentionManagerUser', 'ConsolidationScope', 'MobileApp'],
+    );
     expect(isHumanProviderToken(tech)).toBe(false);
     expect(enforceSapDefaultPrivilegedRoles(tech)).toEqual([]);
     expect(tech.roles.Admin).toBe(1);
+    expect(tech.roles.PersonalDataManagerUser).toBe(1);
+    expect(tech.roles.DataRetentionManagerUser).toBe(1);
+    expect(tech.roles.ConsolidationScope).toBe(1);
+    expect(tech.roles.MobileApp).toBe(1);
     const mocked = { id: 'alice', roles: { Admin: 1 }, attr: {} };
     expect(enforceSapDefaultPrivilegedRoles(mocked)).toEqual([]);
   });
