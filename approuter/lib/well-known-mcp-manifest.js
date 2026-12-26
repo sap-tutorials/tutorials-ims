@@ -6,7 +6,8 @@
 // middleware, mirroring well-known-oauth.js / security-txt.js. Base URL from the
 // request; scope from the bound XSUAA binding (qualified form).
 
-const { resolveBaseUrl, resolveScope } = require('./well-known-oauth')
+const { resolveTrustedBaseUrl } = require('./trusted-base-url')
+const { resolveScope } = require('./well-known-oauth')
 
 const MCP_MANIFEST_PATH = '/.well-known/mcp.json'
 
@@ -25,8 +26,13 @@ function buildManifest(baseUrl, scope) {
   }
 }
 
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' })
+function sendJson(res, status, body, { trusted = false } = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': status === 200 && trusted ? 'public, max-age=300' : 'private, no-store',
+    'Vary': 'Host, X-Forwarded-Host',
+    'X-Content-Type-Options': 'nosniff',
+  })
   res.end(JSON.stringify(body, null, 2))
 }
 
@@ -35,9 +41,9 @@ function mcpManifestHandler(req, res, next) {
   const pathOnly = (req.url || '').split('?')[0]
   if (pathOnly !== MCP_MANIFEST_PATH) return next()
 
-  const baseUrl = resolveBaseUrl(req)
+  const { baseUrl, trusted } = resolveTrustedBaseUrl(req)
   if (!baseUrl) return sendJson(res, 503, { error: 'mcp_manifest_unavailable' })
-  return sendJson(res, 200, buildManifest(baseUrl, resolveScope()))
+  return sendJson(res, 200, buildManifest(baseUrl, resolveScope()), { trusted })
 }
 
 module.exports = { mcpManifestHandler, MCP_MANIFEST_PATH, buildManifest }

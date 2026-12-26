@@ -47,9 +47,14 @@ function restoreEnv() { for (const [n, v] of Object.entries(SAVED)) { if (v === 
 beforeEach(async () => {
   saveEnv('GITHUB_OIDC_ENABLED', 'GITHUB_OIDC_SIGNING_KEY', 'GITHUB_OIDC_STATE_SECRET',
     'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GITHUB_OIDC_IAS_CLIENT_ID', 'GITHUB_OIDC_IAS_CLIENT_SECRET',
-    'GITHUB_OIDC_IAS_REDIRECT_URI', 'GITHUB_OIDC_USER_UUID_ENABLED', 'GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT')
+    'GITHUB_OIDC_IAS_REDIRECT_URI', 'GITHUB_OIDC_USER_UUID_ENABLED', 'GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT',
+    'VCAP_APPLICATION', 'APPROUTER_PUBLIC_BASE_URL', 'APPROUTER_TRUSTED_HOSTS', 'SAP_DEFAULT_OAUTH_BASE_URL')
   delete process.env.GITHUB_OIDC_USER_UUID_ENABLED
   delete process.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT
+  delete process.env.VCAP_APPLICATION
+  delete process.env.APPROUTER_PUBLIC_BASE_URL
+  delete process.env.APPROUTER_TRUSTED_HOSTS
+  delete process.env.SAP_DEFAULT_OAUTH_BASE_URL
   credstore._resetForTests()
   keys._resetForTests()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -549,5 +554,103 @@ describe('OIDC authorization-code security', () => {
     expect(location.searchParams.get('state')).toBe('fixture-state')
     expect(location.searchParams.get('iss')).toBe(shim.discoveryDocument(BASE_URL).issuer)
     expect(location.searchParams.has('code')).toBe(false)
+  })
+})
+
+describe('trusted base URL & issuer spoofing defense (#3610)', () => {
+  const CF_APP_HOST = 'tutorial-system-prod-tutorials-approuter.cfapps.eu10-005.hana.ondemand.com'
+
+  it('prevents spoofed X-Forwarded-Host from altering discovery, GitHub callback redirect_uri, or id_token iss', async () => {
+    process.env.VCAP_APPLICATION = JSON.stringify({
+      application_uris: ['developers.sap.com', CF_APP_HOST],
+    })
+
+    // 1. Discovery
+    const discRes = mockRes()
+    shim.gitHubOidcShimHandler(
+      {
+        method: 'GET',
+        url: shim.DISCOVERY_PATH,
+        headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'attacker.example', host: 'developers.sap.com' },
+      },
+      discRes,
+      vi.fn(),
+    )
+    expect(discRes.statusCode).toBe(200)
+    expect(discRes.headers['Vary']).toBe('Host, X-Forwarded-Host')
+    expect(discRes.headers['X-Content-Type-Options']).toBe('nosniff')
+    expect(discRes.json().issuer).toBe(BASE_URL)
+    expect(discRes.body).not.toContain('attacker.example')
+
+    // 2. Authorize redirect_uri to GitHub stays pinned to trusted host even if both headers are spoofed
+    const verifier = 'a'.repeat(64)
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+    const q = new URLSearchParams({
+      response_type: 'code',
+      client_id: 'ias-client',
+      redirect_uri: 'https://ias.example/cb',
+      state: 'ias-state',
+      nonce: 'nonce-sec',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    })
+    const authRes = mockRes()
+    shim.gitHubOidcShimHandler(
+      {
+        method: 'GET',
+        url: `${shim.AUTHORIZE_PATH}?${q}`,
+        headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'attacker.example', host: 'evil.example' },
+      },
+      authRes,
+      vi.fn(),
+    )
+    await vi.waitFor(() => expect(authRes.statusCode).toBe(302))
+    const ghLoc = new URL(authRes.headers.Location)
+    expect(ghLoc.searchParams.get('redirect_uri')).toBe(`${BASE_URL}${shim.CALLBACK_PATH}`)
+
+    // 3. Token redemption mints id_token with trusted issuer, never attacker.example
+    const values = await issuedCode()
+    const body = new URLSearchParams(values).toString()
+    const tokRes = await invoke({
+      method: 'POST',
+      url: shim.TOKEN_PATH,
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'attacker.example',
+        host: 'evil.example',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      async *[Symbol.asyncIterator]() { yield Buffer.from(body) },
+    })
+    expect(tokRes.statusCode).toBe(200)
+    const { payload } = await jwtVerify(
+      tokRes.json().id_token,
+      createLocalJWKSet(await keys.getJwks()),
+      { issuer: BASE_URL, audience: 'ias-client' },
+    )
+    expect(payload.iss).toBe(BASE_URL)
+  })
+
+  it('returns 503 when trusted-host allowlist has no canonical fallback and inbound host is unallowlisted', async () => {
+    process.env.APPROUTER_TRUSTED_HOSTS = 'developers.sap.com'
+    const res = await invoke({
+      method: 'GET',
+      url: shim.DISCOVERY_PATH,
+      headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'attacker.example', host: 'evil.example' },
+    })
+    expect(res.statusCode).toBe(503)
+  })
+
+  it.each([
+    'attacker.example/evil',
+    'user:pass@developers.sap.com',
+    'developers.sap.com\r\nX-Injected: 1',
+  ])('rejects malformed Host %j with 503', async (badHost) => {
+    const res = await invoke({
+      method: 'GET',
+      url: shim.DISCOVERY_PATH,
+      headers: { host: badHost },
+    })
+    expect(res.statusCode).toBe(503)
   })
 })

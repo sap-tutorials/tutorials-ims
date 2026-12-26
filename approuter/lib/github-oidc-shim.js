@@ -39,6 +39,7 @@ const { SignJWT, EncryptJWT, jwtDecrypt } = require('jose')
 const { resolveSecret } = require('./credstore-secret')
 const { getSigningMaterial, getJwks, ALG } = require('./github-oidc-keys')
 const { codeStore } = require('./github-oidc-code-store')
+const { resolveBaseUrl } = require('./trusted-base-url')
 
 const BASE = '/github-oidc'
 const DISCOVERY_PATH = `${BASE}/.well-known/openid-configuration`
@@ -100,17 +101,13 @@ function githubUserUuid(subject) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-// Externally-visible base URL of this approuter, from the inbound request —
-// honors CF's x-forwarded-proto/host. Same derivation as well-known-oauth.js.
-function resolveBaseUrl(req) {
-  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim()
-  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim()
-  if (!host) return null
-  return `${proto}://${host}`
-}
-
 function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'Vary': 'Host, X-Forwarded-Host',
+    'X-Content-Type-Options': 'nosniff',
+  })
   res.end(JSON.stringify(body))
 }
 

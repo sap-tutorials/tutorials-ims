@@ -21,6 +21,8 @@
 // Spec refs: RFC 8414 (Authorization Server Metadata),
 // RFC 9728 (Protected Resource Metadata), MCP 2025-06-18 auth.
 
+const { resolveTrustedBaseUrl, resolveBaseUrl } = require('./trusted-base-url')
+
 const AUTH_SERVER_PATH = '/.well-known/oauth-authorization-server'
 const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource'
 const OPENID_CONFIG_PATH = '/.well-known/openid-configuration'
@@ -132,21 +134,13 @@ function resolveIssuer() {
   return null
 }
 
-// Derive the externally-visible base URL of THIS approuter from the request.
-// Honors x-forwarded-proto/host (CF's Go router sets these) so the advertised
-// resource matches the host the client actually reached us on.
-function resolveBaseUrl(req) {
-  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim()
-  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim()
-  if (!host) return null
-  return `${proto}://${host}`
-}
-
-function sendJson(res, status, body) {
+function sendJson(res, status, body, { trusted = false } = {}) {
   const payload = JSON.stringify(body, null, 2)
   res.writeHead(status, {
     'Content-Type': 'application/json',
-    'Cache-Control': 'public, max-age=300',
+    'Cache-Control': status === 200 && trusted ? 'public, max-age=300' : 'private, no-store',
+    'Vary': 'Host, X-Forwarded-Host',
+    'X-Content-Type-Options': 'nosniff',
   })
   res.end(payload)
 }
@@ -301,16 +295,16 @@ function wellKnownOAuthHandler(req, res, next) {
   const scope = resolveScope()
 
   // Both documents advertise THIS approuter (self) as the authorization server,
-  // so both need the externally-visible base URL derived from the request.
-  const baseUrl = resolveBaseUrl(req)
+  // so both need the externally-visible base URL derived via trusted-base-url.
+  const { baseUrl, trusted } = resolveTrustedBaseUrl(req)
   if (!baseUrl) return sendJson(res, 503, { error: 'oauth_metadata_unavailable' })
 
   if (pathOnly === AUTH_SERVER_PATH || pathOnly === OPENID_CONFIG_PATH) {
-    try { return sendJson(res, 200, authorizationServerMetadata(baseUrl, endpointBase, scope)) }
+    try { return sendJson(res, 200, authorizationServerMetadata(baseUrl, endpointBase, scope), { trusted }) }
     catch { return sendJson(res, 503, { error: 'oauth_metadata_unavailable' }) }
   }
 
-  try { return sendJson(res, 200, protectedResourceMetadata(baseUrl, scope)) }
+  try { return sendJson(res, 200, protectedResourceMetadata(baseUrl, scope), { trusted }) }
   catch { return sendJson(res, 503, { error: 'oauth_metadata_unavailable' }) }
 }
 
