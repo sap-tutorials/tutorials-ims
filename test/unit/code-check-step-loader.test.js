@@ -15,7 +15,11 @@ describe('code-check-step-loader retrofit', () => {
   let defaultLoadStepText;
 
   beforeAll(async () => {
-    const { ContentManifest, ContentFiles } = cds.entities('com.sap.developers.ims');
+    const { ContentManifest, ContentFiles, Tutorials } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(Tutorials).entries({
+      ID: 'cc-public-tutorial', slug: 'cc-tut', title: 'Code check tutorial',
+      status: 'ACTIVE', visibility: 'LISTED'
+    });
     await INSERT.into(ContentManifest).entries({
       version: 1, status: 'ACTIVE', publishedAt: new Date()
     });
@@ -39,5 +43,13 @@ describe('code-check-step-loader retrofit', () => {
 
   it('returns null on out-of-range stepNumber', async () => {
     expect(await defaultLoadStepText('cc-tut', 99)).toBeNull();
+  });
+
+  it('denies an existing content BLOB without catalogue metadata', async () => {
+    const { ContentFiles } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(ContentFiles).entries({
+      version: 1, slug: 'cc-uncatalogued', mimeType: 'text/html', content: gzipSync(Buffer.from(FIXTURE_HTML))
+    });
+    expect(await defaultLoadStepText('cc-uncatalogued', 2)).toBeNull();
   });
 });

@@ -62,6 +62,10 @@ modules:
       builder: custom
       commands:
         - mkdir -p hugo
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
         - cp -r ../../preview-site ./preview-site
         - cp -r ../../hugo/layouts ./hugo/layouts
         - cp -r ../../hugo/static  ./hugo/static

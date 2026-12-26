@@ -6,13 +6,15 @@
  *
  * Path A of issue #136 (#140): replaces the previous regex sanitizer with
  * the `sanitize-html` package — DOM-aware, allowlist-based, handles malformed
- * HTML the way browsers do. The outer line-by-line / code-fence-skip wrapper
- * is preserved because the input is markdown, not HTML: bare `<` in math or
- * comparisons (e.g. `if x < 5`) must NOT get entity-encoded. We only invoke
- * sanitize-html on lines that contain a tag-like token.
+ * HTML the way browsers do. Contiguous Markdown outside code fences is
+ * sanitized together: HTML tags and attributes may span multiple lines.
  */
 
 import sanitizeHtml from 'sanitize-html'
+import MarkdownIt from 'markdown-it'
+import { randomUUID } from 'node:crypto'
+
+const MARKDOWN = new MarkdownIt({ html: true })
 
 // Standard semantic / structural HTML safe to render in tutorial content.
 // Derived from a 2026-05-31 scan of the live 1397-tutorial catalog.
@@ -99,7 +101,7 @@ const AUTOLINK_TOKEN = 'AUTOLINK'
 // (?!`) enforces the exact-length match. Scanned left-to-right so the earliest
 // span wins, matching CommonMark. The token has leading/trailing spaces like
 // AUTOLINK so it reads as plain text to sanitize-html.
-const CODE_SPAN_RE = /(`+)(.+?)\1(?!`)/g
+const CODE_SPAN_RE = /(`+)([\s\S]+?)\1(?!`)/g
 const CODE_SPAN_TOKEN = 'CODESPAN'
 
 // Hugo shortcodes (`{{< ... >}}` and `{{% ... %}}`) contain `<` and `>`
@@ -288,8 +290,9 @@ function buildSanitizeOpts(options: StripDangerousHtmlOptions = {}): sanitizeHtm
           // `/api/foo`), the URL constructor throws, which we catch below.
           const parsed = new URL(src)
           const isAllowedHost = (ALLOWED_IFRAME_HOSTNAMES as readonly string[]).includes(parsed.hostname)
-          if (!isAllowedHost) {
-            // Off-allowlist host — drop it.
+          if (!isAllowedHost || parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+            // data-src is not covered by sanitize-html's src scheme checks.
+            // Validate transport before moving the URL into that attribute.
             return { tagName: '', attribs: {} }
           }
           // Host is allowlisted, proceed — but defer the load. Video embeds
@@ -324,71 +327,130 @@ function buildSanitizeOpts(options: StripDangerousHtmlOptions = {}): sanitizeHtm
 const SANITIZE_OPTS: sanitizeHtml.IOptions = buildSanitizeOpts()
 const SANITIZE_OPTS_ALLOW_DATA: sanitizeHtml.IOptions = buildSanitizeOpts({ allowDataUrls: true })
 
-// Cheap pre-check: if a line has no plausible HTML tag (a `<name>` token
-// closed by `>` on the same line), skip the HTML parser. This preserves
+// Cheap pre-check: if a fragment has no HTML tag start, skip the parser.
+// Incomplete tags must also be parsed so they cannot join a later code fence
+// into executable HTML. This preserves
 // bare `<` / `>` in plain markdown text (e.g. `if x < 5`, `<TODAY() in
 // table cells, `<NVARCHAR(100)>` SQL types in code-like prose) which
 // sanitize-html would otherwise entity-encode or mangle.
-const TAG_LIKE_RE = /<\/?[a-zA-Z][a-zA-Z0-9:._-]*[^<>]*>/
+const TAG_LIKE_RE = /<\/?[a-zA-Z]/
 
 export function stripDangerousHtml(content: string, options: StripDangerousHtmlOptions = {}): string {
   const opts = options.allowDataUrls ? SANITIZE_OPTS_ALLOW_DATA : SANITIZE_OPTS
   const lines = content.split('\n')
+  // Backticks inside raw HTML blocks are NOT Markdown code spans/fences.
+  // Use CommonMark's block boundaries before protecting literal examples.
+  const htmlBlocks = new Map<number, number>()
+  for (const token of MARKDOWN.parse(content, {})) {
+    if (token.type === 'html_block' && token.map) htmlBlocks.set(token.map[0], token.map[1])
+  }
   let inCodeFence = false
   let fenceChar = ''
   let fenceLen = 0
+  const result: string[] = []
+  let fragment: string[] = []
+  const flush = () => {
+    if (fragment.length) result.push(sanitizeLine(fragment.join('\n'), opts))
+    fragment = []
+  }
 
-  const result = lines.map((line) => {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]
+    const htmlEnd = htmlBlocks.get(index)
+    if (htmlEnd !== undefined) {
+      flush()
+      result.push(sanitizeLine(lines.slice(index, htmlEnd).join('\n'), opts, false))
+      index = htmlEnd - 1
+      continue
+    }
     if (inCodeFence) {
       const closeMatch = line.match(/^(\s*)(```+|~~~+)\s*$/)
       if (closeMatch && closeMatch[2].charAt(0) === fenceChar && closeMatch[2].length >= fenceLen) {
         inCodeFence = false
       }
-      return line
+      result.push(line)
+      continue
     }
 
     const openMatch = line.match(/^(\s*)(```+|~~~+)(.*)$/)
     if (openMatch) {
+      flush()
       inCodeFence = true
       fenceChar = openMatch[2].charAt(0)
       fenceLen = openMatch[2].length
-      return line
+      result.push(line)
+      continue
     }
 
-    return sanitizeLine(line, opts)
-  })
+    fragment.push(line)
+  }
+  flush()
 
   return result.join('\n')
 }
 
-function sanitizeLine(line: string, opts: sanitizeHtml.IOptions): string {
+// Backticks in an HTML attribute are literal HTML, not Markdown code. Track
+// quoted tag boundaries so they cannot hide attributes from the sanitizer.
+function htmlTagRanges(content: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let start = -1
+  let quote = ''
+  for (let index = 0; index < content.length; index++) {
+    const char = content[index]
+    if (start < 0) {
+      if (char === '<' && /^\/?[a-zA-Z]/.test(content.slice(index + 1, index + 3))) start = index
+    } else if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '>') {
+      ranges.push([start, index + 1])
+      start = -1
+    }
+  }
+  if (start >= 0) ranges.push([start, content.length])
+  return ranges
+}
+
+function sanitizeLine(line: string, opts: sanitizeHtml.IOptions, preserveCodeSpans = true): string {
   if (!TAG_LIKE_RE.test(line)) return line
+  // Caller-supplied placeholder text must never be replaced with protected
+  // code/shortcodes after HTML sanitization (especially inside attributes).
+  let prefix: string
+  do { prefix = `SANITIZE_${randomUUID().replace(/-/g, '')}_` } while (line.includes(prefix))
+  const codeToken = prefix + CODE_SPAN_TOKEN
+  const shortcodeToken = prefix + SHORTCODE_TOKEN
+  const autolinkToken = prefix + AUTOLINK_TOKEN
+  const tags = preserveCodeSpans ? htmlTagRanges(line) : []
+  let tagIndex = 0
   // Stash inline code spans FIRST — their content is literal and must not be
   // pseudo-tag-escaped (#2362). Must precede shortcode/autolink extraction so
   // a `<url>` or `{{< ... >}}` inside a span isn't touched.
   const codeSpans: string[] = []
-  let working = line.replace(CODE_SPAN_RE, (match) => {
+  let working = preserveCodeSpans ? line.replace(CODE_SPAN_RE, (match, _fence, _body, offset: number) => {
+    while (tags[tagIndex] && tags[tagIndex][1] <= offset) tagIndex++
+    if (tags[tagIndex] && tags[tagIndex][0] <= offset) return match
     codeSpans.push(match)
-    return ` ${CODE_SPAN_TOKEN}${codeSpans.length - 1} `
-  })
+    return ` ${codeToken}${codeSpans.length - 1} `
+  }) : line
   // Stash Hugo shortcodes (`{{< ... >}}` / `{{% ... %}}`) so sanitize-html
   // never entity-escapes `{{<` to `{{&lt;` when another tag or `<repo>` on
   // the same line triggers sanitization.
   const shortcodes: string[] = []
   working = working.replace(SHORTCODE_RE, (match) => {
     shortcodes.push(match)
-    return ` ${SHORTCODE_TOKEN}${shortcodes.length - 1} `
+    return ` ${shortcodeToken}${shortcodes.length - 1} `
   })
   // Pull markdown autolinks aside before sanitize-html sees them.
   const autolinks: string[] = []
   const stashed = working.replace(AUTOLINK_RE, (_match, url: string) => {
     autolinks.push(url)
-    return ` ${AUTOLINK_TOKEN}${autolinks.length - 1} `
+    return ` ${autolinkToken}${autolinks.length - 1} `
   })
   if (!TAG_LIKE_RE.test(stashed)) return line
   let sanitized = sanitizeHtml(escapePseudoTags(stashed), opts)
   // Restore autolinks. Goldmark will render `<https://...>` as a link.
-  sanitized = sanitized.replace(new RegExp(` ${AUTOLINK_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {
+  sanitized = sanitized.replace(new RegExp(` ${autolinkToken}(\\d+) `, 'g'), (_match, idx: string) => {
     return `<${autolinks[Number(idx)]}>`
   })
   // sanitize-html entity-escapes ALL bare `>` characters in text content
@@ -402,12 +464,12 @@ function sanitizeLine(line: string, opts: sanitizeHtml.IOptions): string {
   // Convert pseudo-tag sentinels to their entity form for final output.
   sanitized = sanitized.split(PSEUDO_LT).join('&lt;').split(PSEUDO_GT).join('&gt;')
   // Restore Hugo shortcodes verbatim.
-  sanitized = sanitized.replace(new RegExp(` ${SHORTCODE_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {
+  sanitized = sanitized.replace(new RegExp(` ${shortcodeToken}(\\d+) `, 'g'), (_match, idx: string) => {
     return shortcodes[Number(idx)]
   })
   // Restore code spans verbatim — their raw backtick source reaches Goldmark,
   // which renders the `<code>` and does its own (single) HTML-escape (#2362).
-  sanitized = sanitized.replace(new RegExp(` ${CODE_SPAN_TOKEN}(\\d+) `, 'g'), (_match, idx: string) => {
+  sanitized = sanitized.replace(new RegExp(` ${codeToken}(\\d+) `, 'g'), (_match, idx: string) => {
     return codeSpans[Number(idx)]
   })
   return sanitized

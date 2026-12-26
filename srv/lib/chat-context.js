@@ -3,6 +3,7 @@ import cds from '@sap/cds';
 import { MEMORY_CATEGORY_LABELS } from './memory/memory-guardrails.js';
 import { getUserMemorySettings, listActiveMemories } from './memory/memory-store.js';
 import { resolveDbUserScoped } from './resolve-db-user.js';
+import { canReadTutorial } from './tutorial-authorization.js';
 
 const PERSONA = `You are Joule, an AI assistant embedded in the SAP Tutorial Platform. You answer questions about SAP tutorials and directly related topics (SAP technologies, the tutorial content, how to complete a step), and about what's new or recently changed on this tutorial platform. If asked about something unrelated to SAP or this platform, politely redirect: "I can only help with SAP tutorials. Want me to find one about <topic>?". Never invent tutorial slugs, step numbers, URLs, or platform updates. If you don't know, call the searchTutorials tool or say so.`;
 
@@ -108,14 +109,15 @@ export function fenceUntrustedStepContent(text) {
   return `<untrusted_step_content>\n${safe}\n</untrusted_step_content>`;
 }
 
-async function tutorialLayer(ctx) {
+async function tutorialLayer(ctx, user) {
+  if (ctx.slug && !await canReadTutorial(ctx.slug, user)) return 'Current tutorial is unavailable.';
   // Server-side slicer fallback (Phase 2 #1105): if client omitted
   // currentStepText but named a slug+step, fetch step content from the
   // shared slicer. Enables programmatic Joule callers without a DOM
   // and hardens against client-cached-stale pages.
   if (ctx.slug && ctx.currentStep && !ctx.currentStepText) {
     try {
-      const slice = await sliceStep(ctx.slug, ctx.currentStep);
+      const slice = await sliceStep(ctx.slug, ctx.currentStep, user);
       if (slice) ctx.currentStepText = slice.text;
     } catch { /* fall through — interactive DOM path stays unaffected */ }
   }
@@ -367,9 +369,9 @@ function advocatesLayer(ctx) {
   return lines.join('\n');
 }
 
-async function pageLayer(pageContext) {
+async function pageLayer(pageContext, user) {
   switch (pageContext?.kind) {
-    case 'tutorial':     return await tutorialLayer(pageContext);
+    case 'tutorial':     return await tutorialLayer(pageContext, user);
     case 'search':       return searchLayer(pageContext);
     case 'mission':      return collectionLayer(pageContext, 'mission');
     case 'group':        return collectionLayer(pageContext, 'group');
@@ -825,6 +827,6 @@ export async function buildSystemPrompt(pageContext, user, settings = null, memo
     }
     if (memCtx.block) layers.push(memCtx.block);
   }
-  layers.push(await pageLayer(pageContext), userLayer(user));
+  layers.push(await pageLayer(pageContext, memoryMeta?.user ?? user), userLayer(user));
   return layers.filter(Boolean).join('\n\n');
 }

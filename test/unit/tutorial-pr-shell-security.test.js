@@ -1,0 +1,22 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { parse } from 'yaml';
+
+describe('tutorial PR branch metadata', () => {
+  const workflow = parse(readFileSync('.github/workflows/tutorial-pr.yml.template', 'utf8'));
+  const step = workflow.jobs['pr-qa-and-rules'].steps.find(item => item.name === 'Commit sanitized rules.vr back to PR branch');
+
+  it('passes branch input as data and validates/quotes the refspec', () => {
+    expect(step.env.HEAD_REF).toBe('${{ github.event.pull_request.head.ref }}');
+    expect(step.run).toContain('git check-ref-format --branch "$HEAD_REF"');
+    expect(step.run).toContain('git push origin "HEAD:${HEAD_REF}"');
+    expect(step.run).not.toContain('${{');
+  });
+
+  it('supports valid Git branch names containing shell metacharacters', () => {
+    const result = spawnSync('git', ['check-ref-format', '--branch', 'review-$(id)'], { encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe('review-$(id)');
+  });
+});

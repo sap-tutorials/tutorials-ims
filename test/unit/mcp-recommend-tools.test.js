@@ -18,7 +18,7 @@
 //   - service.send() 3rd arg does NOT set req.user in CAP unit tests.
 //     Use cds.context = { user: new cds.User({id}) } before calling send().
 
-import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import path from 'node:path';
 import cds from '@sap/cds';
 import { gzipSync } from 'node:zlib';
@@ -204,6 +204,8 @@ describe('HomepageService recommendation MCP tools', () => {
 // ─────────────────────────────────────────────────────────────
 describe('SearchService anonymous get_tutorial_step', () => {
   let SearchService;
+  beforeEach(() => { cds.context = { user: new cds.User('anonymous') }; });
+  afterEach(() => { cds.context = undefined; });
 
   const FIXTURE_HTML = `
 <main class="tutorial-body">
@@ -226,7 +228,11 @@ describe('SearchService anonymous get_tutorial_step', () => {
 
     SearchService = await cds.serve('SearchService').from('./srv/search-service');
 
-    const { ContentManifest, ContentFiles } = cds.entities(NS);
+    const { ContentManifest, ContentFiles, Tutorials } = cds.entities(NS);
+    await INSERT.into(Tutorials).entries({
+      ID: 'anon-public-tutorial', slug: 'anon-tut', title: 'Anonymous tutorial',
+      status: 'ACTIVE', visibility: 'LISTED'
+    });
     // ContentManifest.version is Integer; status must be 'ACTIVE' for slicer to find it.
     await INSERT.into(ContentManifest).entries({ version: 8888, status: 'ACTIVE' });
     // ContentFiles.content is LargeBinary (gzipped HTML); sourceContent carries the
@@ -240,7 +246,8 @@ describe('SearchService anonymous get_tutorial_step', () => {
   });
 
   it('returns per-step markdown by default without authentication (anonymous access)', async () => {
-    // Call without any cds.context user — @requires:'any' means no auth needed.
+    // Explicit anonymous context: @requires:'any' needs no login, and public
+    // catalogue metadata grants the read without a privileged test principal.
     const result = await SearchService.send('get_tutorial_step', { slug: 'anon-tut', stepNumber: 1 });
     expect(result).toBeTruthy();
     expect(result.contentFormat).toBe('markdown');
@@ -265,6 +272,17 @@ describe('SearchService anonymous get_tutorial_step', () => {
     await expect(
       SearchService.send('get_tutorial_step', { slug: 'does-not-exist', stepNumber: 1 })
     ).rejects.toMatchObject({ code: 404 });
+  });
+
+  it.each(['markdown', 'html'])('denies uncatalogued content to anonymous callers (%s)', async format => {
+    const { ContentFiles } = cds.entities(NS);
+    const slug = `anon-uncatalogued-${format}`;
+    await INSERT.into(ContentFiles).entries({
+      version: 8888, slug, content: gzipSync(Buffer.from(FIXTURE_HTML)),
+      sourceContent: gzipSync(Buffer.from(FIXTURE_MD)), mimeType: 'text/html'
+    });
+    await expect(SearchService.send('get_tutorial_step', { slug, stepNumber: 1, format }))
+      .rejects.toMatchObject({ code: 404 });
   });
 
   it('rejects missing slug with 400', async () => {

@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { safeFetch } from './safe-fetch.js';
 
 export const TIMEOUT_MS = 5000;
 export const CONCURRENCY = 4;
@@ -19,7 +20,7 @@ export const DEFAULT_PUBLIC_BASE_URL = 'https://developers.sap.com';
 // Node's fetch() throws TypeError on a relative URL; before this resolution
 // every internal shelf / For-You link was caught → falsely reported BROKEN.
 export function toAbsoluteUrl(url, baseUrl) {
-  if (!url) return null;
+  if (typeof url !== 'string' || !url) return null;
   if (/^https?:\/\//i.test(url)) return url;
   if (url.startsWith('/')) return `${String(baseUrl).replace(/\/+$/, '')}${url}`;
   return null;
@@ -43,20 +44,38 @@ export async function resolvePublicBaseUrl(db) {
 
 export async function checkOne(url, slowThresholdMs) {
   const started = Date.now();
+  let res;
+  const cancelBody = async response => {
+    try { await response?.body?.cancel(); } catch { /* best effort */ }
+  };
+  const request = method => safeFetch(url, {
+    allowedProtocols: ['https:', 'http:'],
+    timeoutMs: TIMEOUT_MS,
+    fetchInit: { method },
+    fetchImpl: async (target, init) => {
+      const response = await fetch(target, init);
+      // The guard follows redirects manually; none of their bodies are used.
+      if (response.status >= 300 && response.status < 400) await cancelBody(response);
+      return response;
+    },
+  });
   try {
-    let res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await request('HEAD');
     // Fall back to GET when the server rejects HEAD. 405/501 are the standard
     // "method not allowed / not implemented" codes, but some servers (e.g.
     // cockpit.btp.cloud.sap via Akamai) return 403 on HEAD while serving 200
     // on GET — treat those the same way.
     if (!res.ok && (res.status === 405 || res.status === 501 || res.status === 403)) {
-      res = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      await cancelBody(res);
+      res = await request('GET');
     }
     const elapsed = Date.now() - started;
     if (!res.ok) return 'BROKEN';
     return elapsed > slowThresholdMs ? 'SLOW' : 'OK';
   } catch {
     return 'BROKEN';
+  } finally {
+    await cancelBody(res);
   }
 }
 

@@ -8,6 +8,7 @@
     "node": "^22.24.0"
   },
   "scripts": {
+    "postinstall": "node scripts/apply-domutils-compat.cjs",
     "start": "cds-serve"
   },
   "dependencies": {
@@ -56,6 +57,11 @@
     }
   },
   "overrides": {
+    "parse5": "8.1.1",
+    "parse5-parser-stream": "8.1.1",
+    "parse5-htmlparser2-tree-adapter": "8.0.2",
+    "domutils": "4.1.2",
+    "css-what": "8.1.0",
     "follow-redirects@^1": "1.16.3",
     "undici@^6": "6.29.2",
     "undici@^7": "7.30.5",

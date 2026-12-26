@@ -211,6 +211,13 @@ describe('classifyChangedFiles', () => {
     });
   });
 
+  it.each(['.gitleaks.toml', '.gitleaksignore'])('runs scanner-related test scopes for %s changes', file => {
+    expect(activeScopes([file])).toEqual({
+      runFull: false,
+      active: ['cap', 'scripts'],
+    });
+  });
+
   it('isolates standalone frontend sub-projects and skills', () => {
     expect(activeScopes(['app/explore/src/App.vue'])).toEqual({
       runFull: false,

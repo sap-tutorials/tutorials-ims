@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { stripDangerousHtml } from '../parsers/sanitize-html.js'
+import MarkdownIt from 'markdown-it'
+import * as cheerio from 'cheerio'
 
 describe('stripDangerousHtml', () => {
   it('removes script tags AND their text content (#140)', () => {
@@ -9,6 +11,63 @@ describe('stripDangerousHtml', () => {
     // is better.
     const input = 'Hello <script>alert("xss")</script> world'
     expect(stripDangerousHtml(input)).toBe('Hello  world')
+  })
+
+  it.each([
+    '<script\n>window.__SECURITY_TEST__=42</script\n>',
+    '<ScRiPt\r\n type="text/javascript"\r\n>window.__SECURITY_TEST__=42</ScRiPt\r\n>',
+    '<script>\nwindow.__SECURITY_TEST__=42\n</script>',
+  ])('removes complete multiline script elements', (input) => {
+    expect(stripDangerousHtml(input)).toBe('')
+  })
+
+  it('sanitizes multiline HTML attributes and preserves safe structure', () => {
+    const out = stripDangerousHtml('<div\n class="note"\n onclick="alert(1)">\nhello\n</div>')
+    expect(out).toBe('<div class="note">\nhello\n</div>')
+    expect(stripDangerousHtml('<a\n href="javascript:alert(1)">click</a>')).toBe('<a>click</a>')
+  })
+
+  it('preserves multiline script examples only inside literal code fences/spans', () => {
+    const script = '<script\n>example</script\n>'
+    expect(stripDangerousHtml('```html\n' + script + '\n```')).toBe('```html\n' + script + '\n```')
+    expect(stripDangerousHtml('`' + script + '`')).toBe('`' + script + '`')
+  })
+
+  it('does not reconstruct an incomplete HTML tag across a code fence', () => {
+    const out = stripDangerousHtml('<script\n```html\n>window.__SECURITY_TEST__=42</script>\n```')
+    expect(out).not.toMatch(/^<script/)
+  })
+
+  it.each([
+    '<div>\n`<script>window.__SECURITY_TEST__=42</script>`\n</div>',
+    '<div>\n```html\n<script>window.__SECURITY_TEST__=42</script>\n```\n</div>',
+  ])('does not mistake backticks in raw HTML blocks for literal Markdown', input => {
+    const output = stripDangerousHtml(input)
+    expect(output).not.toContain('<script')
+    expect(output).not.toContain('window.__SECURITY_TEST__')
+  })
+
+  it('does not protect backticks inside raw HTML attributes', () => {
+    const input = 'Text <span title="`" onmouseover="alert(1)//`">Click</span>'
+    const output = stripDangerousHtml(input)
+    const $ = cheerio.load(new MarkdownIt({ html: true }).render(output))
+    expect($('[onmouseover]')).toHaveLength(0)
+  })
+
+  it('cannot substitute a caller-controlled token into an HTML attribute', () => {
+    const input = 'Text <span title=" CODESPAN0 ">Click</span> `" onmouseover=alert(1)//`'
+    const output = stripDangerousHtml(input)
+    const $ = cheerio.load(new MarkdownIt({ html: true }).render(output))
+    expect($('[onmouseover]')).toHaveLength(0)
+    expect($('span').attr('title')).toBe(' CODESPAN0 ')
+  })
+
+  it('preserves placeholder-like text and stable output without leaking internal tokens', () => {
+    const input = 'Text <b> CODESPAN0 HUGOSHORTCODE0 AUTOLINK0 </b> `<MyApp />`'
+    const output = stripDangerousHtml(input)
+    expect(output).toBe(input)
+    expect(stripDangerousHtml(input)).toBe(output)
+    expect(output).not.toContain('SANITIZE_')
   })
 
   it('removes iframe with off-allowlist host (#140 regression guard)', () => {
@@ -381,6 +440,20 @@ describe('stripDangerousHtml', () => {
       // allowedSchemesAppliedToAttributes.
       const input = '<iframe src="javascript:alert(1)"></iframe>'
       expect(stripDangerousHtml(input)).toBe('')
+    })
+
+    it.each([
+      'javascript://www.youtube.com/%0Aparent.__SECURITY_TEST__=42',
+      'java&#115;cript://www.youtube.com/%0Aparent.__SECURITY_TEST__=42',
+      'http://www.youtube.com/embed/example',
+    ])('rejects unsafe iframe transport even when the hostname is allowlisted: %s', src => {
+      expect(stripDangerousHtml(`<iframe src="${src}"></iframe>`)).toBe('')
+    })
+
+    it('does not let an author override the validated lazy iframe URL', () => {
+      const out = stripDangerousHtml('<iframe src="https://www.youtube.com/embed/example" data-src="javascript:alert(1)"></iframe>')
+      expect(out).toContain('data-src="https://www.youtube.com/embed/example"')
+      expect(out).not.toContain('javascript:')
     })
 
     it('preserves pseudo-tag handling for unknown <iframe-like-thing> (spec 10)', () => {

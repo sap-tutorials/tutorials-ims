@@ -3,3 +3,11 @@
 # fingerprints do not suppress findings in later commits or other locations.
 f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/profile.dev.json:generic-api-key:17
 f36c1fea42df905a9b03218122a4ed061cb67a13:worker/credential-rotation/src/config.mjs:generic-api-key:27
+# Historical JSDoc PEM armor in a test that generates its keys at runtime.
+# This exact finding is not a key; later credentials in the same file still scan.
+efe195ce959fb759771aaee7ce1ec453ac1127f2:test/unit/github-app-token.test.js:private-key:57
+# Gitleaks 8.21.2 also matches this historical single-line PEM armor comment.
+# Its MIIEp... body is an ellipsis, not key material.
+5a6dedf4345733040e9148dd503b6a62ed5a2b4c:test/unit/github-app-token.test.js:private-key:93
+# Historical mocked credential-store binding: the PEM body is literally MOCK.
+be98082456e01bfa3c6afd8aad02f06496e5a1cb:docs/superpowers/plans/2026-06-20-issue-465-encrypted-secrets-credstore.md:private-key:1223

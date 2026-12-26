@@ -184,7 +184,7 @@ export async function handleGetTutorialStep(req) {
       }
     }
     if (format === 'html') {
-      const slice = await sliceStep(lcSlug, stepNumber);
+      const slice = await sliceStep(lcSlug, stepNumber, req.user);
       if (!slice) return req.reject(404, 'step not found');
       return {
         slug: lcSlug,
@@ -197,7 +197,7 @@ export async function handleGetTutorialStep(req) {
       };
     }
 
-    const slice = await sliceStepMarkdown(lcSlug, stepNumber, variants);
+    const slice = await sliceStepMarkdown(lcSlug, stepNumber, variants, req.user);
     if (!slice) return req.reject(404, 'step not found');
     const result = {
       slug: lcSlug,

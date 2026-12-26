@@ -56,8 +56,6 @@ const IGNORED_EXACT_FILES = new Set([
   'LICENSE',
   'REUSE.toml',
   '.gitignore',
-  '.gitleaks.toml',
-  '.gitleaksignore',
   '.env.example',
   '.mcp.json.example',
   'deploy-watcher.yaml',
@@ -152,6 +150,9 @@ const CAP_AND_SCRIPTS_PREFIXES = [
 ];
 
 const CAP_AND_SCRIPTS_EXACT_FILES = new Set([
+  // Scanner configuration is read by CAP-scoped workflow tests and scripts.
+  '.gitleaks.toml',
+  '.gitleaksignore',
   'mta-mcp.yaml',
   'mta-sage.yaml',
   'xs-security.json',

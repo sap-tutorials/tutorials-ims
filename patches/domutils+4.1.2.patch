@@ -1,0 +1,20 @@
+diff --git a/node_modules/domutils/dist/index.js b/node_modules/domutils/dist/index.js
+--- a/node_modules/domutils/dist/index.js
++++ b/node_modules/domutils/dist/index.js
+@@ -5,4 +5,6 @@
+ export * from "./querying.js";
+ export * from "./stringify.js";
+ export * from "./traversal.js";
++// Compatibility with Cheerio 1 / css-select 5's DOM adapter surface.
++export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";
+ //# sourceMappingURL=index.js.map
+diff --git a/node_modules/domutils/dist/index.d.ts b/node_modules/domutils/dist/index.d.ts
+--- a/node_modules/domutils/dist/index.d.ts
++++ b/node_modules/domutils/dist/index.d.ts
+@@ -5,4 +5,6 @@
+ export * from "./querying.js";
+ export * from "./stringify.js";
+ export * from "./traversal.js";
++// Compatibility with Cheerio 1 / css-select 5's DOM adapter surface.
++export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";
+ //# sourceMappingURL=index.d.ts.map

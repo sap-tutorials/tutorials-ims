@@ -391,6 +391,12 @@ export default class DeveloperService extends cds.ApplicationService {
       return { completedSteps, points, badges: [] };
     });
 
+    // Enforce PAT scope at the service boundary for both legacy and curated
+    // actions, regardless of OData/MCP transport or internal delegation.
+    this.before(['completeStep', 'resetTutorialProgress', 'complete_step', 'reset_tutorial_progress'], req => {
+      mcpDev.assertPatWriteScope(req);
+    });
+
     this.on('completeStep', async (req) => {
       const sapId = resolveUserSapId(req.user) || req.user.attr?.dbUserId;
       return doCompleteStep(sapId, req.data.slug, req.data.stepNumber, req, req.user?.tokenSource ?? null);

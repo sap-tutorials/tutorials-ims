@@ -59,7 +59,8 @@ describe('tutorial-step-slicer', () => {
     cds.env.requires.caching = { impl: 'cds-caching', namespace: 'slicer-test', store: 'memory' };
     await cds.connect.to('caching');
 
-    const { ContentManifest, ContentFiles } = cds.entities(NS);
+    const { ContentManifest, ContentFiles, Tutorials } = cds.entities(NS);
+    await INSERT.into(Tutorials).entries({ ID: 'slicer-public', slug: 'hello-cap', title: 'Hello CAP', status: 'ACTIVE' });
     await INSERT.into(ContentManifest).entries({
       version: 1, status: 'ACTIVE'
     });
@@ -109,6 +110,53 @@ describe('tutorial-step-slicer', () => {
 
   it('returns null for an unknown slug', async () => {
     expect(await sliceStep('no-such-slug', 1)).toBeNull();
+  });
+
+  it('authorizes HTML, markdown, and step-list reads before shared cache hits', async () => {
+    const { Tutorials, ContentFiles } = cds.entities(NS);
+    await INSERT.into(Tutorials).entries({ ID: 'slicer-private', slug: 'secret-cap', title: 'Secret CAP', status: 'ACTIVE', visibility: 'ROLE_GATED' });
+    await INSERT.into(ContentFiles).entries({ version: 1, slug: 'secret-cap', mimeType: 'text/html',
+      content: gzipSync(Buffer.from(FIXTURE_HTML)), sourceContent: gzipSync(Buffer.from(FIXTURE_MD)) });
+    const author = new cds.User({ id: 'author', roles: ['Tutorial.PreRelease'] });
+    const reader = new cds.User({ id: 'ordinary', roles: ['authenticated-user'] });
+    expect(await sliceStep('secret-cap', 1, reader)).toBeNull();
+    expect(await sliceStepMarkdown('secret-cap', 1, undefined, reader)).toBeNull();
+    expect(await sliceStep('secret-cap', 1, author)).not.toBeNull();
+    expect(await sliceStepMarkdown('secret-cap', 1, undefined, author)).not.toBeNull();
+    expect(await sliceAllSteps('secret-cap', author)).toHaveLength(3);
+    // The authorized reads warmed both shared caches; neither can grant access.
+    expect(await sliceStep('secret-cap', 1, reader)).toBeNull();
+    expect(await sliceStepMarkdown('secret-cap', 1, undefined, reader)).toBeNull();
+    expect(await sliceAllSteps('secret-cap', reader)).toBeNull();
+    expect(await sliceStep('secret-cap', 1, new cds.User('anonymous'))).toBeNull();
+  });
+
+  it('rechecks visibility after a public cache entry becomes role-gated', async () => {
+    const { Tutorials } = cds.entities(NS);
+    const reader = new cds.User('anonymous');
+    await sliceStep('hello-cap', 1, reader);
+    await sliceStepMarkdown('hello-cap', 1, undefined, reader);
+    try {
+      await UPDATE(Tutorials).where({ slug: 'hello-cap' }).set({ visibility: 'ROLE_GATED' });
+      expect(await sliceStep('hello-cap', 1, reader)).toBeNull();
+      expect(await sliceStepMarkdown('hello-cap', 1, undefined, reader)).toBeNull();
+    } finally {
+      await UPDATE(Tutorials).where({ slug: 'hello-cap' }).set({ visibility: 'UNLISTED' });
+    }
+    expect(await sliceStep('hello-cap', 1, reader)).not.toBeNull();
+  });
+
+  it('does not put restricted fallback or client-supplied tutorial text into Joule prompts', async () => {
+    const { buildSystemPrompt } = await import('../../srv/lib/chat-context.js');
+    const reader = new cds.User('anonymous');
+    const context = { kind: 'tutorial', slug: 'secret-cap', title: 'Secret title', currentStep: 1 };
+    const fallback = await buildSystemPrompt({ ...context }, reader);
+    expect(fallback).not.toContain('Install CAP');
+    expect(fallback).not.toContain('Secret title');
+    const supplied = await buildSystemPrompt({ ...context, currentStepText: 'Private client body' }, reader);
+    expect(supplied).not.toContain('Private client body');
+    const author = new cds.User({ id: 'author', roles: ['Tutorial.PreRelease'] });
+    expect(await buildSystemPrompt({ ...context }, author)).toContain('Install CAP');
   });
 
   it('sliceAllSteps returns metadata only in order', async () => {
