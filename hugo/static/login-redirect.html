@@ -5,13 +5,21 @@
   <title>Redirecting...</title>
   <script>
     (function() {
-      var params = new URLSearchParams(window.location.search);
-      var returnTo = params.get('returnTo') || '/';
-      // Only allow relative paths (prevent open redirect)
-      if (returnTo.charAt(0) !== '/' || returnTo.startsWith('//')) {
-        returnTo = '/';
+      function sanitizeReturnTo(raw) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return '/';
+        if (/[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+        if (!/^\/(?!\/|\\|%2f|%5c)/i.test(raw)) return '/';
+        try {
+          var parsed = new URL(raw, window.location.origin);
+          if (parsed.origin !== window.location.origin) return '/';
+          if (/%5c/i.test(parsed.pathname)) return '/';
+          return parsed.pathname + parsed.search + parsed.hash;
+        } catch (e) {
+          return '/';
+        }
       }
-      window.location.replace(returnTo);
+      var params = new URLSearchParams(window.location.search);
+      window.location.replace(sanitizeReturnTo(params.get('returnTo')));
     })();
   </script>
 </head>

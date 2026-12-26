@@ -92,10 +92,25 @@
 <script>
   // Carry a safe relative returnTo through the IdP choice so the user lands
   // back where they started after auth. Mirrors login-redirect.html's
-  // open-redirect guard: only same-origin relative paths, never //host.
+  // open-redirect guard: only same-origin relative paths, never //host or /\host.
   (function () {
-    var rt = new URLSearchParams(window.location.search).get('returnTo');
-    if (!rt || rt.charAt(0) !== '/' || rt.startsWith('//')) return;
+    function sanitizeReturnTo(raw) {
+      if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return '/';
+      if (/[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+      if (!/^\/(?!\/|\\|%2f|%5c)/i.test(raw)) return '/';
+      try {
+        var parsed = new URL(raw, window.location.origin);
+        if (parsed.origin !== window.location.origin) return '/';
+        if (/%5c/i.test(parsed.pathname)) return '/';
+        return parsed.pathname + parsed.search + parsed.hash;
+      } catch (e) {
+        return '/';
+      }
+    }
+    var raw = new URLSearchParams(window.location.search).get('returnTo');
+    if (!raw) return;
+    var rt = sanitizeReturnTo(raw);
+    if (rt === '/' && raw !== '/') return;
     document.querySelectorAll('a[data-signin-idp]').forEach(function (a) {
       a.href += '&returnTo=' + encodeURIComponent(rt);
     });

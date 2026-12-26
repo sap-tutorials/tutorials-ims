@@ -95,4 +95,50 @@ describe('AdminService ChannelSubmissions moderation', () => {
       project.post(`/admin/ChannelSubmissions(${fakeId})/AdminService.reject`, { note: '' }, adminAuth),
     ).rejects.toMatchObject({ response: { status: 404 } });
   });
+
+  describe('#3613 approve URL allowlist enforcement', () => {
+    const unsafeUrls = [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      '//evil.com/phish',
+      'https://user:pass@evil.com/phish',
+    ];
+
+    test.each(unsafeUrls)('rejects approve ADD with unsafe url (%s) and keeps submission PENDING', async (badUrl) => {
+      const id = await seedSubmission({
+        kind: 'ADD',
+        proposed: JSON.stringify({ name: 'Unsafe Add', url: badUrl }),
+      });
+      await expect(
+        project.post(`/admin/ChannelSubmissions(${id})/AdminService.approve`, { note: 'nope' }, adminAuth),
+      ).rejects.toMatchObject({ response: { status: 400 } });
+      const { Channels, ChannelSubmissions } = cds.entities(NS);
+      const sub = await SELECT.one.from(ChannelSubmissions).where({ ID: id });
+      expect(sub.status).toBe('PENDING');
+      const ch = await SELECT.one.from(Channels).where({ name: 'Unsafe Add' });
+      expect(ch).toBeUndefined();
+    });
+
+    test.each(unsafeUrls)('rejects approve EDIT with unsafe feedUrl or relatedUrls (%s)', async (badUrl) => {
+      const chId = await seedChannel({ name: 'safe-orig', url: 'https://safe.example' });
+      const idFeed = await seedSubmission({
+        kind: 'EDIT',
+        targetChannel_ID: chId,
+        proposed: JSON.stringify({ feedUrl: badUrl }),
+      });
+      await expect(
+        project.post(`/admin/ChannelSubmissions(${idFeed})/AdminService.approve`, { note: '' }, adminAuth),
+      ).rejects.toMatchObject({ response: { status: 400 } });
+
+      const idRel = await seedSubmission({
+        kind: 'EDIT',
+        targetChannel_ID: chId,
+        proposed: JSON.stringify({ relatedUrls: ['https://safe.example/1', badUrl] }),
+      });
+      await expect(
+        project.post(`/admin/ChannelSubmissions(${idRel})/AdminService.approve`, { note: '' }, adminAuth),
+      ).rejects.toMatchObject({ response: { status: 400 } });
+    });
+  });
 });
