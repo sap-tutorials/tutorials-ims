@@ -211,3 +211,5 @@ srv-sage/lib/parsers.bundle.mjs
 
 # Generated CommonJS GitHub App engine (scripts/bundle-shared.cjs).
 approuter/lib/github-app-token.cjs
+# Generated shared proxy-chain attribution engine (MTA AppRouter packaging).
+approuter/lib/trusted-client-ip.cjs

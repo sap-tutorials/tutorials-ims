@@ -6,9 +6,10 @@
 
 let mod;
 try {
-  mod = await import('@tutorials/core/naming-queries.js');
+  mod = await import('../../../packages/core/naming-queries.js');
 } catch {
-  mod = await import('../_shared/core.bundle.mjs');
+  try { mod = await import('@tutorials/core/naming-queries.js'); }
+  catch { mod = await import('../_shared/core.bundle.mjs'); }
 }
 
 export const {

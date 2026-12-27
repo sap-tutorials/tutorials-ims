@@ -15,6 +15,8 @@ export { getNextLegacyId, resetCounters } from './legacy-id.js';
 export * from './provider-principal.js';
 export * from './principal-registry.js';
 export * from './principal-policy.js';
+export { trustedClientIp } from './trusted-client-ip.cjs';
+export { reserveAnonymousEmbedding } from './anonymous-embedding-budget.js';
 
 // Moved in Task 6 — re-export public surface; skip test-helper duplicates.
 // secret-resolver.js

@@ -81,27 +81,21 @@ export function _resetForTest() {
 // Express /search mount) so it covers BOTH the OData /search invocation AND the
 // MCP /mcp/search tool call uniformly, without throttling the cheaper anon tools.
 // Reuses the DB-backed SearchSettings budget (resolveSearchSettings, 5s cache);
-// counter resets on rebuild within the cache window, matching the /search mount.
+// Refresh policy without replacing live counters.
 const SEM_LIMITER_TTL_MS = 5_000;
 
 async function getSemanticLimiter() {
   const now = Date.now();
   if (_cacheStore.semLimiter && (now - _cacheStore.semLimiterAt) < SEM_LIMITER_TTL_MS) return _cacheStore.semLimiter;
   const { rateLimitMax, rateLimitWindowMs } = await resolveSearchSettings();
-  _cacheStore.semLimiter = createIpRateLimiter({ windowMs: rateLimitWindowMs, max: rateLimitMax });
+  _cacheStore.semLimiter ??= createIpRateLimiter();
+  _cacheStore.semLimiter.configure({ windowMs: rateLimitWindowMs, max: rateLimitMax });
   _cacheStore.semLimiterAt = now;
   return _cacheStore.semLimiter;
 }
 
-// Derive the originating client IP from the leftmost X-Forwarded-For entry
-// (BTP Gorouter strips client-supplied XFF before AppRouter), falling back to
-// req.ip. MCP invocations may carry no Express request — those share one 'anon'
-// bucket, which still bounds the expensive path.
 function clientIpOf(req) {
-  const httpReq = req.http?.req;
-  const xff = String(httpReq?.headers?.['x-forwarded-for'] || '')
-    .split(',').map((s) => s.trim()).filter(Boolean);
-  return xff[0] || httpReq?.ip || 'anon';
+  return clientIpFrom(req);
 }
 
 // #1171: Resolve the community-overlap rank weight. Admin-editable

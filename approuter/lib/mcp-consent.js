@@ -42,6 +42,8 @@ const crypto = require('node:crypto')
 const { EncryptJWT, jwtDecrypt } = require('jose')
 const { resolveSecret } = require('./credstore-secret')
 const { createCodeStore } = require('./github-oidc-code-store')
+const { resolveTrustedBaseUrl } = require('./trusted-base-url')
+const { allowOAuth } = require('./oauth-rate-limit')
 
 const BASE = '/mcp-oauth'
 const AUTHORIZE_PATH = `${BASE}/authorize`
@@ -185,21 +187,52 @@ function allowedRedirectUri(uri, { allowPortZero = false } = {}) {
   return false
 }
 
-// Externally-visible base URL of this approuter, from the inbound request —
-// honors CF's x-forwarded-proto/host. Validated as a clean http(s) origin.
+// Resolve only explicitly trusted public origins; never mint OAuth state from
+// an arbitrary Host/X-Forwarded-Host (including unpinned local preview mode).
 function resolveBaseUrl(req) {
-  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim().toLowerCase()
-  const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim()
-  if (!host || (proto !== 'https' && proto !== 'http')) return null
+  const result = resolveTrustedBaseUrl(req)
+  // OAuth issuers must be configured, even outside CF. Local fixtures explicitly
+  // allow their hosts rather than enabling the helper's unpinned preview mode.
+  return result.trusted ? result.baseUrl : null
+}
+
+async function rate(req, tier, identity) {
+  let allowed
+  try { allowed = await allowOAuth(module.exports.consentStore, req, new URL(req.url, 'https://unused.invalid').pathname, tier, identity) }
+  catch { throw new HttpError(503, 'temporarily_unavailable', 'rate limiter unavailable') }
+  if (!allowed) throw new HttpError(429, 'rate_limit_exceeded')
+}
+
+function tokenIdentity(ctx) {
+  // Tokens came from IAS over the authenticated upstream channel and are now
+  // inside our verified envelope. Prefer the subject, never a request assertion.
   try {
-    const u = new URL(`${proto}://${host}`)
-    if (u.username || u.password || u.pathname !== '/' || u.search || u.hash || u.host.toLowerCase() !== host.toLowerCase()) {
-      return null
+    const claims = JSON.parse(Buffer.from(ctx.idp_tokens.id_token.split('.')[1], 'base64url').toString())
+    if (typeof claims.sub === 'string' && claims.sub.length <= 255 && claims.sub) return iasIssuer() + ':' + ctx.client_id + ':' + claims.sub
+  } catch {}
+  return iasIssuer() + ':' + ctx.client_id + ':' + sha256Base64url(ctx.idp_tokens.id_token || ctx.jti)
+}
+
+async function brokerTokenResponse(t, ctx, baseUrl) {
+  const response = tokenResponse(t)
+  if (t.refresh_token !== undefined) {
+    if (typeof t.refresh_token !== 'string' || !t.refresh_token ||
+        Buffer.byteLength(t.refresh_token, 'utf8') > MAX_TOKEN_LEN) {
+      throw new HttpError(502, 'server_error', 'invalid upstream refresh token')
     }
-    return u.origin
-  } catch {
-    return null
+    const refreshToken = 'mcp-rt.' + await sealState({
+      purpose: 'refresh', iss_origin: baseUrl, idp_issuer: iasIssuer(), client_id: ctx.client_id,
+      identity: ctx.identity || tokenIdentity(ctx), upstream_refresh_token: t.refresh_token,
+    }, 30 * 24 * 60 * 60)
+    const refreshForm = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: ctx.client_id })
+    // JSON escaping and JWE/base64 expansion can exceed the inbound limits even
+    // when the raw upstream credential fits. Never emit an unredeemable token.
+    if (refreshToken.length > MAX_TOKEN_LEN || Buffer.byteLength(refreshForm.toString(), 'utf8') > MAX_BODY_BYTES) {
+      throw new HttpError(502, 'server_error', 'invalid upstream refresh token')
+    }
+    response.refresh_token = refreshToken
   }
+  return response
 }
 
 function commonSecurityHeaders(referrerPolicy) {
@@ -309,7 +342,8 @@ async function sealState(payload, ttlS = CODE_TTL_S) {
 }
 
 async function openState(token) {
-  if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LEN) {
+  if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LEN ||
+      !/^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
     throw new Error('invalid state token')
   }
   const key = await stateKey()
@@ -530,6 +564,7 @@ function contextValidForOrigin(ctx, baseUrl) {
 
 // ── endpoint handlers ────────────────────────────────────────────────────────
 async function handleAuthorize(req, res, baseUrl, url) {
+  await rate(req, 'unverified')
   const q = url.searchParams
   const redirectUri = q.get('redirect_uri')
   const state = q.get('state')
@@ -600,6 +635,8 @@ async function handleConsent(req, res, baseUrl) {
     }
   }
 
+  await rate(req, 'verified', ctx.client_id + ':' + ctx.browser_hash)
+
   if (!await consumeMarker(params.txn, `${baseUrl}/consent`)) {
     return sendJson(res, 400, { error: 'invalid_grant', error_description: 'transaction expired or already used' })
   }
@@ -658,6 +695,7 @@ async function handleCallback(req, res, baseUrl, url) {
     return sendJson(res, 403, { error: 'invalid_request', error_description: 'browser binding mismatch' })
   }
 
+  await rate(req, 'verified', ctx.client_id + ':' + ctx.browser_hash)
   if (!await consumeMarker(rawState, `${baseUrl}/callback`)) {
     return sendJson(res, 400, { error: 'invalid_grant', error_description: 'state expired or already used' })
   }
@@ -705,6 +743,7 @@ async function handleCallback(req, res, baseUrl, url) {
 // existing tutorials-identity public PKCE client_id (resolveIasClientId) after
 // validating every requested redirect_uri against the loopback/allowlist policy.
 async function handleRegister(req, res) {
+  await rate(req, 'unverified')
   let params
   try {
     params = await readJsonBody(req)
@@ -744,66 +783,81 @@ async function handleRegister(req, res) {
 }
 
 async function handleToken(req, res, baseUrl) {
+  // Caller validation failures debit the anonymous pool before responding.
+  // Once a verified refresh identity is admitted, upstream failures must not
+  // debit a shared peer/NAT pool or replace invalid_grant with a peer-limit 429.
+  const reject = async body => {
+    await rate(req, 'unverified')
+    return sendJson(res, 400, body)
+  }
   const params = await readFormBody(req)
 
   if (params.grant_type === 'refresh_token') {
     if (!params.refresh_token) {
-      return sendJson(res, 400, { error: 'invalid_request', error_description: 'refresh_token required' })
+      return reject({ error: 'invalid_request', error_description: 'refresh_token required' })
     }
     if (!params.client_id || !allowedClientId(params.client_id)) {
-      return sendJson(res, 400, { error: 'invalid_client', error_description: 'missing or unregistered client_id' })
+      return reject({ error: 'invalid_client', error_description: 'missing or unregistered client_id' })
     }
+    let ctx
+    try { ctx = await openState(params.refresh_token.startsWith('mcp-rt.') ? params.refresh_token.slice(7) : '') }
+    catch { return reject({ error: 'invalid_grant', error_description: 'invalid or expired broker refresh token; reauthorize' }) }
+    if (ctx.purpose !== 'refresh' || ctx.iss_origin !== baseUrl || ctx.idp_issuer !== iasIssuer() || ctx.client_id !== params.client_id ||
+        typeof ctx.identity !== 'string' || !ctx.identity || typeof ctx.upstream_refresh_token !== 'string' ||
+        !ctx.upstream_refresh_token || ctx.upstream_refresh_token.length > MAX_TOKEN_LEN) {
+      return reject({ error: 'invalid_grant' })
+    }
+    await rate(req, 'verified', ctx.identity)
     let t
     try {
       t = await module.exports.idpRefresh({
-        refreshToken: params.refresh_token,
-        clientId: params.client_id,
+        refreshToken: ctx.upstream_refresh_token,
+        clientId: ctx.client_id,
       })
     } catch (err) {
       return sendJson(res, 400, { error: 'invalid_grant', error_description: String(err.message || err) })
     }
-    return sendJson(res, 200, {
-      ...tokenResponse(t),
-      refresh_token: t.refresh_token || params.refresh_token,
-    })
+    return sendJson(res, 200, await brokerTokenResponse({ ...t,
+      refresh_token: t.refresh_token === undefined ? ctx.upstream_refresh_token : t.refresh_token }, ctx, baseUrl))
   }
 
   if (params.grant_type !== 'authorization_code') {
-    return sendJson(res, 400, { error: 'unsupported_grant_type' })
+    return reject({ error: 'unsupported_grant_type' })
   }
 
   let ctx
   try { ctx = await openState(params.code) } catch {
-    return sendJson(res, 400, { error: 'invalid_grant', error_description: 'invalid or expired code' })
+    return reject({ error: 'invalid_grant', error_description: 'invalid or expired code' })
   }
   if (ctx.purpose !== 'code' || !ctx.idp_tokens ||
       (ctx.iss_origin && ctx.iss_origin !== new URL(baseUrl).origin) ||
       !allowedRedirectUri(ctx.client_redirect_uri) ||
       (ctx.client_id && !allowedClientId(ctx.client_id))) {
-    return sendJson(res, 400, { error: 'invalid_grant' })
+    return reject({ error: 'invalid_grant' })
   }
 
   // Enforce redirect_uri and client_id binding BEFORE consuming the single-use code.
   if (params.redirect_uri !== undefined && params.redirect_uri !== ctx.client_redirect_uri) {
-    return sendJson(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' })
+    return reject({ error: 'invalid_grant', error_description: 'redirect_uri mismatch' })
   }
   if (params.client_id !== undefined) {
     if (!allowedClientId(params.client_id) || (ctx.client_id && params.client_id !== ctx.client_id)) {
-      return sendJson(res, 400, { error: 'invalid_grant', error_description: 'client_id mismatch' })
+      return reject({ error: 'invalid_grant', error_description: 'client_id mismatch' })
     }
   }
 
   // Verify the CLIENT's PKCE (client_code_challenge was captured at /authorize).
   if (!verifyPkce(params.code_verifier, ctx.client_code_challenge)) {
-    return sendJson(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' })
+    return reject({ error: 'invalid_grant', error_description: 'PKCE verification failed' })
   }
 
   if (!await consumeMarker(params.code, `${baseUrl}/token`)) {
-    return sendJson(res, 400, { error: 'invalid_grant', error_description: 'code expired or already used' })
+    return reject({ error: 'invalid_grant', error_description: 'code expired or already used' })
   }
+  await rate(req, 'verified', tokenIdentity(ctx))
 
   const t = ctx.idp_tokens
-  return sendJson(res, 200, tokenResponse(t))
+  return sendJson(res, 200, await brokerTokenResponse(t, ctx, baseUrl))
 }
 
 // Build the OAuth token response for the client. The Bearer the client will send to
@@ -820,7 +874,6 @@ function tokenResponse(t) {
 }
 
 async function dispatch(req, res, baseUrl, url) {
-  assertUniqueSearchParams(url.searchParams)
   const pathOnly = url.pathname
 
   const isGetEndpoint = pathOnly === AUTHORIZE_PATH || pathOnly === CALLBACK_PATH
@@ -828,26 +881,35 @@ async function dispatch(req, res, baseUrl, url) {
   if (!isGetEndpoint && !isPostEndpoint) {
     return sendJson(res, 404, { error: 'not_found' })
   }
+  await rate(req, 'backstop')
+  assertUniqueSearchParams(url.searchParams)
   if ((isGetEndpoint && req.method !== 'GET') || (isPostEndpoint && req.method !== 'POST')) {
     return sendJson(res, 405, { error: 'invalid_request', error_description: 'method not allowed' })
   }
 
-  const limit = pathOnly === AUTHORIZE_PATH ? 120 : pathOnly === REGISTER_PATH ? 60 : 240
-  let allowed
-  try {
-    allowed = await module.exports.consentStore.allow(pathOnly, baseUrl, 60, limit)
-  } catch {
-    return sendJson(res, 503, { error: 'temporarily_unavailable', error_description: 'rate limiter unavailable' })
-  }
-  if (!allowed) {
-    return sendJson(res, 429, { error: 'rate_limit_exceeded' }, { 'Retry-After': '60' })
-  }
-
-  if (pathOnly === AUTHORIZE_PATH) return await handleAuthorize(req, res, baseUrl, url)
-  if (pathOnly === CALLBACK_PATH) return await handleCallback(req, res, baseUrl, url)
-  if (pathOnly === CONSENT_PATH) return await handleConsent(req, res, baseUrl)
+  // Token validation owns its error accounting. In particular a verified IAS
+  // refresh failure is not anonymous traffic merely because its status is 400.
   if (pathOnly === TOKEN_PATH) return await handleToken(req, res, baseUrl)
-  return await handleRegister(req, res)
+
+  // Buffer only this small broker response so failures can be charged to the
+  // unverified pool without making an exhausted proxy bucket deny valid grants.
+  let response
+  const deferred = {
+    writeHead(status, headers) { response = { status, headers } },
+    end(body) { response.body = body },
+  }
+  try {
+    if (pathOnly === AUTHORIZE_PATH) await handleAuthorize(req, deferred, baseUrl, url)
+    else if (pathOnly === CALLBACK_PATH) await handleCallback(req, deferred, baseUrl, url)
+    else if (pathOnly === CONSENT_PATH) await handleConsent(req, deferred, baseUrl)
+    else await handleRegister(req, deferred)
+    if (response.status >= 400 && pathOnly !== AUTHORIZE_PATH && pathOnly !== REGISTER_PATH) await rate(req, 'unverified')
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode < 429) await rate(req, 'unverified')
+    throw error
+  }
+  res.writeHead(response.status, response.headers)
+  res.end(response.body)
 }
 
 // ── middleware entrypoint ────────────────────────────────────────────────────
@@ -869,13 +931,16 @@ function mcpConsentHandler(req, res, next) {
     return sendJson(res, 400, { error: 'invalid_request' })
   }
 
-  dispatch(req, res, baseUrl, url).catch((err) => {
+  dispatch(req, res, baseUrl, url).catch(async (err) => {
     if (err instanceof HttpError) {
+      if (err.statusCode < 429) {
+        try { await rate(req, 'unverified') } catch (rateError) { err = rateError }
+      }
       if (!res.headersSent) {
         sendJson(res, err.statusCode, {
           error: err.oauthError,
           ...(err.oauthDescription ? { error_description: err.oauthDescription } : {}),
-        })
+        }, err.statusCode === 429 ? { 'Retry-After': '60' } : undefined)
       }
       return
     }

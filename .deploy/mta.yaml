@@ -299,6 +299,8 @@ modules:
       commands:
         - npm install
         - node ../scripts/check-image-github-app-packaging.cjs
+        # OAuth admission uses the same explicit proxy-chain attribution as CAP.
+        - cp ../packages/core/trusted-client-ip.cjs lib/trusted-client-ip.cjs
         # cp -r is union, not sync — it ADDS files but never DELETES them. Renames in
         # any source directory would leave ghost files in approuter/static/ that ship
         # with every deploy until manually removed (caught Tom 2026-06-18 PR #405:

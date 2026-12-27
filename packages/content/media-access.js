@@ -1,10 +1,13 @@
 import cds from '@sap/cds';
 import { createRequire } from 'node:module';
+import { MAX_PUBLIC_MEDIA_BYTES } from './media-resource-budget.js';
 const { parseMediaUrl } = createRequire(import.meta.url)('./media-policy.cjs');
 
 function matchesCatalog(source, catalog) {
-  return catalog && source.owner === (catalog.owner || 'sap-tutorials') &&
-    source.repo === catalog.repo && source.ref === catalog.branch;
+  if (!catalog || typeof catalog.repo !== 'string' ||
+      catalog.owner != null && typeof catalog.owner !== 'string') return false;
+  return catalog && source.owner.toLowerCase() === (catalog.owner || 'sap-tutorials').toLowerCase() &&
+    source.repo.toLowerCase() === catalog.repo.toLowerCase() && source.ref === catalog.branch;
 }
 
 // Resolve eligibility before opening any stored attachment. URL/channel
@@ -18,6 +21,7 @@ export async function mediaAccess(sourceUrl, kind, store, { privateChannel = nul
   }
   const { Tutorials, RepoCatalog } = cds.entities('com.sap.developers.ims');
   const metadata = await store.head(sourceUrl);
+  const oversized = metadata.exists && Number.isFinite(metadata.byteSize) && metadata.byteSize > MAX_PUBLIC_MEDIA_BYTES;
   const tutorialFor = slug => slug
     ? SELECT.one.from(Tutorials).columns('slug', 'status', 'visibility').where({ slug }) : null;
   const tutorial = await tutorialFor(source.slug);
@@ -32,12 +36,14 @@ export async function mediaAccess(sourceUrl, kind, store, { privateChannel = nul
     const stored = metadata.exists && metadata.channel === 'qa' && metadata.slug === source.slug;
     if (!approved || (approved.owner || 'sap-tutorials') !== 'sap-tutorials' ||
         !stored && source.ref !== approved.branch) return { status: 403 };
+    if (oversized) return { status: 413 };
     return { status: 200, source, stored, allowPrivate: source.ref === approved.branch, mayPersist: !metadata.exists };
   }
   if (privateChannel === 'prerelease') {
     const parent = associated || tutorial;
     if (source.qa || parent?.visibility !== 'ROLE_GATED' || parent.status !== 'ACTIVE' ||
         !metadata.exists || metadata.channel !== 'prod' || metadata.slug !== parent.slug) return { status: 403 };
+    if (oversized) return { status: 413 };
     // Beta readers receive only assets already declared by publication. They
     // cannot borrow a repository token to fetch arbitrary source files.
     return { status: 200, source, stored: true, allowPrivate: false, mayPersist: false };
@@ -48,9 +54,13 @@ export async function mediaAccess(sourceUrl, kind, store, { privateChannel = nul
   if (tutorial?.visibility === 'ROLE_GATED') return { status: 403, privateChannel: 'prerelease' };
   const published = tutorial?.status === 'ACTIVE' &&
     ['LISTED', 'UNLISTED'].includes(tutorial.visibility ?? 'LISTED') && matchesCatalog(source, catalog);
+  // An anonymous endpoint is not a general-purpose public GitHub proxy.
+  // Cold reads need a current published tutorial and its declared source/ref.
+  if (!published) return { status: 404 };
+  if (oversized) return { status: 413 };
   const stored = metadata.exists && metadata.channel === 'prod' && published && metadata.slug === source.slug;
-  // Unknown historical rows are not public evidence. A cold request may
-  // obtain fresh anonymous bytes, but must never stream those stored bytes.
+  // Unknown historical rows are not public evidence. Only catalog-eligible
+  // cold requests may obtain fresh anonymous bytes, never those stored bytes.
   return { status: 200, source, stored, allowPrivate: false, slug: published ? source.slug : '',
     mayPersist: published && !metadata.exists, cacheable: published && (!metadata.exists || stored),
     fallbackChannel: !stored && associated?.visibility === 'ROLE_GATED' ? 'prerelease' : null };

@@ -27,6 +27,7 @@ import {
   ALLOWED_ONTOLOGY_ACCEPT_MIMES,
 } from '../kg-sparql-client.js';
 import { createIpRateLimiter, IpRateLimitError } from '../ip-rate-limit.js';
+import { clientIpFrom } from '../trusted-client-ip.js';
 
 const { namedNode, literal, quad } = DataFactory;
 
@@ -114,13 +115,7 @@ function isOntologyAdmin(req) {
 }
 
 function resolveClientIp(req) {
-  const httpReq = req?._?.req;
-  if (!httpReq) return req?.user?.id || 'local';
-  const xff = String(httpReq.headers?.['x-forwarded-for'] || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return xff.length ? xff[0] : (httpReq.ip || 'unknown');
+  return clientIpFrom(req);
 }
 
 function parseSparqlJsonBindings(jsonStr) {
