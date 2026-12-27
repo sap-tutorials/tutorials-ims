@@ -565,4 +565,36 @@ describe('buildExplorePayload', () => {
       mod._setNativeExploreParserLoaderForTest(null);
     }
   });
+
+  it('resolves flat label triples (kg:name > kg:title > rdfs:label) without emitting orphan nodes or droppedBindings', async () => {
+    const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+    const rawJson = sparqlResponse([
+      { s: { type: 'uri', value: `${KG}concept/c1` }, p: { type: 'uri', value: RDFS_LABEL }, o: { type: 'literal', value: 'Low Prio Label' } },
+      { s: { type: 'uri', value: `${KG}tutorial/orphan` }, p: { type: 'uri', value: `${KG}title` }, o: { type: 'literal', value: 'Orphan Tutorial' } },
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/c1` }),
+      { s: { type: 'uri', value: `${KG}concept/c1` }, p: { type: 'uri', value: `${KG}name` }, o: { type: 'literal', value: 'Authoritative Name' } },
+      { s: { type: 'uri', value: `${KG}tutorial/t1` }, p: { type: 'uri', value: `${KG}title` }, o: { type: 'literal', value: 'Tutorial One Title' } },
+      { s: { type: 'uri', value: `${KG}tutorial/t1` }, p: { type: 'uri', value: RDFS_LABEL }, o: { type: 'literal', value: 'Lower Tutorial Label' } },
+    ]);
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: rawJson }),
+    }));
+
+    const mod = await import('../../../srv/lib/kg-explore-data.js');
+    try {
+      // Test BOTH native Rust path (cap-native >= 0.1.7) and pure-JS fallback path
+      for (const bypass of ['false', 'true']) {
+        process.env.CAP_NATIVE_COMPUTE_BYPASS = bypass;
+        const payload = await mod.buildExplorePayload({});
+        expect(payload.droppedBindings).toBe(0);
+        expect(payload.edges).toHaveLength(1);
+        expect(payload.nodes).toHaveLength(2);
+        expect(payload.nodes.find((n) => n.id === 't:orphan')).toBeUndefined();
+        expect(payload.nodes.find((n) => n.id === 'c:c1')?.label).toBe('Authoritative Name');
+        expect(payload.nodes.find((n) => n.id === 't:t1')?.label).toBe('Tutorial One Title');
+      }
+    } finally {
+      delete process.env.CAP_NATIVE_COMPUTE_BYPASS;
+    }
+  });
 });

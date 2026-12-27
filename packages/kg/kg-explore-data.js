@@ -118,10 +118,24 @@ function bindingValue(binding, name) {
   return v.value;
 }
 
+const RDFS_LABEL_IRI = 'http://www.w3.org/2000/01/rdf-schema#label';
+const KG_NAME_IRI = `${KG_PREFIX}name`;
+const KG_TITLE_IRI = `${KG_PREFIX}title`;
+
+function labelPredicatePriority(p) {
+  if (p === KG_NAME_IRI) return 3;
+  if (p === KG_TITLE_IRI) return 2;
+  if (p === RDFS_LABEL_IRI) return 1;
+  return 0;
+}
+
 /**
  * Pure-JS fallback for parsing the EXPLORE_GRAPH_BULK SPARQL JSON response
  * directly into deduplicated { nodesById, edges, droppedBindings } in a single
  * pass without allocating an intermediate mapped rows array.
+ *
+ * Supports both flat label triples (`?s kg:name|kg:title|rdfs:label ?o`) and
+ * legacy inline label columns (`sName`/`sTitle`/`sLabel`/`oName`/`oTitle`/`oLabel`).
  *
  * Returns empty structures for any non-JSON response — including XML.
  */
@@ -144,11 +158,27 @@ function parseExploreBindingsJs(responseJson) {
     : [];
 
   const seenEdges = new Set();
+  const flatLabelsById = new Map(); // nodeId -> { prio, label }
   for (let i = 0; i < bindings.length; i++) {
     const b = bindings[i];
     const s = bindingValue(b, 's');
     const p = bindingValue(b, 'p');
     const o = bindingValue(b, 'o');
+
+    const labelPrio = labelPredicatePriority(p);
+    if (labelPrio > 0) {
+      if (o) {
+        const sParsed = parseEntityIri(s);
+        if (sParsed) {
+          const prev = flatLabelsById.get(sParsed.id);
+          if (!prev || labelPrio > prev.prio) {
+            flatLabelsById.set(sParsed.id, { prio: labelPrio, label: o });
+          }
+        }
+      }
+      continue;
+    }
+
     const sParsed = parseEntityIri(s);
     const oParsed = parseEntityIri(o);
     if (!sParsed || !oParsed) {
@@ -192,6 +222,15 @@ function parseExploreBindingsJs(responseJson) {
         p: pred,
         o: oParsed.id,
       });
+    }
+  }
+
+  if (flatLabelsById.size > 0) {
+    for (const node of nodesById.values()) {
+      if (node.label === node.slug) {
+        const entry = flatLabelsById.get(node.id);
+        if (entry && entry.label) node.label = entry.label;
+      }
     }
   }
 
