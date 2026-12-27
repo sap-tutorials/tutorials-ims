@@ -435,7 +435,9 @@ export function makeCodeCheckHandler(deps = {}) {
       return res.status(500).json({ error: 'internal' });
     }
 
-    if (!modelInvoked && PREFLIGHT_ERROR_REASONS.has(verdict.errorReason)) {
+    // Preserve existing contract: completed error verdicts (incl. upstream/preflight)
+    // refund the slot once finished, while concurrent in-flight calls remain capped (#NEW-02).
+    if (verdict.verdict === 'error') {
       refundReservation();
     }
 

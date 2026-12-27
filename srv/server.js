@@ -1504,26 +1504,27 @@ cds.on('bootstrap', (app) => {
     next();
   });
 
-  // [#MED-10] Canonicalize case on MCP / headless-PAT prefixes and service
-  // suffixes before routing so case-variant URLs (e.g. /mcp-pat/Api, /MCP/admin)
-  // cannot bypass AppRouter/Rust offload or mount-level security gates.
+  // [#MED-10] Canonicalize case on MCP / headless-PAT prefixes and MCP service
+  // segment ONLY (preserving OData entity case after /admin-pat/, e.g. /admin-pat/Tutorials).
   app.use((req, _res, next) => {
     const qIdx = req.url.indexOf('?');
     const pathname = qIdx >= 0 ? req.url.slice(0, qIdx) : req.url;
     const query = qIdx >= 0 ? req.url.slice(qIdx) : '';
-    const lower = pathname.toLowerCase();
-    if (
-      lower === '/mcp' || lower.startsWith('/mcp/') ||
-      lower === '/mcp-pat' || lower.startsWith('/mcp-pat/') ||
-      lower === '/mcp-admin' || lower.startsWith('/mcp-admin/') ||
-      lower === '/mcp-auth' || lower.startsWith('/mcp-auth/') ||
-      lower === '/admin-pat' || lower.startsWith('/admin-pat/') ||
-      lower === '/graphql-pat'
-    ) {
-      if (pathname !== lower) {
-        req.url = lower + query;
-        if (req.originalUrl) req.originalUrl = req.url;
-      }
+    let rewritten = pathname;
+    const mcpMatch = pathname.match(/^\/(mcp(?:-pat|-admin|-auth)?)(?:\/([^/]+))?(\/.*)?$/i);
+    if (mcpMatch) {
+      const prefix = '/' + mcpMatch[1].toLowerCase();
+      const seg = mcpMatch[2] ? '/' + mcpMatch[2].toLowerCase() : '';
+      const tail = mcpMatch[3] || '';
+      rewritten = prefix + seg + tail;
+    } else if (/^\/admin-pat(?=\/|$)/i.test(pathname)) {
+      rewritten = '/admin-pat' + pathname.slice('/admin-pat'.length);
+    } else if (/^\/graphql-pat$/i.test(pathname)) {
+      rewritten = '/graphql-pat';
+    }
+    if (rewritten !== pathname) {
+      req.url = rewritten + query;
+      if (req.originalUrl) req.originalUrl = req.url;
     }
     next();
   });

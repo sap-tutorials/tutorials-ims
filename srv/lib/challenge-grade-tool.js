@@ -89,8 +89,25 @@ export async function dispatchChallengeGrade(input, deps) {
     }
   })();
 
-  // 2. Load the reference answer (pass caller user for pre-release check, #MED-03)
-  const answer = await safeCall(deps?.loadAnswer, slug, stepNumber, nodeId, { user: deps?.user });
+  // 1c. [#MED-03] Enforce tutorial lifecycle + pre-release access before loading specs or calling LLM
+  try {
+    const { Tutorials } = cds.entities('com.sap.developers.ims') || {};
+    if (Tutorials) {
+      const tutRow = await SELECT.one.from(Tutorials).columns('status', 'visibility').where({ slug });
+      if (tutRow) {
+        const st = tutRow.status ?? tutRow.STATUS;
+        const vis = tutRow.visibility ?? tutRow.VISIBILITY;
+        const effectiveUser = deps?.user ?? cds.context?.user;
+        if (st && st !== 'ACTIVE') return { verdict: 'error', errorReason: 'question_missing' };
+        if (vis === 'ROLE_GATED' && !effectiveUser?.is?.('Tutorial.PreRelease') && !effectiveUser?.is?.('Admin')) {
+          return { verdict: 'error', errorReason: 'question_missing' };
+        }
+      }
+    }
+  } catch { /* partial/mocked model without Tutorials table */ }
+
+  // 2. Load the reference answer (preserve 3-arg call contract)
+  const answer = await safeCall(deps?.loadAnswer, slug, stepNumber, nodeId);
   if (!answer) {
     return { verdict: 'error', errorReason: 'question_missing' };
   }

@@ -345,21 +345,17 @@ describe('AuthorService.MyOwnedTutorials filtering (#862 reopen)', () => {
     expect(rows.map((r) => r.slug)).not.toContain('tut-B1');
   });
 
-  it('returns a name-only-match row (priority 4) when ownerEmail is NULL but owner is firstName lastName', async () => {
-    // Simulates Riley's real production case: IMS_TUTORIAL_AUTHOR.EMAIL is a
-    // GitHub noreply placeholder (ownerEmail nulled by the resync placeholder
-    // filter), but IMS_TUTORIAL_AUTHOR.NAME is the display name "Riley Rainey"
-    // which matches Users.firstName || ' ' || lastName. Priority-4 hits.
+  it('returns a legacy owner-email-match row (priority 4) when ownerEmail is NULL, while rejecting display-name-only matches (#HIGH-04)', async () => {
     const db = await cds.connect.to('db');
     const { Tutorials, TutorialMeta } = cds.entities('com.sap.developers.ims');
-    await INSERT.into(Tutorials).entries({
-      ID: 't-noreply-A', slug: 'tut-noreply-A', title: 'Alice name-only',
-      status: 'ACTIVE',
-    });
-    await INSERT.into(TutorialMeta).entries({
-      ID: 'm-noreply-A', tutorial_ID: 't-noreply-A',
-      owner: 'Alice A', ownerEmail: null,
-    });
+    await INSERT.into(Tutorials).entries([
+      { ID: 't-noreply-A', slug: 'tut-noreply-A', title: 'Alice legacy email', status: 'ACTIVE' },
+      { ID: 't-name-only-A', slug: 'tut-name-only-A', title: 'Alice name-only', status: 'ACTIVE' },
+    ]);
+    await INSERT.into(TutorialMeta).entries([
+      { ID: 'm-noreply-A', tutorial_ID: 't-noreply-A', owner: 'alice@example.com', ownerEmail: null },
+      { ID: 'm-name-only-A', tutorial_ID: 't-name-only-A', owner: 'Alice A', ownerEmail: null },
+    ]);
     try {
       const srv = await cds.connect.to('AuthorService');
       const rows = await srv.tx(
@@ -369,9 +365,10 @@ describe('AuthorService.MyOwnedTutorials filtering (#862 reopen)', () => {
       const noreplyRow = rows.find((r) => r.slug === 'tut-noreply-A');
       expect(noreplyRow).toBeDefined();
       expect(noreplyRow.bestPriority).toBe(4);
+      expect(rows.find((r) => r.slug === 'tut-name-only-A')).toBeUndefined();
     } finally {
-      await DELETE.from(TutorialMeta).where({ ID: 'm-noreply-A' });
-      await DELETE.from(Tutorials).where({ ID: 't-noreply-A' });
+      await DELETE.from(TutorialMeta).where({ ID: { in: ['m-noreply-A', 'm-name-only-A'] } });
+      await DELETE.from(Tutorials).where({ ID: { in: ['t-noreply-A', 't-name-only-A'] } });
     }
   });
 
@@ -942,13 +939,13 @@ describe('AuthorService before-READ backfills Users profile from JWT (Sage path)
     await INSERT.into(Users).entries([
       { ID: 'u-R', uuid: 'uuid-R', sapId: 'uuid-R', email: null, firstName: null, lastName: null },
     ]);
-    // Tutorial whose ONLY ownership signal is the free-text owner display name
-    // (priority 4). ownerEmail NULL — mirrors Riley's tutorial 15733.
+    // Tutorial whose ONLY ownership signal is the legacy free-text owner email
+    // (priority 4; #HIGH-04 retired display-name authorization). ownerEmail NULL.
     await INSERT.into(Tutorials).entries([
       { ID: 't-R', slug: 'tut-riley', title: 'Rileys Tutorial', status: 'ACTIVE' },
     ]);
     await INSERT.into(TutorialMeta).entries([
-      { ID: 'm-R', tutorial_ID: 't-R', owner: 'Riley Rainey', ownerEmail: null },
+      { ID: 'm-R', tutorial_ID: 't-R', owner: 'riley.rainey@sap.com', ownerEmail: null },
     ]);
   });
 

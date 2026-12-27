@@ -61,6 +61,11 @@ export function _resetFallbackForTest() {
   FALLBACK.map.clear();
   FALLBACK.warnedAt = 0;
   FALLBACK.sweep = undefined;
+  const optQuota = globalThis[Symbol.for('com.sap.developers.ims:prompt-optimizer-quota')];
+  if (optQuota) {
+    optQuota.buckets?.clear?.();
+    optQuota.tails?.clear?.();
+  }
 }
 
 export function _fallbackSizeForTest() { return FALLBACK.map.size; }

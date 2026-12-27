@@ -301,10 +301,12 @@ export async function resolveUser(user, db) {
   let canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
   // #3306: for SDK-verified logins only a sap.default principal can claim an SAP
   // ID; a social / custom-IdP token must not reach a SAP user's row via sapId.
-  if (canonicalSapId && (hasSdkIdentity(user) || user?.authInfo?.token?.payload)) {
+  if (canonicalSapId && hasSdkIdentity(user)) {
     let principal = null;
     try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed */ }
     if (!isSapDefaultPrincipal(principal) || principal.principalId !== canonicalSapId) canonicalSapId = null;
+  } else if (canonicalSapId && user?.authInfo?.token?.payload?.origin && user.authInfo.token.payload.origin !== 'sap.default') {
+    canonicalSapId = null;
   }
   if (canonicalSapId) {
     const row = await run(SELECT.one.from(Users).where({ sapId: canonicalSapId }));
@@ -688,10 +690,12 @@ export async function provisionDbUser(user, columns) {
   // identity (email or a name) — never an empty-profile row.
   const sapId = resolveUserSapId(user);
   let canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
-  if (canonicalSapId && (hasSdkIdentity(user) || user?.authInfo?.token?.payload)) {
+  if (canonicalSapId && hasSdkIdentity(user)) {
     let principal = null;
     try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed */ }
     if (!isSapDefaultPrincipal(principal) || principal.principalId !== canonicalSapId) canonicalSapId = null;
+  } else if (canonicalSapId && user?.authInfo?.token?.payload?.origin && user.authInfo.token.payload.origin !== 'sap.default') {
+    canonicalSapId = null;
   }
   const claimFirstName = user.attr?.given_name || user.attr?.givenName;
   const claimLastName  = user.attr?.family_name || user.attr?.familyName;
@@ -734,9 +738,18 @@ export async function provisionDbUser(user, columns) {
   let finalId = newId;
   const minted = await SELECT.one.from(Users).where({ ID: newId });
   if (!minted) {
-    const surv = await resolveUser(user);
-    if (!surv) return null;
-    finalId = surv.ID;
+    const survByLink = await resolveUser(user);
+    if (survByLink) {
+      finalId = survByLink.ID;
+    } else if (user?.authInfo?.token?.payload?.email_verified !== false) {
+      const te = tokenEmail(user);
+      const surv = te ? pickCanonicalRow(
+        ((await SELECT.from(Users).where`lower(email) = ${te}`) ?? [])
+          .filter((r) => r.email && !NOREPLY_GITHUB_RE.test(r.email))) : null;
+      if (surv) finalId = surv.ID;
+    } else {
+      return null;
+    }
   }
   const q = SELECT.one.from(Users).where({ ID: finalId });
   return (columns && columns.length) ? await q.columns(...columns) : await q;

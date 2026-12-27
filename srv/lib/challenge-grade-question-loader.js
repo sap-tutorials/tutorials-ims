@@ -28,13 +28,14 @@ export async function defaultLoadChallengeAnswer(slug, stepNumber, nodeId, opts 
       LOG.debug('defaultLoadChallengeAnswer: no Tutorials row for slug', slug);
       return null;
     }
+    const effectiveUser = opts?.user ?? cds.context?.user;
     const tutStatus = tut.status ?? tut.STATUS;
     const tutVisibility = tut.visibility ?? tut.VISIBILITY;
     if (tutStatus && tutStatus !== 'ACTIVE') return null;
     if (
       tutVisibility === 'ROLE_GATED' &&
-      !opts?.user?.is?.('Tutorial.PreRelease') &&
-      !opts?.user?.is?.('Admin')
+      !effectiveUser?.is?.('Tutorial.PreRelease') &&
+      !effectiveUser?.is?.('Admin')
     ) {
       return null;
     }

@@ -127,10 +127,26 @@ export async function dispatchValidateAnswer(input, deps) {
       : await safeCall(deps?.loadGradingContext, slug)
     : null;
 
-  // 2. Load question via injected callback (pass caller user for pre-release check, #MED-03)
+  // 1c. [#MED-03] Enforce tutorial lifecycle + pre-release access before loading specs or calling LLM
+  const { Tutorials } = cds.entities('com.sap.developers.ims');
+  if (Tutorials && !preferStaged) {
+    const tutRow = await SELECT.one.from(Tutorials).columns('status', 'visibility').where({ slug });
+    if (tutRow) {
+      const st = tutRow.status ?? tutRow.STATUS;
+      const vis = tutRow.visibility ?? tutRow.VISIBILITY;
+      if (st && st !== 'ACTIVE') {
+        return persistError(baseCtx, 'question_missing', startedAt, deps);
+      }
+      if (vis === 'ROLE_GATED' && !deps?.user?.is?.('Tutorial.PreRelease') && !deps?.user?.is?.('Admin')) {
+        return persistError(baseCtx, 'question_missing', startedAt, deps);
+      }
+    }
+  }
+
+  // 2. Load question via injected callback (preserve 3-arg call contract when !preferStaged)
   const question = preferStaged
-    ? await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { preferStaged: true, user: deps?.user })
-    : await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { user: deps?.user });
+    ? await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { preferStaged: true })
+    : await safeCall(deps?.loadQuestion, slug, stepNumber, questionId);
   if (!question) {
     return persistError(baseCtx, 'question_missing', startedAt, deps);
   }
