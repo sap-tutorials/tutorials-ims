@@ -51,9 +51,10 @@ describe('kg-explore-registry lockstep (#3497)', () => {
     expect(EXPLORE_PREDICATES).toHaveLength(21);
     expect(Object.keys(EXPLORE_PREDICATE_META).sort()).toEqual([...EXPLORE_PREDICATES].sort());
 
-    // Also verifies rdfs:label and kg:title bindings are present in EXPLORE_GRAPH_BULK
-    expect(bulkSection).toContain('OPTIONAL { ?s kg:title ?sTitle }');
-    expect(bulkSection).toContain('OPTIONAL { ?s rdfs:label ?sLabel }');
+    // Verify flat label UNION (kg:name, kg:title, rdfs:label) is present and
+    // no Cartesian-multiplying OPTIONAL joins exist in EXPLORE_GRAPH_BULK.
+    expect(bulkSection).toContain('FILTER(?p IN (kg:name, kg:title, rdfs:label))');
+    expect(bulkSection).not.toContain('OPTIONAL {');
   });
 
   it('leaves db-qa KG_QUERY.hdbprocedure signaling 10002 untouched', () => {

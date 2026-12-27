@@ -14,11 +14,46 @@
 //      bounded undirected BFS (max depth 6) over a WeakMap-cached adjacency
 //      index of the explore payload (avoiding generic tag/category transit hubs).
 
+import { createRequire } from 'node:module';
 import cds from '@sap/cds';
 import { findPathV2OrV1 } from './kg-path.js';
 import { parseEntityIri } from './kg-explore-data.js';
 import { getExplorePayloadCached } from './build-explore-data.js';
 import { parseExploreNodeId } from './kg-explore-registry.js';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeBfs() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.findExploreBfsPath === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeBfsLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeBfsActiveForTest() {
+  return getNativeBfs() !== null;
+}
 
 const log = cds.log('graph-path-route');
 
@@ -26,7 +61,8 @@ const SLUG_RE = /^[a-z0-9-]{1,120}$/;
 const MAX_BFS_DEPTH = 6;
 // Generic classification hubs excluded as intermediate transit hops so BFS
 // produces meaningful learning paths through concepts/tutorials/missions.
-const TRANSIT_HUB_TYPES = new Set(['tag', 'category']);
+const TRANSIT_HUB_LIST = Object.freeze(['tag', 'category']);
+const TRANSIT_HUB_TYPES = new Set(TRANSIT_HUB_LIST);
 
 // Cache per-payload node/adjacency indices so repeated /graph/path requests
 // don't rebuild O(|V|+|E|) maps on every call.
@@ -94,6 +130,22 @@ function parseEndpoint(raw) {
  */
 export function findBfsPath(payload, fromId, toId, maxDepth = MAX_BFS_DEPTH) {
   if (!payload || !Array.isArray(payload.edges) || !fromId || !toId) return null;
+
+  // Off-heap Rust bounded BFS avoids allocating a V8 WeakMap + 145k-entry
+  // string-keyed adjacency index on every 5-minute explore-data refresh.
+  const nativeMod = getNativeBfs();
+  if (nativeMod && Array.isArray(payload.nodes)) {
+    const res = nativeMod.findExploreBfsPath(
+      payload.nodes,
+      payload.edges,
+      fromId,
+      toId,
+      maxDepth,
+      TRANSIT_HUB_LIST,
+    );
+    return res ?? null;
+  }
+
   const { nodeById, nodeByLowerId, adj } = getGraphIndex(payload);
 
   const startNode = nodeById.get(fromId) || nodeByLowerId.get(fromId.toLowerCase());

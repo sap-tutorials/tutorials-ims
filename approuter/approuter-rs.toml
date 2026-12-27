@@ -81,7 +81,7 @@ authorize_path = "/content/media-access"
 authorize_timeout_ms = 15000
 forward_auth_headers_to_authorize = false
 max_width = 2400
-cache_max_bytes = 67108864
+cache_max_bytes = 134217728
 
 [img_cdn.private_channel_redirects]
 qa = "/media-qa/img-cdn"

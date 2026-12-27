@@ -11,6 +11,77 @@
 //
 // Plan ref: docs/superpowers/plans/2026-06-17-knowledge-graph-implementation.md (PR 3 / Task 3.2)
 
+import { createRequire } from 'node:module';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeSimilarity() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.findNearDuplicates === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override `@sap-tutorials/cap-native` resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeSimilarityLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeSimilarityActiveForTest() {
+  return getNativeSimilarity() !== null;
+}
+
+function runNativeFindNearDuplicates(nativeMod, concepts, threshold) {
+  const valid = [];
+  let dim = 0;
+  for (let i = 0; i < concepts.length; i++) {
+    const c = concepts[i];
+    if (!c || !c.embeddingVec) continue;
+    const len = c.embeddingVec.length;
+    if (dim === 0) {
+      dim = len;
+    } else if (len !== dim) {
+      throw new Error(`cosineSim: vector dim mismatch (${dim} vs ${len})`);
+    }
+    valid.push(c);
+  }
+  if (valid.length < 2 || dim === 0) return [];
+
+  const flat = new Float32Array(valid.length * dim);
+  for (let i = 0; i < valid.length; i++) {
+    flat.set(valid[i].embeddingVec, i * dim);
+  }
+
+  const pairs = nativeMod.findNearDuplicates(flat, dim, threshold);
+  return pairs.map((p) => {
+    const a = valid[p.i];
+    const b = valid[p.j];
+    const canonical = pickCanonical(a, b);
+    const loser = canonical === a ? b : a;
+    return { canonical, loser, sim: p.similarity };
+  });
+}
+
 /**
  * Cosine similarity between two equal-length numeric vectors.
  *
@@ -83,6 +154,10 @@ export function pickCanonical(a, b) {
  */
 export function findNearDuplicates(concepts, threshold = 0.92) {
   if (!Array.isArray(concepts) || concepts.length < 2) return [];
+  const nativeMod = getNativeSimilarity();
+  if (nativeMod) {
+    return runNativeFindNearDuplicates(nativeMod, concepts, threshold);
+  }
   const out = [];
   for (let i = 0; i < concepts.length; i++) {
     const a = concepts[i];
@@ -118,8 +193,14 @@ export function findNearDuplicates(concepts, threshold = 0.92) {
  */
 export async function findNearDuplicatesChunked(concepts, threshold = 0.92, opts = {}) {
   if (!Array.isArray(concepts) || concepts.length < 2) return [];
-  const chunkSize = opts.chunkSize && opts.chunkSize > 0 ? opts.chunkSize : 50;
   const onYield = typeof opts.onYield === 'function' ? opts.onYield : null;
+  if (!onYield) {
+    const nativeMod = getNativeSimilarity();
+    if (nativeMod) {
+      return runNativeFindNearDuplicates(nativeMod, concepts, threshold);
+    }
+  }
+  const chunkSize = opts.chunkSize && opts.chunkSize > 0 ? opts.chunkSize : 50;
   const out = [];
   for (let i = 0; i < concepts.length; i++) {
     const a = concepts[i];
