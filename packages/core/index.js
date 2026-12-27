@@ -61,7 +61,7 @@ export { loadPageFallback } from './page-fallback.js';
 // load-shed.js
 export { acquireServeSlot } from './load-shed.js';
 // jobs/job-lock.js
-export { acquireLock, releaseLock } from './jobs/job-lock.js';
+export { acquireLock, releaseLock, verifyOrRenewLock } from './jobs/job-lock.js';
 // step-text-extractor.js
 export { MAX_CHUNK_CHARS, extractStepText } from './step-text-extractor.js';
 // embedding-client.js
@@ -128,6 +128,8 @@ export {
 // staged-rules-vr-answers.js (#3420 / #3483 QA-isolated staging for single-repo rules.vr answers)
 export {
   STAGED_ARTIFACT_KINDS,
+  normalizeBareRepoName,
+  assertStagingSlugRepoAllowed,
   loadStagedItems,
   loadStagedItemsForSlugs,
   loadStageMeta,
