@@ -93,6 +93,7 @@ export async function dispatchChallengeGrade(input, deps) {
   try {
     const { Tutorials } = cds.entities('com.sap.developers.ims') || {};
     if (Tutorials) {
+      // slug-canonical: pre-canonicalized
       const tutRow = await SELECT.one.from(Tutorials).columns('status', 'visibility').where({ slug });
       if (tutRow) {
         const st = tutRow.status ?? tutRow.STATUS;

@@ -130,6 +130,7 @@ export async function dispatchValidateAnswer(input, deps) {
   // 1c. [#MED-03] Enforce tutorial lifecycle + pre-release access before loading specs or calling LLM
   const { Tutorials } = cds.entities('com.sap.developers.ims');
   if (Tutorials && !preferStaged) {
+    // slug-canonical: pre-canonicalized
     const tutRow = await SELECT.one.from(Tutorials).columns('status', 'visibility').where({ slug });
     if (tutRow) {
       const st = tutRow.status ?? tutRow.STATUS;
