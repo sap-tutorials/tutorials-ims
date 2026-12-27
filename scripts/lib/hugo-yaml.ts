@@ -1,4 +1,4 @@
-import { stringify } from 'yaml'
+import { Document, Scalar, visit } from 'yaml'
 
 /**
  * [#2023] Serialize a value as Hugo-safe frontmatter YAML.
@@ -19,5 +19,21 @@ import { stringify } from 'yaml'
  * scalars gain quotes. Use this for anything written to Hugo frontmatter.
  */
 export function hugoFrontmatterStringify(value: unknown): string {
-  return stringify(value, { version: '1.1' })
+  const document = new Document(value, { version: '1.1' })
+  let hasUnicodeLineBreak = false
+  // YAML 1.1 readers treat these Unicode characters as line breaks, including
+  // inside block scalars. Quote affected values/keys before escaping them so
+  // Hugo preserves the original text instead of breaking the frontmatter.
+  visit(document, {
+    Scalar(_key, node) {
+      if (typeof node.value === 'string' && /[\u0085\u2028\u2029]/.test(node.value)) {
+        node.type = Scalar.QUOTE_DOUBLE
+        hasUnicodeLineBreak = true
+      }
+    },
+  })
+  // JSON quoting avoids YAML's multiline folding changing whitespace-only
+  // lines in Hugo. Keep the original formatting for unaffected documents.
+  return document.toString({ doubleQuotedAsJSON: hasUnicodeLineBreak }).replace(/[\u0085\u2028\u2029]/g,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
