@@ -23,7 +23,9 @@ describe('anonymization', () => {
         firstName: 'ANONYMIZED',
         lastName: 'ANONYMIZED',
         email: null,
-        displayName: 'ANONYMIZED'
+        displayName: 'ANONYMIZED',
+        createdBy: 'ANONYMIZED',
+        modifiedBy: 'ANONYMIZED',
       });
       expect(ops.deleteMetadata).toBe(true);
       expect(ops.auditFieldsValue).toBe('ANONYMIZED');

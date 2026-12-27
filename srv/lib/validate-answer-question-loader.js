@@ -65,6 +65,17 @@ export async function defaultLoadQuestion(slug, stepNumber, questionId, opts = {
       LOG.debug('defaultLoadQuestion: no Tutorials row for slug', slug);
       return null;
     }
+    const effectiveUser = opts?.user ?? cds.context?.user;
+    const tutStatus = tut.status ?? tut.STATUS;
+    const tutVisibility = tut.visibility ?? tut.VISIBILITY;
+    if (tutStatus && tutStatus !== 'ACTIVE') return null;
+    if (
+      tutVisibility === 'ROLE_GATED' &&
+      !effectiveUser?.is?.('Tutorial.PreRelease') &&
+      !effectiveUser?.is?.('Admin')
+    ) {
+      return null;
+    }
 
     const spec = await SELECT.one.from(ValidateAnswerSpecs).where({
       tutorial_ID: tut.ID,

@@ -72,7 +72,7 @@ function runNativeFindNearDuplicates(nativeMod, concepts, threshold) {
     flat.set(valid[i].embeddingVec, i * dim);
   }
 
-  const pairs = nativeMod.findNearDuplicates(flat, dim, threshold);
+  const pairs = nativeMod.findNearDuplicates(flat, dim, Number(threshold));
   return pairs.map((p) => {
     const a = valid[p.i];
     const b = valid[p.j];

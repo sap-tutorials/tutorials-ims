@@ -39,7 +39,15 @@ const BLOCKED_FILENAME_RE =
 
 const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
-// Maps: key → sorted array of timestamps (oldest first)
+const MAX_LIMITER_BUCKETS = 5000;
+const PREFLIGHT_ERROR_REASONS = new Set([
+  'disabled',
+  'spec_missing',
+  'file_upload_not_allowed',
+  'missing_required_files',
+]);
+
+// Maps: key → sorted array of { ts, token } (oldest first)
 const userCalls = new Map();
 const stepCalls = new Map();
 
@@ -52,38 +60,60 @@ export function _resetRateLimitForTest() {
 }
 
 // ---------------------------------------------------------------------------
-// Internal helpers
+// Internal helpers (#NEW-02 / #MED-13 / #G-04: synchronous pre-work reservation
+// with bounded bucket maps and zero empty-bucket retention)
 // ---------------------------------------------------------------------------
 
-/**
- * Trim expired timestamps from the window, then check whether the bucket is
- * already at or over the limit.  Does NOT record a new call.
- */
-function overLimit(map, key, now, limit) {
-  const arr = map.get(key) || [];
-  // Evict timestamps outside the window
-  while (arr.length && now - arr[0] > limit.windowMs) arr.shift();
-  map.set(key, arr);
-  return arr.length >= limit.count;
+function pruneBucket(map, key, now, windowMs) {
+  const arr = map.get(key);
+  if (!arr) return null;
+  while (arr.length && now - arr[0].ts > windowMs) arr.shift();
+  if (arr.length === 0) {
+    map.delete(key);
+    return null;
+  }
+  return arr;
 }
 
-/**
- * Record a successful call for rate-limit accounting.
- */
-function record(map, key, now, windowMs) {
-  const arr = map.get(key) || [];
-  arr.push(now);
-  // Keep the array tidy so it doesn't grow forever
-  while (arr.length > 1 && now - arr[0] > windowMs) arr.shift();
-  map.set(key, arr);
+function sweepMap(map, now, windowMs) {
+  for (const k of map.keys()) {
+    pruneBucket(map, k, now, windowMs);
+  }
+}
+
+function tryReserve(map, key, now, limit) {
+  let arr = pruneBucket(map, key, now, limit.windowMs);
+  if (!arr && map.size >= MAX_LIMITER_BUCKETS) {
+    sweepMap(map, now, limit.windowMs);
+    if (map.size >= MAX_LIMITER_BUCKETS) {
+      return { ok: false, oldest: now };
+    }
+  }
+  if (arr && arr.length >= limit.count) {
+    return { ok: false, oldest: arr[0]?.ts ?? now };
+  }
+  const token = Symbol('cc-slot');
+  if (!arr) {
+    arr = [];
+    map.set(key, arr);
+  }
+  arr.push({ ts: now, token });
+  return { ok: true, token };
+}
+
+function releaseSlot(map, key, token) {
+  const arr = map.get(key);
+  if (!arr) return;
+  const idx = arr.findIndex((e) => e.token === token);
+  if (idx >= 0) arr.splice(idx, 1);
+  if (arr.length === 0) map.delete(key);
 }
 
 /**
  * Build the 429 response with Retry-After header.
  */
-function rateLimitResponse(res, arr, now, limit) {
-  const oldest = arr[0] ?? now;
-  const retryAfterSec = Math.ceil((limit.windowMs - (now - oldest)) / 1000);
+function rateLimitResponse(res, oldest, now, limit) {
+  const retryAfterSec = Math.ceil((limit.windowMs - (now - (oldest ?? now))) / 1000);
   const safe = Math.max(1, retryAfterSec);
   res.setHeader('Retry-After', String(safe));
   return res.status(429).json({ error: 'rate_limited', retryAfter: safe });
@@ -314,17 +344,24 @@ export function makeCodeCheckHandler(deps = {}) {
       return res.status(extracted.status).json({ error: extracted.error });
     }
 
-    // ── 3. Rate-limit checks (BEFORE outbound scan or LLM calls) ──────────
+    // ── 3. Synchronous pre-work quota reservation (#NEW-02 / #MED-13 / #G-04)
     const now      = Date.now();
     const uid      = user.id;
-    const stepKey  = `${uid}|${tutorialSlug.toLowerCase()}|${stepNumber}`;
+    const stepKey  = `${uid}|${tutorialSlug.toLowerCase().slice(0, 160)}|${stepNumber}`;
 
-    if (overLimit(userCalls, uid, now, PER_USER_LIMIT)) {
-      return rateLimitResponse(res, userCalls.get(uid), now, PER_USER_LIMIT);
+    const userSlot = tryReserve(userCalls, uid, now, PER_USER_LIMIT);
+    if (!userSlot.ok) {
+      return rateLimitResponse(res, userSlot.oldest, now, PER_USER_LIMIT);
     }
-    if (overLimit(stepCalls, stepKey, now, PER_STEP_LIMIT)) {
-      return rateLimitResponse(res, stepCalls.get(stepKey), now, PER_STEP_LIMIT);
+    const stepSlot = tryReserve(stepCalls, stepKey, now, PER_STEP_LIMIT);
+    if (!stepSlot.ok) {
+      releaseSlot(userCalls, uid, userSlot.token);
+      return rateLimitResponse(res, stepSlot.oldest, now, PER_STEP_LIMIT);
     }
+    const refundReservation = () => {
+      releaseSlot(userCalls, uid, userSlot.token);
+      releaseSlot(stepCalls, stepKey, stepSlot.token);
+    };
 
     // ── 4. Fail-closed BTP Malware Scanning gate (every entry scanned) ────
     // Only an explicit `status === 'clean'` verdict on EVERY entry proceeds.
@@ -336,10 +373,12 @@ export function makeCodeCheckHandler(deps = {}) {
           isFileUpload: extracted.isFileUpload,
         });
       } catch {
+        refundReservation();
         return res.status(503).json({ error: 'scan_unavailable' });
       }
 
       if (!scanOutcome || scanOutcome.status !== 'clean') {
+        refundReservation();
         if (scanOutcome?.status === 'malware_detected') {
           return res.status(422).json({ error: 'malware_detected' });
         }
@@ -368,10 +407,16 @@ export function makeCodeCheckHandler(deps = {}) {
           .replace(/^\uFEFF/, '');
       }
     } catch {
+      refundReservation();
       return res.status(400).json({ error: 'invalid_file' });
     }
 
     // ── 6. Dispatch to core AI code-check tool ───────────────────────────
+    let modelInvoked = false;
+    const countedCallModel = (...args) => {
+      modelInvoked = true;
+      return callModel(...args);
+    };
     let verdict;
     try {
       verdict = await dispatchCheckCode(
@@ -383,10 +428,17 @@ export function makeCodeCheckHandler(deps = {}) {
           isFileUpload: extracted.isFileUpload,
           language,
         },
-        { user, callModel, loadStepText, loadGradingContext }
+        { user, callModel: countedCallModel, loadStepText, loadGradingContext }
       );
     } catch {
+      if (!modelInvoked) refundReservation();
       return res.status(500).json({ error: 'internal' });
+    }
+
+    // Preserve existing contract: completed error verdicts (incl. upstream/preflight)
+    // refund the slot once finished, while concurrent in-flight calls remain capped (#NEW-02).
+    if (verdict.verdict === 'error') {
+      refundReservation();
     }
 
     // ── 7. Special error outcomes ─────────────────────────────────────────
@@ -403,13 +455,7 @@ export function makeCodeCheckHandler(deps = {}) {
       });
     }
 
-    // ── 8. Rate-limit accounting: only on non-error outcomes ──────────────
-    if (verdict.verdict !== 'error') {
-      record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
-      record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
-    }
-
-    // ── 9. Success ────────────────────────────────────────────────────────
+    // ── 8. Success ────────────────────────────────────────────────────────
     return res.status(200).json(verdict);
   };
 }

@@ -52,10 +52,9 @@ function mapNativeSqlRejection(reason) {
   if (/SQL input is empty|contains no statements/i.test(msg)) {
     return new Error('SQL is empty or missing')
   }
-  // Dialect-specific parse errors fall through to node-sql-parser so MySQL-dialect
-  // queries accepted by AnalyticsService are not falsely rejected, while genuine
-  // syntax errors still throw `SQL parse error: ...`.
-  return null
+  // [#MED-07] Fail closed on any native sqlparser rejection so dialect discrepancies
+  // between sqlparser and node-sql-parser cannot bypass table or syntax checks.
+  return new Error(`SQL parse error: ${msg}`)
 }
 
 // Whitelisted HANA scalar/aggregate functions for analytics queries.
@@ -115,7 +114,9 @@ function stripSqlQuotes(sql) {
       const q = ch
       i++
       while (i < sql.length) {
-        if (sql[i] === '\\') { i += 2; continue }
+        if (sql[i] === '\\' && q === "'") {
+          throw new Error('Backslash escapes in SQL string literals are not allowed')
+        }
         if (sql[i] === q) {
           if (sql[i + 1] === q) { i += 2; continue }
           i++
@@ -421,11 +422,6 @@ function collectFunctions(node, out) {
 function collectBareIdentifiers(node, out) {
   if (!node || typeof node !== 'object') return
   if (Array.isArray(node)) { node.forEach(n => collectBareIdentifiers(n, out)); return }
-  // A column_ref with no table qualifier is a bare identifier. Qualified
-  // references (Users.SYSTEM_USER) are legitimate column reads and left alone.
-  // node-sql-parser surfaces column_ref.column either as a bare string primitive
-  // or as a nested object whose .expr.value holds the identifier; we handle
-  // both without inspecting .expr.type (varies by parser version).
   if (node.type === 'column_ref' && (!node.table || node.table === '')) {
     const raw = typeof node.column === 'string'
       ? node.column
@@ -434,19 +430,48 @@ function collectBareIdentifiers(node, out) {
       out.add(raw.toUpperCase())
     }
   }
+  // [#MED-07] MySQL-mode node-sql-parser parses "COL" as double_quote_string, while
+  // Postgresql sqlify re-emits "COL" (an ANSI/HANA identifier). Treat it as an identifier.
+  if (node.type === 'double_quote_string' && typeof node.value === 'string' && node.value !== '*') {
+    out.add(node.value.toUpperCase())
+  }
   for (const v of Object.values(node)) collectBareIdentifiers(v, out)
 }
 
-function validateColumnProjections(node, disallowedMap, allowedMap, inScope, outerSources, outerAliases) {
+function extractDerivedOutputColumns(selectNode) {
+  const ast = selectNode?.ast || selectNode
+  if (!ast || ast.type !== 'select' || !Array.isArray(ast.columns)) return null
+  const cols = new Set()
+  for (const col of ast.columns) {
+    if (!col || typeof col !== 'object') return null
+    if (col.expr?.type === 'column_ref' && col.expr.column === '*') return null
+    const alias = typeof col.as === 'string' ? col.as : col.as?.value
+    if (alias && typeof alias === 'string') {
+      cols.add(alias.toUpperCase())
+      continue
+    }
+    const rawCol = col.expr?.type === 'column_ref'
+      ? (typeof col.expr.column === 'string' ? col.expr.column : col.expr.column?.expr?.value)
+      : (col.expr?.type === 'double_quote_string' ? col.expr.value : null)
+    if (rawCol && typeof rawCol === 'string' && rawCol !== '*') {
+      cols.add(rawCol.toUpperCase())
+    }
+  }
+  return cols
+}
+
+function validateColumnProjections(node, disallowedMap, allowedMap, inScope, outerSources, outerAliases, cteColsMap = new Map()) {
   if (!node || typeof node !== 'object') return
 
   if (node.type === 'select') {
     const siblings = cteEntries(node)
+    const localCteCols = new Map(cteColsMap)
     for (let i = 0; i < siblings.length; i++) {
       const bodyScope = new Set(inScope)
       for (let j = 0; j < i; j++) bodyScope.add(siblings[j].name)
       if (siblings[i].recursive) bodyScope.add(siblings[i].name)
-      validateColumnProjections(siblings[i].body, disallowedMap, allowedMap, bodyScope, outerSources, outerAliases)
+      validateColumnProjections(siblings[i].body, disallowedMap, allowedMap, bodyScope, outerSources, outerAliases, localCteCols)
+      localCteCols.set(siblings[i].name, extractDerivedOutputColumns(siblings[i].body))
     }
 
     const selfScope = new Set(inScope)
@@ -468,7 +493,7 @@ function validateColumnProjections(node, disallowedMap, allowedMap, inScope, out
             isRestricted: false,
             isCteOrSubquery: true,
             disallowed: null,
-            allowed: null,
+            allowed: localCteCols.get(tUpper) || null,
           }
           ownSources.push(entry)
           visibleAliases.set(aliasUpper, entry)
@@ -498,7 +523,7 @@ function validateColumnProjections(node, disallowedMap, allowedMap, inScope, out
           isRestricted: false,
           isCteOrSubquery: true,
           disallowed: null,
-          allowed: null,
+          allowed: extractDerivedOutputColumns(f.expr),
         }
         ownSources.push(entry)
         if (aliasUpper) visibleAliases.set(aliasUpper, entry)
@@ -546,16 +571,19 @@ function validateColumnProjections(node, disallowedMap, allowedMap, inScope, out
         return
       }
       if (expr.type === 'select') {
-        validateColumnProjections(expr, disallowedMap, allowedMap, selfScope, combinedSources, visibleAliases)
+        validateColumnProjections(expr, disallowedMap, allowedMap, selfScope, combinedSources, visibleAliases, localCteCols)
         return
       }
-      if (expr.type === 'column_ref') {
-        const rawCol = typeof expr.column === 'string'
-          ? expr.column
-          : (expr.column?.expr?.value ?? null)
+      const isDoubleQuotedId = expr.type === 'double_quote_string' && typeof expr.value === 'string'
+      if (expr.type === 'column_ref' || isDoubleQuotedId) {
+        const rawCol = isDoubleQuotedId
+          ? expr.value
+          : (typeof expr.column === 'string'
+              ? expr.column
+              : (expr.column?.expr?.value ?? null))
         if (rawCol && typeof rawCol === 'string' && rawCol !== '*') {
           const colUpper = rawCol.toUpperCase()
-          if (expr.table && expr.table !== '') {
+          if (!isDoubleQuotedId && expr.table && expr.table !== '') {
             const qUpper = String(expr.table).toUpperCase()
             const target =
               visibleAliases.get(qUpper) ||
@@ -570,7 +598,7 @@ function validateColumnProjections(node, disallowedMap, allowedMap, inScope, out
               throw new Error(`Column '${rawCol}' is not exposed on table '${ownHit.rawName}' in AnalyticsService`)
             }
             const shadowedByOwn = ownSources.some(
-              s => s.isCteOrSubquery || (s.allowed && s.allowed.has(colUpper))
+              s => s.allowed && s.allowed.has(colUpper)
             )
             if (!shadowedByOwn) {
               const outerHit = outerSources.find(s => s.isRestricted && s.disallowed.has(colUpper))
@@ -599,19 +627,19 @@ function validateColumnProjections(node, disallowedMap, allowedMap, inScope, out
     }
 
     if (node._next && typeof node._next === 'object') {
-      validateColumnProjections(node._next, disallowedMap, allowedMap, selfScope, outerSources, outerAliases)
+      validateColumnProjections(node._next, disallowedMap, allowedMap, selfScope, outerSources, outerAliases, localCteCols)
     }
     return
   }
 
   if (Array.isArray(node)) {
     for (const item of node) {
-      validateColumnProjections(item, disallowedMap, allowedMap, inScope, outerSources, outerAliases)
+      validateColumnProjections(item, disallowedMap, allowedMap, inScope, outerSources, outerAliases, cteColsMap)
     }
     return
   }
   for (const v of Object.values(node)) {
-    validateColumnProjections(v, disallowedMap, allowedMap, inScope, outerSources, outerAliases)
+    validateColumnProjections(v, disallowedMap, allowedMap, inScope, outerSources, outerAliases, cteColsMap)
   }
 }
 

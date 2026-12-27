@@ -39,7 +39,9 @@
  * @returns {string[]}   Filtered list of non-null candidate id strings
  */
 export function authorIdCandidates(user) {
-  return [user.sapId, user.uuid].filter(Boolean);
+  const rawEmail = typeof user?.email === 'string' ? user.email.trim() : '';
+  const lcEmail = rawEmail ? rawEmail.toLowerCase() : '';
+  return [...new Set([user?.sapId, user?.uuid, rawEmail, lcEmail].filter(Boolean))];
 }
 
 /**

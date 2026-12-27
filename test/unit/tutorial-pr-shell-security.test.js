@@ -19,4 +19,11 @@ describe('tutorial PR branch metadata', () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe('review-$(id)');
   });
+
+  it('never exposes full CONTENT_API_KEY or org-wide TUTORIALS_APP_PRIVATE_KEY to tutorial PR branches (#CRIT-01)', () => {
+    const raw = readFileSync('.github/workflows/tutorial-pr.yml.template', 'utf8');
+    expect(raw).not.toContain('secrets.CONTENT_API_KEY');
+    expect(raw).not.toContain('secrets.TUTORIALS_APP_PRIVATE_KEY');
+    expect(raw).toContain('secrets.CONTENT_STAGING_KEY');
+  });
 });

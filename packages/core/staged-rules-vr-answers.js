@@ -119,8 +119,66 @@ export async function loadStagedItemsForSlugs(runner, slugs, artifactKind) {
   return result;
 }
 
+export function normalizeBareRepoName(repo) {
+  if (typeof repo !== 'string') return '';
+  const trimmed = repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
+  const parts = trimmed.split('/').filter(Boolean);
+  if (parts.length === 2 && parts[0].toLowerCase() === 'sap-tutorials') {
+    return parts[1].toLowerCase();
+  }
+  if (parts.length === 1) {
+    return parts[0].toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}
+
 /**
- * Load the stage revision metadata (`{ stageRev, stagedKinds }`) for one slug (#3483).
+ * Enforce per-repository slug ownership when authenticated via a staging-only key (#CRIT-01 / #MED-12).
+ */
+export async function assertStagingSlugRepoAllowed(runner, slug, contentAuth, namespace = NS) {
+  if (!contentAuth || contentAuth.role !== 'staging') {
+    return { ok: true, sourceRepo: null };
+  }
+  const callerRepo = normalizeBareRepoName(contentAuth.repo);
+  if (!callerRepo) {
+    return { ok: false, status: 403, error: 'invalid_staging_repo' };
+  }
+  const lcSlug = String(slug || '').trim().toLowerCase();
+  if (!lcSlug) {
+    return { ok: false, status: 400, error: 'invalid_slug' };
+  }
+  let RepoCatalog = null;
+  try {
+    RepoCatalog = cds.entities(namespace)?.RepoCatalog ?? null;
+  } catch {
+    RepoCatalog = null;
+  }
+  if (RepoCatalog) {
+    const { SELECT } = cds.ql;
+    const catRow = await runQuery(
+      runner,
+      SELECT.one.from(RepoCatalog).columns('repo', 'owner').where({ slug: lcSlug }),
+    );
+    if (catRow?.repo) {
+      const ownerPrefix = catRow.owner ? `${catRow.owner}/${catRow.repo}` : catRow.repo;
+      const catalogRepo = normalizeBareRepoName(ownerPrefix);
+      if (catalogRepo && catalogRepo !== callerRepo) {
+        return { ok: false, status: 403, error: 'repo_slug_mismatch', slug: lcSlug };
+      }
+    }
+  }
+  const stageMeta = await loadStageMeta(runner, lcSlug);
+  if (stageMeta?.sourceRepo) {
+    const stagedRepo = normalizeBareRepoName(stageMeta.sourceRepo);
+    if (stagedRepo && stagedRepo !== callerRepo) {
+      return { ok: false, status: 403, error: 'repo_slug_mismatch', slug: lcSlug };
+    }
+  }
+  return { ok: true, sourceRepo: callerRepo };
+}
+
+/**
+ * Load the stage revision metadata (`{ stageRev, stagedKinds, sourceRepo }`) for one slug (#3483).
  * Returns null if no STAGE_META row exists.
  */
 export async function loadStageMeta(runner, slug) {
@@ -129,6 +187,7 @@ export async function loadStageMeta(runner, slug) {
   if (!metaRow?.payload) return null;
   return {
     stageRev: typeof metaRow.payload.stageRev === 'string' ? metaRow.payload.stageRev : null,
+    sourceRepo: typeof metaRow.payload.sourceRepo === 'string' ? metaRow.payload.sourceRepo : null,
     stagedKinds:
       metaRow.payload.stagedKinds && typeof metaRow.payload.stagedKinds === 'object'
         ? metaRow.payload.stagedKinds
@@ -137,7 +196,7 @@ export async function loadStageMeta(runner, slug) {
 }
 
 /**
- * Load stage revision metadata for multiple slugs (`Map<slug, { stageRev, stagedKinds }>`).
+ * Load stage revision metadata for multiple slugs (`Map<slug, { stageRev, stagedKinds, sourceRepo }>`).
  */
 export async function loadStageMetaForSlugs(runner, slugs) {
   const bySlug = await loadStagedItemsForSlugs(runner, slugs, STAGED_ARTIFACT_KINDS.STAGE_META);
@@ -147,6 +206,7 @@ export async function loadStageMetaForSlugs(runner, slugs) {
     if (metaRow?.payload) {
       out.set(slug, {
         stageRev: typeof metaRow.payload.stageRev === 'string' ? metaRow.payload.stageRev : null,
+        sourceRepo: typeof metaRow.payload.sourceRepo === 'string' ? metaRow.payload.sourceRepo : null,
         stagedKinds:
           metaRow.payload.stagedKinds && typeof metaRow.payload.stagedKinds === 'object'
             ? metaRow.payload.stagedKinds
@@ -166,16 +226,20 @@ export async function loadStageMetaForSlugs(runner, slugs) {
 export async function upsertStageMeta(
   runner,
   slug,
-  { stageRev = null, stagedKinds = {}, replaceKinds = false } = {},
+  { stageRev = null, stagedKinds = {}, replaceKinds = false, sourceRepo = null } = {},
 ) {
   const cleanRev =
     typeof stageRev === 'string' && stageRev.trim() ? stageRev.trim().toLowerCase() : null;
+  const cleanRepo =
+    typeof sourceRepo === 'string' && sourceRepo.trim() ? normalizeBareRepoName(sourceRepo) : null;
   let mergedKinds = { ...stagedKinds };
-  if (!replaceKinds) {
-    const prev = await loadStageMeta(runner, slug);
-    if (prev && (!cleanRev || !prev.stageRev || prev.stageRev === cleanRev)) {
-      mergedKinds = { ...prev.stagedKinds, ...stagedKinds };
-    }
+  let effectiveRepo = cleanRepo;
+  const prev = !replaceKinds || !effectiveRepo ? await loadStageMeta(runner, slug) : null;
+  if (!replaceKinds && prev && (!cleanRev || !prev.stageRev || prev.stageRev === cleanRev)) {
+    mergedKinds = { ...prev.stagedKinds, ...stagedKinds };
+  }
+  if (!effectiveRepo && prev?.sourceRepo) {
+    effectiveRepo = prev.sourceRepo;
   }
   await upsertStagedItem(
     runner,
@@ -185,6 +249,7 @@ export async function upsertStageMeta(
     null,
     {
       stageRev: cleanRev,
+      ...(effectiveRepo ? { sourceRepo: effectiveRepo } : {}),
       stagedKinds: mergedKinds,
     },
   );

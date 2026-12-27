@@ -905,6 +905,24 @@
       "scope": "$XSAPPNAME.Tutorial.PreRelease"
     },
     {
+      "source": "^/qa/(.*)$",
+      "target": "/qa/$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Tutorial.Author",
+      "cacheControl": "private, no-store"
+    },
+    {
+      "source": "^/prerelease/(.*)$",
+      "target": "/prerelease/$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.PreRelease",
+      "cacheControl": "private, no-store"
+    },
+    {
       "source": "^/tutorials/_nav\\.json$",
       "target": "/content/nav",
       "destination": "srv-api",

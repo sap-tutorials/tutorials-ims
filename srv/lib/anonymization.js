@@ -14,7 +14,9 @@ export function buildAnonymizationOps(user) {
       firstName: ANON_VALUE,
       lastName: ANON_VALUE,
       email: null,
-      displayName: ANON_VALUE
+      displayName: ANON_VALUE,
+      createdBy: ANON_VALUE,
+      modifiedBy: ANON_VALUE,
     },
     deleteMetadata: true,
     auditFieldsValue: ANON_VALUE

@@ -138,7 +138,11 @@ async function isUserTutorialOwner(tutorial, user, db) {
     const viewRow = await db.run(
       SELECT.one.from(MyTutorialsView)
         .columns('tutorial_ID')
-        .where({ tutorial_ID: tutorial.ID, userId: dbUser.uuid })
+        .where({
+          tutorial_ID: tutorial.ID,
+          userId: dbUser.uuid,
+          ...(['capture', 'strict'].includes(process.env.PROVIDER_PRINCIPAL_MODE) ? { bestPriority: { in: [1, 2] } } : {}),
+        })
     );
     if (viewRow) return true;
   }

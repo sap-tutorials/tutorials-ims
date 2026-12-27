@@ -1,3 +1,7 @@
+import MarkdownIt from 'markdown-it'
+
+const MARKDOWN = new MarkdownIt({ html: true })
+
 /**
  * Escapes Hugo template delimiters ({{ and }}) that appear outside of fenced code blocks.
  * Hugo interprets {{ as Go template syntax, so bare occurrences in markdown content
@@ -9,24 +13,15 @@
  */
 export function escapeHugoDelimiters(content: string): string {
   const lines = content.split('\n')
-  let inCodeFence = false
-  let fenceChar = ''
-  let fenceLen = 0
-
-  const result = lines.map(line => {
-    if (inCodeFence) {
-      const closeMatch = line.match(/^(\s*)(```+|~~~+)\s*$/)
-      if (closeMatch && closeMatch[2].charAt(0) === fenceChar && closeMatch[2].length >= fenceLen) {
-        inCodeFence = false
-      }
-      return line
+  const fencedLines = new Set<number>()
+  for (const token of MARKDOWN.parse(content, {})) {
+    if (token.type === 'fence' && token.map) {
+      for (let i = token.map[0]; i < token.map[1]; i++) fencedLines.add(i)
     }
+  }
 
-    const openMatch = line.match(/^(\s*)(```+|~~~+)(.*)$/)
-    if (openMatch) {
-      inCodeFence = true
-      fenceChar = openMatch[2].charAt(0)
-      fenceLen = openMatch[2].length
+  const result = lines.map((line, idx) => {
+    if (fencedLines.has(idx)) {
       return line
     }
 

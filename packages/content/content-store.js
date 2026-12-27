@@ -386,6 +386,33 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
     }
   }
 
+  function normalizeStagingKeyEntries(rawJson) {
+    if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return [];
+    }
+    const entries = [];
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item.repo === 'string' && typeof item.key === 'string' && item.repo.trim() && item.key.trim()) {
+          const cleanRepo = item.repo.trim().replace(/^sap-tutorials\//i, '').toLowerCase();
+          if (cleanRepo) entries.push({ repo: cleanRepo, key: item.key.trim() });
+        }
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      for (const [repo, key] of Object.entries(parsed)) {
+        if (typeof repo === 'string' && typeof key === 'string' && repo.trim() && key.trim()) {
+          const cleanRepo = repo.trim().replace(/^sap-tutorials\//i, '').toLowerCase();
+          if (cleanRepo) entries.push({ repo: cleanRepo, key: key.trim() });
+        }
+      }
+    }
+    return entries;
+  }
+
   async function contentAuthMiddleware(req, res, next) {
     try {
       const token = await resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` });
@@ -401,7 +428,47 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       if (provided.length !== expected.length || !timingSafeEqual(expected, provided)) {
         return res.status(403).json({ error: 'Forbidden' });
       }
+      req.contentAuth = { role: 'publisher', repo: null };
       next();
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async function contentStagingOrPublishAuthMiddleware(req, res, next) {
+    try {
+      const [token, rawStaging] = await Promise.all([
+        resolveSecret(apiKeyEnv, { logTag: `[content-auth:${apiKeyEnv}]` }),
+        resolveSecret('CONTENT_STAGING_KEYS_JSON', { logTag: '[content-auth:CONTENT_STAGING_KEYS_JSON]' }).catch(() => null),
+      ]);
+      const stagingEntries = normalizeStagingKeyEntries(rawStaging);
+      if (!token && stagingEntries.length === 0) {
+        return res.status(503).json({ error: 'Content API not configured' });
+      }
+      const auth = req.headers.authorization;
+      if (!auth || !auth.startsWith('Bearer ')) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      const provided = Buffer.from(auth.slice(7));
+      if (token) {
+        const expected = Buffer.from(token);
+        if (provided.length === expected.length && timingSafeEqual(expected, provided)) {
+          req.contentAuth = { role: 'publisher', repo: null };
+          return next();
+        }
+      }
+      let matchedRepo = null;
+      for (const entry of stagingEntries) {
+        const expected = Buffer.from(entry.key);
+        if (provided.length === expected.length && timingSafeEqual(expected, provided)) {
+          matchedRepo = entry.repo;
+        }
+      }
+      if (matchedRepo) {
+        req.contentAuth = { role: 'staging', repo: matchedRepo };
+        return next();
+      }
+      return res.status(403).json({ error: 'Forbidden' });
     } catch (err) {
       next(err);
     }
@@ -2559,6 +2626,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
   return {
     contentAuthMiddleware,
+    contentStagingOrPublishAuthMiddleware,
     publishHandler,
     serveHandler,
     gatedServeHandler,
@@ -2589,6 +2657,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 const _defaults = createContentHandlers();
 
 export const contentAuthMiddleware = _defaults.contentAuthMiddleware;
+export const contentStagingOrPublishAuthMiddleware = _defaults.contentStagingOrPublishAuthMiddleware;
 export const publishHandler = _defaults.publishHandler;
 export const serveHandler = _defaults.serveHandler;
 export const gatedServeHandler = _defaults.gatedServeHandler;

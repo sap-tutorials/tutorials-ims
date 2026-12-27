@@ -67,7 +67,7 @@ cds.on('served', () => {
     '/graphql/public',
     cds.middlewares.before,
     GraphQLAdapter({
-      services: publicGraphQLServices(pick(PUBLIC_SERVICES)),
+      services: publicGraphQLServices(pick(PUBLIC_SERVICES), { anonymous: true }),
       path: '/graphql/public',
       graphiql: false,
       validationRules: buildPublicValidationRules,

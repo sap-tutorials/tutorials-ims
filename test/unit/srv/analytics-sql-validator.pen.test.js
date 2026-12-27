@@ -458,5 +458,58 @@ describe('analytics-sql-validator: injection fuzz (#797)', () => {
         ),
       ).not.toThrow();
     });
+
+    it('rejects double-quoted excluded columns, correlated CTE/subquery shadowing bypasses, backslash escapes, and native parse failures (#MED-07 / #C-02)', () => {
+      // Double-quoted excluded column (MySQL double_quote_string -> Postgresql/HANA identifier)
+      expect(() =>
+        validator.validateSelect('SELECT "submittedCode" FROM CodeCheckSubmissions', TABLES, OPTS),
+      ).toThrow(/not exposed/i);
+
+      // Double-quoted reserved HANA session register
+      expect(() =>
+        validator.validateSelect('SELECT "SYSTEM_USER" FROM Tutorials', TABLES, OPTS),
+      ).toThrow(/reserved session-context/i);
+
+      // C-02: correlated outer excluded column inside a derived subquery or CTE that does NOT output that column
+      expect(() =>
+        validator.validateSelect(
+          'SELECT c.ID, (SELECT submittedCode FROM (SELECT ID FROM Tutorials) s LIMIT 1) AS x FROM CodeCheckSubmissions c',
+          TABLES,
+          OPTS,
+        ),
+      ).toThrow(/not exposed/i);
+
+      expect(() =>
+        validator.validateSelect(
+          'WITH w AS (SELECT ID FROM Tutorials) SELECT c.ID, (SELECT submittedCode FROM w LIMIT 1) AS x FROM CodeCheckSubmissions c',
+          TABLES,
+          OPTS,
+        ),
+      ).toThrow(/not exposed/i);
+
+      // Legitimate shadowing when the CTE explicitly outputs an alias with that name MUST still pass
+      expect(() =>
+        validator.validateSelect(
+          'WITH w AS (SELECT slug AS submittedCode FROM Tutorials) SELECT c.ID, (SELECT submittedCode FROM w LIMIT 1) AS x FROM CodeCheckSubmissions c',
+          TABLES,
+          OPTS,
+        ),
+      ).not.toThrow();
+
+      // Backslash quote escape rejected
+      expect(() =>
+        validator.validateSelect("SELECT ID FROM Tutorials WHERE slug = 'abc\\'def'", TABLES, OPTS),
+      ).toThrow(/backslash escapes/i);
+
+      // Fail-closed when native sqlparser rejects with a syntax error
+      validator._setNativeSqlValidatorLoaderForTest(() => ({
+        validateSelectSql: () => ({ valid: false, reason: 'sqlparser syntax error near unexpected token' }),
+      }));
+      try {
+        expect(() => validator.validateSelect('SELECT ID FROM Tutorials', TABLES, OPTS)).toThrow(/SQL parse error/i);
+      } finally {
+        validator._setNativeSqlValidatorLoaderForTest(null);
+      }
+    });
   });
 });

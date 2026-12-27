@@ -49,11 +49,25 @@ function sourceNames(from) {
   return (from.args || []).flatMap(sourceNames);
 }
 
-function publicModel(model) {
+const ANONYMOUS_PRIVATE_DB_ENTITIES = [
+  'com.sap.developers.ims.TutorialContributors',
+  'KnowledgeGraphService.Concepts',
+];
+
+const ANONYMOUS_PRIVATE_ASSOCIATIONS = {
+  'KnowledgeGraphService.TutorialConceptLinks': ['tutorial'],
+  'com.sap.developers.ims.TutorialConceptLinks': ['tutorial'],
+};
+
+function publicModel(model, { anonymous = false } = {}) {
   // The plugin follows raw database associations and does not honor
   // @cds.api.ignore. Filter its model without changing the real services or DB.
   const copy = JSON.parse(JSON.stringify(model));
-  const privateEntities = new Set([...REGISTRY_ENTITIES, ...PRIVATE_DB_ENTITIES]);
+  const privateEntities = new Set([
+    ...REGISTRY_ENTITIES,
+    ...PRIVATE_DB_ENTITIES,
+    ...(anonymous ? ANONYMOUS_PRIVATE_DB_ENTITIES : []),
+  ]);
   let changed;
   do {
     changed = false;
@@ -71,10 +85,15 @@ function publicModel(model) {
     const elements = definition.elements;
     if (!elements) continue;
     const hidden = new Set();
-    const privateAssociations = PRIVATE_ASSOCIATIONS[definitionName] || [];
+    const privateAssociations = [
+      ...(PRIVATE_ASSOCIATIONS[definitionName] || []),
+      ...(anonymous ? (ANONYMOUS_PRIVATE_ASSOCIATIONS[definitionName] || []) : []),
+    ];
     for (const [name, element] of Object.entries(elements)) {
       if (name === 'anonymizedAt' || privateAssociations.includes(name) ||
-          (definitionName === USERS_ENTITY && !USER_PUBLIC_FIELDS.has(name)) || privateEntities.has(element.target)) {
+          (definitionName === USERS_ENTITY && !USER_PUBLIC_FIELDS.has(name)) ||
+          (anonymous && element.target === 'com.sap.developers.ims.Tutorials') ||
+          privateEntities.has(element.target)) {
         hidden.add(name);
         for (const key of element.keys || []) {
           if (key.$generatedFieldName) hidden.add(key.$generatedFieldName);
@@ -88,10 +107,11 @@ function publicModel(model) {
   return { model: cds.linked(copy), privateEntities };
 }
 
-function publicGraphQLServices(services) {
+function publicGraphQLServices(services, opts = {}) {
+  const anonymous = Boolean(opts?.anonymous);
   const models = new Map();
   return Object.fromEntries(Object.entries(services).map(([name, service]) => {
-    if (!models.has(service.model)) models.set(service.model, publicModel(service.model));
+    if (!models.has(service.model)) models.set(service.model, publicModel(service.model, { anonymous }));
     const safe = models.get(service.model);
     const entities = Object.fromEntries(Object.entries(service.entities)
       .filter(([, entity]) => !safe.privateEntities.has(entity.name))

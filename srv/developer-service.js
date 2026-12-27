@@ -21,6 +21,7 @@ import { buildTaskMap, effectiveLegacyId, expandGroupTutorials, buildPathItems, 
 import { annotateUnlocked } from './lib/app-space-segments.js';
 import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
 import { checkRateLimit as checkSharedRateLimit } from './lib/rate-limit/shared-limiter.js';
+import { reserveOptimizeQuota } from './lib/prompt-optimizer/quota.js';
 import { OPTIMIZE_RATE_LIMIT_PER_HOUR } from './lib/prompt-optimizer/constants.js';
 import { runOptimizePipeline } from './lib/prompt-optimizer/pipeline.js';
 import { handleRequestAccountMerge, handleConfirmAccountMerge } from './lib/account-merge-request.js';
@@ -184,7 +185,7 @@ export default class DeveloperService extends cds.ApplicationService {
       // #2730: resolve via tiered resolver (provisionDbUser for token users,
       // sapId-only mint for token-less MCP *For path). Replaces the direct
       // sapId SELECT + hand-rolled mint that broke null-sapId IAS/social/GitHub logins.
-      const dbUser = await getOrProvisionDbUser(req, { sapId }, ['ID']);
+      const dbUser = await getOrProvisionDbUser(req, { sapId, ignoreRequestToken: tokenSource === 'mcp' }, ['ID']);
       if (!dbUser) return req.reject(401, 'Unauthenticated');
 
       // Check if step already completed (ignore SUPERSEDED rows from prior attempts)
@@ -259,7 +260,7 @@ export default class DeveloperService extends cds.ApplicationService {
       // IAS/social/GitHub logins are found via (iss,sub) identity link.
       // Preserves no-op-on-miss: if the user has no record at all, return the
       // "fresh start" shape rather than 401 (consistent with pre-fix behavior).
-      const dbUser = await getOrProvisionDbUser(req, { sapId }, ['ID']);
+      const dbUser = await getOrProvisionDbUser(req, { sapId, ignoreRequestToken: tokenSource === 'mcp' }, ['ID']);
       if (!dbUser) {
         return { newAttemptNumber: 1, previousAttemptCompletedAt: null, supersededRecordCount: 0 };
       }
@@ -391,10 +392,40 @@ export default class DeveloperService extends cds.ApplicationService {
       return { completedSteps, points, badges: [] };
     });
 
-    // Enforce PAT scope at the service boundary for both legacy and curated
-    // actions, regardless of OData/MCP transport or internal delegation.
-    this.before(['completeStep', 'resetTutorialProgress', 'complete_step', 'reset_tutorial_progress'], req => {
-      mcpDev.assertPatWriteScope(req);
+    // [#HIGH-03] Deny-by-default PAT scope enforcement at the service boundary:
+    // a PAT lacking `pat-write` may ONLY perform READ queries and explicitly
+    // classified non-mutating operations, regardless of OData/MCP transport.
+    const PAT_READ_ALLOWED_OPERATIONS = new Set([
+      'READ',
+      'getProgress',
+      'findTaskProgressByUserAndTasksIds',
+      'countCompletedMissionsTotal',
+      'countCompletedMissionsPercent',
+      'getSlugMapping',
+      'getMyCompletions',
+      'getMyInProgress',
+      'getMyFavorites',
+      'getEventProgress',
+      'getAppSpaceProgress',
+      'getKhorosProfile',
+      'getDeveloperMemoryProfile',
+      'exportDeveloperMemories',
+      'get_my_tutorials',
+      'get_my_missions',
+      'get_my_events',
+      'get_my_completed_steps',
+      'get_tutorial_step',
+      'get_my_owned_tutorials',
+      'get_my_tutorial_feedback',
+      'check_slug_available',
+      'search_taxonomy_tags',
+      'get_my_memories',
+      'optimize_sap_prompt',
+    ]);
+    this.before('*', req => {
+      if (req.user?.tokenSource === 'pat' && !PAT_READ_ALLOWED_OPERATIONS.has(req.event)) {
+        mcpDev.assertPatWriteScope(req);
+      }
     });
 
     this.on('completeStep', async (req) => {
@@ -1659,13 +1690,7 @@ export default class DeveloperService extends cds.ApplicationService {
       if (!isFlagEnabled('PROMPT_OPTIMIZER_ENABLED')) {
         return req.reject(503, 'Prompt Optimizer is currently disabled.');
       }
-      const rl = await checkSharedRateLimit({
-        tier: 'auth',
-        clientKey: rateLimitKey,
-        routeClass: 'promptOptimizerOptimize',
-        windowMs: 60 * 60 * 1000,
-        max: OPTIMIZE_RATE_LIMIT_PER_HOUR,
-      });
+      const rl = await reserveOptimizeQuota(rateLimitKey, OPTIMIZE_RATE_LIMIT_PER_HOUR);
       if (!rl.allowed) {
         return req.reject(429, `AI optimization quota reached (${OPTIMIZE_RATE_LIMIT_PER_HOUR}/hour). Retry after ${rl.retryAfterSec}s.`);
       }
@@ -1701,7 +1726,10 @@ export default class DeveloperService extends cds.ApplicationService {
           developerMemoriesApplied: res.developerMemoriesApplied,
         };
       } catch (err) {
-        if (err?.status === 400) return req.reject(400, err.message);
+        if (err?.status === 400) {
+          rl.release();
+          return req.reject(400, err.message);
+        }
         throw err;
       }
     };
