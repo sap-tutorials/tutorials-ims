@@ -17,6 +17,7 @@ import * as metrics from './metrics.js';
 import { isFlagEnabled } from './feature-flags/db-flags.js';
 import { upsertAdminGrant } from './admin-grant.js';
 import { requestPrincipalBinding } from './principal-registry.js';
+import { clientIpFrom } from './trusted-client-ip.js';
 
 const VALID_SCOPES = new Set(['read', 'write', 'admin']);
 const MIN_TTL = 1;
@@ -24,6 +25,9 @@ const MAX_TTL = 365;
 const DEFAULT_TTL = 90;
 const ADMIN_MAX_TTL = 90;
 const ADMIN_DEFAULT_TTL = 30;
+// [#MED-09] Cap delegated admin-grant liveness to 24h (1 day) by default unless
+// refreshed by a live sap.default Admin login; clampTtl keeps 90/30 for PAT lifetime.
+const ADMIN_GRANT_LIVENESS_MAX_DAYS = 1;
 
 function assertValidScopes(scopes) {
   if (!Array.isArray(scopes) || scopes.length === 0) {
@@ -72,11 +76,14 @@ export async function handleMintPAT(req) {
   if (wantsAdmin) {
     if (!isFlagEnabled('PAT_ADMIN_SCOPE_ENABLED')) return req.reject(503, 'admin-scoped PATs are disabled');
     if (!req.user.is('Admin')) return req.error(403, 'admin scope requires the Tutorials Admin role');
-    if (!managed) await upsertAdminGrant(dbUser.ID, req.user.id, ttl);
+    const maxGrantDays = Math.max(1, Number(process.env.ADMIN_PAT_GRANT_MAX_DAYS) || ADMIN_GRANT_LIVENESS_MAX_DAYS);
+    if (!managed) await upsertAdminGrant(dbUser.ID, req.user.id, Math.min(ttl, maxGrantDays));
   }
   const { token, prefix, hashHex } = generateToken();
   const expiresAt = new Date(Date.now() + ttl * 24 * 3600 * 1000);
-  const clientIP = (req.headers?.['x-forwarded-for'] || req._?.req?.ip || '').split(',')[0].trim().slice(0, 45);
+  const httpReq = req._?.req || req.http?.req || req;
+  const rawIp = clientIpFrom(httpReq);
+  const clientIP = rawIp && rawIp !== 'unknown' ? String(rawIp).slice(0, 45) : null;
 
   const { PATs } = cds.entities('com.sap.developers.ims');
   const ID = crypto.randomUUID();

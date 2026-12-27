@@ -12,6 +12,7 @@
 // test/kg-search-kg-handler.test.js fails if prohibited imports are added.
 
 import cds from '@sap/cds'
+import { reserveAnonymousEmbedding } from '@tutorials/core/anonymous-embedding-budget.js'
 import { topConceptsByCosine } from './concept-embedding-query.js'
 import {
   fetchEdges,
@@ -61,6 +62,7 @@ export async function searchKgHandler({ db, embedClient, args, telemetry, timeou
   try {
     let queryVector = null
     try {
+      reserveAnonymousEmbedding()
       queryVector = await embedClient.embed(rawQuery, { signal: abort.signal })
     } catch (err) {
       LOG.warn?.('embed failed (falling back to deterministic naming/alias seeds):', err.message)

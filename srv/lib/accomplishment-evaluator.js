@@ -48,10 +48,17 @@ export async function evaluateRules(accomplishments, userId, db) {
   const awarded = [];
 
   for (const acc of accomplishments) {
-    if (!validateRule(acc.rule)) continue;
+    if (!acc?.rule || typeof acc.rule !== 'string' || acc.rule.trim().length === 0) continue;
+    let safeSql;
+    try {
+      ({ sql: safeSql } = validateSelect(acc.rule, ACCOMPLISHMENT_ALLOWED_TABLES));
+    } catch {
+      continue;
+    }
 
     try {
-      const rows = await db.run(acc.rule, [userId]);
+      // [#MED-07] Execute ONLY the canonical re-emitted SQL, never raw input text.
+      const rows = await db.run(safeSql, [userId]);
       const score = rows?.[0]?.score ?? rows?.[0]?.SCORE ?? 0;
       if (Number(score) >= 100) {
         awarded.push(acc.ID);

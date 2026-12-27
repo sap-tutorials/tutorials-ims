@@ -127,10 +127,10 @@ export async function dispatchValidateAnswer(input, deps) {
       : await safeCall(deps?.loadGradingContext, slug)
     : null;
 
-  // 2. Load question via injected callback
+  // 2. Load question via injected callback (pass caller user for pre-release check, #MED-03)
   const question = preferStaged
-    ? await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { preferStaged: true })
-    : await safeCall(deps?.loadQuestion, slug, stepNumber, questionId);
+    ? await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { preferStaged: true, user: deps?.user })
+    : await safeCall(deps?.loadQuestion, slug, stepNumber, questionId, { user: deps?.user });
   if (!question) {
     return persistError(baseCtx, 'question_missing', startedAt, deps);
   }

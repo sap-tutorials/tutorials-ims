@@ -159,6 +159,8 @@ jobs:
       || (github.event_name == 'repository_dispatch' && vars.USE_RUST_WEBHOOK_FASTPATH == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
     outputs:
       handled: ${{ steps.dispatch.outputs.handled }}
     steps:
@@ -183,7 +185,8 @@ jobs:
           PAYLOAD_DELETED_SLUGS: ${{ github.event.client_payload.deleted_slugs }}
           PUBLISHER_URL_DEV: ${{ secrets.PUBLISHER_URL_DEV }}
           PUBLISHER_URL_PROD: ${{ secrets.PUBLISHER_URL_PROD }}
-          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY_PROD || secrets.CONTENT_API_KEY }}
+          CONTENT_API_KEY_DEV: ${{ secrets.CONTENT_API_KEY_DEV || secrets.CONTENT_API_KEY }}
           GH_RUN_ID: ${{ github.run_id }}
           GH_RUN_NUMBER: ${{ github.run_number }}
           GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -222,6 +225,7 @@ jobs:
 
           if [ "$TARGET" = "dev" ]; then
             PUB_URL="$PUBLISHER_URL_DEV"
+            CONTENT_API_KEY="$CONTENT_API_KEY_DEV"
           elif [ "$TARGET" = "prod" ]; then
             PUB_URL="$PUBLISHER_URL_PROD"
           else
@@ -241,6 +245,33 @@ jobs:
 
           if [ -z "$SRC_REPO" ] || { [ -z "$SLUG" ] && [ -z "$SLUGS" ]; }; then
             echo "::notice::rust-webhook fast-path skipped (missing source repo or targeted slug(s)); falling back to Hugo rebuild."
+            exit 0
+          fi
+
+          # [#HIGH-06] Pin owner to sap-tutorials, reject -Contribution repos
+          # case-insensitively, validate slug list, and require default branch on prod.
+          if ! printf '%s' "$SRC_REPO" | grep -qE '^sap-tutorials/[A-Za-z0-9._-]+$' \
+            || printf '%s' "$SRC_REPO" | grep -qiE '[-_]contribution$'; then
+            echo "::warning::rust-webhook fast-path rejected untrusted source repository '$SRC_REPO'; skipping fast-path."
+            exit 0
+          fi
+
+          if [ "$TARGET" = "prod" ]; then
+            case "$SRC_REF" in
+              refs/heads/main|refs/heads/master|main|master) : ;;
+              *)
+                echo "::warning::rust-webhook fast-path rejected non-default branch '$SRC_REF' for prod; skipping fast-path."
+                exit 0
+                ;;
+            esac
+          fi
+
+          if [ -n "$SLUG" ] && ! printf '%s' "$SLUG" | grep -qE '^[a-z0-9][a-z0-9-]*$'; then
+            echo "::warning::rust-webhook fast-path rejected invalid slug; skipping fast-path."
+            exit 0
+          fi
+          if [ -n "$SLUGS" ] && ! printf '%s' "$SLUGS" | grep -qE '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$'; then
+            echo "::warning::rust-webhook fast-path rejected invalid slugs list; skipping fast-path."
             exit 0
           fi
 

@@ -943,7 +943,7 @@ entity E { key ID : Integer; }
           ...process.env,
           ALL_SLUGS: 'demo-slug',
           CAP_BASE_URL: `http://127.0.0.1:${port}`,
-          CONTENT_API_KEY: 'test-key',
+          CONTENT_STAGING_KEY: 'test-key',
           GITHUB_OUTPUT: ghOutput,
         },
         encoding: 'utf8',
@@ -993,7 +993,7 @@ entity E { key ID : Integer; }
       /app\.get\('\/content\/staged-rules-vr-slugs',\s*contentAuthMiddleware,\s*stagedRulesVrSlugsHandler/,
     );
     expect(serverSrc).toMatch(
-      /app\.delete\('\/content\/staged-rules-vr\/:slug',\s*contentAuthMiddleware,\s*discardStagedRulesVrHandler/,
+      /app\.delete\('\/content\/staged-rules-vr\/:slug',\s*contentStagingOrPublishAuthMiddleware,\s*discardStagedRulesVrHandler/,
     );
   });
 });

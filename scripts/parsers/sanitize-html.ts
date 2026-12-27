@@ -338,15 +338,18 @@ const TAG_LIKE_RE = /<\/?[a-zA-Z]/
 export function stripDangerousHtml(content: string, options: StripDangerousHtmlOptions = {}): string {
   const opts = options.allowDataUrls ? SANITIZE_OPTS_ALLOW_DATA : SANITIZE_OPTS
   const lines = content.split('\n')
-  // Backticks inside raw HTML blocks are NOT Markdown code spans/fences.
-  // Use CommonMark's block boundaries before protecting literal examples.
+  // Backticks inside raw HTML blocks are NOT Markdown code spans/fences, and
+  // malformed fence openers (e.g. backtick fences whose info string contains
+  // another backtick, or >3-space indentation) are NOT CommonMark code fences.
+  // Derive both raw HTML block ranges and fenced code block ranges from one
+  // CommonMark parse so the sanitizer and downstream renderer cannot disagree.
   const htmlBlocks = new Map<number, number>()
+  const codeFences = new Map<number, number>()
   for (const token of MARKDOWN.parse(content, {})) {
-    if (token.type === 'html_block' && token.map) htmlBlocks.set(token.map[0], token.map[1])
+    if (!token.map) continue
+    if (token.type === 'html_block') htmlBlocks.set(token.map[0], token.map[1])
+    else if (token.type === 'fence') codeFences.set(token.map[0], token.map[1])
   }
-  let inCodeFence = false
-  let fenceChar = ''
-  let fenceLen = 0
   const result: string[] = []
   let fragment: string[] = []
   const flush = () => {
@@ -355,7 +358,6 @@ export function stripDangerousHtml(content: string, options: StripDangerousHtmlO
   }
 
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]
     const htmlEnd = htmlBlocks.get(index)
     if (htmlEnd !== undefined) {
       flush()
@@ -363,26 +365,15 @@ export function stripDangerousHtml(content: string, options: StripDangerousHtmlO
       index = htmlEnd - 1
       continue
     }
-    if (inCodeFence) {
-      const closeMatch = line.match(/^(\s*)(```+|~~~+)\s*$/)
-      if (closeMatch && closeMatch[2].charAt(0) === fenceChar && closeMatch[2].length >= fenceLen) {
-        inCodeFence = false
-      }
-      result.push(line)
-      continue
-    }
-
-    const openMatch = line.match(/^(\s*)(```+|~~~+)(.*)$/)
-    if (openMatch) {
+    const fenceEnd = codeFences.get(index)
+    if (fenceEnd !== undefined) {
       flush()
-      inCodeFence = true
-      fenceChar = openMatch[2].charAt(0)
-      fenceLen = openMatch[2].length
-      result.push(line)
+      result.push(...lines.slice(index, fenceEnd))
+      index = fenceEnd - 1
       continue
     }
 
-    fragment.push(line)
+    fragment.push(lines[index])
   }
   flush()
 

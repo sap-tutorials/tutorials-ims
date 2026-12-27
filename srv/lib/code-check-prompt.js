@@ -248,18 +248,20 @@ export const CHECK_CODE_OUTPUT_SCHEMA = {
 export function redactReferenceLeaks(verdict, referenceSolution) {
   if (!referenceSolution) return verdict;
 
-  const ref = referenceSolution.replace(/\s+/g, ' ');
-  if (ref.length < REDACT_WINDOW) return verdict;
+  const ref = referenceSolution.replace(/\s+/g, ' ').trim();
+  if (ref.length < 4) return verdict;
+  const refLower = ref.toLowerCase();
+  const windowLen = Math.min(REDACT_WINDOW, refLower.length);
 
   /**
-   * Returns true if `text` contains any 30-char window of `ref`.
+   * Returns true if `text` contains any case-insensitive window of `ref` (#MED-03).
    * @param {string} text
    */
   function hasLeak(text) {
     if (typeof text !== 'string') return false;
-    const normalised = text.replace(/\s+/g, ' ');
-    for (let i = 0; i + REDACT_WINDOW <= ref.length; i++) {
-      if (normalised.includes(ref.slice(i, i + REDACT_WINDOW))) return true;
+    const normalised = text.replace(/\s+/g, ' ').toLowerCase();
+    for (let i = 0; i + windowLen <= refLower.length; i++) {
+      if (normalised.includes(refLower.slice(i, i + windowLen))) return true;
     }
     return false;
   }

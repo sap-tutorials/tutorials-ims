@@ -24,6 +24,7 @@
 // where KG_WEIGHT = 2.0 (fixed) and kg_score is Σ(concept_score × link_confidence).
 
 import { embed as embedInputs } from '@tutorials/core/embedding-client.js';
+import { reserveAnonymousEmbedding } from '@tutorials/core/anonymous-embedding-budget.js';
 import { topConceptsByCosine } from './concept-embedding-query.js';
 import {
   fetchEdges,
@@ -279,6 +280,7 @@ async function _computeUncached({ key, phrase, db, embedClient, embeddingModel, 
     let queryVector = null;
     let embedFailed = false;
     try {
+      reserveAnonymousEmbedding();
       const clientToUse = embedClient || _testEmbedClient;
       if (clientToUse) {
         queryVector = await clientToUse.embed(phrase, { signal: abort.signal });

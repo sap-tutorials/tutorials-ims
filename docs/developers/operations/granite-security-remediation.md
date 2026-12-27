@@ -71,8 +71,8 @@ The follow-up review of `origin/DEV` at `1bc768677` identified seven source-leve
 
 - Tutorial sanitization processes complete multiline HTML and distinguishes raw HTML blocks from literal Markdown code, preventing script/attribute bypasses without breaking fenced examples. Lazy iframe URLs are checked for HTTPS before conversion to `data-src`, so an allowlisted hostname cannot hide a JavaScript URL.
 - Joule filters restricted/inactive tutorials before RAG ranking and checks access before HTML/Markdown slice-cache reads. The requester is forwarded through context and code-check fallbacks.
-- Author ownership no longer derives from display/full names. Explicit author IDs and owner emails remain supported; legacy owner-email matching is used only when explicit owner email is blank.
-- PAT mutation policy is enforced at the underlying DeveloperService boundary for both legacy and curated MCP action names.
+- Author ownership no longer derives from display/full names across MCP, `MyTutorialsView`, `AuthorService`, `AuthorSageService`, and `TutorialFeedback` replies. Explicit author IDs and owner emails remain supported; legacy owner-email matching is used only when explicit owner email is blank.
+- PAT mutation policy is enforced deny-by-default at the underlying `DeveloperService` boundary (`before('*')`) for all mutating actions across OData and MCP.
 - Link-health requests use guarded public-address/DNS and redirect checks, preserving public external links and HEAD-to-GET fallback while cancelling unused bodies.
 - Anonymous transcripts require canonical IDs from visible published planner sessions, coalesce concurrent work, enforce fixed budgets/deadlines, and retain bounded, expiring negative results in memory rather than writing arbitrary negative records.
 - Tutorial PR workflows pass branch metadata through an environment variable, validate the ref, and quote the push refspec. **Already-installed tutorial-repository workflows still need the approved installer rollout; changing the template alone does not update them.**

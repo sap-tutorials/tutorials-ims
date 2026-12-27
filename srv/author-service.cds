@@ -10,7 +10,7 @@ service AuthorService {
   @readonly entity Tutorials as projection on ims.Tutorials {
     *,
     cast(legacyId as String) as legacyIdStr : String
-  };
+  } excluding { author, contributors, repositories };
 
   @readonly entity TutorialFeedback as projection on ims.TutorialFeedback {
     *,

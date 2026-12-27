@@ -1024,6 +1024,35 @@ export default cds.service.impl(async function () {
     if (Array.isArray(where) && where.length > 0) {
       rewriteIsPublishedFilter(where);
     }
+    // [#MED-02] Non-admin callers (direct OData, MCP `query`, `/graphql`) only
+    // read published concepts; draft/vetoed concepts require KnowledgeGraph.Admin or Admin.
+    const isKgAdmin = Boolean(
+      req.user?._is_privileged ||
+      req.user?.is?.('Admin') ||
+      req.user?.is?.('KnowledgeGraph.Admin') ||
+      req.user?.is?.('system-user')
+    );
+    if (!isKgAdmin) {
+      req.query.where('publishedAt is not null');
+    }
+  });
+
+  this.after('READ', 'Concepts', (rows, req) => {
+    const isKgAdmin = Boolean(
+      req.user?._is_privileged ||
+      req.user?.is?.('Admin') ||
+      req.user?.is?.('KnowledgeGraph.Admin') ||
+      req.user?.is?.('system-user')
+    );
+    if (isKgAdmin || !rows) return;
+    const list = Array.isArray(rows) ? rows : [rows];
+    for (const r of list) {
+      if (!r || typeof r !== 'object') continue;
+      if ('publishedBy' in r) r.publishedBy = null;
+      if ('descriptionReviewedBy' in r) r.descriptionReviewedBy = null;
+      if ('createdBy' in r) r.createdBy = null;
+      if ('modifiedBy' in r) r.modifiedBy = null;
+    }
   });
 
   // ─── neighborhood(slug) ────────────────────────────────────────────────
@@ -1050,12 +1079,19 @@ export default cds.service.impl(async function () {
     // slug-canonical: pre-canonicalized
     const inputTutorial = await SELECT.one
       .from(Tutorials)
-      .columns('slug', 'title')
+      .columns('slug', 'title', 'status', 'visibility')
       // slug-canonical: pre-canonicalized
       .where({ slug });
+    const canSeeInputTitle = Boolean(
+      inputTutorial &&
+      (inputTutorial.status ?? inputTutorial.STATUS) === 'ACTIVE' &&
+      ((inputTutorial.visibility ?? inputTutorial.VISIBILITY) !== 'ROLE_GATED' ||
+        req.user?.is?.('Tutorial.PreRelease') ||
+        req.user?.is?.('Admin'))
+    );
     const tutorialInfo = {
       slug,
-      title: inputTutorial?.title ?? slug,
+      title: canSeeInputTitle ? (inputTutorial.title ?? slug) : slug,
     };
 
     if (!graphVersion) {
@@ -1283,12 +1319,19 @@ export default cds.service.impl(async function () {
     // slug-canonical: pre-canonicalized
     const inputTutorial = await SELECT.one
       .from(Tutorials)
-      .columns('slug', 'title')
+      .columns('slug', 'title', 'status', 'visibility')
       // slug-canonical: pre-canonicalized
       .where({ slug });
+    const canSeeInputTitle = Boolean(
+      inputTutorial &&
+      (inputTutorial.status ?? inputTutorial.STATUS) === 'ACTIVE' &&
+      ((inputTutorial.visibility ?? inputTutorial.VISIBILITY) !== 'ROLE_GATED' ||
+        req.user?.is?.('Tutorial.PreRelease') ||
+        req.user?.is?.('Admin'))
+    );
     const tutorialInfo = {
       slug,
-      title: inputTutorial?.title ?? slug,
+      title: canSeeInputTitle ? (inputTutorial.title ?? slug) : slug,
     };
 
     if (!graphVersion) {

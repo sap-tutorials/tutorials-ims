@@ -14,6 +14,8 @@ try {
 
 export const {
   STAGED_ARTIFACT_KINDS,
+  normalizeBareRepoName,
+  assertStagingSlugRepoAllowed,
   loadStagedItems,
   loadStagedItemsForSlugs,
   loadStageMeta,

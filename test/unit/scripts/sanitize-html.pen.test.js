@@ -67,4 +67,28 @@ describe('sanitize-html: XSS payload fuzz (#797)', () => {
       expect(out).toContain('youtube.com');
     });
   });
+
+  describe('CommonMark fence classification parity (#NEW-04)', () => {
+    it('sanitizes inline HTML after a rejected backtick fence with a backtick in its info string', () => {
+      const md = [
+        '```ts`not-a-valid-commonmark-fence',
+        'Paragraph text <img src=x onerror="alert(1)"> and <a href="javascript:alert(1)">bad</a>',
+      ].join('\n');
+      const out = stripDangerousHtml(md);
+      expect(out).not.toMatch(/onerror\s*=/i);
+      expect(out).not.toMatch(/javascript:/i);
+    });
+
+    it('still preserves literal HTML examples inside a valid CommonMark code fence', () => {
+      const md = [
+        '```html',
+        '<script>console.log("example")</script>',
+        '```',
+        'Outside <img src=x onerror="alert(1)">',
+      ].join('\n');
+      const out = stripDangerousHtml(md);
+      expect(out).toContain('<script>console.log("example")</script>');
+      expect(out).not.toMatch(/onerror\s*=/i);
+    });
+  });
 });

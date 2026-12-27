@@ -98,13 +98,27 @@ const STRATEGIES = ['default', 'blue-green', 'incremental-blue-green'];
 
 function parseArgs(argv) {
   const out = { env: null, dryRun: false, skipBuild: false, skipSmoke: false, strategy: 'default' };
+  let envSeen = false;
+  let strategySeen = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--env') out.env = argv[++i];
-    else if (a.startsWith('--env=')) out.env = a.slice('--env='.length);
-    else if (a === '--strategy') out.strategy = argv[++i];
-    else if (a.startsWith('--strategy=')) out.strategy = a.slice('--strategy='.length);
-    else if (a === '--dry-run') out.dryRun = true;
+    if (a === '--env') {
+      if (envSeen) out.duplicateFlag = '--env';
+      envSeen = true;
+      out.env = argv[++i];
+    } else if (a.startsWith('--env=')) {
+      if (envSeen) out.duplicateFlag = '--env';
+      envSeen = true;
+      out.env = a.slice('--env='.length);
+    } else if (a === '--strategy') {
+      if (strategySeen) out.duplicateFlag = '--strategy';
+      strategySeen = true;
+      out.strategy = argv[++i];
+    } else if (a.startsWith('--strategy=')) {
+      if (strategySeen) out.duplicateFlag = '--strategy';
+      strategySeen = true;
+      out.strategy = a.slice('--strategy='.length);
+    } else if (a === '--dry-run') out.dryRun = true;
     else if (a === '--skip-build') out.skipBuild = true;
     else if (a === '--skip-smoke') out.skipSmoke = true;
     else if (a === '-h' || a === '--help') out.help = true;
@@ -413,6 +427,7 @@ async function main() {
     process.exit(0);
   }
   if (args.unknown) die(1, `unknown argument: ${args.unknown}`);
+  if (args.duplicateFlag) die(1, `duplicate ${args.duplicateFlag} flag is not allowed`);
   if (!args.env || !ENVS[args.env]) {
     die(1, `--env must be one of: ${Object.keys(ENVS).join(', ')}. Got: ${args.env ?? '(none)'}`);
   }
@@ -837,4 +852,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { notifyDeploy, dirtyBuildInputs };
+module.exports = { notifyDeploy, dirtyBuildInputs, parseArgs };

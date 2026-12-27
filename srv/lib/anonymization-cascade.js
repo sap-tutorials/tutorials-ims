@@ -120,11 +120,46 @@ export async function executeAnonymizationCascade(user, db) {
   const execute = async tx => {
     await erasePrincipalAuthority(user.ID, tx);
     const model = cds.entities('com.sap.developers.ims');
-    for (const name of ['PATs', 'AdminGrants', 'UserIdentities', 'TutorialFeedbackRelay']) {
+    for (const name of [
+      'PATs',
+      'AdminGrants',
+      'UserIdentities',
+      'TutorialFeedbackRelay',
+      'PetSubmissions',
+      'PuzzleProgress',
+      'TutorialMonitors',
+      'EventRegistrations',
+      'CatGameAwards',
+    ]) {
       if (model[name]) await tx.run(cds.ql.DELETE.from(model[name]).where({ user_ID: user.ID }));
     }
     if (model.AccountMergeRequests) await tx.run(cds.ql.DELETE.from(model.AccountMergeRequests)
       .where({ requesterUser_ID: user.ID }).or({ targetUser_ID: user.ID }));
+    const subjectTokens = [...new Set([
+      user.ID,
+      user.sapId,
+      user.uuid,
+      typeof user.email === 'string' ? user.email.trim() : null,
+      typeof user.email === 'string' ? user.email.trim().toLowerCase() : null,
+    ].filter(Boolean))];
+    if (subjectTokens.length > 0) {
+      if (model.ChannelSubmissions) {
+        await tx.run(cds.ql.UPDATE(model.ChannelSubmissions).set({ submitterId: 'ANONYMIZED' }).where({ submitterId: { in: subjectTokens } }));
+        await tx.run(cds.ql.UPDATE(model.ChannelSubmissions).set({ reviewerId: 'ANONYMIZED' }).where({ reviewerId: { in: subjectTokens } }));
+      }
+      if (model.KgOnDemandRequests) {
+        await tx.run(cds.ql.DELETE.from(model.KgOnDemandRequests).where({ requestedBy: { in: subjectTokens } }));
+      }
+      for (const ent of Object.values(model)) {
+        if (!ent?.elements || ent.query || ent.projection) continue;
+        if (ent.elements.createdBy && !ent.elements.createdBy.virtual) {
+          await tx.run(cds.ql.UPDATE(ent).set({ createdBy: 'ANONYMIZED' }).where({ createdBy: { in: subjectTokens } }));
+        }
+        if (ent.elements.modifiedBy && !ent.elements.modifiedBy.virtual) {
+          await tx.run(cds.ql.UPDATE(ent).set({ modifiedBy: 'ANONYMIZED' }).where({ modifiedBy: { in: subjectTokens } }));
+        }
+      }
+    }
     const sorted = [...plan].sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action));
     for (const step of sorted) {
       if (step.action === 'skip') continue;

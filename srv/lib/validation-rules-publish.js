@@ -19,6 +19,7 @@ import {
 } from './rules-vr-serializer.js'
 import {
   STAGED_ARTIFACT_KINDS,
+  assertStagingSlugRepoAllowed,
   loadStagedItems,
   loadStagedItemsForSlugs,
   loadStageMeta,
@@ -76,7 +77,7 @@ function ruleEntries(tutorialId, rules, existingAnswerByKey = null) {
  * @param {Array}  rules – array of rule objects from the sidecar JSON
  */
 export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) {
-  const { stageIfMissing = false, stageOnly = false, dryRun = false, stageRev = null } = opts
+  const { stageIfMissing = false, stageOnly = false, dryRun = false, stageRev = null, sourceRepo = null } = opts
   const { Tutorials, TutorialValidationRules } = cds.entities(NS)
   const lcSlug = String(slug || '').toLowerCase()
   const incomingList = Array.isArray(rules) ? rules : []
@@ -161,9 +162,10 @@ export async function replaceValidationRulesForSlug(db, slug, rules, opts = {}) 
     })
     await cds.tx(async (tx) => {
       await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.VALIDATION_RULE, stagedEntries)
-      if (cleanStageRev || stageOnly) {
+      if (cleanStageRev || stageOnly || sourceRepo) {
         await upsertStageMeta(tx, lcSlug, {
           stageRev: cleanStageRev,
+          sourceRepo,
           stagedKinds: { [STAGED_ARTIFACT_KINDS.VALIDATION_RULE]: true },
         })
       }
@@ -428,6 +430,9 @@ export async function publishValidationRules(req, res) {
     if (!slug || !Array.isArray(rules)) {
       return res.status(400).json({ error: 'bad_request', detail: 'expected { slug, rules[] }' })
     }
+    if (req.contentAuth?.role === 'staging' && !Boolean(req.body?.stageOnly)) {
+      return res.status(403).json({ error: 'staging_key_requires_stage_only' })
+    }
 
     // entity_not_in_model guard (QA namespace safety — mirrors contributors-publish.js).
     let entities
@@ -437,11 +442,16 @@ export async function publishValidationRules(req, res) {
     }
 
     const db = await cds.connect.to('db')
+    const repoCheck = await assertStagingSlugRepoAllowed(db, slug, req.contentAuth, NS)
+    if (!repoCheck.ok) {
+      return res.status(repoCheck.status || 403).json({ error: repoCheck.error, slug: repoCheck.slug })
+    }
     const result = await replaceValidationRulesForSlug(db, slug, rules, {
       stageIfMissing: Boolean(req.body?.stageIfMissing),
       stageOnly: Boolean(req.body?.stageOnly),
       dryRun: Boolean(req.body?.dryRun),
       stageRev: typeof req.body?.stageRev === 'string' ? req.body.stageRev : null,
+      sourceRepo: repoCheck.sourceRepo,
     })
     if (!result.ok) return res.status(result.status || 404).json(result)
     return res.json(result)
@@ -527,6 +537,10 @@ export async function discardStagedRulesVrHandler(req, res) {
     }
     const lcSlug = rawSlug.trim().toLowerCase()
     const db = await cds.connect.to('db')
+    const repoCheck = await assertStagingSlugRepoAllowed(db, lcSlug, req.contentAuth, NS)
+    if (!repoCheck.ok) {
+      return res.status(repoCheck.status || 403).json({ error: repoCheck.error, slug: lcSlug })
+    }
     await deleteAllStagedForSlugs(db, lcSlug)
     return res.json({ ok: true, slug: lcSlug })
   } catch (e) {

@@ -43,6 +43,19 @@
 //   - any other DB error is re-thrown unchanged (with original .stack)
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_SPARQL_IN_FLIGHT = 8;
+
+const SPARQL_CONCURRENCY = (globalThis[Symbol.for('com.sap.developers.ims:sparql-in-flight')] ??= {
+  inFlight: 0,
+});
+
+export function _getSparqlInFlightForTest() {
+  return SPARQL_CONCURRENCY.inFlight;
+}
+
+export function _resetSparqlInFlightForTest() {
+  SPARQL_CONCURRENCY.inFlight = 0;
+}
 
 // HANA error codes we care about (see hana-kge-access.md § Error codes).
 const HANA_INSUFFICIENT_PRIVILEGE = 258;
@@ -292,10 +305,27 @@ async function callProcedure(db, doBlock, inArgs, opts = {}) {
   const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
   const sparqlForLog = opts.sparqlForLog || '';
 
+  const maxInFlight = Math.max(1, Number(opts.maxInFlight ?? process.env.SPARQL_MAX_IN_FLIGHT) || DEFAULT_MAX_SPARQL_IN_FLIGHT);
+  if (SPARQL_CONCURRENCY.inFlight >= maxInFlight) {
+    throw new SparqlTimeoutError(
+      `SPARQL concurrency limit (${maxInFlight}) reached`,
+      { sparql: sparqlForLog, timeoutMs }
+    );
+  }
+
+  SPARQL_CONCURRENCY.inFlight += 1;
   const t0 = Date.now();
   let rows;
   try {
-    rows = await withTimeout(db.run(doBlock, inArgs), sparqlForLog, timeoutMs);
+    // [#MED-08] Hold the concurrency reservation on the underlying DB execution
+    // promise, NOT the JS race timer — so a timed-out HANA statement still occupies
+    // its slot until the DB driver actually settles, preventing pool exhaustion.
+    const dbExecPromise = Promise.resolve()
+      .then(() => db.run(doBlock, inArgs))
+      .finally(() => {
+        SPARQL_CONCURRENCY.inFlight = Math.max(0, SPARQL_CONCURRENCY.inFlight - 1);
+      });
+    rows = await withTimeout(dbExecPromise, sparqlForLog, timeoutMs);
   } catch (err) {
     if (err instanceof SparqlTimeoutError) throw err;
     classifyAndThrow(err, sparqlForLog);

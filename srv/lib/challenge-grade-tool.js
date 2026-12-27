@@ -89,8 +89,8 @@ export async function dispatchChallengeGrade(input, deps) {
     }
   })();
 
-  // 2. Load the reference answer
-  const answer = await safeCall(deps?.loadAnswer, slug, stepNumber, nodeId);
+  // 2. Load the reference answer (pass caller user for pre-release check, #MED-03)
+  const answer = await safeCall(deps?.loadAnswer, slug, stepNumber, nodeId, { user: deps?.user });
   if (!answer) {
     return { verdict: 'error', errorReason: 'question_missing' };
   }

@@ -268,18 +268,16 @@ view MyTutorialsRaw as
     3                   as priority : Integer
   }
   UNION ALL
-  // Source 4: legacy free-text owner match — priority 4 (lowest)
-  // Equality not LIKE — see spec §1.2 rationale.
-  // Guard (SAGE 718-bug): the free-text owner must be non-blank once trimmed.
-  // Otherwise owner=' ' matches `firstName || ' ' || lastName` when a Users
-  // row has blank first+last names (concat collapses to ' '), and owner=''
-  // matches a blank email — both spurious. Requiring a real owner string keeps
-  // this to genuine display-name / email matches.
+  // Source 4: legacy free-text owner email fallback — priority 4 (lowest)
+  // [#HIGH-04] Display/full names are never authorization signals (profile names
+  // are user-editable). Legacy free-text `owner` matches email ONLY when explicit
+  // `ownerEmail` is blank and both sides are non-empty, mirroring mcp-progress-store.js.
   SELECT from ims.TutorialMeta as m
     inner join ims.Users as u
       on trim(coalesce(m.owner, '')) <> ''
-      and ( m.owner = u.email
-         or m.owner = u.firstName || ' ' || u.lastName )
+      and trim(coalesce(m.ownerEmail, '')) = ''
+      and trim(coalesce(u.email, '')) <> ''
+      and m.owner = u.email
   {
     key m.tutorial.ID   as tutorial_ID,
     key u.uuid          as userUuid,

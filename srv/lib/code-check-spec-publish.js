@@ -8,6 +8,7 @@ import cds from '@sap/cds';
 import { canPromoteStagedSet } from './rules-vr-serializer.js';
 import {
   STAGED_ARTIFACT_KINDS,
+  assertStagingSlugRepoAllowed,
   loadStagedItems,
   loadStageMeta,
   upsertStageMeta,
@@ -27,6 +28,9 @@ export async function codeCheckSpecPublishHandler(req, res) {
   const body = req.body;
   if (!body || !Array.isArray(body.specs)) {
     return res.status(400).json({ error: 'invalid_body' });
+  }
+  if (req.contentAuth?.role === 'staging' && !Boolean(body.stageOnly)) {
+    return res.status(403).json({ error: 'staging_key_requires_stage_only' });
   }
 
   // Validate ALL specs first — fail-fast — before any DB writes.
@@ -52,8 +56,20 @@ export async function codeCheckSpecPublishHandler(req, res) {
   let staged = 0;
 
   try {
+    const checkedSlugs = new Map();
     for (const s of body.specs) {
       const slug = s.slug.toLowerCase();
+      if (!checkedSlugs.has(slug)) {
+        const repoCheck = await assertStagingSlugRepoAllowed(cds.db, slug, req.contentAuth);
+        if (!repoCheck.ok) {
+          return res.status(repoCheck.status || 403).json({ error: repoCheck.error, slug });
+        }
+        checkedSlugs.set(slug, repoCheck.sourceRepo);
+      }
+    }
+    for (const s of body.specs) {
+      const slug = s.slug.toLowerCase();
+      const sourceRepo = checkedSlugs.get(slug) || null;
       const specStageRev =
         typeof s.stageRev === 'string' && s.stageRev.trim()
           ? s.stageRev.trim().toLowerCase()
@@ -106,9 +122,10 @@ export async function codeCheckSpecPublishHandler(req, res) {
             referenceSolution: stagedRef,
           },
         );
-        if (specStageRev || stageOnly) {
+        if (specStageRev || stageOnly || sourceRepo) {
           await upsertStageMeta(cds.db, slug, {
             stageRev: specStageRev,
+            sourceRepo,
             stagedKinds: { [STAGED_ARTIFACT_KINDS.CODECHECK_SPEC]: true },
           });
         }

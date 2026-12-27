@@ -23,6 +23,7 @@ import {
 } from './rules-vr-serializer.js';
 import {
   STAGED_ARTIFACT_KINDS,
+  assertStagingSlugRepoAllowed,
   loadStagedItems,
   loadStageMeta,
   upsertStageMeta,
@@ -43,6 +44,9 @@ export async function publishValidateAnswerSpecs(req, res) {
   const { slug, specs, gradingContext, stageIfMissing, stageOnly, stageRev, dryRun } = req.body || {};
   if (typeof slug !== 'string' || !slug || !Array.isArray(specs)) {
     return res.status(400).json({ error: 'invalid_body' });
+  }
+  if (req.contentAuth?.role === 'staging' && !Boolean(stageOnly)) {
+    return res.status(403).json({ error: 'staging_key_requires_stage_only' });
   }
 
   // [#3090] Byte-cap for gradingContext — same limit as individual spec fields.
@@ -132,6 +136,13 @@ export async function publishValidateAnswerSpecs(req, res) {
     let orderChanged = false;
     let orderChangeSummary = null;
     await cds.tx(async (tx) => {
+      const repoCheck = await assertStagingSlugRepoAllowed(tx, lcSlug, req.contentAuth);
+      if (!repoCheck.ok) {
+        const err = new Error(repoCheck.error);
+        err.status = repoCheck.status || 403;
+        err.body = { ok: false, error: repoCheck.error, slug: lcSlug };
+        throw err;
+      }
       const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
       if (!tut && !stageIfMissing && !stageOnly) {
         const err = new Error('tutorial_not_found');
@@ -219,9 +230,10 @@ export async function publishValidateAnswerSpecs(req, res) {
           await replaceStagedItems(tx, lcSlug, STAGED_ARTIFACT_KINDS.GRADING_CONTEXT, gcItems);
           kindsToRecord[STAGED_ARTIFACT_KINDS.GRADING_CONTEXT] = true;
         }
-        if (cleanStageRev || stageOnly) {
+        if (cleanStageRev || stageOnly || repoCheck.sourceRepo) {
           await upsertStageMeta(tx, lcSlug, {
             stageRev: cleanStageRev,
+            sourceRepo: repoCheck.sourceRepo,
             stagedKinds: kindsToRecord,
           });
         }
@@ -349,6 +361,9 @@ export async function publishValidateAnswerSpecs(req, res) {
         : { ok: true, count: specs.length },
     );
   } catch (err) {
+    if (err && err.status === 403 && err.body) {
+      return res.status(403).json(err.body);
+    }
     if (err && err.status === 404) {
       return res.status(404).json({ error: 'tutorial_not_found' });
     }

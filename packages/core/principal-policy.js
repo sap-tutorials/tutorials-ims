@@ -59,7 +59,30 @@ export function principalPolicyMiddleware(req, res, next) {
     // verified sap.default principal (#3306).
     enforceSapDefaultPrivilegedRoles(user);
   }
-  const policy = mode === 'legacy' ? pinResolvedUser(user)
+  const policy = mode === 'legacy'
+    ? pinResolvedUser(user).then(async () => {
+        // [#MED-09] Revalidate AdminGrants on live human logins in legacy mode:
+        // revoke surviving delegation immediately if the caller no longer holds
+        // Admin, or refresh the short-lived grant if an existing grant is present.
+        if (hasSdkIdentity(user) && user.attr?.dbUserId) {
+          try {
+            const { AdminGrants } = cds.entities('com.sap.developers.ims') || {};
+            if (AdminGrants) {
+              const db = await cds.connect.to('db');
+              if (!user.is?.('Admin')) {
+                await db.run(cds.ql.DELETE.from(AdminGrants).where({ user_ID: user.attr.dbUserId }));
+              } else {
+                const [existingGrant] = await db.run(cds.ql.SELECT.from(AdminGrants).columns('ID').where({ user_ID: user.attr.dbUserId }));
+                if (existingGrant) {
+                  const maxDays = Math.max(1, Number(process.env.ADMIN_PAT_GRANT_MAX_DAYS) || 1);
+                  const expiresAt = new Date(Date.now() + maxDays * 864e5).toISOString();
+                  await db.run(cds.ql.UPDATE(AdminGrants).set({ expiresAt }).where({ user_ID: user.attr.dbUserId }));
+                }
+              }
+            }
+          } catch { /* non-fatal in partial models */ }
+        }
+      })
     : applyPrincipalPolicy(user, { mode, registration: req.method === 'POST' && (req.path || '').endsWith('/api/registerFreshIdentity') });
   return policy
     .then(() => { if (cds.context?.user) req.user = cds.context.user; next(); })

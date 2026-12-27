@@ -17,7 +17,7 @@ const LOG = cds.log('challenge-grade-loader');
  * @returns {Promise<{ nodeId: string, prompt: string|null, reference: string } | null>}
  *          Dispatch-shaped object on hit, null on miss or any error.
  */
-export async function defaultLoadChallengeAnswer(slug, stepNumber, nodeId) {
+export async function defaultLoadChallengeAnswer(slug, stepNumber, nodeId, opts = {}) {
   try {
     if (typeof slug !== 'string' || !slug) return null;
     const lcSlug = slug.toLowerCase();
@@ -26,6 +26,16 @@ export async function defaultLoadChallengeAnswer(slug, stepNumber, nodeId) {
     const tut = await SELECT.one.from(Tutorials).where({ slug: lcSlug });
     if (!tut) {
       LOG.debug('defaultLoadChallengeAnswer: no Tutorials row for slug', slug);
+      return null;
+    }
+    const tutStatus = tut.status ?? tut.STATUS;
+    const tutVisibility = tut.visibility ?? tut.VISIBILITY;
+    if (tutStatus && tutStatus !== 'ACTIVE') return null;
+    if (
+      tutVisibility === 'ROLE_GATED' &&
+      !opts?.user?.is?.('Tutorial.PreRelease') &&
+      !opts?.user?.is?.('Admin')
+    ) {
       return null;
     }
 

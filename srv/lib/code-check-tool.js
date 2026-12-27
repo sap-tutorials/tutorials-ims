@@ -130,13 +130,21 @@ export async function dispatchCheckCode(input, deps) {
     ? await safeCall(deps?.loadGradingContext, tutorialSlug)
     : null;
 
-  // 3. Look up Tutorial by slug, then CodeCheckSpecs by (tutorial_ID, stepNumber)
+  // 3. Look up Tutorial by slug, enforce lifecycle/pre-release access (#MED-03),
+  // then load CodeCheckSpecs by (tutorial_ID, stepNumber)
   const { Tutorials, CodeCheckSpecs } = cds.entities('com.sap.developers.ims');
   // slug-canonical: pre-canonicalized
   const tutorial = await SELECT.one.from(Tutorials).where({ slug: tutorialSlug });
+  const tutStatus = tutorial?.status ?? tutorial?.STATUS;
+  const tutVisibility = tutorial?.visibility ?? tutorial?.VISIBILITY;
+  const tutorialAccessible = Boolean(
+    tutorial &&
+    (!tutStatus || tutStatus === 'ACTIVE') &&
+    (tutVisibility !== 'ROLE_GATED' || user?.is?.('Tutorial.PreRelease') || user?.is?.('Admin'))
+  );
 
   let spec = null;
-  if (tutorial) {
+  if (tutorialAccessible) {
     spec = await SELECT.one.from(CodeCheckSpecs).where({
       tutorial_ID: tutorial.ID,
       stepNumber,
@@ -193,7 +201,7 @@ export async function dispatchCheckCode(input, deps) {
   }
 
   // 4. Load step text (null is acceptable if loader fails)
-  const stepText = await safeCall(loadStepText, tutorialSlug, stepNumber);
+  const stepText = await safeCall(loadStepText, tutorialSlug, stepNumber, { user });
 
   // 5. Extract fenced code blocks from step text to use as tutorial samples
   let tutorialSamples;
@@ -297,6 +305,13 @@ export async function dispatchCheckCode(input, deps) {
     errorReason: null,
   });
 
-  // 11. Return the (possibly redacted) verdict
-  return safe;
+  // 11. Return ONLY the fixed schema fields (never pass through model-invented keys, #MED-03)
+  const response = {
+    verdict: safe.verdict,
+    summary: safe.summary,
+    suggestions: safe.suggestions,
+    correctAspects: safe.correctAspects,
+  };
+  if (safe.hint !== undefined) response.hint = safe.hint;
+  return response;
 }

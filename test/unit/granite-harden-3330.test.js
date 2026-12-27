@@ -122,4 +122,31 @@ describe('#3330 GraphQL association boundary', () => {
     const events = sdl.match(/type com_sap_developers_ims_Events \{[^}]*\}/)?.[0] ?? ''
     expect(events).not.toMatch(/\btaskRecords\b/)
   })
+
+  it('strips Concepts, TutorialContributors, and raw Tutorials from anonymous /graphql/public (#MED-02)', () => {
+    const model = cds.linked(csn)
+    const pubServices = Object.fromEntries(['KnowledgeGraphService', 'SearchService']
+      .map(name => [name, new cds.ApplicationService(name, model)]))
+    const anonSdl = printSchema(generateSchema4(publicGraphQLServices(pubServices, { anonymous: true })))
+    expect(anonSdl).not.toContain('KnowledgeGraphService_Concepts')
+    expect(anonSdl).not.toContain('com_sap_developers_ims_TutorialContributors')
+    expect(anonSdl).not.toContain('com_sap_developers_ims_Tutorials')
+    expect(anonSdl).toContain('KnowledgeGraphService_PublishedConcepts')
+  })
+
+  it('gates static /qa/* and /prerelease/* directories before the anonymous catch-all in xs-app.json (#MED-01)', () => {
+    const xsApp = JSON.parse(read('approuter/xs-app.json'))
+    const qaIdx = xsApp.routes.findIndex(r => r.source === '^/qa/(.*)$')
+    const preIdx = xsApp.routes.findIndex(r => r.source === '^/prerelease/(.*)$')
+    const catchAllIdx = xsApp.routes.findIndex(r => r.source === '^(.*)$')
+    expect(qaIdx).toBeGreaterThanOrEqual(0)
+    expect(preIdx).toBeGreaterThanOrEqual(0)
+    expect(qaIdx).toBeLessThan(catchAllIdx)
+    expect(preIdx).toBeLessThan(catchAllIdx)
+    expect(xsApp.routes[qaIdx].authenticationType).toBe('xsuaa')
+    expect(xsApp.routes[qaIdx].scope).toBe('$XSAPPNAME.Tutorial.Author')
+    expect(xsApp.routes[qaIdx].identityProvider).toBe('sap.default')
+    expect(xsApp.routes[preIdx].authenticationType).toBe('xsuaa')
+    expect(xsApp.routes[preIdx].scope).toBe('$XSAPPNAME.Tutorial.PreRelease')
+  })
 })
