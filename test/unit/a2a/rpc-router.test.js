@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import http from 'node:http';
 import express from 'express';
 
-let currentUser = { id: 'u1', attr: {}, is: () => false };
+let currentUser = { id: 'u1', attr: {}, is: (role) => role === 'Tutorial.MCP' };
 const store = new Map();
 
 vi.mock('@sap/cds', () => ({
@@ -91,7 +91,7 @@ function post(body) {
 
 describe('a2a rpc-router', () => {
   beforeEach(() => {
-    currentUser = { id: 'u1', attr: {}, is: () => false };
+    currentUser = { id: 'u1', attr: {}, is: (role) => role === 'Tutorial.MCP' };
     store.clear();
     // Reset rate-limit mock to pass by default.
     _getCheckMock().mockReset();
@@ -104,6 +104,43 @@ describe('a2a rpc-router', () => {
     expect(res.status).toBe(401);
     const body = await res.json();
     expect(body.error.code).toBe(-32001);
+  });
+
+  it('rejects authenticated human tokens lacking Tutorial.MCP/Admin or M2M provenance with 403 / -32003 (#3614)', async () => {
+    for (const unauthorizedUser of [
+      { id: 'u1', attr: {}, is: () => false },
+      { id: 'u1', attr: {}, is: () => false, authInfo: { token: { idType: 'user', getPayload: () => ({ sap_id_type: 'user' }) } } },
+      { id: 'u1', attr: { techUser: 'spoofed' }, is: () => false, authInfo: { token: { getPayload: () => ({ grant_type: 'authorization_code' }) } } },
+    ]) {
+      currentUser = unauthorizedUser;
+      const res = await post({ jsonrpc: '2.0', id: 11, method: 'message/send', params: {} });
+      expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(body.error.code).toBe(-32003);
+      expect(body.error.message).toMatch(/Tutorial\.MCP|M2M/i);
+    }
+  });
+
+  it('authorizes M2M tokens (client_credentials, client_x509, IAS app idType, techUser) and Admin (#3614)', async () => {
+    for (const authorizedUser of [
+      { id: 'svc-cc', attr: {}, is: () => false, authInfo: { token: { getPayload: () => ({ grant_type: 'client_credentials' }) } } },
+      { id: 'svc-x509', attr: {}, is: () => false, authInfo: { token: { getPayload: () => ({ grant_type: 'client_x509' }) } } },
+      { id: 'svc-ias', attr: {}, is: () => false, authInfo: { token: { idType: 'app', getPayload: () => ({}) } } },
+      { id: 'svc-tech', attr: { techUser: 'smoke-bot' }, is: () => false },
+      { id: 'admin-u', attr: {}, is: (r) => r === 'Admin' },
+    ]) {
+      currentUser = authorizedUser;
+      const res = await post({
+        jsonrpc: '2.0', id: 12, method: 'message/send',
+        params: {
+          message: { role: 'user', parts: [{ kind: 'text', text: 'CAP' }] },
+          metadata: { skillId: 'search-tutorials' },
+        },
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.result.status.state).toBe('completed');
+    }
   });
 
   it('503 when A2A disabled in settings', async () => {

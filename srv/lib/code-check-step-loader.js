@@ -22,9 +22,9 @@ const PLAIN_TEXT_CAP = 3000;
  * @param {number} stepNumber  - Step number, 1-indexed.
  * @returns {Promise<string|null>} Plain text or null on any error.
  */
-export async function defaultLoadStepText(slug, stepNumber) {
+export async function defaultLoadStepText(slug, stepNumber, user) {
   try {
-    const slice = await sliceStep(slug, stepNumber);
+    const slice = await sliceStep(slug, stepNumber, user);
     if (!slice) return null;
     return slice.text.slice(0, PLAIN_TEXT_CAP);
   } catch (err) {

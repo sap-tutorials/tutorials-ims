@@ -40,6 +40,6 @@ export async function buildChatInvocation({ pageContext = { kind: 'generic' }, u
   }
 
   const tools = await toolsForContext({ pageContext: effectivePageContext, isAdmin });
-  const system = await buildSystemPrompt(effectivePageContext, nameInfo, settings);
+  const system = await buildSystemPrompt(effectivePageContext, nameInfo, settings, { user });
   return { system, tools, effectivePageContext, memoryRefMap, userMemoryState: null };
 }

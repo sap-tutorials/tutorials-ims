@@ -7,6 +7,7 @@ import {
   guardPublicSparql,
   inspectAdminSparql,
   SparqlGuardError,
+  MAX_PUBLIC_TRIPLE_PATTERNS,
   CORE_ONTOLOGY_IRI,
   PORTAL_ABOX_GRAPH_IRI,
 } from '../../srv/lib/ontology/core.js';
@@ -182,6 +183,66 @@ describe('guardPublicSparql — security rejections', () => {
       })
     ).toThrow(/OFFSET/i);
   });
+
+  it('rejects unbounded * and + transitive property-path operators everywhere in public queries (#3615)', () => {
+    const unboundedQueries = [
+      'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s ?o WHERE { ?s kg:partOfPortfolio+ ?o }',
+      'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s ?o WHERE { ?s kg:relatedTo* ?o }',
+      'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s ?o WHERE { ?s (kg:a/kg:b*) ?o }',
+      'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s ?o WHERE { ?s ^(kg:partOfPortfolio+) ?o }',
+      'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s WHERE { ?s a kg:Concept OPTIONAL { ?s kg:relatedTo+ ?o } }',
+      'PREFIX kg: <https://developers.sap.com/kg/> ASK { ?s a kg:Concept FILTER EXISTS { ?s kg:partOfPortfolio* ?o } }',
+    ];
+    for (const query of unboundedQueries) {
+      let caught;
+      try {
+        guardPublicSparql({ ...BASE_OPTS, query });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(SparqlGuardError);
+      expect(caught.code).toBe('SPARQL_UNBOUNDED_PATH_FORBIDDEN');
+    }
+
+    // Bounded ?, /, |, ^ property paths remain allowed
+    const bounded = guardPublicSparql({
+      ...BASE_OPTS,
+      query: 'PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s ?o WHERE { ?s (kg:partOfPortfolio/kg:partOfPortfolio?) ?o }',
+    });
+    expect(bounded.queryType).toBe('SELECT');
+  });
+
+  it('caps total BGP/path triple patterns at MAX_PUBLIC_TRIPLE_PATTERNS on public queries (#3615)', () => {
+    expect(MAX_PUBLIC_TRIPLE_PATTERNS).toBe(30);
+
+    // Exactly 30 triple patterns passes
+    const atCapTriples = Array.from({ length: MAX_PUBLIC_TRIPLE_PATTERNS }, (_, i) => `?s${i} <urn:p${i}> ?o${i} .`).join(' ');
+    expect(() =>
+      guardPublicSparql({ ...BASE_OPTS, query: `ASK { ${atCapTriples} }` })
+    ).not.toThrow();
+
+    // 31 triple patterns (Cartesian ASK fan-out) is rejected
+    const overCapTriples = Array.from({ length: MAX_PUBLIC_TRIPLE_PATTERNS + 1 }, (_, i) => `?s${i} <urn:p${i}> ?o${i} .`).join(' ');
+    let caughtBgp;
+    try {
+      guardPublicSparql({ ...BASE_OPTS, query: `ASK { ${overCapTriples} }` });
+    } catch (err) {
+      caughtBgp = err;
+    }
+    expect(caughtBgp).toBeInstanceOf(SparqlGuardError);
+    expect(caughtBgp.code).toBe('SPARQL_TOO_MANY_TRIPLE_PATTERNS');
+
+    // Deeply chained sequence path (31 hops in a single triple) is also rejected
+    const longSeqPath = Array.from({ length: MAX_PUBLIC_TRIPLE_PATTERNS + 1 }, () => '<urn:hop>').join('/');
+    let caughtPath;
+    try {
+      guardPublicSparql({ ...BASE_OPTS, query: `SELECT ?s ?o WHERE { ?s (${longSeqPath}) ?o }` });
+    } catch (err) {
+      caughtPath = err;
+    }
+    expect(caughtPath).toBeInstanceOf(SparqlGuardError);
+    expect(caughtPath.code).toBe('SPARQL_TOO_MANY_TRIPLE_PATTERNS');
+  });
 });
 
 describe('inspectAdminSparql — AST-exact UPDATE & prefixed graph detection', () => {
@@ -200,6 +261,13 @@ describe('inspectAdminSparql — AST-exact UPDATE & prefixed graph detection', (
     expect(r.isUpdate).toBe(false);
     expect(r.queryType).toBe('SELECT');
     expect(r.touchesGraph(CORE_ONTOLOGY_IRI)).toBe(false);
+  });
+
+  it('does not restrict transitive +/* paths or large triple counts in admin inspectAdminSparql (#3615)', () => {
+    const manyTriples = Array.from({ length: 40 }, (_, i) => `?s <urn:p${i}> ?o${i} .`).join(' ');
+    const r = inspectAdminSparql(`PREFIX kg: <https://developers.sap.com/kg/> SELECT ?s WHERE { ?s kg:partOfPortfolio+ ?p . ${manyTriples} }`);
+    expect(r.isUpdate).toBe(false);
+    expect(r.queryType).toBe('SELECT');
   });
 });
 

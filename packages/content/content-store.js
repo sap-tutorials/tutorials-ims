@@ -10,7 +10,8 @@ import { renderCatalogPage } from './catalog-renderer.js';
 import { onCacheGenerationChange, refreshCacheGeneration, bumpCacheGeneration } from './content-cache-coherence.js';
 import { loadGroupContext, loadMissionContext } from './catalog-data.js';
 import { createShellLoader, ShellMarkerError, composeShell } from './chrome-shell.js';
-import { createSessionHelpers } from './content-publish-session.js';
+import { createSessionHelpers, MAX_DECOMPRESSED_CONTENT_BYTES, gunzipBounded } from './content-publish-session.js';
+export { MAX_DECOMPRESSED_CONTENT_BYTES };
 import { recomputeTutorialProgressBulkSQL } from './recompute-tutorial-progress-bulk-sql.js';
 import { tutorialsTableInfo } from '@tutorials/core/_tutorials-table.js';
 import * as metrics from '@tutorials/core/metrics.js';
@@ -503,7 +504,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
 
       for (const [slug, base64Content] of Object.entries(files)) {
         const compressed = Buffer.from(base64Content, 'base64');
-        const decompressed = gunzipSync(compressed);
+        const decompressed = gunzipBounded(compressed, { slug, field: 'content' });
         const hash = createHash('sha256').update(decompressed).digest('hex');
 
         // PR #591: optional source-markdown side. Legacy publishHandler is
@@ -515,7 +516,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         let sourceHash = null;
         if (sources && typeof sources[slug] === 'string') {
           const srcCompressed = Buffer.from(sources[slug], 'base64');
-          const srcDecompressed = gunzipSync(srcCompressed);
+          const srcDecompressed = gunzipBounded(srcCompressed, { slug, field: 'source' });
           sourceContent = srcCompressed;
           sourceHash = createHash('sha256').update(srcDecompressed).digest('hex');
         }
@@ -938,7 +939,8 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         }
       }
       await logPipelineEnd(pipelineLogId, 'FAILED', null, err instanceof Error ? err.message : String(err), namespace);
-      res.status(500).json({ error: 'Publish failed' });
+      const statusCode = err?.statusCode || 500;
+      res.status(statusCode).json({ error: statusCode === 500 ? 'Publish failed' : err.message });
     } finally {
       await releaseLock(LOCK_NAME, INSTANCE_ID, namespace);
     }
@@ -965,7 +967,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       if (!resolved) {
         return res.status(status).json({ error: `Tutorial not found: ${slug}` });
       }
-      const decompressed = gunzipSync(resolved.buffer);
+      const decompressed = gunzipSync(resolved.buffer, { maxOutputLength: MAX_DECOMPRESSED_CONTENT_BYTES });
 
       res.status(status);
       res.setHeader('Content-Type', `${resolved.mimeType}; charset=utf-8`);
@@ -1138,7 +1140,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         metrics.counter('content.blob.missing'); // observability for the race
         return 'not-found';
       }
-      const decompressed = gunzipSync(contentBuf);
+      const decompressed = gunzipSync(contentBuf, { maxOutputLength: MAX_DECOMPRESSED_CONTENT_BYTES });
       const advisory = await computeAdvisory(slug);
       // ROLE_GATED content served via the gated mount must NOT be stored in the
       // shared in-process cache (keyed by bare slug). Storing it would allow a
@@ -1731,7 +1733,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
         const buf = Buffer.isBuffer(row.sourceContent)
           ? row.sourceContent
           : await toBuffer(row.sourceContent);
-        markdown = gunzipSync(buf).toString('utf8');
+        markdown = gunzipSync(buf, { maxOutputLength: MAX_DECOMPRESSED_CONTENT_BYTES }).toString('utf8');
       } catch (err) {
         console.error('[getTutorialSource] decompress failed for slug=' + lcSlug, err.message);
       }
@@ -2076,7 +2078,7 @@ export function createContentHandlers({ namespace = 'com.sap.developers.ims', ap
       // ContentCurrent (read flag on) or legacy ContentFiles via resolveContentBlob.
       const navResolved = await resolveContentBlob('__nav__');
       if (navResolved && navResolved.buffer) {
-        const decompressed = gunzipSync(navResolved.buffer);
+        const decompressed = gunzipSync(navResolved.buffer, { maxOutputLength: MAX_DECOMPRESSED_CONTENT_BYTES });
         const navData = JSON.parse(decompressed.toString('utf-8'));
 
         res.setHeader('Cache-Control', 'public, max-age=60');

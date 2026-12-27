@@ -21,6 +21,7 @@ import { safeFetch } from '@tutorials/core/safe-fetch.js'
 import { resolveImageGithubToken } from '@tutorials/core/github-image-token.js'
 import { channelFor, warmAttachments, resolveAttachmentSourceUrl } from './attachment-warm-utils.js'
 import { mediaAccess } from './media-access.js'
+import { mediaResourceBudget, MAX_PUBLIC_MEDIA_BYTES } from './media-resource-budget.js'
 
 const require = createRequire(import.meta.url)
 const attachmentStore = require('./attachment-store.cjs')
@@ -69,6 +70,20 @@ export function warmAttachmentsLive(urls, { slug }) {
  *   dl  — "1" or "true" forces attachment (download) disposition regardless of MIME type
  */
 export async function attachmentSourceHandler(req, res, options = {}) {
+  if (req.aborted || res.destroyed) return
+  const lease = mediaResourceBudget.acquire(res)
+  if (!lease) {
+    res.setHeader('Retry-After', '1')
+    return res.status(503).json({ error: 'Media capacity reached' })
+  }
+  try {
+    return await serveAttachmentSource(req, res, options, lease)
+  } finally {
+    lease.release()
+  }
+}
+
+async function serveAttachmentSource(req, res, options, lease) {
   res.setHeader('Cache-Control', 'private, no-store')
   const uParam = req.query.u
   if (!uParam) return res.status(400).json({ error: 'Missing u parameter' })
@@ -83,6 +98,7 @@ export async function attachmentSourceHandler(req, res, options = {}) {
 
   const download = req.query.dl === '1' || req.query.dl === 'true'
   const access = await mediaAccess(u, 'attachment', attachmentStore, options)
+  if (req.aborted || res.destroyed) return
   const redirectPrivate = channel => res.redirect(307, `/content/media-${channel}/attachment-source?u=${encodeURIComponent(u)}${download ? '&dl=1' : ''}`)
   if (!options.privateChannel && access.privateChannel) return redirectPrivate(access.privateChannel)
   if (access.status !== 200) return res.status(access.status).json({ error: 'Attachment unavailable' })
@@ -100,6 +116,7 @@ export async function attachmentSourceHandler(req, res, options = {}) {
         channel,
         allowPrivate: access.allowPrivate,
         persist: access.mayPersist === true,
+        maxBytes: MAX_PUBLIC_MEDIA_BYTES,
         deps: { fetchImageResponse, safeFetch, resolveImageGithubToken, store: attachmentStore },
       }).finally(() => _inflight.delete(key))
       _inflight.set(key, p)
@@ -113,6 +130,7 @@ export async function attachmentSourceHandler(req, res, options = {}) {
       // network errors). Treat any throw as a fetch failure → 404.
       LOG.warn('[attachment-source] self-heal ingest threw:', err.message)
     }
+    if (req.aborted || res.destroyed) return
 
     if (result.action === 'failed') {
       if (!options.privateChannel && access.fallbackChannel) return redirectPrivate(access.fallbackChannel)
@@ -138,9 +156,8 @@ export async function attachmentSourceHandler(req, res, options = {}) {
   res.setHeader('Content-Security-Policy', MEDIA_CSP)
   res.setHeader('X-Content-Source', 'attachment-store')
 
-  got.stream.on('error', (err) => {
+  lease.pipe(got.stream, res, (err) => {
     LOG.warn('[attachment-source] stream error:', err.message)
     if (!res.headersSent) res.status(500).json({ error: 'Stream error' })
   })
-  got.stream.pipe(res)
 }

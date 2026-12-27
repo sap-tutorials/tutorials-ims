@@ -60,7 +60,67 @@ export function saveCapCache(
   writeFileSync(CACHE_FILE, JSON.stringify(data, null, 2), 'utf-8')
 }
 
-export async function fetchBuildCatalog(baseUrl: string): Promise<{
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504])
+
+export interface FetchRetryOptions {
+  /** Total attempts including the initial request (default: 3). */
+  maxAttempts?: number
+  /** Base backoff delay in ms; attempt N waits `baseDelayMs * N` (default: 1000). */
+  baseDelayMs?: number
+  /** Optional log label used for retry warnings. */
+  label?: string
+}
+
+/**
+ * Fetch a CAP build endpoint with bounded retries on transient gateway errors
+ * (429 / 502 / 503 / 504) and network failures so a single restarting CF
+ * instance does not abort CI jobs like `content-drift-check.yml`.
+ */
+export async function fetchCapWithRetry(
+  url: string,
+  init?: RequestInit,
+  opts: FetchRetryOptions = {},
+): Promise<Response> {
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 3)
+  const baseDelayMs = Math.max(0, opts.baseDelayMs ?? 1000)
+  const label = opts.label ?? 'cap.fetch'
+
+  let lastError: unknown
+  let lastResponse: Response | undefined
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, init)
+      if (res.ok || !RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === maxAttempts) {
+        return res
+      }
+      lastResponse = res
+      const delayMs = baseDelayMs * attempt
+      console.warn(
+        `[${label}] ${url} returned ${res.status} ${res.statusText} ` +
+        `(attempt ${attempt}/${maxAttempts}) — retrying in ${delayMs}ms`,
+      )
+      if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs))
+    } catch (err) {
+      lastError = err
+      if (attempt === maxAttempts) throw err
+      const delayMs = baseDelayMs * attempt
+      console.warn(
+        `[${label}] ${url} failed (${err instanceof Error ? err.message : err}) ` +
+        `(attempt ${attempt}/${maxAttempts}) — retrying in ${delayMs}ms`,
+      )
+      if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs))
+    }
+  }
+
+  if (lastResponse) return lastResponse
+  throw lastError
+}
+
+export async function fetchBuildCatalog(
+  baseUrl: string,
+  retryOpts?: FetchRetryOptions,
+): Promise<{
   missions: Mission[]
   hierarchies: MissionHierarchy[]
   standaloneGroups: StandaloneGroup[]
@@ -70,12 +130,16 @@ export async function fetchBuildCatalog(baseUrl: string): Promise<{
 }> {
   const url = `${baseUrl}/build/catalog`
   const apiKey = process.env.CONTENT_API_KEY
-  const res = await fetch(url, {
-    headers: {
-      'Accept': 'application/json',
-      ...(apiKey ? { 'x-api-key': apiKey } : {}),
+  const res = await fetchCapWithRetry(
+    url,
+    {
+      headers: {
+        'Accept': 'application/json',
+        ...(apiKey ? { 'x-api-key': apiKey } : {}),
+      },
     },
-  })
+    { label: 'cap.fetchBuildCatalog', ...retryOpts },
+  )
 
   if (!res.ok) {
     throw new Error(`CAP build catalog failed: ${res.status} ${res.statusText}`)
@@ -112,10 +176,11 @@ export async function fetchBuildCatalog(baseUrl: string): Promise<{
 
 export async function fetchCoCompletions(
   baseUrl: string,
+  retryOpts?: FetchRetryOptions,
 ): Promise<Map<string, Map<string, number>>> {
   const url = `${baseUrl.replace(/\/$/, '')}/build/co-completions`
   try {
-    const res = await fetch(url)
+    const res = await fetchCapWithRetry(url, undefined, { label: 'cap.fetchCoCompletions', ...retryOpts })
     if (!res.ok) {
       console.warn(`[cap.fetchCoCompletions] ${res.status} ${res.statusText} — falling back to empty`)
       return new Map()

@@ -15,6 +15,7 @@ import {
   clientIpFrom,
   _resetConnectionForTest,
   _resetFallbackForTest,
+  _fallbackSizeForTest,
 } from '../../srv/lib/rate-limit/shared-limiter.js';
 import { resolveTier, _canonicalForTest } from '../../srv/lib/rate-limit/agent-identity.js';
 import { _primeForTests, _resetForTests as _resetSecrets } from '../../srv/lib/secret-resolver.js';
@@ -90,14 +91,25 @@ describe('shared-limiter: fail-open fallback counting', () => {
     expect(a2.allowed).toBe(false); // same key exhausted
     expect(b.allowed).toBe(true); // different key, own budget
   });
+
+  it('bounds fallback cardinality without evicting live quotas', async () => {
+    const call = (clientKey, t = 0) => checkRateLimit({ tier: 'anon', clientKey, routeClass: 'graph', windowMs: 60_000, max: 1, now: () => t });
+    for (let i = 0; i < 5000; i++) expect((await call(`client-${i}`)).allowed).toBe(true);
+    for (let i = 5000; i < 5010; i++) expect((await call(`client-${i}`)).allowed).toBe(false);
+    expect(_fallbackSizeForTest()).toBe(5000);
+    expect((await call('client-0')).allowed).toBe(false);
+    expect((await call('new-client', 60_001)).allowed).toBe(true);
+    expect(_fallbackSizeForTest()).toBeLessThanOrEqual(5000);
+  });
 });
 
 describe('shared-limiter: clientIpFrom', () => {
-  it('takes the leftmost X-Forwarded-For entry', () => {
-    expect(clientIpFrom({ headers: { 'x-forwarded-for': '9.9.9.9, 10.0.0.1' } })).toBe('9.9.9.9');
+  it('does not trust X-Forwarded-For without verified proxy policy', () => {
+    expect(clientIpFrom({ socket: { remoteAddress: '10.0.0.2' }, headers: { 'x-forwarded-for': '9.9.9.9, 10.0.0.1' } })).toBe('10.0.0.2');
   });
-  it('falls back to req.ip then unknown', () => {
-    expect(clientIpFrom({ headers: {}, ip: '5.5.5.5' })).toBe('5.5.5.5');
+  it('falls back to socket peer then unknown, never req.ip', () => {
+    expect(clientIpFrom({ headers: {}, socket: { remoteAddress: '5.5.5.5' }, ip: '9.9.9.9' })).toBe('5.5.5.5');
+    expect(clientIpFrom({ headers: {}, ip: '5.5.5.5' })).toBe('unknown');
     expect(clientIpFrom({ headers: {} })).toBe('unknown');
   });
 });

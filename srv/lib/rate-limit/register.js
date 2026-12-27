@@ -101,26 +101,36 @@ export function rateLimitMiddleware({ routeClass = 'default', exclude = null } =
   };
 }
 
+// Privileged CI / ops write paths under /content (CONTENT_API_KEY gated, high
+// batch volume or multi-MB payloads). Uses (?:\/|$) rather than \b so /image
+// and /attachment do NOT accidentally exclude public GET /content/image-source
+// or /content/attachment-source. Anonymous POST /content/validate-rule stays IN.
+export const CONTENT_PRIVILEGED_WRITE_EXCLUDE =
+  /^\/(publish(?:-(?:monitor|contributors(?:-bulk)?|validation-rules(?:-bulk)?))?|rollback|image|attachment|pipeline-log|quarantine-events|orphan-purge|code-check-specs|assert-specs|validate-answer-specs|challenge-answers|staged-rules-vr(?:-slugs)?)(?:\/|$)/;
+
 // (prefix, routeClass) mounts for the anon / expensive surface. Order matters:
 // express matches by mount prefix, so the more specific /content/pages must be
 // registered before /content.
-const MOUNTS = [
+export const MOUNTS = Object.freeze([
   { prefix: '/content/pages', routeClass: 'page' },
-  // Spare the privileged publish/rollback write paths (API-key auth, low volume).
-  { prefix: '/content', routeClass: 'content', exclude: /^\/(publish|rollback)\b/ },
+  // Spare privileged CI/ops write paths under /content (API-key auth).
+  { prefix: '/content', routeClass: 'content', exclude: CONTENT_PRIVILEGED_WRITE_EXCLUDE },
   { prefix: '/build', routeClass: 'build' },
   { prefix: '/graph', routeClass: 'graph' },
   { prefix: '/feedback', routeClass: 'feedback' },
   { prefix: '/homepage', routeClass: 'homepage' },
   { prefix: '/prompt-optimizer-api', routeClass: 'promptOptimizer', exclude: /^\/(session|catalog|\$metadata)\b/ },
   { prefix: '/api', routeClass: 'api' },
-  // Agentic endpoints — anonymous AND CSRF-disabled, the sharpest exposure.
+  // Agentic endpoints — CSRF-disabled JSON-RPC/SSE surfaces (incl. pre-rewrite
+  // /mcp-auth and /mcp-admin prefixes so bootstrap-top mounting covers them).
   { prefix: '/mcp', routeClass: 'agentic' },
   { prefix: '/mcp-pat', routeClass: 'agentic' },
+  { prefix: '/mcp-auth', routeClass: 'agentic' },
+  { prefix: '/mcp-admin', routeClass: 'agentic' },
   { prefix: '/a2a', routeClass: 'agentic' },
   { prefix: '/chat/stream', routeClass: 'agentic' },
   { prefix: '/graphql/public', routeClass: 'agentic' },
-];
+]);
 
 /**
  * Mount the rate limiter on the anon/expensive routes. Call from

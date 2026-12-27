@@ -2,9 +2,11 @@
 // Single-process in-memory; adequate for current single-instance deployment.
 // On scale-out, replace with a shared store (Redis / HANA table) or accept
 // drift across instances.
+import { clientIpFrom } from './trusted-client-ip.js';
+
 const DEFAULT_WINDOW_MS = 60 * 1000;
 const DEFAULT_MAX = 60;
-const PRUNE_EVERY = 1024; // periodic GC so the Map doesn't grow unbounded
+const DEFAULT_MAX_ENTRIES = 5000;
 
 export class IpRateLimitError extends Error {
   constructor(retryAfterSec) {
@@ -18,44 +20,49 @@ export class IpRateLimitError extends Error {
 export function createIpRateLimiter({
   windowMs = DEFAULT_WINDOW_MS,
   max = DEFAULT_MAX,
+  maxEntries = DEFAULT_MAX_ENTRIES,
   now = () => Date.now()
 } = {}) {
   const counters = new Map();
-  let writes = 0;
+  let sweep = counters.entries();
+
+  function configure(config = {}) {
+    if (Number.isFinite(config.windowMs) && config.windowMs > 0) windowMs = config.windowMs;
+    if (Number.isFinite(config.max) && config.max > 0) max = config.max;
+  }
 
   return {
+    configure,
+    get size() { return counters.size; },
     check(ip) {
       const t = now();
+      // Bounded work and cardinality. Never evict a live counter to admit a new
+      // identity: rotating IPs must not reset someone else's active quota.
+      for (let i = 0; i < 32; i++) {
+        const item = sweep.next();
+        if (item.done) { sweep = counters.entries(); break; }
+        const [key, value] = item.value;
+        if (t - value.windowStart >= value.windowMs) counters.delete(key);
+      }
       let entry = counters.get(ip);
-      if (!entry || t - entry.windowStart >= windowMs) {
-        entry = { count: 0, windowStart: t };
+      if (!entry || t - entry.windowStart >= entry.windowMs) {
+        if (!entry && counters.size >= maxEntries) throw new IpRateLimitError(Math.ceil(windowMs / 1000));
+        entry = { count: 0, windowStart: t, windowMs };
         counters.set(ip, entry);
       }
       if (entry.count >= max) {
-        const retryAfterSec = Math.ceil((entry.windowStart + windowMs - t) / 1000);
+        const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + entry.windowMs - t) / 1000));
         throw new IpRateLimitError(retryAfterSec);
       }
       entry.count += 1;
-
-      if (++writes >= PRUNE_EVERY) {
-        writes = 0;
-        for (const [k, v] of counters) {
-          if (t - v.windowStart >= windowMs) counters.delete(k);
-        }
-      }
     }
   };
 }
 
-// Express middleware factory. Derives the originating client IP from the
-// leftmost X-Forwarded-For entry (BTP Gorouter strips client-supplied XFF
-// before AppRouter sees it, so the leftmost is trustworthy as long as ingress
-// is constrained to AppRouter). Falls back to req.ip.
+// Express middleware factory using verified proxy-chain attribution.
 export function ipRateLimitMiddleware(limiter, { logName = 'rate-limit' } = {}) {
   return (req, res, next) => {
-    const xff = String(req.headers['x-forwarded-for'] || '')
-      .split(',').map(s => s.trim()).filter(Boolean);
-    const clientIp = xff.length ? xff[0] : req.ip || 'unknown';
+    const clientIp = clientIpFrom(req);
     try {
       limiter.check(clientIp);
       return next();

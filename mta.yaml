@@ -148,6 +148,7 @@ build-parameters:
         # module shared-source pattern; same shape as the srv-qa cp-list.
         # (#639 / #679 follow-up.)
         - mkdir -p approuter/lib
+        - cp packages/core/trusted-client-ip.cjs approuter/lib/trusted-client-ip.cjs
         - cp srv/lib/legacy-redirects-resolver.js approuter/lib/legacy-redirects-resolver.js
         - cp srv/lib/redirect-allowlist.js approuter/lib/redirect-allowlist.js
 
@@ -236,6 +237,11 @@ modules:
       builder: custom
       commands:
         - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
+        - bash -c "node -e \"const p=require('./package.json'); delete p.dependencies['@tutorials/content']; delete p.dependencies['@tutorials/core']; p.scripts={...p.scripts,postinstall:'node scripts/apply-domutils-compat.cjs'}; require('fs').writeFileSync('./package.json', JSON.stringify(p,null,2)+'\n');\""
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
     parameters:
       command: npm run start:edge
       # 2048M: parity with tutorials-srv and with .deploy/mta.yaml. See #1932 /

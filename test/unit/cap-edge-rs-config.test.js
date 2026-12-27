@@ -119,13 +119,35 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
     expect(cfg.cache_ttl_secs).toBe(300);
     expect(cfg.max_concurrent_db_reads).toBe(32);
 
-    // Two BLOB routes: /content/tutorials/ and allow-listed /content/pages/ (#3533, v0.1.3)
-    expect(cfg.blob_routes).toHaveLength(2);
+    // Four BLOB routes: /content/tutorials/, allow-listed /content/pages/, /content/concepts/, and /content/topics/
+    expect(cfg.blob_routes).toHaveLength(4);
     const route = cfg.blob_routes[0];
     const pagesRoute = cfg.blob_routes[1];
+    const conceptsRoute = cfg.blob_routes[2];
+    const topicsRoute = cfg.blob_routes[3];
     expect(pagesRoute.path_prefix).toBe('/content/pages/');
     expect(pagesRoute.passthrough_on_miss).toBe(true);
     expect(pagesRoute.stored_gzip).toBe(true);
+    expect(conceptsRoute.path_prefix).toBe('/content/concepts/');
+    expect(conceptsRoute.key_prefix).toBe('concept-');
+    expect(conceptsRoute.passthrough_suffixes).toContain('.html');
+    expect(conceptsRoute.passthrough_on_miss).toBe(true);
+    expect(topicsRoute.path_prefix).toBe('/content/topics/');
+    expect(topicsRoute.key_prefix).toBe('topic-');
+    expect(topicsRoute.passthrough_suffixes).toContain('.html');
+    expect(topicsRoute.passthrough_on_miss).toBe(true);
+
+    // Off-heap [[proxy_cache]] rules: public read-only routes only; /api/alerts MUST be exact=true
+    // so authenticated /api/alerts/me never matches.
+    expect(cfg.proxy_cache_max_bytes).toBe(67108864);
+    const pcByPrefix = new Map((cfg.proxy_cache || []).map((r) => [r.path_prefix, r]));
+    expect(pcByPrefix.get('/content/nav')?.exact).toBe(true);
+    expect(pcByPrefix.get('/api/ChatConfig')?.exact).toBe(true);
+    expect(pcByPrefix.get('/api/alerts')?.exact).toBe(true);
+    expect(pcByPrefix.has('/api/alerts/me')).toBe(false);
+    expect(pcByPrefix.get('/graph/explore-data')?.exact).toBe(true);
+    expect(pcByPrefix.get('/content/image-source')?.exact).toBe(true);
+    expect(pcByPrefix.get('/content/image-source')?.compress).toBe(false);
     expect(route.path_prefix).toBe('/content/tutorials/');
     expect(route.table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT');
     expect(route.fallback_table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTFILES');
@@ -172,6 +194,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
 
     const qaCfg = parseSimpleToml(readText('srv-qa/cap-edge.toml'));
     expect(qaCfg.blob_routes ?? []).toEqual([]);
+    expect(qaCfg.proxy_cache ?? []).toEqual([]);
     expect(qaCfg.coherence?.enabled).toBe(false);
     expect(qaCfg.coherence?.invalidate_endpoint).toBe('/_edge/invalidate');
     expect(Array.isArray(qaCfg.rate_limits) && qaCfg.rate_limits.length).toBeGreaterThan(0);

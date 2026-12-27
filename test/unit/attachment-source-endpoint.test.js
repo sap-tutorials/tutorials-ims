@@ -12,11 +12,14 @@
 // registered in srv/server.js at Task 11. All cases here will 404 at the
 // router level (no matching route) until then. Do NOT register the route here.
 
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
+// Never contact public GitHub if a catalog denial regresses.
+const fetcher = require('../../packages/content/img-cdn-fetch.cjs')
+const fetchImage = vi.spyOn(fetcher, 'fetchImageResponse').mockImplementation(async () => new Response('missing', { status: 404 }))
 
 // Boot full CAP server in-memory (SQLite). cds.test registers its own
 // beforeAll/afterAll hooks at this scope so all `it()` blocks run after boot.
@@ -35,6 +38,12 @@ beforeAll(async () => {
 })
 
 describe('GET /content/attachment-source', () => {
+  it.each(['attacker/r/main', 'sap-tutorials/r/unpublished-ref'])('does not proxy uncatalogued source %s', async source => {
+    const url = `https://raw.githubusercontent.com/${source}/tutorials/s/big.zip`
+    fetchImage.mockClear()
+    await expect(project.get(`${base}?u=${encodeURIComponent(url)}`)).rejects.toMatchObject({ response: { status: 404 } })
+    expect(fetchImage).not.toHaveBeenCalled()
+  })
   it('streams a stored .txt inline (plain URL-encoded u=)', async () => {
     const url = 'https://raw.githubusercontent.com/sap-tutorials/r/main/tutorials/s/EX2.txt'
     await store.put(url, {

@@ -522,4 +522,79 @@ describe('buildExplorePayload', () => {
       vi.doUnmock('@sap/cds');
     }
   });
+
+  it('delegates SPARQL JSON parsing to @sap-tutorials/cap-native when available and respects CAP_NATIVE_COMPUTE_BYPASS', async () => {
+    const rawJson = sparqlResponse([
+      row({ s: `${KG}tutorial/cap-1`, p: `${KG}teaches`, o: `${KG}concept/cds`, sName: 'CAP 1', oName: 'CDS' }),
+    ]);
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: rawJson }),
+    }));
+
+    const nativeSpy = vi.fn(() => ({
+      nodes: [
+        { id: 't:cap-1', type: 'tutorial', slug: 'cap-1', label: 'Native CAP 1' },
+        { id: 'c:cds', type: 'concept', slug: 'cds', label: 'Native CDS' },
+      ],
+      edges: [{ s: 't:cap-1', p: 'teaches', o: 'c:cds' }],
+      droppedBindings: 3,
+    }));
+
+    const mod = await import('../../../srv/lib/kg-explore-data.js');
+    try {
+      mod._setNativeExploreParserLoaderForTest(() => ({ parseSparqlExploreGraph: nativeSpy }));
+      expect(mod._isNativeExploreParserActiveForTest()).toBe(true);
+
+      const nativePayload = await mod.buildExplorePayload({});
+      expect(nativeSpy).toHaveBeenCalledOnce();
+      expect(nativeSpy.mock.calls[0][0]).toBe(rawJson);
+      expect(nativeSpy.mock.calls[0][1]).toBe(KG);
+      expect(Array.isArray(nativeSpy.mock.calls[0][2])).toBe(true);
+      expect(nativePayload.nodes[0].label).toBe('Native CAP 1');
+      expect(nativePayload.droppedBindings).toBe(3);
+
+      // Bypass env var falls back cleanly to pure-JS single-pass parser.
+      process.env.CAP_NATIVE_COMPUTE_BYPASS = 'true';
+      expect(mod._isNativeExploreParserActiveForTest()).toBe(false);
+      const jsPayload = await mod.buildExplorePayload({});
+      expect(nativeSpy).toHaveBeenCalledOnce();
+      expect(jsPayload.nodes[0].label).toBe('CAP 1');
+      expect(jsPayload.droppedBindings).toBe(0);
+    } finally {
+      delete process.env.CAP_NATIVE_COMPUTE_BYPASS;
+      mod._setNativeExploreParserLoaderForTest(null);
+    }
+  });
+
+  it('resolves flat label triples (kg:name > kg:title > rdfs:label) without emitting orphan nodes or droppedBindings', async () => {
+    const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+    const rawJson = sparqlResponse([
+      { s: { type: 'uri', value: `${KG}concept/c1` }, p: { type: 'uri', value: RDFS_LABEL }, o: { type: 'literal', value: 'Low Prio Label' } },
+      { s: { type: 'uri', value: `${KG}tutorial/orphan` }, p: { type: 'uri', value: `${KG}title` }, o: { type: 'literal', value: 'Orphan Tutorial' } },
+      row({ s: `${KG}tutorial/t1`, p: `${KG}teaches`, o: `${KG}concept/c1` }),
+      { s: { type: 'uri', value: `${KG}concept/c1` }, p: { type: 'uri', value: `${KG}name` }, o: { type: 'literal', value: 'Authoritative Name' } },
+      { s: { type: 'uri', value: `${KG}tutorial/t1` }, p: { type: 'uri', value: `${KG}title` }, o: { type: 'literal', value: 'Tutorial One Title' } },
+      { s: { type: 'uri', value: `${KG}tutorial/t1` }, p: { type: 'uri', value: RDFS_LABEL }, o: { type: 'literal', value: 'Lower Tutorial Label' } },
+    ]);
+    vi.doMock('@tutorials/kg/kg-sparql-client.js', () => ({
+      kgQuery: vi.fn().mockResolvedValue({ response: rawJson }),
+    }));
+
+    const mod = await import('../../../srv/lib/kg-explore-data.js');
+    try {
+      // Test BOTH native Rust path (cap-native >= 0.1.7) and pure-JS fallback path
+      for (const bypass of ['false', 'true']) {
+        process.env.CAP_NATIVE_COMPUTE_BYPASS = bypass;
+        const payload = await mod.buildExplorePayload({});
+        expect(payload.droppedBindings).toBe(0);
+        expect(payload.edges).toHaveLength(1);
+        expect(payload.nodes).toHaveLength(2);
+        expect(payload.nodes.find((n) => n.id === 't:orphan')).toBeUndefined();
+        expect(payload.nodes.find((n) => n.id === 'c:c1')?.label).toBe('Authoritative Name');
+        expect(payload.nodes.find((n) => n.id === 't:t1')?.label).toBe('Tutorial One Title');
+      }
+    } finally {
+      delete process.env.CAP_NATIVE_COMPUTE_BYPASS;
+    }
+  });
 });

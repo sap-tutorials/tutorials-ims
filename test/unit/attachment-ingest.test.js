@@ -32,6 +32,14 @@ describe('ingestAttachment', () => {
     const out = await ingestAttachment(url, { slug: 's', channel: 'prod', deps })
     expect(out).toEqual({ action: 'failed', status: 404 })
   })
+  it('cancels an unused failed upstream response', async () => {
+    const cancel = vi.fn(async () => {})
+    const out = await ingestAttachment(url, { slug: 's', channel: 'prod', deps: {
+      fetchImageResponse: async () => ({ ...res('', { ok: false, status: 404 }), body: { cancel } }), store: {},
+    } })
+    expect(out).toEqual({ action: 'failed', status: 404 })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
   it('uses extToMime when the response content-type is generic', async () => {
     const store = { head: vi.fn().mockResolvedValue({ exists: false }), put: vi.fn().mockResolvedValue() }
     const deps = { fetchImageResponse: vi.fn().mockResolvedValue(res('{}', { ct: 'application/octet-stream' })), store }

@@ -40,6 +40,7 @@ import * as khorosCache from './lib/khoros-cache.js';
 import { listCtaTargets } from './lib/alert-cta-targets.js';
 import { raiseTest } from './lib/alerting.js'; // #1469 admin test alert
 import { isAllowedTarget } from './lib/redirect-allowlist.js';
+import { validateChannelUrls } from './lib/safe-http-url.js';
 import { validatePuzzle } from './lib/puzzle-grading.js';
 import { recomputeSnapshot } from './lib/featured-topics-snapshot.js';
 import { validateApiQuery } from './lib/khoros-transport.js';
@@ -3196,6 +3197,13 @@ export default class AdminService extends cds.ApplicationService {
       return req.reply();
     });
 
+    // #3613: enforce HTTP(S) URL scheme & structure allowlist on direct Channels writes.
+    this.before(['CREATE', 'UPDATE'], 'Channels', (req) => {
+      const urlCheck = validateChannelUrls(req.data, { requireUrl: req.event === 'CREATE' });
+      if (!urlCheck.ok) return req.reject(400, urlCheck.message, urlCheck.field);
+      Object.assign(req.data, urlCheck.normalized);
+    });
+
     // P4: ChannelSubmissions moderation — approve / reject bound actions.
     // AdminService is @requires:'Admin' at service level; no per-action gate needed.
     // approve: applies the whitelisted proposal fields to Channels (ADD→INSERT,
@@ -3206,12 +3214,14 @@ export default class AdminService extends cds.ApplicationService {
     const CHANNEL_PROPOSABLE = [
       'name', 'url', 'purpose', 'ownerName', 'ownerType', 'category',
       'subcategory', 'platform', 'tags', 'focusAreas', 'aliases',
-      'relatedUrls', 'notes', 'updateFrequency',
+      'relatedUrls', 'feedUrl', 'notes', 'updateFrequency',
     ];
-    const pickProposed = (json) => {
-      let obj = {};
-      try { obj = json ? JSON.parse(json) : {}; } catch { obj = {}; }
-      return Object.fromEntries(Object.entries(obj).filter(([k]) => CHANNEL_PROPOSABLE.includes(k)));
+    const parseProposed = (json) => {
+      if (json == null || json === '') return {};
+      let obj;
+      try { obj = JSON.parse(json); } catch { return null; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+      return obj;
     };
 
     this.on('approve', 'ChannelSubmissions', async (req) => {
@@ -3222,19 +3232,30 @@ export default class AdminService extends cds.ApplicationService {
       if (!sub) return req.reject(404, 'Submission not found');
       if (sub.status !== 'PENDING') return req.reject(400, 'Submission already reviewed');
 
-      const clean = pickProposed(sub.proposed);
-      if (sub.kind === 'ADD') {
-        await INSERT.into(Channels).entries({
-          ID: cds.utils.uuid(),
-          sourceId: `community-${cds.utils.uuid().slice(0, 8)}`,
-          ...clean,
-          status: 'Active',
-          isPublished: true,
-        });
-      } else if (sub.kind === 'EDIT') {
-        if (!sub.targetChannel_ID) return req.reject(400, 'EDIT requires a target channel');
-        if (Object.keys(clean).length) {
-          await UPDATE(Channels).set(clean).where({ ID: sub.targetChannel_ID });
+      if (sub.kind === 'ADD' || sub.kind === 'EDIT') {
+        const rawProposed = parseProposed(sub.proposed);
+        if (!rawProposed) return req.reject(400, 'Invalid proposed JSON payload', 'proposed');
+        const urlCheck = validateChannelUrls(rawProposed, { requireUrl: sub.kind === 'ADD' });
+        if (!urlCheck.ok) return req.reject(400, urlCheck.message, urlCheck.field);
+        const clean = Object.fromEntries(
+          Object.entries(rawProposed).filter(([k]) => CHANNEL_PROPOSABLE.includes(k)),
+        );
+        for (const [k, v] of Object.entries(urlCheck.normalized)) {
+          if (k in clean) clean[k] = v;
+        }
+        if (sub.kind === 'ADD') {
+          await INSERT.into(Channels).entries({
+            ID: cds.utils.uuid(),
+            sourceId: `community-${cds.utils.uuid().slice(0, 8)}`,
+            ...clean,
+            status: 'Active',
+            isPublished: true,
+          });
+        } else {
+          if (!sub.targetChannel_ID) return req.reject(400, 'EDIT requires a target channel');
+          if (Object.keys(clean).length) {
+            await UPDATE(Channels).set(clean).where({ ID: sub.targetChannel_ID });
+          }
         }
       } else if (sub.kind === 'REMOVE') {
         if (!sub.targetChannel_ID) return req.reject(400, 'REMOVE requires a target channel');

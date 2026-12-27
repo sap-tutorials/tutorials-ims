@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import { filterChannels, ownerBadge, type Channel } from './filter';
 import { visibleCollections, type Collection } from './collections';
+import { safeHttpUrl } from '@shared/safe-http-url';
 
 const props = defineProps<{ channels: Channel[]; collections?: Collection[] }>();
 const query = ref('');
@@ -25,6 +26,8 @@ const results = computed(() =>
 const badgeClass = (c: Channel) =>
   c.isSapOwned || ownerBadge(c).startsWith('SAP') ? 'badge--sap' : 'badge--community';
 const cols = computed(() => visibleCollections(props.collections));
+const safeRelatedUrls = (urls?: string[]) =>
+  (urls || []).map(safeHttpUrl).filter((u): u is string => Boolean(u));
 </script>
 
 <template>
@@ -65,7 +68,8 @@ const cols = computed(() => visibleCollections(props.collections));
         <p v-if="col.intro" class="collection-intro">{{ col.intro }}</p>
         <ul>
           <li v-for="it in col.items" :key="it.url">
-            <a :href="it.url">{{ it.name }}</a>
+            <a v-if="safeHttpUrl(it.url)" :href="safeHttpUrl(it.url)" rel="noopener noreferrer">{{ it.name }}</a>
+            <span v-else>{{ it.name }}</span>
             <span v-if="it.blurb" class="blurb">— {{ it.blurb }}</span>
           </li>
         </ul>
@@ -92,12 +96,13 @@ const cols = computed(() => visibleCollections(props.collections));
     </div>
     <ul class="channels-directory__list">
       <li v-for="c in results" :key="c.url || c.name" class="channel-card">
-        <a :href="c.url" target="_blank" rel="noopener">{{ c.name }}</a>
+        <a v-if="safeHttpUrl(c.url)" :href="safeHttpUrl(c.url)" target="_blank" rel="noopener noreferrer">{{ c.name }}</a>
+        <span v-else class="channel-card__title">{{ c.name }}</span>
         <span class="badge" :class="badgeClass(c)">{{ ownerBadge(c) }}</span>
         <p>{{ c.editorialNote || c.purpose }}</p>
-        <ul v-if="c.relatedUrls && c.relatedUrls.length" class="channel-card__related">
-          <li v-for="(u, i) in c.relatedUrls" :key="u">
-            <a :href="u" target="_blank" rel="noopener">Related {{ i + 1 }}</a>
+        <ul v-if="safeRelatedUrls(c.relatedUrls).length" class="channel-card__related">
+          <li v-for="(u, i) in safeRelatedUrls(c.relatedUrls)" :key="u">
+            <a :href="u" target="_blank" rel="noopener noreferrer">Related {{ i + 1 }}</a>
           </li>
         </ul>
       </li>
@@ -194,9 +199,12 @@ const cols = computed(() => visibleCollections(props.collections));
   background: var(--sapGroup_ContentBackground, #fff);
   box-shadow: var(--sapContent_Shadow0, 0 0 0.25rem rgba(0, 0, 0, 0.08));
 }
-.channel-card > a {
+.channel-card > a,
+.channel-card__title {
   font-weight: 600;
   font-size: 1.0625rem;
+}
+.channel-card > a {
   color: var(--sapLinkColor, #0070f2);
   text-decoration: none;
 }

@@ -205,6 +205,42 @@ describe('DeveloperService Phase 4 Author-scoped MCP tools (#3373)', () => {
     ).rejects.toMatchObject({ response: { status: 404 } });
   });
 
+  it('never authorizes private feedback or ownership by a matching full/display name', async () => {
+    const { Users } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(Users).entries({ ID: 'same-name-id', sapId: 'impostor@example.com', uuid: 'same-name-uuid',
+      email: 'impostor@example.com', firstName: 'Alice', lastName: 'Author', displayName: 'Alice Author' });
+    const impostor = { auth: { username: 'impostor@example.com', password: 'x' } };
+    const { data } = await project.get(`/api/get_my_owned_tutorials(filter='all',limit=50)`, impostor);
+    expect(data.value).toEqual([]);
+    await expect(project.get(`/api/get_my_tutorial_feedback(slug='cap-stale-tutorial',limit=10)`, impostor))
+      .rejects.toMatchObject({ response: { status: 403 } });
+  });
+
+  it('allows legacy email ownership only without explicit ownerEmail, never name-only legacy ownership', async () => {
+    const { Tutorials, TutorialMeta } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(Tutorials).entries([
+      { ID: 'legacy-email-id', slug: 'legacy-email-owned', title: 'Legacy email', status: 'ACTIVE' },
+      { ID: 'legacy-name-id', slug: 'legacy-name-only', title: 'Legacy name', status: 'ACTIVE' },
+      { ID: 'legacy-conflict-id', slug: 'legacy-email-conflict', title: 'Legacy conflict', status: 'ACTIVE' },
+    ]);
+    await INSERT.into(TutorialMeta).entries([
+      { ID: 'legacy-email-meta', tutorial_ID: 'legacy-email-id', owner: AUTHOR1_SAPID },
+      { ID: 'legacy-name-meta', tutorial_ID: 'legacy-name-id', owner: 'Alice Author' },
+      { ID: 'legacy-conflict-meta', tutorial_ID: 'legacy-conflict-id', owner: AUTHOR1_SAPID, ownerEmail: AUTHOR2_SAPID },
+    ]);
+    const { data } = await project.get(`/api/get_my_owned_tutorials(filter='all',limit=50)`, authAuthor1);
+    const slugs = data.value.map(t => t.slug);
+    expect(slugs).toContain('legacy-email-owned');
+    expect(slugs).not.toContain('legacy-name-only');
+    expect(slugs).not.toContain('legacy-email-conflict');
+    await expect(project.get(`/api/get_my_tutorial_feedback(slug='legacy-name-only',limit=10)`, authAuthor1))
+      .rejects.toMatchObject({ response: { status: 403 } });
+    await expect(project.get(`/api/get_my_tutorial_feedback(slug='legacy-email-conflict',limit=10)`, authAuthor1))
+      .rejects.toMatchObject({ response: { status: 403 } });
+    const legacy = await project.get(`/api/get_my_tutorial_feedback(slug='legacy-email-owned',limit=10)`, authAuthor1);
+    expect(legacy.data.value).toEqual([]);
+  });
+
   it('check_slug_available checks slug uniqueness case-insensitively', async () => {
     const { data: taken } = await project.get(
       `/api/check_slug_available(slug='CAP-Fresh-Tutorial')`,

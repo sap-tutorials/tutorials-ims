@@ -109,7 +109,7 @@ function seedSparqlStore(mode: 'public' | 'sandbox' | 'admin' = 'public') {
 }
 
 describe('SPARQL 1.1 Presets, Query Generators & Completions (#3473 PR 5)', () => {
-  it('includes #3480 Naming Center presets (altLabel, partOfPortfolio+, canonicalConcept) plus TBox, SHACL & CONSTRUCT', () => {
+  it('includes #3480 Naming Center presets (altLabel, partOfPortfolio, canonicalConcept) plus TBox, SHACL & CONSTRUCT', () => {
     const ids = SPARQL_PRESETS.map((p) => p.id);
     expect(ids).toEqual([
       'naming-synonyms',
@@ -122,7 +122,7 @@ describe('SPARQL 1.1 Presets, Query Generators & Completions (#3473 PR 5)', () =
     expect(SPARQL_PRESETS[0].query).toContain('kg:altLabel');
     expect(SPARQL_PRESETS[0].query).toContain('kg:approvedAbbreviation');
     expect(SPARQL_PRESETS[0].query).toContain('kg:namingRequestId');
-    expect(SPARQL_PRESETS[1].query).toContain('kg:partOfPortfolio+');
+    expect(SPARQL_PRESETS[1].query).toContain('kg:partOfPortfolio/kg:partOfPortfolio?');
     expect(SPARQL_PRESETS[2].query).toContain('kg:canonicalConcept');
     expect(SPARQL_PRESETS[5].query).toContain('CONSTRUCT');
   });

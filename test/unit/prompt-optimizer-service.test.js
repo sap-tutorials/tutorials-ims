@@ -14,7 +14,7 @@
 //   - HANA DB-native TUTORIALS_AICORE SQL shape + Mission preservation + lexical fallback
 //   - computeKgSignal real topConcepts/slugScores integration
 
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import cds from '@sap/cds';
 import { __setFlagForTest, __resetFlagsForTest } from '../../srv/lib/feature-flags/db-flags.js';
 import { _resetFallbackForTest } from '../../srv/lib/rate-limit/shared-limiter.js';
@@ -24,6 +24,11 @@ import {
   retrieveKnowledgeGrounding,
   retrieveViaHanaNativeVector,
 } from '../../srv/lib/prompt-optimizer/kg-retriever.js';
+import { runAnalyzePipeline, runOptimizePipeline } from '../../srv/lib/prompt-optimizer/pipeline.js';
+import {
+  reserveAnonymousEmbedding,
+  _resetAnonymousEmbeddingBudgetForTest,
+} from '../../packages/core/anonymous-embedding-budget.js';
 
 const { test } = cds;
 test.in(__dirname, '..', '..');
@@ -39,6 +44,7 @@ function encodeFloat32(arr) {
 
 describe('PromptOptimizerService (/prompt-optimizer-api)', () => {
   beforeEach(async () => {
+    _resetAnonymousEmbeddingBudgetForTest();
     _resetFallbackForTest();
     try {
       const c = await cds.connect.to('caching');
@@ -237,6 +243,11 @@ describe('PromptOptimizerService (/prompt-optimizer-api)', () => {
   afterAll(() => {
     _setTestPromptOptimizerModel(null);
     __resetFlagsForTest();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetAnonymousEmbeddingBudgetForTest();
   });
 
   it('rejects catalog/analyze/optimize with 503 when PROMPT_OPTIMIZER_ENABLED is OFF', async () => {
@@ -611,5 +622,72 @@ describe('PromptOptimizerService (/prompt-optimizer-api)', () => {
     expect(fakeEmbedClient.embed).toHaveBeenCalled();
     expect(grounded.concepts.map((c) => c.slug)).toContain('sap-cap-model');
     expect(grounded.groundedFrom.map((g) => g.slug)).toContain('cap-s4hana-business-partner');
+  });
+
+  it.each([0, 1])('never starts either public native query when two operation reservations cannot complete (spent=%s)', async (spent) => {
+    vi.stubEnv('ANON_EMBEDDING_MAX', '1');
+    if (spent) reserveAnonymousEmbedding();
+    const db = { kind: 'hana', run: vi.fn(async () => []) };
+    await expect(retrieveViaHanaNativeVector(db, 'CAP Business Partners', {
+      audience: 'auth', publicBudget: false,
+    })).rejects.toMatchObject({ code: 'RATE_LIMIT' });
+    expect(db.run).not.toHaveBeenCalled();
+  });
+
+  it('standalone public grounding ignores audience flags and retains lexical results when the native budget is exhausted', async () => {
+    vi.stubEnv('ANON_EMBEDDING_MAX', '1');
+    reserveAnonymousEmbedding();
+    const db = { kind: 'hana', run: vi.fn(async () => []) };
+    const embedClient = { embed: vi.fn(async () => new Float32Array(1536)) };
+    const result = await retrieveKnowledgeGrounding({
+      prompt: 'Build CAP Business Partners service', db, embedClient,
+      audience: 'auth', publicBudget: false,
+    });
+    expect(db.run.mock.calls.filter(([sql]) => typeof sql === 'string' && sql.includes('VECTOR_EMBEDDING'))).toHaveLength(0);
+    expect(embedClient.embed).not.toHaveBeenCalled();
+    expect(result.retrievalMode).toBe('lexical-fallback');
+    expect(result.groundedFrom.map((g) => g.slug)).toContain('cap-s4hana-business-partner');
+  });
+
+  it('reserves one shared public operation for each native query', async () => {
+    vi.stubEnv('ANON_EMBEDDING_MAX', '2');
+    const db = { kind: 'hana', run: vi.fn(async () => []) };
+    await retrieveViaHanaNativeVector(db, 'CAP Business Partners');
+    expect(db.run).toHaveBeenCalledTimes(2);
+    expect(() => reserveAnonymousEmbedding()).toThrow('budget exhausted');
+  });
+
+  it('public Analyze cannot select the authenticated audience via payload or context', async () => {
+    vi.stubEnv('ANON_EMBEDDING_MAX', '1');
+    reserveAnonymousEmbedding();
+    const db = { kind: 'hana', run: vi.fn(async () => []) };
+    const result = await runAnalyzePipeline({
+      prompt: 'Build CAP Business Partners service', audience: 'auth', publicBudget: false,
+    }, { db, dbUserId: 'server-test-user', audience: 'auth', publicBudget: false });
+    expect(db.run.mock.calls.filter(([sql]) => typeof sql === 'string' && sql.includes('VECTOR_EMBEDDING'))).toHaveLength(0);
+    expect(result.groundedFrom.map((g) => g.slug)).toContain('cap-s4hana-business-partner');
+  });
+
+  it('authenticated Optimize retains its existing native retrieval despite an exhausted public ceiling', async () => {
+    vi.stubEnv('ANON_EMBEDDING_MAX', '1');
+    reserveAnonymousEmbedding();
+    const db = { kind: 'hana', run: vi.fn(async () => []) };
+    _setTestPromptOptimizerModel(async () => ({
+      modelName: 'offline-budget-regression', promptTokens: 1, completionTokens: 1,
+      payload: {
+        contextAndArchitecture: 'Build a CAP Business Partners service.',
+        sapNamingAndGrounding: 'Use SAP Business Technology Platform.',
+        technicalConstraints: 'Use released APIs and authentication.',
+        deliverables: 'Service and unit tests.',
+        verificationAndEdgeCases: 'Verify authorization and timeouts.',
+        rationales: [], citedSlugs: [],
+      },
+    }));
+    const result = await runOptimizePipeline({
+      prompt: 'Build CAP Business Partners service', audience: 'public',
+    }, { db });
+    expect(db.run.mock.calls.filter(([sql]) => typeof sql === 'string' && sql.includes('VECTOR_EMBEDDING'))).toHaveLength(2);
+    expect(result.correctedPrompt).toBeTruthy();
+    expect(() => reserveAnonymousEmbedding()).toThrow('budget exhausted');
   });
 });

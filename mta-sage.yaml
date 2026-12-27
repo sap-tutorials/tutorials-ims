@@ -4,7 +4,7 @@ _schema-version: 3.3.0
 # This file lives at repo root → path: gen/srv-sage (root-relative, no ../).
 # before-all runs from ROOT (no cd ..) — mbt uses the descriptor's directory as cwd.
 ID: tutorials-sage
-version: 1.0.7
+version: 1.0.8
 
 # Each environment must explicitly select its own existing Credential Store.
 # DEV supplies this parameter; an unreviewed PROD deployment cannot inherit it.
@@ -62,6 +62,10 @@ modules:
       builder: custom
       commands:
         - mkdir -p hugo
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
         - cp -r ../../preview-site ./preview-site
         - cp -r ../../hugo/layouts ./hugo/layouts
         - cp -r ../../hugo/static  ./hugo/static

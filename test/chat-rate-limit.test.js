@@ -1,7 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { createRateLimiter, RateLimitError } from '../srv/lib/chat-rate-limit.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { createRateLimiter, RateLimitError, resetSharedRateLimiter } from '../srv/lib/chat-rate-limit.js';
 
 describe('chat-rate-limit', () => {
+  beforeEach(() => {
+    resetSharedRateLimiter();
+  });
+
   it('allows up to the limit then throws RateLimitError', () => {
     const rl = createRateLimiter();
     for (let i = 0; i < 3; i++) rl.check('user-a', 3);
@@ -43,5 +47,25 @@ describe('chat-rate-limit', () => {
       expect(e.retryAfterSec).toBeGreaterThan(0);
       expect(e.retryAfterSec).toBeLessThanOrEqual(86400);
     }
+  });
+
+  it('shares one process-wide quota bucket across default createRateLimiter() instances (/chat/stream + /a2a, #3614)', () => {
+    const chatLimiter = createRateLimiter();
+    const a2aLimiter = createRateLimiter();
+    chatLimiter.check('shared-user', 2);
+    a2aLimiter.check('shared-user', 2);
+    expect(() => chatLimiter.check('shared-user', 2)).toThrow(RateLimitError);
+    expect(() => a2aLimiter.check('shared-user', 2)).toThrow(RateLimitError);
+
+    resetSharedRateLimiter();
+    expect(() => a2aLimiter.check('shared-user', 2)).not.toThrow();
+  });
+
+  it('keeps custom-window limiters isolated from the shared default bucket', () => {
+    const sharedLimiter = createRateLimiter();
+    const customLimiter = createRateLimiter({ windowMs: 60_000 });
+    sharedLimiter.check('user-x', 1);
+    expect(() => sharedLimiter.check('user-x', 1)).toThrow(RateLimitError);
+    expect(() => customLimiter.check('user-x', 1)).not.toThrow();
   });
 });

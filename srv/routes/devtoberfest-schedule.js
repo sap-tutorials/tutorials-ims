@@ -6,7 +6,7 @@
 // soft (503 / empty) when the facades are unavailable (e.g. unit SQLite).
 import cds from '@sap/cds';
 import { principalAuthMiddleware } from '../lib/principal-policy.js';
-import { assembleFeed, completedActivityPoints, totalPossiblePoints, normalizeSlugSet, filterCompletionsWithinWindow } from '../lib/devtoberfest-feed.js';
+import { assembleFeed, completedActivityPoints, totalPossiblePoints, normalizeSlugSet, filterCompletionsWithinWindow, isVisibleStatus } from '../lib/devtoberfest-feed.js';
 import { computeRelatedTechEdByDtfSession } from '../lib/teched-devtoberfest-crosslink.js';
 import { buildICS, buildEventICS, addToCalendarLinks } from '../lib/devtoberfest-ical.js';
 import { buildRSS } from '../lib/devtoberfest-rss.js';
@@ -17,6 +17,8 @@ import { sumCatGameBonus, MAX_POINTS as CAT_GAME_MAX_POINTS } from '../lib/cat-g
 import { fetchTranscript } from '../lib/devtoberfest-transcript.js';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { isJoinedCurrentEvent } from '../lib/devtoberfest-registration.js';
+import { extractYouTubeVideoId } from '../lib/devtoberfest-schedule-check.js';
+import { createIpRateLimiter } from '../lib/ip-rate-limit.js';
 
 const LOG = cds.log('devtoberfest');
 
@@ -304,7 +306,39 @@ async function myCompletionsHandler(req, res) {
 }
 
 const TRANSCRIPT_TTL_MS = 1000 * 60 * 60 * 24 * 7;   // 7d for real transcripts
-const TRANSCRIPT_NONE_TTL_MS = 1000 * 60 * 60;        // 1h for negative cache
+const TRANSCRIPT_NONE_TTL_MS = 1000 * 60 * 15;        // 15m for negative cache
+const TRANSCRIPT_NONE_MAX = 256;
+const transcriptMisses = new Map();
+const transcriptRequests = new Map();
+// One fixed key bounds both anonymous throughput and limiter cardinality,
+// independently of optional deployment/edge rate-limiter flags.
+const transcriptLimiter = createIpRateLimiter({ max: 120 });
+let publishedVideos;
+let publishedVideosUntil = 0;
+let publishedVideosPending;
+
+async function loadPublishedVideos() {
+  if (publishedVideos && Date.now() < publishedVideosUntil) return publishedVideos;
+  if (publishedVideosPending) return publishedVideosPending;
+  publishedVideosPending = (async () => {
+    let ext;
+    try { ext = cds.entities('external.devtoberfest'); } catch { ext = null; }
+    if (!ext?.Session || !ext?.Track || !ext?.Edition) throw new Error('EVENT_NOT_CONFIGURED');
+    const editions = await SELECT.from(ext.Edition).columns('ID').limit(10001);
+    const tracks = await SELECT.from(ext.Track).columns('ID', 'EDITION_ID').limit(10001);
+    const sessions = await SELECT.from(ext.Session).columns('STATUS', 'YOUTUBEURL', 'TRACK_ID').limit(10001);
+    if (!editions.length || [editions, tracks, sessions].some(rows => rows.length > 10000)) {
+      throw new Error('EVENT_NOT_CONFIGURED');
+    }
+    const editionIds = new Set(editions.map(row => row.ID));
+    const trackIds = new Set(tracks.filter(row => editionIds.has(row.EDITION_ID)).map(row => row.ID));
+    publishedVideos = new Set(sessions.filter(row => trackIds.has(row.TRACK_ID) && isVisibleStatus(row))
+      .map(row => extractYouTubeVideoId(row.YOUTUBEURL)).filter(Boolean));
+    publishedVideosUntil = Date.now() + 60000;
+    return publishedVideos;
+  })().finally(() => { publishedVideosPending = null; });
+  return publishedVideosPending;
+}
 
 // Physical table name for the owned Transcript entity.
 // com.sap.developers.ims.Transcript → dots/camel → COM_SAP_DEVELOPERS_IMS_TRANSCRIPT
@@ -313,49 +347,84 @@ const TRANSCRIPT_NONE_TTL_MS = 1000 * 60 * 60;        // 1h for negative cache
 // mixing LargeBinary with metadata columns in one CDS QL SELECT.
 const TRANSCRIPT_TABLE = '"COM_SAP_DEVELOPERS_IMS_TRANSCRIPT"';
 
-async function transcriptHandler(req, res) {
-  const videoId = String(req.query.video || '').trim();
-  if (!videoId) return res.status(400).json({ error: 'MISSING_VIDEO' });
-  try {
-    await cds.connect.to('db');
-    // Part of the /api/devtoberfest/* JSON set served no-store. The origin
-    // keeps its own 7d/1h transcript cache (below), so bypassing the CDN edge
-    // costs nothing but keeps this consistent with the rest of the set.
-    res.setHeader('Cache-Control', 'no-store');
-    const { Transcript } = cds.entities('com.sap.developers.ims');
-    const now = Date.now();
-    // Metadata-only SELECT — no segments column — to avoid HANA LOB-locator expiry.
-    // Mirror of speakerPhotoHandler: metadata via CDS QL, BLOB via raw db.run().
-    const cached = await SELECT.one.from(Transcript)
-      .columns('videoId', 'source', 'lang', 'fetchedAt')
-      .where({ videoId });
-    if (cached) {
-      const age = now - new Date(cached.fetchedAt).getTime();
-      const ttl = cached.source === 'none' ? TRANSCRIPT_NONE_TTL_MS : TRANSCRIPT_TTL_MS;
-      if (age < ttl) {
-        if (cached.source === 'none') {
-          return res.status(200).json({ videoId, source: 'none', lang: cached.lang, segments: [] });
-        }
-        // BLOB isolated via raw SQL — LOB-locator-safe on HANA.
-        const db = cds.db;
-        const rows = await db.run(
-          `SELECT "SEGMENTS" FROM ${TRANSCRIPT_TABLE} WHERE "VIDEOID" = ?`, [videoId]
-        );
-        const row = Array.isArray(rows) ? rows[0] : rows;
-        const buf = row && (row.SEGMENTS || row.segments);
-        const segments = buf
-          ? JSON.parse(gunzipSync(Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('utf8'))
-          : [];
-        return res.status(200).json({ videoId, source: cached.source, lang: cached.lang, segments });
+async function loadTranscript(videoId) {
+  await cds.connect.to('db');
+  let videos;
+  try { videos = await loadPublishedVideos(); } catch {
+    return { status: 503, body: { error: 'EVENT_NOT_CONFIGURED' } };
+  }
+  if (!videos.has(videoId)) return { status: 404, body: { error: 'VIDEO_NOT_FOUND' } };
+  const { Transcript } = cds.entities('com.sap.developers.ims');
+  const now = Date.now();
+  for (const [key, expires] of transcriptMisses) {
+    if (expires <= now) transcriptMisses.delete(key);
+  }
+  if (transcriptMisses.has(videoId)) {
+    return { status: 200, body: { videoId, source: 'none', lang: '', segments: [] } };
+  }
+  // Metadata-only SELECT — no segments column — to avoid HANA LOB-locator expiry.
+  // Mirror of speakerPhotoHandler: metadata via CDS QL, BLOB via raw db.run().
+  const cached = await SELECT.one.from(Transcript)
+    .columns('videoId', 'source', 'lang', 'fetchedAt')
+    .where({ videoId });
+  if (cached) {
+    const age = now - new Date(cached.fetchedAt).getTime();
+    const ttl = cached.source === 'none' ? TRANSCRIPT_NONE_TTL_MS : TRANSCRIPT_TTL_MS;
+    if (age < ttl) {
+      if (cached.source === 'none') {
+        return { status: 200, body: { videoId, source: 'none', lang: cached.lang, segments: [] } };
       }
+      // BLOB isolated via raw SQL — LOB-locator-safe on HANA.
+      const db = cds.db;
+      const rows = await db.run(
+        `SELECT "SEGMENTS" FROM ${TRANSCRIPT_TABLE} WHERE "VIDEOID" = ?`, [videoId]
+      );
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      const buf = row && (row.SEGMENTS || row.segments);
+      const segments = buf
+        ? JSON.parse(gunzipSync(Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('utf8'))
+        : [];
+      return { status: 200, body: { videoId, source: cached.source, lang: cached.lang, segments } };
     }
-    const fresh = await fetchTranscript(videoId);
-    // gzipSync returns a Buffer; on HANA the CDS UPSERT binding may need
-    // base64 — flag for Task 15 hybrid run if needed.
-    const blob = fresh.source === 'none' ? null : gzipSync(Buffer.from(JSON.stringify(fresh.segments), 'utf8'));
+  }
+  const fresh = await fetchTranscript(videoId);
+  if (fresh.source === 'none') {
+    // Never persist misses or overwrite a previously successful transcript.
+    if (transcriptMisses.size >= TRANSCRIPT_NONE_MAX) transcriptMisses.delete(transcriptMisses.keys().next().value);
+    transcriptMisses.set(videoId, Date.now() + TRANSCRIPT_NONE_TTL_MS);
+  } else {
+    const blob = gzipSync(Buffer.from(JSON.stringify(fresh.segments), 'utf8'));
     await UPSERT.into(Transcript).entries({ videoId, source: fresh.source, lang: fresh.lang, segments: blob, fetchedAt: new Date().toISOString() });
-    return res.status(200).json({ videoId, source: fresh.source, lang: fresh.lang, segments: fresh.segments });
+  }
+  return { status: 200, body: { videoId, source: fresh.source, lang: fresh.lang, segments: fresh.segments } };
+}
+
+async function transcriptHandler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try { transcriptLimiter.check('transcript'); } catch (err) {
+    res.setHeader('Retry-After', String(err.retryAfterSec || 60));
+    return res.status(429).json({ error: 'rate_limit' });
+  }
+  const videoId = typeof req.query.video === 'string' ? req.query.video.trim() : '';
+  if (!videoId) return res.status(400).json({ error: 'MISSING_VIDEO' });
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: 'INVALID_VIDEO' });
+  try {
+    let pending = transcriptRequests.get(videoId);
+    if (!pending) {
+      if (transcriptRequests.size >= 8) {
+        res.setHeader('Retry-After', '5');
+        return res.status(429).json({ error: 'rate_limit' });
+      }
+      pending = loadTranscript(videoId).finally(() => transcriptRequests.delete(videoId));
+      transcriptRequests.set(videoId, pending);
+    }
+    const result = await pending;
+    return res.status(result.status).json(result.body);
   } catch (err) {
+    if (err.code === 'TRANSCRIPT_BUSY') {
+      res.setHeader('Retry-After', '5');
+      return res.status(429).json({ error: 'rate_limit' });
+    }
     LOG.error('GET /api/devtoberfest/transcript failed:', err);
     return res.status(500).json({ error: 'INTERNAL' });
   }

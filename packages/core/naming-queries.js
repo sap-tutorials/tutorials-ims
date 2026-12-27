@@ -22,6 +22,7 @@
 import crypto from 'node:crypto';
 import cds from '@sap/cds';
 import { embed as defaultEmbed } from './embedding-client.js';
+import { reserveAnonymousEmbedding } from './anonymous-embedding-budget.js';
 import { resolveEmbeddingSettings } from './chat-settings-resolver.js';
 
 const HANA_NAMING_TABLE = 'COM_SAP_DEVELOPERS_IMS_NAMINGENTRIES';
@@ -481,6 +482,7 @@ export async function lookupNamingTerms({
     try {
       const db = cds.db;
       const { model } = await resolveEmbeddingSettings();
+      if (audience === 'public') reserveAnonymousEmbedding();
       const [qVec] = (await getEmbedFn()([q], model)) || [];
       if (qVec && qVec.length > 0 && db) {
         const fetchLimit = Math.min(clampedLimit * 2, 50);

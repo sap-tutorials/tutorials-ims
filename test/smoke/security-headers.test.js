@@ -4,11 +4,20 @@ import { BASE_URL, fetchWithRetry } from './smoke.config.js';
 describe.skipIf(!BASE_URL || BASE_URL.startsWith('http://localhost'))(
   'Approuter security headers (#797)',
   () => {
-    it("sets CSP with default-src 'self'", async () => {
+    it("sets CSP with default-src 'self', object-src 'none', and base-uri 'self' (#3616)", async () => {
       const res = await fetchWithRetry(`${BASE_URL}/`);
       const csp = res.headers.get('content-security-policy');
       expect(csp).toBeTruthy();
       expect(csp).toMatch(/default-src\s+'self'/);
+      expect(csp).toMatch(/object-src\s+'none'/);
+      expect(csp).toMatch(/base-uri\s+'self'/);
+    });
+
+    it('CSP connect-src does not allow multi-tenant *.cfapps.eu10-005.hana.ondemand.com wildcard (#3616)', async () => {
+      const res = await fetchWithRetry(`${BASE_URL}/`);
+      const csp = res.headers.get('content-security-policy') || '';
+      expect(csp).toMatch(/connect-src[^;]*'self'/);
+      expect(csp).not.toMatch(/\*\.cfapps\.eu10-005\.hana\.ondemand\.com/);
     });
 
     it('allows SAP sister-site iframe embedding via CSP frame-ancestors', async () => {

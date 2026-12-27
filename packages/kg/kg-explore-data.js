@@ -10,9 +10,48 @@
 // - build-explore-data.js is the Express handler wrapper: TTL cache,
 //   feature-flag injection, 500 response on error, response logging.
 
+import { createRequire } from 'node:module';
 import { kgQuery } from './kg-sparql-client.js';
 import { KG_IRI_PREFIXES } from './kg-projection.js';
 import { EXPLORE_SHORT_BY_TYPE } from './kg-explore-registry.js';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  );
+}
+
+function getNativeExploreParser() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.parseSparqlExploreGraph === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+/**
+ * Test-only hook to inspect or override `@sap-tutorials/cap-native` resolution.
+ * @param {(() => any) | null} [loader]
+ */
+export function _setNativeExploreParserLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeExploreParserActiveForTest() {
+  return getNativeExploreParser() !== null;
+}
 
 const KG_PREFIX = 'https://developers.sap.com/kg/';
 
@@ -30,6 +69,14 @@ const IRI_TYPE_MAP = Object.freeze(
       return [segment, { type, short: SHORT_BY_TYPE[type] }];
     }),
   ),
+);
+
+const IRI_SEGMENTS_LIST = Object.freeze(
+  Object.entries(IRI_TYPE_MAP).map(([segment, info]) => Object.freeze({
+    segment,
+    type: info.type,
+    short: info.short,
+  })),
 );
 
 /**
@@ -71,32 +118,123 @@ function bindingValue(binding, name) {
   return v.value;
 }
 
+const RDFS_LABEL_IRI = 'http://www.w3.org/2000/01/rdf-schema#label';
+const KG_NAME_IRI = `${KG_PREFIX}name`;
+const KG_TITLE_IRI = `${KG_PREFIX}title`;
+
+function labelPredicatePriority(p) {
+  if (p === KG_NAME_IRI) return 3;
+  if (p === KG_TITLE_IRI) return 2;
+  if (p === RDFS_LABEL_IRI) return 1;
+  return 0;
+}
+
 /**
- * Parse the EXPLORE_GRAPH_BULK SPARQL JSON response into rows of
- * { s, p, o, sName, oName } (raw strings). Resolves display names across
- * kg:name, kg:title, and rdfs:label (#3497) so all 19 entity types carry
- * human-readable labels instead of raw slugs.
+ * Pure-JS fallback for parsing the EXPLORE_GRAPH_BULK SPARQL JSON response
+ * directly into deduplicated { nodesById, edges, droppedBindings } in a single
+ * pass without allocating an intermediate mapped rows array.
  *
- * Returns [] for any non-JSON response — including XML.
+ * Supports both flat label triples (`?s kg:name|kg:title|rdfs:label ?o`) and
+ * legacy inline label columns (`sName`/`sTitle`/`sLabel`/`oName`/`oTitle`/`oLabel`).
+ *
+ * Returns empty structures for any non-JSON response — including XML.
  */
-function parseExploreBindings(responseJson) {
-  if (typeof responseJson !== 'string' || responseJson.length === 0) return [];
+function parseExploreBindingsJs(responseJson) {
+  const nodesById = new Map();
+  const edges = [];
+  let droppedBindings = 0;
+
+  if (typeof responseJson !== 'string' || responseJson.length === 0) {
+    return { nodesById, edges, droppedBindings };
+  }
   let parsed;
   try {
     parsed = JSON.parse(responseJson);
   } catch {
-    return [];
+    return { nodesById, edges, droppedBindings };
   }
   const bindings = parsed && parsed.results && Array.isArray(parsed.results.bindings)
     ? parsed.results.bindings
     : [];
-  return bindings.map((b) => ({
-    s: bindingValue(b, 's'),
-    p: bindingValue(b, 'p'),
-    o: bindingValue(b, 'o'),
-    sName: bindingValue(b, 'sName') || bindingValue(b, 'sTitle') || bindingValue(b, 'sLabel'),
-    oName: bindingValue(b, 'oName') || bindingValue(b, 'oTitle') || bindingValue(b, 'oLabel'),
-  }));
+
+  const seenEdges = new Set();
+  const flatLabelsById = new Map(); // nodeId -> { prio, label }
+  for (let i = 0; i < bindings.length; i++) {
+    const b = bindings[i];
+    const s = bindingValue(b, 's');
+    const p = bindingValue(b, 'p');
+    const o = bindingValue(b, 'o');
+
+    const labelPrio = labelPredicatePriority(p);
+    if (labelPrio > 0) {
+      if (o) {
+        const sParsed = parseEntityIri(s);
+        if (sParsed) {
+          const prev = flatLabelsById.get(sParsed.id);
+          if (!prev || labelPrio > prev.prio) {
+            flatLabelsById.set(sParsed.id, { prio: labelPrio, label: o });
+          }
+        }
+      }
+      continue;
+    }
+
+    const sParsed = parseEntityIri(s);
+    const oParsed = parseEntityIri(o);
+    if (!sParsed || !oParsed) {
+      if (s || o) droppedBindings++;
+      continue;
+    }
+
+    const sName = bindingValue(b, 'sName') || bindingValue(b, 'sTitle') || bindingValue(b, 'sLabel');
+    const oName = bindingValue(b, 'oName') || bindingValue(b, 'oTitle') || bindingValue(b, 'oLabel');
+
+    const existingS = nodesById.get(sParsed.id);
+    if (!existingS) {
+      nodesById.set(sParsed.id, {
+        id: sParsed.id,
+        type: sParsed.type,
+        slug: sParsed.slug,
+        label: sName || sParsed.slug,
+      });
+    } else if (sName && existingS.label === existingS.slug) {
+      existingS.label = sName;
+    }
+
+    const existingO = nodesById.get(oParsed.id);
+    if (!existingO) {
+      nodesById.set(oParsed.id, {
+        id: oParsed.id,
+        type: oParsed.type,
+        slug: oParsed.slug,
+        label: oName || oParsed.slug,
+      });
+    } else if (oName && existingO.label === existingO.slug) {
+      existingO.label = oName;
+    }
+
+    const pred = shortPredicate(p);
+    const edgeKey = `${sParsed.id}|${pred}|${oParsed.id}`;
+    if (!seenEdges.has(edgeKey)) {
+      seenEdges.add(edgeKey);
+      edges.push({
+        s: sParsed.id,
+        p: pred,
+        o: oParsed.id,
+      });
+    }
+  }
+
+  if (flatLabelsById.size > 0) {
+    for (const node of nodesById.values()) {
+      if (node.label === node.slug) {
+        const entry = flatLabelsById.get(node.id);
+        if (entry && entry.label) node.label = entry.label;
+      }
+    }
+  }
+
+  return { nodesById, edges, droppedBindings };
 }
 
 function parseJsonStringArraySafe(raw) {
@@ -457,55 +595,22 @@ export async function buildExplorePayload(db, opts = {}) {
     overrideGraphIri,
   });
 
-  const rows = parseExploreBindings(response);
-
-  const nodesById = new Map();
-  const edges = [];
-  const seenEdges = new Set();
-  let droppedBindings = 0;
-
-  for (const r of rows) {
-    const sParsed = parseEntityIri(r.s);
-    const oParsed = parseEntityIri(r.o);
-    if (!sParsed || !oParsed) {
-      if (r.s || r.o) droppedBindings++;
-      continue;
+  // Off-heap streaming Rust SPARQL JSON parser (@sap-tutorials/cap-native) avoids
+  // V8 JSON.parse() materializing a >1 GB intermediate bindings DOM on large graphs.
+  let nodesById;
+  let edges;
+  let droppedBindings;
+  const nativeMod = getNativeExploreParser();
+  if (nativeMod && typeof response === 'string' && response.length > 0) {
+    const nativeOut = nativeMod.parseSparqlExploreGraph(response, KG_PREFIX, IRI_SEGMENTS_LIST);
+    nodesById = new Map();
+    for (const node of nativeOut.nodes || []) {
+      nodesById.set(node.id, node);
     }
-
-    const existingS = nodesById.get(sParsed.id);
-    if (!existingS) {
-      nodesById.set(sParsed.id, {
-        id: sParsed.id,
-        type: sParsed.type,
-        slug: sParsed.slug,
-        label: r.sName || sParsed.slug,
-      });
-    } else if (r.sName && existingS.label === existingS.slug) {
-      existingS.label = r.sName;
-    }
-
-    const existingO = nodesById.get(oParsed.id);
-    if (!existingO) {
-      nodesById.set(oParsed.id, {
-        id: oParsed.id,
-        type: oParsed.type,
-        slug: oParsed.slug,
-        label: r.oName || oParsed.slug,
-      });
-    } else if (r.oName && existingO.label === existingO.slug) {
-      existingO.label = r.oName;
-    }
-
-    const pred = shortPredicate(r.p);
-    const edgeKey = `${sParsed.id}|${pred}|${oParsed.id}`;
-    if (!seenEdges.has(edgeKey)) {
-      seenEdges.add(edgeKey);
-      edges.push({
-        s: sParsed.id,
-        p: pred,
-        o: oParsed.id,
-      });
-    }
+    edges = nativeOut.edges || [];
+    droppedBindings = nativeOut.droppedBindings || 0;
+  } else {
+    ({ nodesById, edges, droppedBindings } = parseExploreBindingsJs(response));
   }
 
   // Stamp optional per-node rank (PageRank, normalized 0–1) when the caller

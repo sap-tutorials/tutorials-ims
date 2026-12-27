@@ -103,15 +103,26 @@ export function costLimitRule(maxDepth, maxComplexity) {
   };
 }
 
+// Baseline hard ceilings enforced on BOTH /graphql/public and /graphql even
+// when INPUT_VALIDATION_ENABLED is OFF (or if runtime config lookup fails).
+// Chosen so standard GraphQL introspection (depth 15, ~220 fields) succeeds in
+// non-prod / authenticated tooling while cyclic KG associations remain bounded.
+export const BASELINE_GQL_MAX_DEPTH = 15;
+export const BASELINE_GQL_MAX_COMPLEXITY = 1_000;
+
 /**
  * Build the effective validation rules for a /graphql/public request. Shape
  * matches graphql-http's `validationRules` function form:
  *   (req, args, specifiedRules) => rules
- * FAILS OPEN: flag off / any error → return `specifiedRules` unchanged.
+ * Always enforces a depth + complexity ceiling (baseline 15/1000 when
+ * INPUT_VALIDATION_ENABLED is off or on error; runtime-configured thresholds
+ * plus PROD-only introspection blocking when INPUT_VALIDATION_ENABLED is on).
  */
 export async function buildPublicValidationRules(_req, _args, specifiedRules) {
   try {
-    if (!isFlagEnabled('INPUT_VALIDATION_ENABLED')) return specifiedRules;
+    if (!isFlagEnabled('INPUT_VALIDATION_ENABLED')) {
+      return [...specifiedRules, costLimitRule(BASELINE_GQL_MAX_DEPTH, BASELINE_GQL_MAX_COMPLEXITY)];
+    }
     const cfg = await resolveInputValidationConfig();
     const rules = [...specifiedRules, costLimitRule(cfg.gqlMaxDepth, cfg.gqlMaxComplexity)];
     if (resolveDeployEnvironment().id === 'prod') {
@@ -119,7 +130,26 @@ export async function buildPublicValidationRules(_req, _args, specifiedRules) {
     }
     return rules;
   } catch (err) {
-    LOG.warn(`validation-rule build failed (allowing default rules): ${err.message}`);
-    return specifiedRules;
+    LOG.warn(`validation-rule build failed (enforcing baseline cost limits): ${err.message}`);
+    return [...specifiedRules, costLimitRule(BASELINE_GQL_MAX_DEPTH, BASELINE_GQL_MAX_COMPLEXITY)];
+  }
+}
+
+/**
+ * Build the effective validation rules for an authenticated /graphql request.
+ * Enforces the same depth + complexity limits as /graphql/public (baseline
+ * ceilings when INPUT_VALIDATION_ENABLED is off or on error; runtime DB
+ * overrides when on), without blocking authenticated schema introspection.
+ */
+export async function buildAuthValidationRules(_req, _args, specifiedRules) {
+  try {
+    if (!isFlagEnabled('INPUT_VALIDATION_ENABLED')) {
+      return [...specifiedRules, costLimitRule(BASELINE_GQL_MAX_DEPTH, BASELINE_GQL_MAX_COMPLEXITY)];
+    }
+    const cfg = await resolveInputValidationConfig();
+    return [...specifiedRules, costLimitRule(cfg.gqlMaxDepth, cfg.gqlMaxComplexity)];
+  } catch (err) {
+    LOG.warn(`auth validation-rule build failed (enforcing baseline cost limits): ${err.message}`);
+    return [...specifiedRules, costLimitRule(BASELINE_GQL_MAX_DEPTH, BASELINE_GQL_MAX_COMPLEXITY)];
   }
 }

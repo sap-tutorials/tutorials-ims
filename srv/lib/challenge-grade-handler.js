@@ -16,6 +16,7 @@ import { dispatchChallengeGrade } from './challenge-grade-tool.js';
 const PER_USER_LIMIT = { count: 30, windowMs: 60 * 60 * 1000 };   // 30 / hour
 const PER_STEP_LIMIT = { count: 5,  windowMs: 5  * 60 * 1000 };   // 5  / 5 min
 const MAX_ANSWER_BYTES = 5_000;
+const PREFLIGHT_ERROR_REASONS = new Set(['disabled', 'question_missing']);
 
 const userCalls = new Map();
 const stepCalls = new Map();
@@ -104,14 +105,23 @@ export function makeChallengeGradeHandler(deps = {}) {
       return rateLimitResponse(res, stepCalls.get(stepKey), now, PER_STEP_LIMIT);
     }
 
-    // 4. Dispatch to core tool
+    // 4. Dispatch to core tool (#3614: count every actual LLM invocation)
+    let modelInvoked = false;
+    const countedCallModel = (...args) => {
+      modelInvoked = true;
+      return callModel(...args);
+    };
     let verdict;
     try {
       verdict = await dispatchChallengeGrade(
         { tutorialSlug, stepNumber, nodeId, submittedAnswer },
-        { callModel, loadAnswer, loadGradingContext }
+        { callModel: countedCallModel, loadAnswer, loadGradingContext }
       );
     } catch (err) {
+      if (modelInvoked) {
+        record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
+        record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
+      }
       return res.status(500).json({ error: 'internal' });
     }
 
@@ -120,8 +130,8 @@ export function makeChallengeGradeHandler(deps = {}) {
       return res.status(503).json({ error: 'disabled' });
     }
 
-    // 6. Rate-limit accounting: only on non-error outcomes
-    if (verdict.verdict !== 'error') {
+    // 6. Rate-limit accounting: every LLM invocation counts (#3614)
+    if (modelInvoked || !PREFLIGHT_ERROR_REASONS.has(verdict.errorReason)) {
       record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
       record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
     }

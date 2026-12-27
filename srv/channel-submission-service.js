@@ -1,7 +1,20 @@
 import cds from '@sap/cds';
 import * as alerting from './lib/alerting.js';
+import { validateChannelUrls } from './lib/safe-http-url.js';
 
 const LOG = cds.log('channel-submission');
+
+function parseProposedObject(raw) {
+  if (typeof raw !== 'string') return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return parsed;
+}
 
 // Pure alert builder (mirrors buildSecretExpiryAlerts / phaseToPayload): takes a
 // freshly-created submission row and returns the ANS alert envelope to raise, or
@@ -36,6 +49,21 @@ export default class ChannelSubmissionService extends cds.ApplicationService {
       // letting the row sit PENDING only to fail at approve. ADD carries no target.
       if ((req.data.kind === 'EDIT' || req.data.kind === 'REMOVE') && !req.data.targetChannel_ID) {
         return req.reject(400, `A target channel is required for ${req.data.kind} submissions.`, 'targetChannel_ID');
+      }
+      if (req.data.kind === 'ADD') {
+        const proposedObj = parseProposedObject(req.data.proposed);
+        if (!proposedObj) {
+          return req.reject(400, 'ADD submissions require a valid JSON proposal.', 'proposed');
+        }
+        const urlCheck = validateChannelUrls(proposedObj, { requireUrl: true });
+        if (!urlCheck.ok) return req.reject(400, urlCheck.message, urlCheck.field);
+      } else if (req.data.proposed != null && req.data.proposed !== '') {
+        const proposedObj = parseProposedObject(req.data.proposed);
+        if (!proposedObj) {
+          return req.reject(400, 'proposed must be a valid JSON object.', 'proposed');
+        }
+        const urlCheck = validateChannelUrls(proposedObj, { requireUrl: false });
+        if (!urlCheck.ok) return req.reject(400, urlCheck.message, urlCheck.field);
       }
       req.data.submitterId = req.user.id;
       req.data.status = 'PENDING';

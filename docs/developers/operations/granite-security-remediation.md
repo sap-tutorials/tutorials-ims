@@ -65,6 +65,50 @@ In `legacy` mode, human tokens whose signed origin is not `sap.default` have pri
 
 [#3299](https://github.com/sap-tutorials/tutorials-ims/issues/3299) (tag cleanup / dangling-reference repair) and [#3330](https://github.com/sap-tutorials/tutorials-ims/issues/3330) (GraphQL association boundary, service projections, CI script interpolation) are tracked separately; this reference is not updated for them until they merge.
 
+## Fresh DEV review — December 2026 source remediations
+
+The follow-up review of `origin/DEV` at `1bc768677` identified seven source-level findings, new dependency advisories, and a scanner coverage gap. **These changes require reviewed DEV deployment and verification; source tests do not establish deployed protection.**
+
+- Tutorial sanitization processes complete multiline HTML and distinguishes raw HTML blocks from literal Markdown code, preventing script/attribute bypasses without breaking fenced examples. Lazy iframe URLs are checked for HTTPS before conversion to `data-src`, so an allowlisted hostname cannot hide a JavaScript URL.
+- Joule filters restricted/inactive tutorials before RAG ranking and checks access before HTML/Markdown slice-cache reads. The requester is forwarded through context and code-check fallbacks.
+- Author ownership no longer derives from display/full names. Explicit author IDs and owner emails remain supported; legacy owner-email matching is used only when explicit owner email is blank.
+- PAT mutation policy is enforced at the underlying DeveloperService boundary for both legacy and curated MCP action names.
+- Link-health requests use guarded public-address/DNS and redirect checks, preserving public external links and HEAD-to-GET fallback while cancelling unused bodies.
+- Anonymous transcripts require canonical IDs from visible published planner sessions, coalesce concurrent work, enforce fixed budgets/deadlines, and retain bounded, expiring negative results in memory rather than writing arbitrary negative records.
+- Tutorial PR workflows pass branch metadata through an environment variable, validate the ref, and quote the push refspec. **Already-installed tutorial-repository workflows still need the approved installer rollout; changing the template alone does not update them.**
+- The HTML parser/selector stack is upgraded alongside cron-parser, QA semver and Hono. Domutils 4 removes legacy DOM adapter exports still used by Cheerio 1: the reviewed `domutils+4.1.2.patch` restores only those exports, not vulnerable v3 algorithms. Root/main runtime patch preparation and explicit standalone QA/MCP/SAGE/admin preparation apply it; changed upstream bytes/version fail closed. Re-run parser compatibility tests after any related dependency bump.
+- Gitleaks exceptions match specific rules, locations and reviewed fixture values rather than whole directories/commits. `scripts/check-secret-scan-coverage.cjs` proves detection of synthetic GitHub/SAP tokens in previously excluded documentation and test paths and runs in the secret-scan workflow.
+
+Before promotion, test allowed and denied prerelease reads (including warmed caches), same-name distinct authors, both PAT tool naming variants, transcript allow/deny and capacity behavior, guarded outbound redirects, and all standalone package/build paths. The MCP and SAGE MTAs are separate releases. Historical persistent negative transcript rows are **not deleted** by this source change; inventory and any cleanup require separate target/scope approval.
+
+## Opus independent review follow-up — source changes
+
+The independent review of merged DEV `3a0746fcf` identified three availability/cost issues. The follow-up source work is **not deployed** and requires the validation/configuration below.
+
+### Trusted client attribution and public embedding ceilings
+
+- `packages/core/trusted-client-ip.cjs` verifies an explicit ordered proxy chain, socket peer first and then rightmost forwarded proxy hops. It never trusts the leftmost `X-Forwarded-For`, `req.ip`, `True-Client-IP`, or private address ranges implicitly.
+- Set `TRUSTED_PROXY_CHAIN` to a JSON array of IP/CIDR allowlists for the verified ingress path. Each list describes exactly one trusted hop; the address after the last verified hop is the client. `/0` and malformed policies are rejected. **Do not invent ranges or use broad private-network trust.** Verify LB/Gorouter/AppRouter/sidecar append rules and every direct/app-router ingress path before choosing the policy. Missing/unmatched policies safely use the socket peer (or `unknown`), potentially grouping legitimate users; this fallback is containment, not a substitute for correct deployment configuration.
+- Search configuration refreshes retain counters and the current window. In-memory preview and limiter maps cap at 5,000 identities, perform bounded cleanup and reject new identities at capacity rather than evicting active limits.
+- Public semantic/naming and public prompt-analysis native vector operations share a synchronous per-process ceiling: default 60 operations/60 seconds. Positive integer `ANON_EMBEDDING_MAX`/`ANON_EMBEDDING_WINDOW_MS` configure it; invalid/zero values cannot disable it. Native grounding reserves both query operations before launching either; exhaustion keeps lexical fallback. Authenticated Optimize retains its separate quota path. These are conservative operation counts, **not verified AI Core billing counts**. Scale-out multiplies process-local ceilings; exact fleet enforcement needs an atomic shared reservation mechanism.
+
+### OAuth admission isolation and refresh migration
+
+- Fixed issuer/endpoint namespaces prevent Host/client-ID quota key injection. Invalid actors have bounded shared/sharded budgets; verified, browser-bound/SDK-validated or sealed-code identities have separate budgets. Code redemption and refresh never debit another user's anonymous peer pool. A high global backstop remains intentional flood protection.
+- MCP issuer/base URLs now require `resolveTrustedBaseUrl` configuration. Ship the shared attribution CJS helper into AppRouter `lib/` using both MTA build paths.
+- **Migration:** newly issued MCP refresh tokens are broker-sealed `mcp-rt.` envelopes, origin/IAS/client/identity-bound with a maximum 30-day wrapper lifetime (without extending upstream validity). Legacy raw IAS refresh tokens require reauthorization because their identity cannot be established locally. Coordinate client sign-in/reconnect testing and communicate this one-time requirement before rollout. Envelope/body size limits remain enforced.
+
+### Bounded, catalog-only public media
+
+- Anonymous cold media requests require an active LISTED/UNLISTED tutorial and its current catalog owner/repo/ref. Unknown owners, refs, paths and inactive tutorials no longer use the server as a general GitHub proxy. Preserve historical rows: repair trusted source/catalog associations or localize assets rather than deleting unverified snapshots. Authorized private channels retain their existing checks; public requests never borrow private GitHub credentials.
+- Images and attachments share eight process-wide reservations, at most 200 MiB reserved response bytes and 25 MiB per response. Responses stream through a byte-counting transform; unused upstream bodies are cancelled. Reservations last until both work and response completion. A client disconnect cannot release capacity while its fetch is still pending; slow consumers have a 60-second response deadline. These caps also apply to private media and remain per process.
+
+### Identity provenance concern — blocked on verification, not claimed fixed
+
+Do not classify GitHub from numeric subjects/usernames or guessed marker substrings. A compatibility-safe replacement requires sanitized final JWT claim projections and IAS mapping review from fresh GitHub, local IAS and another corporate-provider session: exact provider-exclusive marker, administrator-established provenance (not profile/request-controlled), original GitHub-subject mapping, and whether principal UUIDs are reused. Existing link/verified-principal records alone do not prove the upstream provider. Removing only Tier 0 is insufficient because existing native links can still alias owners.
+
+No login behavior or existing identity bindings are changed by this follow-up. Failing closed for ambiguous sessions could interrupt legitimate GitHub logins and needs separate approval. Do not supply raw JWTs, credentials or personal profile fields for verification.
+
 ## Architecture decision: BTP Role Collections + `sap.default` origin enforcement
 
 Privileged access (BTP administration, authoring, application administration) uses **BTP Role Collections assigned to users' SAP-default identities**, with `PROVIDER_PRINCIPAL_MODE=legacy` **by design**. Alternative providers (GitHub, local IAS) are end-user only; the signed `origin` must be `sap.default` for any privileged scope. CAP `@requires`/`@restrict` remain the authorization layer. SAP-default authentication alone grants nothing.

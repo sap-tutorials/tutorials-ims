@@ -10,7 +10,7 @@ import { DirectiveParseError } from './parsers/directives.js'
 import './parsers/directives/register-all.js' // side-effect: registers all content-reuse directives
 import { findUnexpandedDirectives } from './parsers/guard-unexpanded-directives.js'
 import { discoverAllTutorials, fetchGitHubMetaBatch, fetchGitHubMeta, fetchRulesVr, fetchWithRetry, uploadDiscoveryToHana, saveDiscoveryBaseline, buildSnippetDeps, fetchSnippets, fetchHelpTitles, isSingleRepoRulesVrEnabled, EXCLUDED_REPOS, type DiscoveredTutorial, type DiscoverySource } from './parsers/github.js'
-import { fetchBuildCatalog, fetchCoCompletions, loadCapCache, saveCapCache, type BrowseFeaturedEntry } from './parsers/cap.js'
+import { fetchBuildCatalog, fetchCapWithRetry, fetchCoCompletions, loadCapCache, saveCapCache, type BrowseFeaturedEntry } from './parsers/cap.js'
 import {
   computeFeedFingerprint,
   readSidecar,
@@ -911,7 +911,7 @@ async function fetchTagLabelRegistry(): Promise<TagLabelRegistry> {
   const capBaseUrl = process.env.CAP_BASE_URL ?? 'http://localhost:4004'
   const url = `${capBaseUrl}/build/tag-labels`
   try {
-    const res = await fetch(url)
+    const res = await fetchCapWithRetry(url, undefined, { label: 'tag-labels' })
     if (!res.ok) {
       console.warn(`[tag-labels] ${url} returned ${res.status} — falling back to heuristic for all tags`)
       return {}
@@ -929,7 +929,7 @@ async function fetchSemaphoreMap(): Promise<Record<string, string>> {
   const capBaseUrl = process.env.CAP_BASE_URL ?? 'http://localhost:4004'
   const url = `${capBaseUrl}/build/tag-semaphore`
   try {
-    const res = await fetch(url)
+    const res = await fetchCapWithRetry(url, undefined, { label: 'tag-semaphore' })
     if (!res.ok) {
       console.warn(`[tag-semaphore] ${url} returned ${res.status} — no sm_tech_ids will be emitted`)
       return {}

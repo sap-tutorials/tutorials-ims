@@ -10,7 +10,7 @@ ID: tutorials-ims
 # Bump this on each release you deploy — it's the version shown by `cf mtas`
 # and in the mtar filename (tutorials-ims_<version>.mtar). Deploy is manual:
 # `cd .deploy && mbt build && cf deploy mta_archives/tutorials-ims_<version>.mtar -e ../deploy/<env>.mtaext -f`.
-version: 1.57.0
+version: 1.58.0
 
 # Top-level parameters (overridable per-env via deploy/<env>.mtaext).
 parameters:
@@ -236,6 +236,10 @@ modules:
       builder: custom
       commands:
         - cp ../../srv-qa/cap-edge.toml ./cap-edge.toml
+        # Standalone QA staging must retain the same reviewed DOM adapter
+        # compatibility fix as the root runtime's patch-package preparation.
+        - mkdir -p scripts
+        - cp ../../scripts/apply-domutils-compat.cjs ./scripts/apply-domutils-compat.cjs
         # #3530 Track 1C: Hugo preview scaffold (preview-site/ + 248 MB hugo/static) retired;
         # POST /preview/render now delegates zero-Hugo to tutorials-publisher-rs via RUST_PREVIEW_URL.
         # @tutorials/content and @tutorials/core are workspace packages resolved via
@@ -245,7 +249,9 @@ modules:
         # those packages don't exist on the registry, causing staging to fail.
         # bundle-shared.cjs runs in before-all (ahead of all per-module builds),
         # so the bundles are already present when this strip runs.
-        - bash -c "node -e \"const p=require('./package.json'); delete p.dependencies['@tutorials/content']; delete p.dependencies['@tutorials/core']; require('fs').writeFileSync('./package.json', JSON.stringify(p,null,2)+'\n');\""
+        - bash -c "node -e \"const p=require('./package.json'); delete p.dependencies['@tutorials/content']; delete p.dependencies['@tutorials/core']; p.scripts={...p.scripts,postinstall:'node scripts/apply-domutils-compat.cjs'}; require('fs').writeFileSync('./package.json', JSON.stringify(p,null,2)+'\n');\""
+        - npm install --omit=dev --os=linux --cpu=x64 --libc=glibc
+        - node scripts/apply-domutils-compat.cjs
     properties:
       EXPOSE_CAP_UI: false
       NODE_ENV: production
@@ -293,6 +299,8 @@ modules:
       commands:
         - npm install
         - node ../scripts/check-image-github-app-packaging.cjs
+        # OAuth admission uses the same explicit proxy-chain attribution as CAP.
+        - cp ../packages/core/trusted-client-ip.cjs lib/trusted-client-ip.cjs
         # cp -r is union, not sync — it ADDS files but never DELETES them. Renames in
         # any source directory would leave ghost files in approuter/static/ that ship
         # with every deploy until manually removed (caught Tom 2026-06-18 PR #405:

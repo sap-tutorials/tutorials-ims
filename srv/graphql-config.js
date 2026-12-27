@@ -25,7 +25,7 @@
 
 import cds from '@sap/cds';
 import { createRequire } from 'node:module';
-import { buildPublicValidationRules } from './lib/graphql-guard.js';
+import { buildAuthValidationRules, buildPublicValidationRules } from './lib/graphql-guard.js';
 
 const _require = createRequire(import.meta.url);
 const GraphQLAdapter = _require('@cap-js/graphql/lib/GraphQLAdapter');
@@ -78,7 +78,12 @@ cds.on('served', () => {
   app.use(
     '/graphql',
     cds.middlewares.before,
-    GraphQLAdapter({ services: publicGraphQLServices(pick(AUTH_SERVICES)), path: '/graphql', graphiql: true }),
+    GraphQLAdapter({
+      services: publicGraphQLServices(pick(AUTH_SERVICES)),
+      path: '/graphql',
+      graphiql: process.env.NODE_ENV !== 'production',
+      validationRules: buildAuthValidationRules,
+    }),
     cds.middlewares.after
   );
 

@@ -16,6 +16,24 @@ on:
 env:
   NODE_VERSION: '22'
   MBT_VERSION: '1.2.31'
+  # Pinned official GitHub release artifacts + verified SHA-256 digests (#3612).
+  CF_CLI_VERSION: '8.19.0'
+  CF_CLI_SHA256: '98268ab3134bb3a1c97ffce797b4e6d35590a82e006cd098ad7a29f0a5cae7d8'
+  CF_MULTIAPPS_VERSION: '3.12.0'
+  CF_MULTIAPPS_SHA256: 'f989129783bb50422622ce36846db0e031f79f361b8d3141701a1fb697d3ac03'
+
+permissions:
+  contents: read
+
+# Serialize deployments per target environment without cancelling an in-flight
+# `cf deploy` / blue-green operation mid-flight (#3612).
+# Note: `jobs.deploy.environment:` is intentionally omitted until `qa` and `prod`
+# GitHub Environments are provisioned and `CONTENT_API_KEY` secret precedence is
+# mapped (setting `jobs.<id>.environment:` on a `CONTENT_API_KEY` consumer flags
+# `job-environment-override` in `scripts/lib/content-credential-dependencies.mjs`).
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
 
 jobs:
   validate-mtaext-substitution:
@@ -27,7 +45,17 @@ jobs:
     # a fourth key without also wiring the corresponding envsubst step
     # in the deploy job.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      - name: Enforce main branch for prod deployments
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+        run: |
+          if [ "$DEPLOY_ENV" = "prod" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production deployments must run from refs/heads/main (got $GITHUB_REF)"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify no unresolved placeholders in any mtaext
         run: |
@@ -45,15 +73,30 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: validate-mtaext-substitution
+    if: inputs.environment != 'prod' || github.ref == 'refs/heads/main'
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       packages: read
-      pull-requests: write   # gh pr comment from 'Comment HDI tripwire on PR' step (#257 follow-up)
     outputs:
       environment: ${{ steps.env.outputs.target }}
+      version: ${{ steps.version.outputs.version }}
+      gitSha: ${{ steps.version.outputs.gitSha }}
+      cfDeploySucceeded: ${{ steps.cf-deploy.outputs.succeeded }}
+      hdiScrapeTripwire: ${{ steps.hdi-scrape.outputs.tripwire }}
+      hdiDiffTripwire: ${{ steps.hdi-diff.outputs.tripwire }}
+      hdiOrphanViewsTripwire: ${{ steps.hdi-orphan-views.outputs.tripwire }}
 
     steps:
+      - name: Enforce main branch for prod deployments
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+        run: |
+          if [ "$DEPLOY_ENV" = "prod" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production deployments must run from refs/heads/main (got $GITHUB_REF)"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +105,13 @@ jobs:
 
       - name: Determine environment
         id: env
-        run: echo "target=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+        run: |
+          case "$DEPLOY_ENV" in
+            dev|qa|prod) printf 'target=%s\n' "$DEPLOY_ENV" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Invalid target environment: $DEPLOY_ENV" && exit 1 ;;
+          esac
 
       - name: Set version
         id: version
@@ -131,7 +180,7 @@ jobs:
             node-modules-${{ runner.os }}-node${{ env.NODE_VERSION }}-
 
       - name: Install MTA Build Tool
-        run: npm install -g mbt@${{ env.MBT_VERSION }}
+        run: npm install -g "mbt@${MBT_VERSION}"
 
       # Cache .tutorial-cache/ across runs so fetch-tutorials does not re-pull
       # ~1400 tutorials from GitHub on every CI run. Without this, mbt's 10-min
@@ -171,11 +220,16 @@ jobs:
 
       - name: Set CAP_BASE_URL for build
         id: cap-url
+        env:
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
+          CAP_SRV_URL_DEV: ${{ secrets.CAP_SRV_URL_DEV }}
+          CAP_SRV_URL_QA: ${{ secrets.CAP_SRV_URL_QA }}
+          CAP_SRV_URL_PROD: ${{ secrets.CAP_SRV_URL_PROD }}
         run: |
-          case "${{ steps.env.outputs.target }}" in
-            dev)  echo "url=${{ secrets.CAP_SRV_URL_DEV }}" >> "$GITHUB_OUTPUT" ;;
-            qa)   echo "url=${{ secrets.CAP_SRV_URL_QA }}" >> "$GITHUB_OUTPUT" ;;
-            prod) echo "url=${{ secrets.CAP_SRV_URL_PROD }}" >> "$GITHUB_OUTPUT" ;;
+          case "$DEPLOY_ENV" in
+            dev)  printf 'url=%s\n' "$CAP_SRV_URL_DEV" >> "$GITHUB_OUTPUT" ;;
+            qa)   printf 'url=%s\n' "$CAP_SRV_URL_QA" >> "$GITHUB_OUTPUT" ;;
+            prod) printf 'url=%s\n' "$CAP_SRV_URL_PROD" >> "$GITHUB_OUTPUT" ;;
           esac
 
       # Prefetch tutorials OUTSIDE the mbt before-all phase. mbt enforces a
@@ -276,8 +330,9 @@ jobs:
           echo "Wrote srv/version.json:"; cat srv/version.json
 
       - name: Build MTA archive
-        run: mbt build -e deploy/${{ steps.env.outputs.target }}.mtaext
+        run: mbt build -e "deploy/${DEPLOY_ENV}.mtaext"
         env:
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
           GITHUB_TOKEN: ${{ secrets.TUTORIALS_GITHUB_TOKEN || github.token }}
           # Required by scripts/parsers/cap.ts during fetch-tutorials Phase 4
           # (mission/group catalog fetch from the deployed srv). Without it,
@@ -305,20 +360,42 @@ jobs:
 
       - name: Set CF space
         id: cf
+        env:
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
+          CF_SPACE_DEV: ${{ secrets.CF_SPACE_DEV }}
+          CF_SPACE_QA: ${{ secrets.CF_SPACE_QA }}
+          CF_SPACE_PROD: ${{ secrets.CF_SPACE_PROD }}
         run: |
-          case "${{ steps.env.outputs.target }}" in
-            dev)  echo "space=${{ secrets.CF_SPACE_DEV }}" >> "$GITHUB_OUTPUT" ;;
-            qa)   echo "space=${{ secrets.CF_SPACE_QA }}" >> "$GITHUB_OUTPUT" ;;
-            prod) echo "space=${{ secrets.CF_SPACE_PROD }}" >> "$GITHUB_OUTPUT" ;;
+          case "$DEPLOY_ENV" in
+            dev)  printf 'space=%s\n' "$CF_SPACE_DEV" >> "$GITHUB_OUTPUT" ;;
+            qa)   printf 'space=%s\n' "$CF_SPACE_QA" >> "$GITHUB_OUTPUT" ;;
+            prod) printf 'space=%s\n' "$CF_SPACE_PROD" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: Install CF CLI
         run: |
-          curl -L "https://packages.cloudfoundry.org/stable?release=linux64-binary&version=v8&source=github" | tar xz
-          sudo mv cf8 /usr/local/bin/cf
+          set -euo pipefail
+          CF_ARCHIVE="/tmp/cf8-cli_${CF_CLI_VERSION}_linux_x86-64.tgz"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/cloudfoundry/cli/releases/download/v${CF_CLI_VERSION}/cf8-cli_${CF_CLI_VERSION}_linux_x86-64.tgz" \
+            -o "$CF_ARCHIVE"
+          echo "${CF_CLI_SHA256}  ${CF_ARCHIVE}" | sha256sum -c -
+          tar -xzf "$CF_ARCHIVE" -C /tmp cf8
+          sudo install -m 0755 /tmp/cf8 /usr/local/bin/cf
+          rm -f "$CF_ARCHIVE" /tmp/cf8
+          cf version
 
       - name: Install CF MTA plugin
-        run: cf install-plugin multiapps -f
+        run: |
+          set -euo pipefail
+          PLUGIN_BIN="/tmp/multiapps-plugin_${CF_MULTIAPPS_VERSION}.linux64"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/cloudfoundry/multiapps-cli-plugin/releases/download/v${CF_MULTIAPPS_VERSION}/multiapps-plugin.linux64" \
+            -o "$PLUGIN_BIN"
+          echo "${CF_MULTIAPPS_SHA256}  ${PLUGIN_BIN}" | sha256sum -c -
+          chmod 0755 "$PLUGIN_BIN"
+          cf install-plugin "$PLUGIN_BIN" -f
+          rm -f "$PLUGIN_BIN"
 
       - name: CF Login preflight (diagnose missing/malformed secrets)
         # Prints structural info (lengths, presence, scheme of the api endpoint)
@@ -388,13 +465,19 @@ jobs:
           echo "::endgroup::"
 
       - name: CF Login
+        env:
+          CF_API_ENDPOINT: ${{ secrets.CF_API_ENDPOINT }}
+          CF_USERNAME: ${{ secrets.CF_USERNAME }}
+          CF_PASSWORD: ${{ secrets.CF_PASSWORD }}
+          CF_ORG: ${{ secrets.CF_ORG }}
+          CF_SPACE: ${{ steps.cf.outputs.space }}
         run: |
           cf login \
-            -a "${{ secrets.CF_API_ENDPOINT }}" \
-            -u "${{ secrets.CF_USERNAME }}" \
-            -p "${{ secrets.CF_PASSWORD }}" \
-            -o "${{ secrets.CF_ORG }}" \
-            -s "${{ steps.cf.outputs.space }}"
+            -a "$CF_API_ENDPOINT" \
+            -u "$CF_USERNAME" \
+            -p "$CF_PASSWORD" \
+            -o "$CF_ORG" \
+            -s "$CF_SPACE"
 
       # Note: 'npm ci --ignore-scripts' previously ran here to install hdb
       # for check-hana-rowcounts.cjs. After PR #492 the prefetch step at the
@@ -424,18 +507,23 @@ jobs:
         # This guard mirrors validate-mtaext-substitution but scoped to the
         # target env for a clearer error in the deploy job's logs if someone
         # reintroduces a ${…} placeholder.
+        env:
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
         run: |
           set -euo pipefail
-          IN=deploy/${{ steps.env.outputs.target }}.mtaext
+          IN="deploy/${DEPLOY_ENV}.mtaext"
           if grep -nE '\$\{[A-Za-z_-]+\}' "$IN"; then
             echo "::error::$IN contains \${…} placeholders — see docs/superpowers/specs/2026-07-04-finish-credstore-migration-design.md before adding new deploy-time envsubst plumbing."
             exit 1
           fi
 
       - name: Deploy MTA
+        id: cf-deploy
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
         run: |
+          set -euo pipefail
           # --version-rule ALL: the version comes from `git describe`, so any
           # deploy from a commit AHEAD of the last release tag produces a
           # semver *prerelease* (e.g. 1.0.0-4-g7fbca2aa). Semver ranks a
@@ -446,48 +534,16 @@ jobs:
           # not monotonic semver ordering, so we allow all versions. Applies to
           # every environment — prod deploys from ahead-of-tag HEAD hit the
           # identical block otherwise; prod keeps its blue-green safety below.
-          STRATEGY_FLAGS="--version-rule ALL"
-          if [ "${{ steps.env.outputs.target }}" = "prod" ]; then
-            STRATEGY_FLAGS="$STRATEGY_FLAGS --strategy blue-green --skip-testing-phase"
+          STRATEGY_FLAGS=(--version-rule ALL)
+          if [ "$DEPLOY_ENV" = "prod" ]; then
+            STRATEGY_FLAGS+=(--strategy blue-green --skip-testing-phase)
           fi
 
           cf deploy "mta_archives/tutorials-ims_${VERSION}.mtar" \
-            -e deploy/${{ steps.env.outputs.target }}.mtaext \
-            $STRATEGY_FLAGS \
+            -e "deploy/${DEPLOY_ENV}.mtaext" \
+            "${STRATEGY_FLAGS[@]}" \
             -f
-
-      - name: Record deployed version in DEPLOYED.md
-        if: success()
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          GITSHA: ${{ steps.version.outputs.gitSha }}
-        run: |
-          set -euo pipefail
-          ENV="${{ steps.env.outputs.target }}"
-          VER="$VERSION"
-          SHA="$GITSHA"
-          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          ROW="| $ENV | \`$VER\` | \`$SHA\` | $TS | [run]($RUN) |"
-          # Replace the single row whose first cell is this environment.
-          # Anchored on '| <env> |' at line start so we touch exactly one row.
-          sed -i -E "s%^\| ${ENV} \|.*\$%${ROW}%" DEPLOYED.md
-          echo "Updated DEPLOYED.md row for $ENV:"
-          grep -E "^\| ${ENV} \|" DEPLOYED.md
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout main
-          git stash push -- DEPLOYED.md || true
-          git pull --ff-only origin main
-          git stash pop || true
-          git add DEPLOYED.md
-          if git diff --cached --quiet; then
-            echo "No DEPLOYED.md change to commit."
-          else
-            git commit -m "chore(deploy): $ENV now at $VER ($SHA) [skip ci]"
-            git push origin main || echo "::warning::Could not push DEPLOYED.md update to main (branch protection or concurrent push); deploy itself succeeded."
-          fi
+          echo "succeeded=true" >> "$GITHUB_OUTPUT"
 
       - name: Abort blue-green on failure
         if: failure() && steps.env.outputs.target == 'prod'
@@ -529,8 +585,8 @@ jobs:
         # findings; we report them as a warning so we don't block the
         # deploy on a legitimate planned rollback or schema migration,
         # but the failures are visible in the workflow summary AND
-        # surface as a comment on the merge PR via the 'Comment HDI
-        # tripwire' step below.
+        # surface as a comment on the merge PR via the `comment-hdi-tripwire`
+        # downstream job.
         if: success()
         continue-on-error: true
         run: |
@@ -555,10 +611,13 @@ jobs:
         # >5% of its rows; reports as a warning rather than blocking the
         # deploy (some deploys legitimately delete data, e.g. cleanup
         # migrations). Failures are visible in the workflow summary AND
-        # surface as a comment on the merge PR via the 'Comment HDI
-        # tripwire' step below.
+        # surface as a comment on the merge PR via the `comment-hdi-tripwire`
+        # downstream job.
         if: success()
         continue-on-error: true
+        env:
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
         run: |
           mkdir -p .hana-snapshots
           if node scripts/check-hana-rowcounts.cjs --diff .hana-snapshots/pre-deploy.json --json > .hana-snapshots/diff-result.json; then
@@ -570,7 +629,7 @@ jobs:
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "### ⚠️ HDI row-count diff fired tripwire" >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "Some tables lost >5% of their rows during this deploy. If unexpected, review the deployer log artifact (\`db-deployer-log-${{ steps.env.outputs.target }}-${{ github.run_number }}\`) and the pre-deploy snapshot artifact (\`hana-snapshot-${{ steps.env.outputs.target }}-${{ github.run_number }}\`)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Some tables lost >5% of their rows during this deploy. If unexpected, review the deployer log artifact (\`db-deployer-log-${DEPLOY_ENV}-${GH_RUN_NUMBER}\`) and the pre-deploy snapshot artifact (\`hana-snapshot-${DEPLOY_ENV}-${GH_RUN_NUMBER}\`)." >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "If this is a known cleanup migration, no action needed. Otherwise, see [the recovery cookbook](../blob/main/docs/developers/operations/hdi-deploy-checklist.md)." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -621,89 +680,19 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-      - name: Comment HDI tripwire on PR
-        # If either HDI guard fired (scrape OR diff), surface it as a
-        # comment on the PR that introduced the merged commit. Reviewers
-        # see the comment in their PR notification stream even if they
-        # never look at the workflow summary.
-        #
-        # Uses gh CLI (already installed for `gh release create` below)
-        # to look up the PR by merge commit SHA. Fails closed: if no PR
-        # is found (e.g., direct push to main, force push), the step
-        # is a no-op rather than a hard error.
-        #
-        # Filed as #257 prevention follow-up.
+      - name: Upload HDI tripwire findings artifact
         if: |
           always() &&
           (steps.hdi-scrape.outputs.tripwire == 'true' || steps.hdi-diff.outputs.tripwire == 'true' || steps.hdi-orphan-views.outputs.tripwire == 'true')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Look up the PR that contained this commit. gh pr list returns
-          # JSON; jq extracts the PR number. Empty result = no PR -> no-op.
-          PR_NUMBER=$(gh pr list --search "${{ github.sha }}" --state merged --json number --jq '.[0].number // empty')
-          if [ -z "$PR_NUMBER" ]; then
-            echo "::notice title=HDI tripwire::No PR found for commit ${{ github.sha }} — skipping comment"
-            exit 0
-          fi
-          echo "::notice title=HDI tripwire::Posting comment to PR #$PR_NUMBER"
-
-          # Build the comment body. Compose findings into one Markdown blob.
-          {
-            echo "## ⚠️ HDI deploy tripwire fired (${{ steps.env.outputs.target }})"
-            echo ""
-            echo "The post-deploy HDI guards detected one or more critical patterns during the v${{ steps.version.outputs.version }} deploy of this PR. **Review before further deploys.**"
-            echo ""
-            echo "**Workflow run:** [${{ github.workflow }} #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
-            echo ""
-            if [ "${{ steps.hdi-scrape.outputs.tripwire }}" = "true" ]; then
-              echo "### Deployer log scrape — CRITICAL pattern(s) detected"
-              echo ""
-              echo "Patterns matched: \`Rolled back\` / \`TABLE_REPLACE\` / \`DROP TABLE\` / non-empty \`Files to undeploy\`. These are the patterns that triggered the [2026-06-05 data-loss incident](${{ github.server_url }}/${{ github.repository }}/issues/257)."
-              echo ""
-              echo "**Findings:**"
-              echo ""
-              echo '```json'
-              jq '.findings // []' .hana-snapshots/scrape-result.json 2>/dev/null || echo '(no JSON output captured)'
-              echo '```'
-              echo ""
-            fi
-            if [ "${{ steps.hdi-diff.outputs.tripwire }}" = "true" ]; then
-              echo "### Row-count diff — table(s) lost rows beyond 5% threshold"
-              echo ""
-              echo "**Failures:**"
-              echo ""
-              echo '```json'
-              jq '.failures // []' .hana-snapshots/diff-result.json 2>/dev/null || echo '(no JSON output captured)'
-              echo '```'
-              echo ""
-            fi
-            if [ "${{ steps.hdi-orphan-views.outputs.tripwire }}" = "true" ]; then
-              echo "### Orphan-view audit — view(s) in HANA but not in build artifacts"
-              echo ""
-              echo "These views were generated by a prior build (likely via \`@analytics.exposed\` or similar) but the annotation has since been removed. They survive in HANA and become deploy-blocking the next time their underlying columns change — exactly the failure mode from PR #519 (2026-06-21)."
-              echo ""
-              echo "**Orphans:**"
-              echo ""
-              echo '```json'
-              jq '.orphans // []' .hana-snapshots/orphan-views.json 2>/dev/null || echo '(no JSON output captured)'
-              echo '```'
-              echo ""
-              echo "**Fix:** add the corresponding \`src/gen/<Service>.<Entity>.hdbview\` path(s) to \`db/undeploy.json\` and redeploy. After one successful pass the entry becomes a no-op. See \`hdi_orphan_views_from_removed_annotations.md\` memory."
-              echo ""
-            fi
-            echo "### Next steps"
-            echo ""
-            echo "- If this is a known cleanup migration, document it in the PR description and dismiss this comment."
-            echo "- Otherwise, follow the [HDI deploy checklist recovery cookbook](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/developers/operations/hdi-deploy-checklist.md)."
-            echo "- Review artifacts: \`db-deployer-log-${{ steps.env.outputs.target }}-${{ github.run_number }}\`, \`hana-snapshot-${{ steps.env.outputs.target }}-${{ github.run_number }}\`."
-            echo ""
-            echo "---"
-            echo "<sub>Auto-generated by \`deploy.yml\` HDI tripwire (#258 / #259 prevention scripts; this step shipped via #257 follow-up).</sub>"
-          } > .hana-snapshots/pr-comment.md
-
-          gh pr comment "$PR_NUMBER" --body-file .hana-snapshots/pr-comment.md
-          echo "Posted comment to PR #$PR_NUMBER"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hdi-tripwire-findings-${{ steps.env.outputs.target }}-${{ github.run_number }}
+          path: |
+            .hana-snapshots/scrape-result.json
+            .hana-snapshots/diff-result.json
+            .hana-snapshots/orphan-views.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Post-deploy credstore smoke — /content/publish/begin
         # #1018 — proves the freshly-deployed tutorials-srv can actually
@@ -734,16 +723,19 @@ jobs:
         # the rebuild-content-qa workflow is the canary for that surface.
         env:
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
+          SRV_URL_DEV: ${{ vars.SRV_URL_DEV }}
+          SRV_URL_PROD: ${{ vars.SRV_URL_PROD }}
         run: |
           set -euo pipefail
-          case "${{ steps.env.outputs.target }}" in
-            dev)  SRV_URL="${{ vars.SRV_URL_DEV }}" ;;
+          case "$DEPLOY_ENV" in
+            dev)  SRV_URL="$SRV_URL_DEV" ;;
             qa)   echo "::notice::skipping publish-endpoint smoke on QA (uses CONTENT_API_KEY_QA — separate canary via rebuild-content-qa.yml)"; exit 0 ;;
-            prod) SRV_URL="${{ vars.SRV_URL_PROD }}" ;;
-            *)    echo "::error::unknown target ${{ steps.env.outputs.target }}"; exit 1 ;;
+            prod) SRV_URL="$SRV_URL_PROD" ;;
+            *)    echo "::error::unknown target $DEPLOY_ENV"; exit 1 ;;
           esac
           if [ -z "$SRV_URL" ]; then
-            echo "::error::SRV_URL not set for target ${{ steps.env.outputs.target }} — cannot smoke publish endpoint"
+            echo "::error::SRV_URL not set for target $DEPLOY_ENV — cannot smoke publish endpoint"
             exit 1
           fi
           if [ -z "${CONTENT_API_KEY:-}" ]; then
@@ -793,26 +785,206 @@ jobs:
               ;;
           esac
 
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DEPLOY_ENV: ${{ steps.env.outputs.target }}
+          CF_SPACE: ${{ steps.cf.outputs.space }}
+        run: |
+          {
+            echo "### Build & Deploy Complete"
+            echo ""
+            echo "- **Version:** ${VERSION}"
+            echo "- **Environment:** ${DEPLOY_ENV}"
+            echo "- **Space:** ${CF_SPACE}"
+            echo "- **Release:** v${VERSION}-${DEPLOY_ENV}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  record-release:
+    # Isolated from `deploy` so `contents: write` is never active alongside
+    # npm/mbt build steps or Cloud Foundry / BTP credentials (#3612).
+    needs: deploy
+    if: always() && needs.deploy.outputs.cfDeploySucceeded == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Record deployed version in DEPLOYED.md
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          VERSION: ${{ needs.deploy.outputs.version }}
+          GITSHA: ${{ needs.deploy.outputs.gitSha }}
+          GH_SERVER_URL: ${{ github.server_url }}
+          GH_REPO: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_ENV" in
+            dev|qa|prod) ;;
+            *) echo "::error::Unexpected DEPLOY_ENV: $DEPLOY_ENV" && exit 1 ;;
+          esac
+          if [[ ! "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::Computed VERSION contains disallowed characters: $VERSION"
+            exit 1
+          fi
+          if [[ ! "$GITSHA" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::Computed GITSHA contains disallowed characters: $GITSHA"
+            exit 1
+          fi
+          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          RUN="${GH_SERVER_URL}/${GH_REPO}/actions/runs/${GH_RUN_ID}"
+          ROW="| ${DEPLOY_ENV} | \`${VERSION}\` | \`${GITSHA}\` | ${TS} | [run](${RUN}) |"
+          # Replace the single row whose first cell is this environment.
+          # Anchored on '| <env> |' at line start so we touch exactly one row.
+          sed -i -E "s%^\| ${DEPLOY_ENV} \|.*\$%${ROW}%" DEPLOYED.md
+          echo "Updated DEPLOYED.md row for $DEPLOY_ENV:"
+          grep -E "^\| ${DEPLOY_ENV} \|" DEPLOYED.md
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add DEPLOYED.md
+          if git diff --cached --quiet; then
+            echo "No DEPLOYED.md change to commit."
+          else
+            git commit -m "chore(deploy): $DEPLOY_ENV now at $VERSION ($GITSHA) [skip ci]"
+            git pull --rebase origin main && git push origin main || echo "::warning::Could not push DEPLOYED.md update to main (branch protection or concurrent push); deploy itself succeeded."
+          fi
+
+      - name: Download MTAR artifact
+        if: needs.deploy.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mtar-${{ needs.deploy.outputs.environment }}-${{ github.run_number }}
+          path: mta_archives
+
       - name: Create GitHub Release
+        if: needs.deploy.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          VERSION: ${{ needs.deploy.outputs.version }}
+          GIT_COMMIT_SHA: ${{ github.sha }}
         run: |
-          TAG="v${{ steps.version.outputs.version }}-${{ steps.env.outputs.target }}"
-          MTAR_FILE="mta_archives/tutorials-ims_${{ steps.version.outputs.version }}.mtar"
+          set -euo pipefail
+          TAG="v${VERSION}-${DEPLOY_ENV}"
+          MTAR_FILE="mta_archives/tutorials-ims_${VERSION}.mtar"
 
           gh release create "$TAG" "$MTAR_FILE" \
-            --title "v${{ steps.version.outputs.version }} (${{ steps.env.outputs.target }})" \
-            --notes "Deployed to **${{ steps.env.outputs.target }}** from commit ${{ github.sha }}" \
-            --target "${{ github.sha }}"
+            --repo "$GH_REPO" \
+            --title "v${VERSION} (${DEPLOY_ENV})" \
+            --notes "Deployed to **${DEPLOY_ENV}** from commit ${GIT_COMMIT_SHA}" \
+            --target "$GIT_COMMIT_SHA"
 
-      - name: Summary
+  comment-hdi-tripwire:
+    # Isolated from `deploy` so `pull-requests: write` is only granted when an
+    # HDI post-deploy guard fires and never coexists with CF secrets (#3612).
+    needs: deploy
+    if: |
+      always() &&
+      (needs.deploy.outputs.hdiScrapeTripwire == 'true' || needs.deploy.outputs.hdiDiffTripwire == 'true' || needs.deploy.outputs.hdiOrphanViewsTripwire == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Download HDI tripwire findings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hdi-tripwire-findings-${{ needs.deploy.outputs.environment }}-${{ github.run_number }}
+          path: .hana-snapshots
+
+      - name: Comment HDI tripwire on PR
+        # If any HDI guard fired (scrape, diff, or orphan-views), surface it as
+        # a comment on the PR that introduced the merged commit (#257 follow-up).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_SERVER_URL: ${{ github.server_url }}
+          GH_WORKFLOW: ${{ github.workflow }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GIT_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          VERSION: ${{ needs.deploy.outputs.version }}
+          SCRAPE_TRIPWIRE: ${{ needs.deploy.outputs.hdiScrapeTripwire }}
+          DIFF_TRIPWIRE: ${{ needs.deploy.outputs.hdiDiffTripwire }}
+          ORPHAN_VIEWS_TRIPWIRE: ${{ needs.deploy.outputs.hdiOrphanViewsTripwire }}
         run: |
-          echo "### Build & Deploy Complete" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Version:** ${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Environment:** ${{ steps.env.outputs.target }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Space:** ${{ steps.cf.outputs.space }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Release:** v${{ steps.version.outputs.version }}-${{ steps.env.outputs.target }}" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          mkdir -p .hana-snapshots
+          # Look up the PR that contained this commit. gh pr list returns
+          # JSON; jq extracts the PR number. Empty result = no PR -> no-op.
+          PR_NUMBER=$(gh pr list --repo "$GH_REPO" --search "$GIT_COMMIT_SHA" --state merged --json number --jq '.[0].number // empty')
+          if [ -z "$PR_NUMBER" ]; then
+            echo "::notice title=HDI tripwire::No PR found for commit $GIT_COMMIT_SHA — skipping comment"
+            exit 0
+          fi
+          echo "::notice title=HDI tripwire::Posting comment to PR #$PR_NUMBER"
+
+          # Build the comment body. Compose findings into one Markdown blob.
+          {
+            echo "## ⚠️ HDI deploy tripwire fired (${DEPLOY_ENV})"
+            echo ""
+            echo "The post-deploy HDI guards detected one or more critical patterns during the v${VERSION} deploy of this PR. **Review before further deploys.**"
+            echo ""
+            echo "**Workflow run:** [${GH_WORKFLOW} #${GH_RUN_NUMBER}](${GH_SERVER_URL}/${GH_REPO}/actions/runs/${GH_RUN_ID})"
+            echo ""
+            if [ "$SCRAPE_TRIPWIRE" = "true" ]; then
+              echo "### Deployer log scrape — CRITICAL pattern(s) detected"
+              echo ""
+              echo "Patterns matched: \`Rolled back\` / \`TABLE_REPLACE\` / \`DROP TABLE\` / non-empty \`Files to undeploy\`. These are the patterns that triggered the [2026-06-05 data-loss incident](${GH_SERVER_URL}/${GH_REPO}/issues/257)."
+              echo ""
+              echo "**Findings:**"
+              echo ""
+              echo '```json'
+              jq '.findings // []' .hana-snapshots/scrape-result.json 2>/dev/null || echo '(no JSON output captured)'
+              echo '```'
+              echo ""
+            fi
+            if [ "$DIFF_TRIPWIRE" = "true" ]; then
+              echo "### Row-count diff — table(s) lost rows beyond 5% threshold"
+              echo ""
+              echo "**Failures:**"
+              echo ""
+              echo '```json'
+              jq '.failures // []' .hana-snapshots/diff-result.json 2>/dev/null || echo '(no JSON output captured)'
+              echo '```'
+              echo ""
+            fi
+            if [ "$ORPHAN_VIEWS_TRIPWIRE" = "true" ]; then
+              echo "### Orphan-view audit — view(s) in HANA but not in build artifacts"
+              echo ""
+              echo "These views were generated by a prior build (likely via \`@analytics.exposed\` or similar) but the annotation has since been removed. They survive in HANA and become deploy-blocking the next time their underlying columns change — exactly the failure mode from PR #519 (2026-06-21)."
+              echo ""
+              echo "**Orphans:**"
+              echo ""
+              echo '```json'
+              jq '.orphans // []' .hana-snapshots/orphan-views.json 2>/dev/null || echo '(no JSON output captured)'
+              echo '```'
+              echo ""
+              echo "**Fix:** add the corresponding \`src/gen/<Service>.<Entity>.hdbview\` path(s) to \`db/undeploy.json\` and redeploy. After one successful pass the entry becomes a no-op. See \`hdi_orphan_views_from_removed_annotations.md\` memory."
+              echo ""
+            fi
+            echo "### Next steps"
+            echo ""
+            echo "- If this is a known cleanup migration, document it in the PR description and dismiss this comment."
+            echo "- Otherwise, follow the [HDI deploy checklist recovery cookbook](${GH_SERVER_URL}/${GH_REPO}/blob/main/docs/developers/operations/hdi-deploy-checklist.md)."
+            echo "- Review artifacts: \`db-deployer-log-${DEPLOY_ENV}-${GH_RUN_NUMBER}\`, \`hana-snapshot-${DEPLOY_ENV}-${GH_RUN_NUMBER}\`."
+            echo ""
+            echo "---"
+            echo "<sub>Auto-generated by \`deploy.yml\` HDI tripwire (#258 / #259 prevention scripts; this step shipped via #257 follow-up).</sub>"
+          } > .hana-snapshots/pr-comment.md
+
+          gh pr comment "$PR_NUMBER" --repo "$GH_REPO" --body-file .hana-snapshots/pr-comment.md
+          echo "Posted comment to PR #$PR_NUMBER"
 
   smoke-test:
     needs: deploy
@@ -841,14 +1013,22 @@ jobs:
 
       - name: Resolve environment URLs
         id: urls
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          APPROUTER_URL_DEV: ${{ vars.APPROUTER_URL_DEV }}
+          SRV_URL_DEV: ${{ vars.SRV_URL_DEV }}
+          APPROUTER_URL_QA: ${{ vars.APPROUTER_URL_QA }}
+          SRV_URL_QA: ${{ vars.SRV_URL_QA }}
+          APPROUTER_URL_PROD: ${{ vars.APPROUTER_URL_PROD }}
+          SRV_URL_PROD: ${{ vars.SRV_URL_PROD }}
         run: |
-          case "${{ needs.deploy.outputs.environment }}" in
-            dev)  echo "base_url=${{ vars.APPROUTER_URL_DEV }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_DEV }}" >> "$GITHUB_OUTPUT" ;;
-            qa)   echo "base_url=${{ vars.APPROUTER_URL_QA }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_QA }}" >> "$GITHUB_OUTPUT" ;;
-            prod) echo "base_url=${{ vars.APPROUTER_URL_PROD }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_PROD }}" >> "$GITHUB_OUTPUT" ;;
+          case "$DEPLOY_ENV" in
+            dev)  printf 'base_url=%s\n' "$APPROUTER_URL_DEV" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_DEV" >> "$GITHUB_OUTPUT" ;;
+            qa)   printf 'base_url=%s\n' "$APPROUTER_URL_QA" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_QA" >> "$GITHUB_OUTPUT" ;;
+            prod) printf 'base_url=%s\n' "$APPROUTER_URL_PROD" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_PROD" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: Run smoke tests
@@ -879,11 +1059,13 @@ jobs:
         # guard fail-opens on a gated/unreachable channel, so it won't false-red.
         if: always()
         continue-on-error: true
+        env:
+          BASE: ${{ steps.urls.outputs.base_url }}
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
         run: |
           echo "### HANA content asset guard (#1678)" >> "$GITHUB_STEP_SUMMARY"
-          BASE="${{ steps.urls.outputs.base_url }}"
           if [ -z "$BASE" ]; then
-            echo "- ⏭️ skipped: no approuter URL resolved for ${{ needs.deploy.outputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ⏭️ skipped: no approuter URL resolved for ${DEPLOY_ENV}" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if node scripts/check-approuter-assets.cjs --served-base "$BASE"; then
@@ -894,11 +1076,16 @@ jobs:
 
       - name: Smoke test summary
         if: always()
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          BASE_URL: ${{ steps.urls.outputs.base_url }}
         run: |
-          echo "### Smoke Test Results" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Target:** ${{ needs.deploy.outputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **URL:** ${{ steps.urls.outputs.base_url }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Smoke Test Results"
+            echo ""
+            echo "- **Target:** ${DEPLOY_ENV}"
+            echo "- **URL:** ${BASE_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   e2e:
     # Playwright admin-UI smoke tier (#1338). Non-gating: a failure is visible
@@ -934,14 +1121,22 @@ jobs:
 
       - name: Resolve environment URLs
         id: urls
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          APPROUTER_URL_DEV: ${{ vars.APPROUTER_URL_DEV }}
+          SRV_URL_DEV: ${{ vars.SRV_URL_DEV }}
+          APPROUTER_URL_QA: ${{ vars.APPROUTER_URL_QA }}
+          SRV_URL_QA: ${{ vars.SRV_URL_QA }}
+          APPROUTER_URL_PROD: ${{ vars.APPROUTER_URL_PROD }}
+          SRV_URL_PROD: ${{ vars.SRV_URL_PROD }}
         run: |
-          case "${{ needs.deploy.outputs.environment }}" in
-            dev)  echo "base_url=${{ vars.APPROUTER_URL_DEV }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_DEV }}" >> "$GITHUB_OUTPUT" ;;
-            qa)   echo "base_url=${{ vars.APPROUTER_URL_QA }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_QA }}" >> "$GITHUB_OUTPUT" ;;
-            prod) echo "base_url=${{ vars.APPROUTER_URL_PROD }}" >> "$GITHUB_OUTPUT"
-                  echo "srv_url=${{ vars.SRV_URL_PROD }}" >> "$GITHUB_OUTPUT" ;;
+          case "$DEPLOY_ENV" in
+            dev)  printf 'base_url=%s\n' "$APPROUTER_URL_DEV" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_DEV" >> "$GITHUB_OUTPUT" ;;
+            qa)   printf 'base_url=%s\n' "$APPROUTER_URL_QA" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_QA" >> "$GITHUB_OUTPUT" ;;
+            prod) printf 'base_url=%s\n' "$APPROUTER_URL_PROD" >> "$GITHUB_OUTPUT"
+                  printf 'srv_url=%s\n' "$SRV_URL_PROD" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: Run e2e tests
@@ -968,12 +1163,15 @@ jobs:
 
       - name: e2e summary
         if: always()
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          BASE_URL: ${{ steps.urls.outputs.base_url }}
         run: |
           {
             echo "### e2e Results"
             echo ""
-            echo "- **Target:** ${{ needs.deploy.outputs.environment }}"
-            echo "- **URL:** ${{ steps.urls.outputs.base_url }}"
+            echo "- **Target:** ${DEPLOY_ENV}"
+            echo "- **URL:** ${BASE_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   a11y-scan:
@@ -1004,11 +1202,16 @@ jobs:
 
       - name: Resolve environment URLs
         id: urls
+        env:
+          DEPLOY_ENV: ${{ needs.deploy.outputs.environment }}
+          APPROUTER_URL_DEV: ${{ vars.APPROUTER_URL_DEV }}
+          APPROUTER_URL_QA: ${{ vars.APPROUTER_URL_QA }}
+          APPROUTER_URL_PROD: ${{ vars.APPROUTER_URL_PROD }}
         run: |
-          case "${{ needs.deploy.outputs.environment }}" in
-            dev)  echo "base_url=${{ vars.APPROUTER_URL_DEV }}" >> "$GITHUB_OUTPUT" ;;
-            qa)   echo "base_url=${{ vars.APPROUTER_URL_QA }}" >> "$GITHUB_OUTPUT" ;;
-            prod) echo "base_url=${{ vars.APPROUTER_URL_PROD }}" >> "$GITHUB_OUTPUT" ;;
+          case "$DEPLOY_ENV" in
+            dev)  printf 'base_url=%s\n' "$APPROUTER_URL_DEV" >> "$GITHUB_OUTPUT" ;;
+            qa)   printf 'base_url=%s\n' "$APPROUTER_URL_QA" >> "$GITHUB_OUTPUT" ;;
+            prod) printf 'base_url=%s\n' "$APPROUTER_URL_PROD" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: Run axe-core scan (warn-only)
@@ -1023,12 +1226,16 @@ jobs:
             import { resolveUrls } from './test/a11y/urls.js';
             console.log(resolveUrls(process.env.BASE).map(u => '--collect.url=' + u.url).join(' '));
           ")
-          echo "flags=$URL_FLAGS" >> "$GITHUB_OUTPUT"
+          printf 'flags=%s\n' "$URL_FLAGS" >> "$GITHUB_OUTPUT"
         env:
           BASE: ${{ steps.urls.outputs.base_url }}
 
       - name: Run Lighthouse CI (warn-only)
-        run: npx lhci autorun --config=test/a11y/lighthouserc.json ${{ steps.lhci-urls.outputs.flags }}
+        env:
+          LHCI_URL_FLAGS: ${{ steps.lhci-urls.outputs.flags }}
+        run: |
+          read -r -a FLAGS <<< "$LHCI_URL_FLAGS"
+          npx lhci autorun --config=test/a11y/lighthouserc.json "${FLAGS[@]}"
         continue-on-error: true
 
       - name: Write combined summary

@@ -25,6 +25,14 @@ const PER_STEP_LIMIT = { count: 5,  windowMs: 5  * 60 * 1000 };   // 5  / 5 min
 
 const MAX_ANSWER_BYTES = 5_000;
 
+// Error reasons returned BEFORE callModel is ever invoked — must not consume quota.
+const PREFLIGHT_ERROR_REASONS = new Set([
+  'disabled',
+  'question_missing',
+  'not_ai_graded',
+  'wrong_question_type',
+]);
+
 // Maps: key → sorted array of timestamps (oldest first)
 const userCalls = new Map();
 const stepCalls = new Map();
@@ -145,17 +153,28 @@ export function makeValidateAnswerHandler(deps = {}) {
     // ── 4. Dispatch to core tool ─────────────────────────────────────────
     // [#3483] Only Tutorial.Author / Admin callers on QA preview may grade against
     // StagedRulesVrAnswers; Production learners always grade against live rows.
+    // [#3614] Record quota usage whenever callModel is actually invoked (success
+    // OR upstream/schema error), while sparing pre-flight non-LLM rejections.
     const preferStaged =
       channel === 'qa' && Boolean(user.is?.('Tutorial.Author') || user.is?.('Admin'));
+    let modelInvoked = false;
+    const countedCallModel = (...args) => {
+      modelInvoked = true;
+      return callModel(...args);
+    };
     let verdict;
     try {
       verdict = await dispatchValidateAnswer(
         preferStaged
           ? { tutorialSlug, stepNumber, questionId, submittedAnswer, preferStaged: true }
           : { tutorialSlug, stepNumber, questionId, submittedAnswer },
-        { user, callModel, loadQuestion, loadGradingContext }
+        { user, callModel: countedCallModel, loadQuestion, loadGradingContext }
       );
     } catch (err) {
+      if (modelInvoked) {
+        record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
+        record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
+      }
       return res.status(500).json({ error: 'internal' });
     }
 
@@ -164,10 +183,8 @@ export function makeValidateAnswerHandler(deps = {}) {
       return res.status(503).json({ error: 'disabled' });
     }
 
-    // ── 6. Rate-limit accounting: only on non-error outcomes ──────────────
-    // Transient upstream errors (and disabled) do NOT count against the user's
-    // quota — the system isn't on, or our flake shouldn't punish learners.
-    if (verdict.verdict !== 'error') {
+    // ── 6. Rate-limit accounting: every LLM invocation counts (#3614) ─────
+    if (modelInvoked || !PREFLIGHT_ERROR_REASONS.has(verdict.errorReason)) {
       record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
       record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
     }

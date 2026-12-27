@@ -155,10 +155,11 @@ export async function getMyCompletedSteps(user, slug) {
 
 /**
  * Resolves the set of tutorial UUIDs owned or authored by `dbUser` using the
- * same 3 signals as `MyOwnedTutorials` (`bestPriority in (1, 3, 4)`):
+ * stable ownership signals only:
  *   1. Strict author FK (`Tutorials.author_ID = dbUser.ID`)
- *   3. Post-publish `TutorialMeta.ownerEmail = dbUser.email` (non-blank)
- *   4. Legacy free-text `TutorialMeta.owner` matching email or `firstName lastName` (non-blank)
+ *   2. Post-publish `TutorialMeta.ownerEmail = dbUser.email` (non-blank)
+ *   3. Legacy `TutorialMeta.owner` containing the caller's email, only when
+ *      ownerEmail is blank. Names are display data, never authorization.
  */
 async function resolveOwnedTutorialIds(dbUser) {
   const { Tutorials, TutorialMeta } = cds.entities(NS);
@@ -174,8 +175,6 @@ async function resolveOwnedTutorialIds(dbUser) {
   }
 
   const email = (dbUser?.email ?? '').trim();
-  const fullName = `${dbUser?.firstName ?? ''} ${dbUser?.lastName ?? ''}`.trim();
-  const displayName = (dbUser?.displayName ?? '').trim();
 
   if (TutorialMeta) {
     if (email) {
@@ -187,13 +186,12 @@ async function resolveOwnedTutorialIds(dbUser) {
       }
     }
 
-    const ownerCandidates = [email, fullName, displayName].filter(Boolean);
-    if (ownerCandidates.length > 0) {
+    if (email) {
       const byOwner = await SELECT.from(TutorialMeta)
-        .columns('tutorial_ID')
-        .where({ owner: { in: [...new Set(ownerCandidates)] } });
+        .columns('tutorial_ID', 'ownerEmail')
+        .where({ owner: email });
       for (const r of byOwner) {
-        if (r.tutorial_ID) ownedIds.add(r.tutorial_ID);
+        if (r.tutorial_ID && !r.ownerEmail?.trim()) ownedIds.add(r.tutorial_ID);
       }
     }
   }

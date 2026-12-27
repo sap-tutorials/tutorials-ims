@@ -20,6 +20,10 @@ function checkDependencySecurity(root = ROOT, lockOnly = false) {
     }
   }
   if (!lockOnly) {
+    const domutils = require('node:module').createRequire(path.join(root, 'package.json'))('domutils');
+    if (typeof domutils.isTag !== 'function' || typeof domutils.hasChildren !== 'function') {
+      throw new Error('Apply the reviewed domutils DOM adapter compatibility patch before building');
+    }
     const glob = require('node:module').createRequire(path.join(root, 'package.json'))('glob');
     if (typeof glob !== 'function' || typeof glob.glob !== 'function' || typeof glob.sync !== 'function') {
       throw new Error('Apply the reviewed Glob callback compatibility patch before building');

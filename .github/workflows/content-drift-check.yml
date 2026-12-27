@@ -300,6 +300,16 @@ jobs:
                 echo "Artifact: \`content-drift-$ENVIRONMENT-${{ github.run_number }}\` on https://github.com/$REPO/actions/runs/$RUN_ID"
               } > "$REPORT"
               ;;
+            "")
+              {
+                echo "### ❌ Drift check aborted before verification on $ENVIRONMENT"
+                echo ""
+                echo "This is **not** a content-drift signal — an earlier step (such as \`Fetch tutorials\`"
+                echo "or secret/dependency setup) failed before \`publish-content.ts --verify-only\` ran."
+                echo "Common causes: srv returned 502/503 on \`/build/catalog\`, missing repo secret,"
+                echo "or GitHub API rate limit. Inspect the failed upstream step log in this run."
+              } > "$REPORT"
+              ;;
             *)
               {
                 echo "### ❌ Drift check tooling failed on $ENVIRONMENT (exit $EXIT)"
@@ -308,13 +318,17 @@ jobs:
                 echo "not complete its compare. Common causes: srv unreachable, missing repo secret,"
                 echo "fetch-tutorials hit GitHub rate limits, Hugo build error."
                 echo ""
-                echo "Tail of \`verify.log\`:"
-                echo ""
-                echo '```'
-                tail -n 30 verify.log
-                echo '```'
-                echo ""
-                echo "Full log: \`content-drift-$ENVIRONMENT-${{ github.run_number }}\` artifact on this run."
+                if [ -f verify.log ]; then
+                  echo "Tail of \`verify.log\`:"
+                  echo ""
+                  echo '```'
+                  tail -n 30 verify.log
+                  echo '```'
+                  echo ""
+                  echo "Full log: \`content-drift-$ENVIRONMENT-${{ github.run_number }}\` artifact on this run."
+                else
+                  echo "(\`verify.log\` was not created — inspect the earlier failed step log on this run.)"
+                fi
               } > "$REPORT"
               ;;
           esac
@@ -327,10 +341,13 @@ jobs:
           # page header and the email subject line carry the magnitude
           # of the problem, not a generic "exit 2".
           if [ "$EXIT" = "2" ]; then
-            DRIFT_COUNT=$(grep -oE 'Verify FAILED: [0-9]+ slugs? differ' verify.log | grep -oE '[0-9]+' | head -1)
+            DRIFT_COUNT=$(grep -oE 'Verify FAILED: [0-9]+' verify.log | grep -oE '[0-9]+' | head -1)
             DRIFT_COUNT=${DRIFT_COUNT:-?}
             echo "::error title=Content drift on $ENVIRONMENT::${DRIFT_COUNT} slug(s) stale on the server. Repair with: gh workflow run rebuild-content.yml -f environment=$ENVIRONMENT"
             exit 2
+          elif [ -z "$EXIT" ]; then
+            echo "::error title=Drift check aborted before verification on $ENVIRONMENT::An upstream step (e.g. Fetch tutorials) failed before verify ran — not a content-drift signal."
+            exit 1
           elif [ "$EXIT" != "0" ]; then
             echo "::error title=Drift check tooling failed on $ENVIRONMENT::publish-content.ts --verify-only exited $EXIT (not a drift signal — see verify.log artifact)"
             exit "$EXIT"

@@ -108,4 +108,24 @@ describe('MediaDiet', () => {
     // Should not throw — focus areas list excludes the sparse channel
     expect(wrapper.text()).toContain('CAP');
   });
+
+  it('neutralizes unsafe javascript: and data: URLs in results (#3613)', async () => {
+    const wrapper = mount(MediaDiet, {
+      props: {
+        channels: [
+          { name: 'Unsafe Diet', url: 'javascript:alert(1)', purpose: 'Bad link', focusAreas: ['CAP'] },
+          { name: 'Safe Diet', url: 'https://learning.sap.com', purpose: 'Good link', focusAreas: ['CAP'] },
+        ],
+      },
+    });
+    const capToggle = wrapper.findAll('[data-focus-area]').find((el) => el.text().includes('CAP'));
+    await capToggle!.trigger('click');
+
+    const items = wrapper.findAll('[data-testid="result-item"]');
+    expect(items).toHaveLength(2);
+    expect(items[0].find('a').exists()).toBe(false);
+    expect(items[0].find('span.media-diet-result__name').text()).toBe('Unsafe Diet');
+    expect(items[1].find('a').attributes('href')).toBe('https://learning.sap.com');
+    expect(items[1].find('a').attributes('rel')).toBe('noopener noreferrer');
+  });
 });

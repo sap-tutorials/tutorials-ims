@@ -1,15 +1,47 @@
 import cds from '@sap/cds';
+import { createRequire } from 'node:module';
 
-const FORBIDDEN_PATTERNS = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|EXEC|EXECUTE|GRANT|REVOKE)\b/i;
-const SEMICOLON_PATTERN = /;/;
+const require = createRequire(import.meta.url);
+const { validateSelect } = require('./analytics-sql-validator.cjs');
+
+const ACCOMPLISHMENT_ENTITY_NAMES = [
+  'TaskRecords',
+  'Tutorials',
+  'Missions',
+  'Groups',
+  'Tasks',
+  'Steps',
+  'Checkpoints',
+  'CompletionPaths',
+  'CompletionPathItems',
+  'Events',
+  'EventRegistrations',
+  'Accomplishments',
+  'AccomplishmentRecords',
+  'Prizes',
+  'PrizeRecords',
+  'Tags',
+  'TutorialTags',
+  'MissionTags',
+];
+
+export const ACCOMPLISHMENT_ALLOWED_TABLES = new Set([
+  'DUMMY',
+  ...ACCOMPLISHMENT_ENTITY_NAMES.flatMap((name) => [
+    name,
+    `com_sap_developers_ims_${name}`,
+    `COM_SAP_DEVELOPERS_IMS_${name.toUpperCase()}`,
+  ]),
+]);
 
 export function validateRule(rule) {
   if (!rule || typeof rule !== 'string' || rule.trim().length === 0) return false;
-  const trimmed = rule.trim().toUpperCase();
-  if (!trimmed.startsWith('SELECT')) return false;
-  if (FORBIDDEN_PATTERNS.test(rule)) return false;
-  if (SEMICOLON_PATTERN.test(rule)) return false;
-  return true;
+  try {
+    validateSelect(rule, ACCOMPLISHMENT_ALLOWED_TABLES);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function evaluateRules(accomplishments, userId, db) {

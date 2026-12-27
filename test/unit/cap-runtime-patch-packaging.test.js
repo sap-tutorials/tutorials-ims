@@ -32,6 +32,20 @@ function fixture() {
   if (fs.readFileSync(path.join(globDirectory, 'dist', 'commonjs', 'index.js'), 'utf8').includes('function legacyGlob')) {
     execFileSync('git', ['apply', '--reverse', path.join(ROOT, 'patches', 'glob+14.0.7.patch')], { cwd: runtime });
   }
+  // Runtime preparation now applies the DOM adapter patch too. Model the real
+  // installed runtime instead of omitting a mandatory patched dependency.
+  const domutilsDirectory = path.join(ROOT, 'node_modules', 'domutils');
+  const runtimeDomutils = path.join(runtime, 'node_modules', 'domutils');
+  fs.cpSync(domutilsDirectory, runtimeDomutils, { recursive: true });
+  for (const extension of ['js', 'd.ts']) {
+    const file = path.join(runtimeDomutils, 'dist', `index.${extension}`);
+    const source = fs.readFileSync(file, 'utf8').replace(
+      '// Compatibility with Cheerio 1 / css-select 5\'s DOM adapter surface.\n' +
+      'export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";\n', ''
+    );
+    fs.writeFileSync(file, source);
+    expect(source).not.toContain('export { isTag, isCDATA');
+  }
   return { runtime, installed, implementation };
 }
 function loadImplementation(file) {
@@ -93,7 +107,11 @@ describe('CAP runtime patch packaging', () => {
     expect(context.log.error).toHaveBeenCalledTimes(1);
     expect(db.run).not.toHaveBeenCalled();
     context.log.error.mockClear(); db.read.mockClear();
-    expect(patchRuntime(runtime).atomicCacheSet).toBe(true);
+    const report = patchRuntime(runtime);
+    expect(report.atomicCacheSet).toBe(true);
+    expect(report.patches).toContain('domutils+4.1.2.patch');
+    expect(fs.readFileSync(path.join(runtime, 'node_modules', 'domutils', 'dist', 'index.js'), 'utf8'))
+      .toContain('export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";');
     expect(JSON.parse(fs.readFileSync(path.join(runtime, 'package.json'), 'utf8')).scripts.postinstall)
       .toBe('patch-package --error-on-fail && node scripts/replace-cds-dk-bundles.cjs');
     for (const script of ['replace-cds-dk-bundles.cjs', 'repair-cds-dk-lock.cjs']) {
@@ -109,6 +127,8 @@ describe('CAP runtime patch packaging', () => {
     expect(values.get('same-key')).toBe('second');
     expect(fs.readFileSync(path.join(runtime, 'patches', 'cds-caching+2.1.0.patch')))
       .toEqual(fs.readFileSync(path.join(ROOT, 'patches', 'cds-caching+2.1.0.patch')));
+    expect(fs.readFileSync(path.join(runtime, 'patches', 'domutils+4.1.2.patch')))
+      .toEqual(fs.readFileSync(path.join(ROOT, 'patches', 'domutils+4.1.2.patch')));
   });
   it('fails the build on an unexpected cache dependency version', () => {
     const { runtime, installed } = fixture();

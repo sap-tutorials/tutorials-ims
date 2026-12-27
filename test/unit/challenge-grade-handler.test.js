@@ -125,4 +125,40 @@ describe('rate limiting', () => {
     expect(res6.jsonBody.error).toBe('rate_limited');
     expect(res6.headers['Retry-After']).toBeDefined();
   });
+
+  it('upstream/schema LLM errors count toward quota while question_missing does not (#3614)', async () => {
+    const body = { tutorialSlug: 's', stepNumber: 2, nodeId: 'challenge-2-0', submittedAnswer: 'a' };
+
+    // Pre-flight question_missing never calls callModel and does NOT consume quota
+    const missingModel = okModel();
+    const missingHandler = makeChallengeGradeHandler({
+      callModel: missingModel,
+      loadAnswer: vi.fn().mockResolvedValue(null),
+    });
+    for (let i = 0; i < 6; i++) {
+      const res = mockRes();
+      await missingHandler(mockReq(body), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.jsonBody.errorReason).toBe('question_missing');
+    }
+    expect(missingModel).not.toHaveBeenCalled();
+
+    // 5 failed LLM calls DO consume the per-step quota
+    const failModel = vi.fn().mockRejectedValue(new Error('upstream down'));
+    const failHandler = makeChallengeGradeHandler({ callModel: failModel, loadAnswer: okLoad() });
+    for (let i = 0; i < 5; i++) {
+      const res = mockRes();
+      await failHandler(mockReq(body), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.jsonBody.errorReason).toBe('upstream');
+    }
+    expect(failModel).toHaveBeenCalledTimes(5);
+
+    const sixthModel = okModel();
+    const okHandler = makeChallengeGradeHandler({ callModel: sixthModel, loadAnswer: okLoad() });
+    const res6 = mockRes();
+    await okHandler(mockReq(body), res6);
+    expect(res6.statusCode).toBe(429);
+    expect(sixthModel).not.toHaveBeenCalled();
+  });
 });

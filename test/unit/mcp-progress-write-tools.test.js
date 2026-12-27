@@ -137,6 +137,29 @@ describe('DeveloperService authenticated MCP write tools', () => {
     expect(rejected.code).toBe(403);
   });
 
+  it.each(['completeStep', 'resetTutorialProgress', 'complete_step', 'reset_tutorial_progress'])
+    ('rejects a read-only PAT at the service boundary for %s without mutating progress', async event => {
+      const service = cds.services.DeveloperService;
+      const { TaskRecords } = cds.entities('com.sap.developers.ims');
+      const before = await SELECT.from(TaskRecords).where({ user_ID: 'wu1-id' });
+      const user = new cds.User({ id: WU1_SAPID, roles: ['authenticated-user', 'pat-read'] });
+      user.tokenSource = 'pat';
+      const data = { slug: 'wtut-a', ...(['completeStep', 'complete_step'].includes(event) ? { stepNumber: 1 } : {}) };
+      await expect(service.tx({ user }, tx => tx.send({ event, data })))
+        .rejects.toMatchObject({ code: 403 });
+      expect(await SELECT.from(TaskRecords).where({ user_ID: 'wu1-id' })).toEqual(before);
+    });
+
+  it('allows a write-scoped PAT on the legacy action and isolates progress to its owner', async () => {
+    const { Users, TaskRecords } = cds.entities('com.sap.developers.ims');
+    await INSERT.into(Users).entries({ ID: 'other-pat-owner', sapId: 'other-pat@example.com', uuid: 'other-pat-uuid', email: 'other-pat@example.com' });
+    const user = new cds.User({ id: WU1_SAPID, roles: ['authenticated-user', 'pat-read', 'pat-write'] });
+    user.tokenSource = 'pat';
+    const result = await cds.services.DeveloperService.tx({ user }, tx => tx.send({ event: 'completeStep', data: { slug: 'wtut-a', stepNumber: 1 } }));
+    expect(result.completedSteps).toContain(1);
+    expect(await SELECT.from(TaskRecords).where({ user_ID: 'other-pat-owner' })).toEqual([]);
+  });
+
   it('allows a write-scoped PAT (via basic-auth — JWT/OAuth callers have no tokenSource)', async () => {
     // A JWT/OAuth caller (browser) has no tokenSource — the pat-write gate must NOT
     // block them. Basic-auth users in tests have no tokenSource, which simulates this.
