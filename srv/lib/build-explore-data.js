@@ -14,6 +14,7 @@
 //
 // Issue #446, Phase 3 Track 3-B PR 4/9.
 
+import { gzipSync } from 'node:zlib';
 import cds from '@sap/cds';
 import { buildExplorePayload } from './kg-explore-data.js';
 import { isFlagEnabled } from './feature-flags/db-flags.js';
@@ -26,6 +27,44 @@ const TTL_MS = 5 * 60 * 1000;
 let cached = null;
 let cachedAt = 0;
 let inFlight = null;
+// Pre-serialized + pre-gzipped response buffers keyed by boolean `threeD` so
+// repeated GET /graph/explore-data cache hits do zero JSON.stringify and zero
+// gzip work on the V8 main thread.
+let serializedByThreeD = new Map();
+
+function getSerializedBuffers(payload, threeD) {
+  let entry = serializedByThreeD.get(threeD);
+  if (entry) return entry;
+  payload.features = { threeD };
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const gzBuf = gzipSync(jsonBuf);
+  entry = { jsonBuf, gzBuf };
+  serializedByThreeD.set(threeD, entry);
+  return entry;
+}
+
+function acceptsGzip(req) {
+  const raw = req?.headers?.['accept-encoding'];
+  if (typeof raw !== 'string') return false;
+  return /\bgzip\b/i.test(raw) && !/\bgzip\s*;\s*q\s*=\s*0(?:\.0+)?\b/i.test(raw);
+}
+
+function sendExplorePayload(req, res, payload, threeD) {
+  payload.features = { threeD };
+  if (typeof res.send !== 'function') {
+    return res.json(payload);
+  }
+  const { jsonBuf, gzBuf } = getSerializedBuffers(payload, threeD);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (acceptsGzip(req)) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', String(gzBuf.length));
+    return res.send(gzBuf);
+  }
+  res.setHeader('Content-Length', String(jsonBuf.length));
+  return res.send(jsonBuf);
+}
 
 async function loadFreshPayload(db) {
   if (inFlight) return inFlight;
@@ -38,6 +77,7 @@ async function loadFreshPayload(db) {
     const payload = await buildExplorePayload(targetDb, { rankMaps });
     cached = payload;
     cachedAt = Date.now();
+    serializedByThreeD = new Map();
     return payload;
   })();
   try {
@@ -62,8 +102,7 @@ export async function exploreDataHandler(req, res) {
 
     if (cached && now - cachedAt < TTL_MS) {
       res.setHeader('X-Cache', 'HIT');
-      cached.features = { threeD };
-      return res.json(cached);
+      return sendExplorePayload(req, res, cached, threeD);
     }
 
     const payload = await loadFreshPayload();
@@ -79,9 +118,8 @@ export async function exploreDataHandler(req, res) {
         'its SYS_SPARQL_EXECUTE call.',
       );
     }
-    payload.features = { threeD };
     res.setHeader('X-Cache', 'MISS');
-    return res.json(payload);
+    return sendExplorePayload(req, res, payload, threeD);
   } catch (err) {
     log.error('failed to build /graph/explore-data payload', err);
     return res.status(500).json({ error: 'Explore-data query failed' });
@@ -104,4 +142,5 @@ export function _resetExploreDataCache() {
   cached = null;
   cachedAt = 0;
   inFlight = null;
+  serializedByThreeD = new Map();
 }
