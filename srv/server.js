@@ -78,6 +78,7 @@ import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
 import { buildSystemPrompt } from './lib/chat-context.js';
 import { createRateLimiter, RateLimitError } from './lib/chat-rate-limit.js';
 import { createIpRateLimiter, ipRateLimitMiddleware } from './lib/ip-rate-limit.js';
+import { clientIpFrom } from './lib/trusted-client-ip.js';
 import { register as registerRateLimit } from './lib/rate-limit/register.js';
 import { register as registerInputValidation } from './lib/input-validation/register.js';
 import { streamChat } from './lib/chat-orchestrator.js';
@@ -1332,14 +1333,7 @@ cds.on('bootstrap', (app) => {
     if (!(await resolveSecret('SUBMISSION_SALT_SECRET', { logTag: '[feedback-submit]' }))) {
       return res.status(503).json({ error: 'feedback service unavailable' });
     }
-    // X-Forwarded-For is `<original-client>, <proxy1>, <proxy2>` per RFC 7239:
-    // the LEFTMOST entry is the originating client, the rightmost is the most
-    // recent hop (AppRouter / CF Gorouter). On SAP BTP CF, Gorouter strips
-    // client-supplied XFF before AppRouter sees it, so the first entry is
-    // trustworthy as long as ingress is constrained to AppRouter.
-    const xff = String(req.headers['x-forwarded-for'] || '')
-      .split(',').map(s => s.trim()).filter(Boolean);
-    const clientIp = xff.length ? xff[0] : req.ip;
+    const clientIp = clientIpFrom(req);
 
     await feedbackContext.run({ clientIp }, async () => {
       try {
@@ -2122,8 +2116,7 @@ cds.on('bootstrap', (app) => {
   // Per-IP rate limit for the public /search endpoint. Mounted in 'bootstrap'
   // so it runs BEFORE CAP wires SearchService at /search.
   // Phase 3 (#466): Lazy rate-limiter — resolver returns DB-backed values
-  // (with 5s cache). Counter resets on rebuild within the cache window.
-  // Documented in PR body as bounded surface widening (~120 req/10s burst).
+  // (with 5s cache). Refresh policy without replacing live counters.
   let _cachedLimiter = null;
   let _cachedLimiterAt = 0;
   const LIMITER_TTL_MS = 5_000;
@@ -2132,7 +2125,8 @@ cds.on('bootstrap', (app) => {
     const now = Date.now();
     if (_cachedLimiter && (now - _cachedLimiterAt) < LIMITER_TTL_MS) return _cachedLimiter;
     const { rateLimitMax, rateLimitWindowMs } = await resolveSearchSettings();
-    _cachedLimiter = createIpRateLimiter({ windowMs: rateLimitWindowMs, max: rateLimitMax });
+    _cachedLimiter ??= createIpRateLimiter();
+    _cachedLimiter.configure({ windowMs: rateLimitWindowMs, max: rateLimitMax });
     _cachedLimiterAt = now;
     return _cachedLimiter;
   }

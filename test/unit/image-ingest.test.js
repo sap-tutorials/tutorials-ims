@@ -56,6 +56,15 @@ describe('ingestImage', () => {
     }})
     expect(r.action).toBe('failed'); expect(r.status).toBe(429); expect(store.state.puts).toBe(0)
   })
+  it.each([404, 415])('cancels an unused upstream body on status/type rejection (%s)', async status => {
+    const cancel = vi.fn(async () => {})
+    const out = await ingestImage(`https://${RAW}/o/r/main/unused.png`, { ...base, deps: {
+      fetchImageResponse: async () => ({ ok: status === 415, status, body: { cancel }, headers: { get: () => 'text/html' } }),
+      store: fakeStore(null),
+    } })
+    expect(out).toMatchObject({ action: 'failed', status })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
   it('returns 413 and skips put when content-length header exceeds cap', async () => {
     const store = fakeStore(null)
     const oversize = 25 * 1024 * 1024 + 1

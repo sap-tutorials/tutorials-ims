@@ -19,6 +19,7 @@ import cds from '@sap/cds';
 import { computeKgSignal } from '../search-kg-signal.js';
 import { listActiveMemories } from '../memory/memory-store.js';
 import { SAP_DOMAINS, TECH_PILLARS } from './constants.js';
+import { reserveAnonymousEmbedding } from '../anonymous-embedding-budget.js';
 
 const { SELECT } = cds.ql;
 const LOG = cds.log('prompt-optimizer');
@@ -130,11 +131,15 @@ function buildTokenOrWhere(columns, tokens) {
 }
 
 /**
- * HANA DB-native single-round-trip vector retrieval via TUTORIALS_AICORE (#2810).
+ * HANA DB-native two-query vector retrieval via TUTORIALS_AICORE (#2810).
  * Never selects BLOBs via CDS QL; uses parameterized raw db.run().
  * Exported for unit testing of SQL query shape and merge/fallback logic.
  */
-export async function retrieveViaHanaNativeVector(db, phrase, { conceptLimit = 8, tutorialLimit = 8 } = {}) {
+export function retrieveViaHanaNativeVector(db, phrase, options = {}) {
+  return retrieveNativeVector(db, phrase, options, true);
+}
+
+async function retrieveNativeVector(db, phrase, { conceptLimit = 8, tutorialLimit = 8 } = {}, publicBudget) {
   const conceptSql = `
     SELECT TOP ${conceptLimit}
       "ID", "SLUG", "NAME", "DESCRIPTION",
@@ -164,6 +169,14 @@ export async function retrieveViaHanaNativeVector(db, phrase, { conceptLimit = 8
     GROUP BY t."ID", t."SLUG", t."TITLE", TO_NVARCHAR(SUBSTRING(t."DESCRIPTION", 1, 500)), t."PRIMARYTAG", t."AVERAGETIMETOCOMPLETE"
     ORDER BY "SEM_SCORE" DESC`;
 
+  if (publicBudget) {
+    // Reserve both expensive operations before launching either query. No await
+    // between reservations and launch: exhaustion cannot start a partial pair.
+    // This is a conservative operation budget, NOT a provider billing count;
+    // HANA's constant VECTOR_EMBEDDING evaluation strategy is not verified.
+    reserveAnonymousEmbedding();
+    reserveAnonymousEmbedding();
+  }
   const [conceptRows, tutorialRows] = await Promise.all([
     db.run(conceptSql, [phrase]),
     db.run(tutorialSql, [phrase]),
@@ -571,15 +584,34 @@ async function loadDeveloperMemories(dbUserId, includeDeveloperMemory) {
 /**
  * Full Stage 3 retrieval entry point.
  */
-export async function retrieveKnowledgeGrounding({
+export function retrieveKnowledgeGrounding(options = {}) {
+  return retrieveGrounding(options, true);
+}
+
+// Internal authenticated Optimize entry point. Only the server's authenticated
+// pipeline selects it; request payload/context audience flags never select it.
+export function retrieveAuthenticatedKnowledgeGrounding(options = {}) {
+  return retrieveGrounding(options, false);
+}
+
+async function retrieveGrounding({
   prompt,
   facets = {},
   dbUserId = null,
   includeDeveloperMemory = false,
   db: dbOverride = null,
   embedClient = NO_EXTERNAL_EMBED_CLIENT,
-} = {}) {
+} = {}, publicBudget) {
   const db = dbOverride || cds.db;
+  if (publicBudget && embedClient !== NO_EXTERNAL_EMBED_CLIENT) {
+    const originalEmbedClient = embedClient;
+    embedClient = {
+      async embed(...args) {
+        reserveAnonymousEmbedding();
+        return originalEmbedClient.embed(...args);
+      },
+    };
+  }
   const phrase = buildSearchPhrase(prompt, facets);
   const tokens = extractQueryTokens(prompt, facets);
 
@@ -593,7 +625,7 @@ export async function retrieveKnowledgeGrounding({
 
   if (db && isHanaDb(db)) {
     try {
-      const hanaRes = await retrieveViaHanaNativeVector(db, phrase);
+      const hanaRes = await retrieveNativeVector(db, phrase, {}, publicBudget);
       concepts = hanaRes.concepts;
       tutorials = hanaRes.tutorials;
       retrievalMode = 'hana-native-vector';

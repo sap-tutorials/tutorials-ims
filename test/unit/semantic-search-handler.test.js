@@ -7,13 +7,15 @@
 // Serves SearchService against in-memory SQLite and drives it via
 // SearchService.send(). The embed client is faked so no AI Core call is made.
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'node:path';
 import cds from '@sap/cds';
 
 import { _setTestEmbedClient, _resetForTest as _resetSemModule } from '../../srv/lib/semantic-search.js';
 import { _resetForTest as _resetSvc } from '../../srv/search-service.js';
 import { _resetCacheForTests as _resetSearchSettings } from '../../srv/lib/runtime-config/search-settings.js';
+import { _resetAnonymousEmbeddingBudgetForTest } from '../../packages/core/anonymous-embedding-budget.js';
+import { lookupNamingTerms, _setTestNamingEmbedClient } from '../../packages/core/naming-queries.js';
 
 const NS = 'com.sap.developers.ims';
 const DIMS = 1536;
@@ -99,5 +101,51 @@ describe('SearchService.semantic_search', () => {
     await SearchService.send('semantic_search', { query: 'first', corpus: 'tutorials' });
     await expect(SearchService.send('semantic_search', { query: 'second', corpus: 'tutorials' }))
       .rejects.toMatchObject({ code: 429 });
+
+    // Five-second config refresh must not replace the live limiter.
+    const t = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(t + 5001);
+    try {
+      _resetSearchSettings();
+      await expect(SearchService.send('semantic_search', { query: 'third', corpus: 'tutorials' }))
+        .rejects.toMatchObject({ code: 429 });
+    } finally { clock.mockRestore(); }
+  });
+
+  it('shares a hard embedding budget across MCP and HTTP despite IP variation, but keeps cached queries available', async () => {
+    const { SearchSettings } = cds.entities(NS);
+    await DELETE.from(SearchSettings);
+    await INSERT.into(SearchSettings).entries({ ID: cds.utils.uuid(), rateLimitMax: 60, rateLimitWindowMs: 60000 });
+    await setSemanticEnabled(true);
+    _resetSearchSettings();
+    await _resetSemModule();
+    _resetAnonymousEmbeddingBudgetForTest();
+    vi.stubEnv('ANON_EMBEDDING_MAX', '1');
+    const embed = vi.fn(async (inputs) => inputs.map(() => unitVec(0)));
+    const namingEmbed = vi.fn(async (inputs) => inputs.map(() => unitVec(0)));
+    _setTestEmbedClient(embed);
+    _setTestNamingEmbedClient(namingEmbed);
+    try {
+      // Internal send is also the no-Express-request MCP invocation path.
+      const rows = await SearchService.send('semantic_search', { query: 'budget-first', corpus: 'tutorials' });
+      expect(rows.map((r) => r.slug)).toEqual(['handler-tut']);
+      for (const ip of ['198.51.100.4', '198.51.100.5']) {
+        await SearchService.dispatch(new cds.Request({
+          event: 'semantic_search', data: { query: `budget-${ip}`, corpus: 'tutorials' },
+          http: { req: { socket: { remoteAddress: ip }, headers: {} } },
+        }));
+      }
+      expect(embed).toHaveBeenCalledTimes(1);
+      // The other public embedding path must consume the SAME global ceiling.
+      expect(await lookupNamingTerms({ query: 'budgetvectornamingnothing', audience: 'public', includeVectorFallback: true })).toEqual([]);
+      expect(namingEmbed).not.toHaveBeenCalled();
+      const cached = await SearchService.send('semantic_search', { query: 'budget-first', corpus: 'tutorials' });
+      expect(cached.map((r) => r.slug)).toEqual(['handler-tut']);
+      expect(embed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      _setTestNamingEmbedClient(null);
+      _resetAnonymousEmbeddingBudgetForTest();
+    }
   });
 });

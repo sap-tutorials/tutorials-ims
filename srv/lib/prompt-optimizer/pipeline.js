@@ -14,7 +14,7 @@ import {
 } from './constants.js';
 import { guardPromptInput, guardJouleWizardInput, mergeRedactions } from './input-guard.js';
 import { auditPromptNaming, applyNamingFixes } from './naming-grounder.js';
-import { retrieveKnowledgeGrounding } from './kg-retriever.js';
+import { retrieveKnowledgeGrounding, retrieveAuthenticatedKnowledgeGrounding } from './kg-retriever.js';
 import { compileDeterministicBlueprint } from './blueprint-compiler.js';
 import { synthesizeOptimizedPrompt } from './llm-synthesizer.js';
 import { verifyAndScoreOptimizedPrompt } from './verifier-scorer.js';
@@ -46,7 +46,7 @@ function normalizeFacets(input, detected) {
  * Shared Stages 1–3 + Deterministic Blueprint preparation used by BOTH
  * runAnalyzePipeline (0 LLM) and runOptimizePipeline (AI Synthesis).
  */
-async function prepareGroundedContext(input = {}, ctx = {}) {
+async function prepareGroundedContext(input = {}, ctx = {}, retrieveGrounding = retrieveKnowledgeGrounding) {
   // Stage 1a: Prompt Input Guard & Secret Redactor
   const guarded = guardPromptInput(input.prompt);
   if (!guarded.ok) {
@@ -94,7 +94,7 @@ async function prepareGroundedContext(input = {}, ctx = {}) {
   );
 
   // Stage 3: HANA DB-Native TUTORIALS_AICORE Vector + KG + Tutorial/Mission Retrieval
-  const grounding = await retrieveKnowledgeGrounding({
+  const grounding = await retrieveGrounding({
     prompt: correctedPrompt,
     facets,
     dbUserId: ctx.dbUserId ?? null,
@@ -134,6 +134,7 @@ async function prepareGroundedContext(input = {}, ctx = {}) {
  * Anonymous Tier: Stages 1–3 + Deterministic Stage 4 Blueprint + Stage 5 Verifier (0 LLM tokens).
  */
 export async function runAnalyzePipeline(input = {}, ctx = {}) {
+  // Public even when input/ctx includes an audience flag or an authenticated ID.
   const prep = await prepareGroundedContext(input, ctx);
 
   const verified = await verifyAndScoreOptimizedPrompt({
@@ -163,7 +164,7 @@ export async function runAnalyzePipeline(input = {}, ctx = {}) {
  * Authenticated Tier: Stages 1–3 + Stage 4 AI Synthesis + Stage 5 Post-Verifier.
  */
 export async function runOptimizePipeline(input = {}, ctx = {}) {
-  const prep = await prepareGroundedContext(input, ctx);
+  const prep = await prepareGroundedContext(input, ctx, retrieveAuthenticatedKnowledgeGrounding);
 
   const synthesized = await synthesizeOptimizedPrompt({
     correctedPrompt: prep.correctedPrompt,

@@ -24,9 +24,9 @@ function fixture(overrides = {}) {
   const dependencies = { env, store, validateToken, exchangeToken, getSecret:async ()=>'synthetic-test-key-material-with-more-than-32-bytes', ...overrides };
   return { broker:createBroker(dependencies), env, store, validateToken, exchangeToken, identity };
 }
-function request(url, { method='GET', body='', headers={}, session } = {}) {
+function request(url, { method='GET', body='', headers={}, session, peer='10.0.0.5' } = {}) {
   const req = Readable.from([Buffer.from(body)]);
-  Object.assign(req, { url, method, headers, session });
+  Object.assign(req, { url, method, headers, session, socket:{ remoteAddress:peer } });
   return req;
 }
 function response() {
@@ -68,6 +68,44 @@ function redemption(code, changes={}) {
   return { method:'POST', headers:{ 'content-type':'application/x-www-form-urlencoded' }, body:new URLSearchParams({ grant_type:'authorization_code', client_id:'tutorials-mcp-dev', redirect_uri:'http://127.0.0.1:43210/oauth/callback', code, code_verifier:verifier, ...changes }).toString() };
 }
 describe('SAP-default public-client broker', () => {
+  it.each([false, true])('240 junk requests do not block verified redemption (shared proxy: %s)', async shared => {
+    const f = fixture();
+    const code = await complete(f, await start(f));
+    const counts = new Map();
+    f.store.allow.mockImplementation(async (bucket, issuer, window, limit) => {
+      const key = issuer + ':' + bucket;
+      counts.set(key, (counts.get(key) || 0) + 1);
+      return counts.get(key) <= limit;
+    });
+    for (let i = 0; i < 240; i++) {
+      const options = redemption('junk');
+      options.peer = shared ? '10.0.0.5' : `192.0.2.${i + 1}`;
+      options.headers.host = `spoof-${i}.invalid`;
+      options.headers['x-forwarded-host'] = `spoof-${i}.invalid`;
+      options.headers['x-forwarded-for'] = `198.51.100.${i + 1}`;
+      const result = await invoke(f.broker.publicHandler, '/sap-oauth/token', options);
+      expect([400,429]).toContain(result.statusCode);
+      if (shared && i >= 60) expect(result.statusCode).toBe(429);
+    }
+    const result = await invoke(f.broker.publicHandler, '/sap-oauth/token', redemption(code));
+    expect(result.statusCode).toBe(200);
+    expect([...counts.keys()].every(key => key.startsWith('oauth-rate-v1:'))).toBe(true);
+    expect([...counts.keys()].some(key => key.includes('spoof-') || key.includes('tutorials-mcp-dev'))).toBe(false);
+    expect((await invoke(f.broker.publicHandler, '/sap-oauth/token', redemption(code))).statusCode).not.toBe(200);
+    expect(f.store.allow.mock.calls.filter(([key]) => key.includes('/token:verified:'))).toHaveLength(1);
+  });
+
+  it('another verified SAP user keeps a separate shared-client budget', async () => {
+    const f = fixture();
+    const first = await complete(f, await start(f));
+    f.validateToken.mockImplementation(async () => ({ ...f.identity, principalId:'I000002', scopes:['openid'] }));
+    const second = await complete(f, await start(f));
+    f.store.allow.mockImplementation(async bucket => !bucket.endsWith(createHash('sha256').update('tutorials-mcp-dev:' + f.identity.zoneId + ':' + f.identity.issuer + ':I000001').digest('hex')));
+    f.validateToken.mockImplementationOnce(async () => ({ ...f.identity, scopes:['openid'] }));
+    expect((await invoke(f.broker.publicHandler, '/sap-oauth/token', redemption(first))).statusCode).toBe(429);
+    expect((await invoke(f.broker.publicHandler, '/sap-oauth/token', redemption(second))).statusCode).toBe(200);
+  });
+
   it('requires native-client S256 even when a GitHub confidential-client omission policy is configured', async () => {
     const f = fixture();
     f.env.GITHUB_OIDC_CONFIDENTIAL_NO_PKCE_CLIENT = 'tutorials-mcp-dev';

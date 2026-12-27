@@ -14,6 +14,8 @@ import cds from '@sap/cds'
 import { createRequire } from 'node:module'
 import { generateKeyPairSync } from 'node:crypto'
 import { promises as dns } from 'node:dns'
+import { EventEmitter } from 'node:events'
+import { mediaResourceBudget } from '../../packages/content/media-resource-budget.js'
 import { _primeForTests as primeSecret, _resetForTests as resetSecrets } from '../../packages/core/secret-resolver.js'
 
 const require = createRequire(import.meta.url)
@@ -43,6 +45,28 @@ beforeAll(async () => {
 })
 
 describe('GET /content/image-source', () => {
+  it.each(['attacker/r/main', 'sap-tutorials/r/unpublished-ref'])('does not fetch or read stored bytes for uncatalogued source %s', async source => {
+    const url = `https://raw.githubusercontent.com/${source}/tutorials/s/big.png`
+    fetchImage.mockClear()
+    const read = vi.spyOn(store, 'getStream')
+    try {
+      await expect(project.get(`${base}?u=${encodeURIComponent(url)}`)).rejects.toMatchObject({ response: { status: 404 } })
+      expect(fetchImage).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+    } finally { read.mockRestore() }
+  })
+  it('images and attachments reject work against the same exhausted process capacity', async () => {
+    const leases = Array.from({ length: 8 }, () => mediaResourceBudget.acquire(new EventEmitter()))
+    fetchImage.mockClear()
+    try {
+      expect(leases.every(Boolean)).toBe(true)
+      for (const endpoint of ['/content/image-source', '/content/attachment-source']) {
+        await expect(project.get(`${endpoint}?u=unused`)).rejects.toMatchObject({ response: { status: 503 } })
+      }
+      expect(fetchImage).not.toHaveBeenCalled()
+    } finally { leases.forEach(lease => lease?.release()) }
+    expect(mediaResourceBudget.snapshot().active).toBe(0)
+  })
   it('self-heals an authorized QA image with a repo-scoped App token and no PAT', async () => {
     vi.stubEnv('IMG_GITHUB_AUTH_MODE', 'app')
     vi.stubEnv('TUTORIALS_GITHUB_TOKEN', '')

@@ -4,7 +4,7 @@ const { extToMime } = require('./attachment-mime.cjs')
 const ATTACHMENT_HOSTS = new Set(['raw.githubusercontent.com'])
 const MAX_BYTES = Number(process.env.ATTACHMENT_MAX_BYTES) || 25 * 1024 * 1024
 
-async function ingestAttachment(sourceUrl, { slug, channel, deps, allowPrivate = false, persist = true }) {
+async function ingestAttachment(sourceUrl, { slug, channel, deps, allowPrivate = false, persist = true, maxBytes = MAX_BYTES }) {
   const { fetchImageResponse, safeFetch, resolveImageGithubToken, store,
           hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex') } = deps
   let host
@@ -13,10 +13,13 @@ async function ingestAttachment(sourceUrl, { slug, channel, deps, allowPrivate =
   const res = await fetchImageResponse(sourceUrl, {
     safeFetch, resolveImageGithubToken, host, allowedHosts: ATTACHMENT_HOSTS, timeoutMs: 12000, maxRetries: 2, allowPrivate,
   })
-  if (!res.ok) return { action: 'failed', status: res.status }
+  if (!res.ok) {
+    try { await res.body?.cancel?.() } catch { /* best-effort connection cleanup */ }
+    return { action: 'failed', status: res.status }
+  }
 
   let buffer
-  try { buffer = await require('./media-policy.cjs').readMediaBody(res, MAX_BYTES) }
+  try { buffer = await require('./media-policy.cjs').readMediaBody(res, maxBytes) }
   catch (err) { if (err.upstreamStatus === 413) return { action: 'failed', status: 413 }; throw err }
 
   // GitHub serves most text attachments as text/plain; trust a specific content-type,

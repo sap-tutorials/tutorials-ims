@@ -89,12 +89,18 @@ beforeEach(() => {
     'MCP_RESOURCE_CLIENT_ID',
     'MCP_CONSENT_ALLOWED_REDIRECT_URIS',
     'MCP_CONSENT_ALLOWED_CLIENT_IDS',
+    'APPROUTER_TRUSTED_HOSTS',
+    'APPROUTER_PUBLIC_BASE_URL',
+    'SAP_DEFAULT_OAUTH_BASE_URL',
   )
   delete process.env.VCAP_SERVICES
   delete process.env.VCAP_APPLICATION
   delete process.env.MCP_RESOURCE_CLIENT_ID
   delete process.env.MCP_CONSENT_ALLOWED_REDIRECT_URIS
   delete process.env.MCP_CONSENT_ALLOWED_CLIENT_IDS
+  process.env.APPROUTER_TRUSTED_HOSTS = 'developers.sap.com'
+  delete process.env.APPROUTER_PUBLIC_BASE_URL
+  delete process.env.SAP_DEFAULT_OAUTH_BASE_URL
   credstore._resetForTests()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -178,6 +184,32 @@ async function sealedCode(overrides = {}) {
   })
   await consent.consentStore.issue(code, `${BASE_URL}/token`, 300)
   return code
+}
+
+async function sealedRefresh(upstream, clientId = 'joule-work-desktop', overrides = {}) {
+  return 'mcp-rt.' + await consent.sealState({ purpose: 'refresh', iss_origin: BASE_URL,
+    idp_issuer: process.env.XSUAA_MCP_URL,
+    client_id: clientId, identity: clientId + ':verified-user', upstream_refresh_token: upstream, ...overrides }, 86400)
+}
+
+async function invokeConsent(req) {
+  const res = mockRes()
+  await new Promise(resolve => {
+    const end = res.end
+    res.end = function (body) { end.call(this, body); resolve() }
+    consent.mcpConsentHandler(req, res, resolve)
+  })
+  return res
+}
+
+function countingLimiter() {
+  const counts = new Map()
+  consent.consentStore.allow.mockImplementation(async (bucket, issuer, window, limit) => {
+    const key = issuer + ':' + bucket
+    counts.set(key, (counts.get(key) || 0) + 1)
+    return counts.get(key) <= limit
+  })
+  return counts
 }
 
 describe('feature flag', () => {
@@ -482,7 +514,7 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
     })
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
-      refresh_token: 'old-ias-rt',
+      refresh_token: await sealedRefresh('old-ias-rt'),
       client_id: 'joule-work-desktop',
     }).toString()
     const res = mockRes()
@@ -493,18 +525,19 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
     const tok = res.json()
     expect(tok.access_token).toBe('new-id')
     expect(tok.id_token).toBe('new-id')
-    expect(tok.refresh_token).toBe('rotated-rt')
+    expect(tok.refresh_token).toMatch(/^mcp-rt\./)
+    expect((await consent.openState(tok.refresh_token.slice(7))).upstream_refresh_token).toBe('rotated-rt')
   })
 
   it('refresh falls back to the old refresh_token when IAS does not rotate it', async () => {
     vi.spyOn(consent, 'idpRefresh').mockResolvedValue({
       access_token: 'new-at', token_type: 'Bearer', expires_in: 3600,
     })
-    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'keep-me', client_id: 'c' }).toString()
+    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: await sealedRefresh('keep-me', 'c'), client_id: 'c' }).toString()
     const res = mockRes()
     consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, body), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(200))
-    expect(res.json().refresh_token).toBe('keep-me')
+    expect((await consent.openState(res.json().refresh_token.slice(7))).upstream_refresh_token).toBe('keep-me')
   })
 
   it('400 invalid_request when refresh_token grant omits the refresh_token', async () => {
@@ -517,7 +550,7 @@ describe('token endpoint — client PKCE verification + passthrough', () => {
 
   it('400 invalid_grant when the IAS refresh fails', async () => {
     vi.spyOn(consent, 'idpRefresh').mockRejectedValue(new Error('IAS token refresh: 400'))
-    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'bad', client_id: 'c' }).toString()
+    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: await sealedRefresh('bad', 'c'), client_id: 'c' }).toString()
     const res = mockRes()
     consent.mcpConsentHandler(postReq(consent.TOKEN_PATH, body), res, vi.fn())
     await vi.waitFor(() => expect(res.statusCode).toBe(400))
@@ -787,7 +820,7 @@ describe('security(#3608) — redirect_uri & client_id allowlist enforcement', (
 })
 
 describe('security(#3608) — browser-session binding & Origin verification', () => {
-  it('sets __Host-mcp-oauth-binding with Secure on HTTPS and mcp-oauth-binding on HTTP local dev', async () => {
+  it('sets the secure host-only binding and rejects an untrusted HTTP issuer', async () => {
     const httpsRes = mockRes()
     consent.mcpConsentHandler(getReq(authorizeUrl()), httpsRes, vi.fn())
     await vi.waitFor(() => expect(httpsRes.statusCode).toBe(200))
@@ -799,8 +832,7 @@ describe('security(#3608) — browser-session binding & Origin verification', ()
       httpRes,
       vi.fn(),
     )
-    await vi.waitFor(() => expect(httpRes.statusCode).toBe(200))
-    expect(httpRes.headers['Set-Cookie']).toMatch(/^mcp-oauth-binding=[A-Za-z0-9_-]+; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax$/)
+    await vi.waitFor(() => expect(httpRes.statusCode).toBe(503))
   })
 
   it.each([
@@ -940,6 +972,206 @@ describe('security(#3608) — single-use atomic consumption, Redis fail-closed &
     expect(res.headers['Retry-After']).toBe('60')
     expect(res.json().error).toBe('rate_limit_exceeded')
     expect(consent.consentStore.issue).not.toHaveBeenCalled()
+  })
+})
+
+describe('broker availability budgets', () => {
+  it('round-trips a large emitted refresh envelope within unchanged token and form limits', async () => {
+    const upstream = 'R'.repeat(17_000)
+    const initial = await sealedRefresh('initial-upstream')
+    const refresh = vi.spyOn(consent, 'idpRefresh').mockResolvedValue({ id_token: 'next-id', expires_in: 3600,
+      refresh_token: upstream })
+    const form = token => new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token,
+      client_id: 'joule-work-desktop' }).toString()
+    const first = await invokeConsent(postReq(consent.TOKEN_PATH, form(initial)))
+    expect(first.statusCode).toBe(200)
+    const emitted = first.json().refresh_token
+    expect(emitted.length).toBeLessThanOrEqual(24_000)
+    expect(Buffer.byteLength(form(emitted))).toBeLessThanOrEqual(32 * 1024)
+    expect((await consent.openState(emitted.slice(7))).upstream_refresh_token).toBe(upstream)
+    refresh.mockResolvedValue({ id_token: 'final-id', expires_in: 3600 })
+    const second = await invokeConsent(postReq(consent.TOKEN_PATH, form(emitted)))
+    expect(second.statusCode).toBe(200)
+    expect(refresh).toHaveBeenLastCalledWith({ refreshToken: upstream, clientId: 'joule-work-desktop' })
+    expect((await consent.openState(second.json().refresh_token.slice(7))).upstream_refresh_token).toBe(upstream)
+  })
+
+  it.each([
+    ['JWE expansion', 'upstream-secret-marker-' + 'R'.repeat(18_000)],
+    ['raw length', 'upstream-secret-marker-' + 'R'.repeat(24_000)],
+    ['UTF-8 length', 'upstream-secret-marker-' + '\u20ac'.repeat(9_000)],
+    ['number', 123],
+    ['object', { secret: 'upstream-secret-marker' }],
+    ['empty string', ''],
+    ['null', null],
+  ])('rejects an unusable upstream refresh value (%s) without leaking it or charging anonymous traffic', async (_label, upstream) => {
+    const initial = await sealedRefresh('initial-upstream')
+    vi.spyOn(consent, 'idpRefresh').mockResolvedValue({ id_token: 'next-id', expires_in: 3600, refresh_token: upstream })
+    const result = await invokeConsent(postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: initial, client_id: 'joule-work-desktop' }).toString()))
+    expect(result.statusCode).toBe(502)
+    expect(result.json()).toEqual({ error: 'server_error', error_description: 'invalid upstream refresh token' })
+    expect(result.body).not.toContain('upstream-secret-marker')
+    expect(result.json()).not.toHaveProperty('refresh_token')
+    expect(consent.consentStore.allow.mock.calls.some(([key]) => key.includes(':unverified:'))).toBe(false)
+  })
+
+  it.each([
+    ['unsupported grant', 'grant_type=client_credentials', 'unsupported_grant_type'],
+    ['bogus code', 'grant_type=authorization_code&code=junk', 'invalid_grant'],
+    ['bogus refresh envelope', 'grant_type=refresh_token&refresh_token=junk&client_id=joule-work-desktop', 'invalid_grant'],
+  ])('charges 61 %s calls exactly once while valid code/refresh bypass the same exhausted peer', async (_label, junk, error) => {
+    countingLimiter()
+    const samePeer = body => {
+      const req = postReq(consent.TOKEN_PATH, body)
+      req.socket = { remoteAddress: '10.0.0.5' }
+      return req
+    }
+    for (let i = 0; i < 61; i++) {
+      const result = await invokeConsent(samePeer(junk))
+      expect(result.statusCode).toBe(i < 60 ? 400 : 429)
+      expect(result.json().error).toBe(i < 60 ? error : 'rate_limit_exceeded')
+    }
+    const anonymousCalls = () => consent.consentStore.allow.mock.calls.filter(([key]) => key.includes(':unverified:'))
+    expect(anonymousCalls().filter(([key]) => key.endsWith(':global'))).toHaveLength(61)
+    expect(anonymousCalls().filter(([key]) => !key.endsWith(':global'))).toHaveLength(61)
+
+    const code = await sealedCode({ idp_tokens: { id_token: 'verified-id', expires_in: 3600, refresh_token: 'upstream-refresh' } })
+    const redeemed = await invokeConsent(samePeer(new URLSearchParams({ grant_type: 'authorization_code', code,
+      client_id: 'joule-work-desktop', code_verifier: CLIENT_VERIFIER }).toString()))
+    expect(redeemed.statusCode).toBe(200)
+    const refresh = vi.spyOn(consent, 'idpRefresh').mockResolvedValue({ id_token: 'next-id', expires_in: 3600 })
+    const refreshed = await invokeConsent(samePeer(new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: redeemed.json().refresh_token, client_id: 'joule-work-desktop' }).toString()))
+    expect(refreshed.statusCode).toBe(200)
+    expect(refresh).toHaveBeenCalledWith({ refreshToken: 'upstream-refresh', clientId: 'joule-work-desktop' })
+    expect(anonymousCalls()).toHaveLength(122)
+  })
+
+  it('keeps an admitted refresh upstream-expiry error out of the exhausted shared peer budget', async () => {
+    countingLimiter()
+    const samePeer = body => {
+      const req = postReq(consent.TOKEN_PATH, body)
+      req.socket = { remoteAddress: '10.0.0.5' }
+      return req
+    }
+    for (let i = 0; i < 61; i++) await invokeConsent(samePeer('grant_type=client_credentials'))
+    const before = consent.consentStore.allow.mock.calls.filter(([key]) => key.includes(':unverified:')).length
+    const token = await sealedRefresh('expired-upstream')
+    const refresh = vi.spyOn(consent, 'idpRefresh').mockRejectedValue(new Error('IAS refresh expired'))
+    const result = await invokeConsent(samePeer(new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: token, client_id: 'joule-work-desktop' }).toString()))
+    expect(result.statusCode).toBe(400)
+    expect(result.json()).toEqual({ error: 'invalid_grant', error_description: 'IAS refresh expired' })
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(consent.consentStore.allow.mock.calls.filter(([key]) => key.includes(':unverified:'))).toHaveLength(before)
+  })
+
+  it('fails closed before sending a malformed-token response if anonymous accounting loses Redis', async () => {
+    consent.consentStore.allow.mockImplementation(async key => {
+      if (key.includes(':unverified:')) throw new Error('Redis unavailable')
+      return true
+    })
+    const result = await invokeConsent(postReq(consent.TOKEN_PATH, 'grant_type=client_credentials'))
+    expect(result.statusCode).toBe(503)
+    expect(result.json().error).toBe('temporarily_unavailable')
+    expect(consent.consentStore.allow.mock.calls.some(([key]) => key.includes(':verified:'))).toBe(false)
+  })
+
+  it.each([false, true])('240 junk calls cannot deny verified code/refresh (shared proxy: %s)', async shared => {
+    process.env.MCP_RESOURCE_CLIENT_ID = 'shared-client'
+    process.env.APPROUTER_PUBLIC_BASE_URL = BASE_URL
+    const counts = countingLimiter()
+    const code = await sealedCode({ client_id: 'shared-client', idp_tokens: {
+      id_token: 'verified-id-token', expires_in: 3600, refresh_token: 'upstream-refresh',
+    } })
+    for (let i = 0; i < 240; i++) {
+      const req = postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'authorization_code',
+        code: 'junk', client_id: 'shared-client', code_verifier: CLIENT_VERIFIER }).toString(),
+      'application/x-www-form-urlencoded', { host: `spoof-${i}.invalid`, 'x-forwarded-host': `spoof-${i}.invalid`,
+        'x-forwarded-for': `192.0.2.${i % 250 + 1}` })
+      req.socket = { remoteAddress: shared ? '10.0.0.5' : `192.0.2.${i % 250 + 1}` }
+      const res = await invokeConsent(req)
+      expect([400, 429]).toContain(res.statusCode)
+      if (shared && i >= 60) expect(res.statusCode).toBe(429)
+    }
+    const req = postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'authorization_code', code,
+      client_id: 'shared-client', code_verifier: CLIENT_VERIFIER }).toString())
+    req.socket = { remoteAddress: '10.0.0.5' }
+    const result = await invokeConsent(req)
+    expect(result.statusCode).toBe(200)
+    const wrapped = result.json().refresh_token
+    expect(wrapped).toMatch(/^mcp-rt\./)
+    vi.spyOn(consent, 'idpRefresh').mockResolvedValue({ id_token: 'next-id', expires_in: 3600 })
+    const refresh = postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: wrapped, client_id: 'shared-client' }).toString())
+    refresh.socket = { remoteAddress: '10.0.0.5' }
+    expect((await invokeConsent(refresh)).statusCode).toBe(200)
+    expect(consent.idpRefresh).toHaveBeenCalledWith({ refreshToken: 'upstream-refresh', clientId: 'shared-client' })
+    expect([...counts.keys()].every(key => key.startsWith('oauth-rate-v1:'))).toBe(true)
+    expect([...counts.keys()].some(key => key.includes('spoof-') || key.includes('shared-client'))).toBe(false)
+    expect((await invokeConsent(postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'authorization_code',
+      code, client_id: 'shared-client', code_verifier: CLIENT_VERIFIER }).toString()))).statusCode).not.toBe(200)
+  })
+
+  it('refresh identity is sealed, not asserted, and another user retains a separate budget', async () => {
+    countingLimiter()
+    const spy = vi.spyOn(consent, 'idpRefresh').mockResolvedValue({ id_token: 'next', expires_in: 3600 })
+    const wrapped = await sealedRefresh('upstream', 'shared-client', { identity: 'shared-client:user-one' })
+    const body = token => new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token,
+      client_id: 'shared-client' }).toString()
+    for (let i = 0; i < 240; i++) expect((await invokeConsent(postReq(consent.TOKEN_PATH, body(wrapped)))).statusCode).toBe(200)
+    expect((await invokeConsent(postReq(consent.TOKEN_PATH, body(wrapped), 'application/x-www-form-urlencoded',
+      { 'x-forwarded-for': '198.51.100.99' }))).statusCode).toBe(429)
+    const other = await sealedRefresh('other-upstream', 'shared-client', { identity: 'shared-client:user-two' })
+    expect((await invokeConsent(postReq(consent.TOKEN_PATH, body(other)))).statusCode).toBe(200)
+    expect(spy).toHaveBeenCalledTimes(241)
+  })
+
+  it('an exhausted invalid PKCE budget cannot consume or deny the valid code', async () => {
+    countingLimiter()
+    const code = await sealedCode()
+    const body = verifier => new URLSearchParams({ grant_type: 'authorization_code', code,
+      client_id: 'joule-work-desktop', code_verifier: verifier }).toString()
+    for (let i = 0; i < 65; i++) {
+      const result = await invokeConsent(postReq(consent.TOKEN_PATH, body('b'.repeat(43))))
+      expect(result.statusCode).toBe(i < 60 ? 400 : 429)
+    }
+    expect(consent.consentStore.consume).not.toHaveBeenCalled()
+    expect(consent.consentStore.allow.mock.calls.some(([key]) => key.includes(':verified:'))).toBe(false)
+    expect((await invokeConsent(postReq(consent.TOKEN_PATH, body(CLIENT_VERIFIER)))).statusCode).toBe(200)
+    expect((await invokeConsent(postReq(consent.TOKEN_PATH, body(CLIENT_VERIFIER)))).statusCode).toBe(429)
+    expect(consent.consentStore.allow.mock.calls.filter(([key]) => key.includes(':verified:'))).toHaveLength(1)
+  })
+
+  it.each([
+    { purpose: 'code' }, { iss_origin: 'https://attacker.invalid' }, { client_id: 'other-client' },
+    { idp_issuer: 'https://foreign-ias.invalid' },
+  ])('rejects wrong refresh envelope binding without an IAS call: %j', async overrides => {
+    const spy = vi.spyOn(consent, 'idpRefresh')
+    const token = await sealedRefresh('upstream', 'shared-client', overrides)
+    const result = await invokeConsent(postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: token, client_id: 'shared-client' }).toString()))
+    expect(result.statusCode).toBe(400)
+    expect(spy).not.toHaveBeenCalled()
+    expect(consent.consentStore.allow.mock.calls.some(([key]) => key.includes(':verified:'))).toBe(false)
+  })
+
+  it('fails closed for old raw refresh credentials instead of trusting a named public client', async () => {
+    const spy = vi.spyOn(consent, 'idpRefresh')
+    const result = await invokeConsent(postReq(consent.TOKEN_PATH, 'grant_type=refresh_token&refresh_token=old-opaque&client_id=shared-client'))
+    expect(result.statusCode).toBe(400)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('fails closed on Redis outage before invoking IAS for a valid sealed refresh', async () => {
+    const wrapped = await sealedRefresh('upstream')
+    const spy = vi.spyOn(consent, 'idpRefresh')
+    consent.consentStore.allow.mockRejectedValue(new Error('Redis unavailable'))
+    const result = await invokeConsent(postReq(consent.TOKEN_PATH, new URLSearchParams({ grant_type: 'refresh_token',
+      refresh_token: wrapped, client_id: 'joule-work-desktop' }).toString()))
+    expect(result.statusCode).toBe(503)
+    expect(spy).not.toHaveBeenCalled()
   })
 })
 

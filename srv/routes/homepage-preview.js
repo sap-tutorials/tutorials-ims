@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
 import { PAGE_WORKSPACE_BY_SLUG, escapeHtml } from '../lib/homepage-layout/_pkg.js';
 import { renderFullWorkspacePageHtml } from '../lib/homepage-layout/publish-page-layout.js';
+import { clientIpFrom } from '../lib/trusted-client-ip.js';
 
 const NS = 'com.sap.developers.ims';
 const LOG = cds.log('homepage-preview');
@@ -26,14 +27,30 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 /** @type {Map<string, number[]>} */
 const ipHits = new Map();
+const MAX_IP_ENTRIES = 5000;
+let sweep = ipHits.entries();
 
 export function _resetPreviewRateLimitForTests() {
   ipHits.clear();
+  sweep = ipHits.entries();
 }
+
+export function _previewRateLimitSizeForTests() { return ipHits.size; }
+
+export function _checkPreviewRateLimitForTests(ip, nowMs) { return checkRateLimit(ip, nowMs); }
 
 function checkRateLimit(ip, nowMs = Date.now()) {
   const key = ip || 'unknown';
   const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
+  // Amortized constant cleanup; keep live counters and reject new identities
+  // at capacity rather than letting address rotation evict active limits.
+  for (let i = 0; i < 32; i++) {
+    const item = sweep.next();
+    if (item.done) { sweep = ipHits.entries(); break; }
+    const [k, arr] = item.value;
+    if (arr[arr.length - 1] <= cutoff) ipHits.delete(k);
+  }
+  if (!ipHits.has(key) && ipHits.size >= MAX_IP_ENTRIES) return false;
   const recent = (ipHits.get(key) || []).filter((ts) => ts > cutoff);
   if (recent.length >= RATE_LIMIT_MAX_PER_IP) {
     ipHits.set(key, recent);
@@ -41,14 +58,6 @@ function checkRateLimit(ip, nowMs = Date.now()) {
   }
   recent.push(nowMs);
   ipHits.set(key, recent);
-  if (ipHits.size > 5000) {
-    // Periodic eviction to bound memory
-    for (const [k, arr] of ipHits.entries()) {
-      const pruned = arr.filter((ts) => ts > cutoff);
-      if (pruned.length === 0) ipHits.delete(k);
-      else ipHits.set(k, pruned);
-    }
-  }
   return true;
 }
 
@@ -88,13 +97,7 @@ export async function homepagePreviewHandler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 
-  const clientIp =
-    (typeof req.headers?.['x-forwarded-for'] === 'string'
-      ? req.headers['x-forwarded-for'].split(',')[0].trim()
-      : null) ||
-    req.ip ||
-    req.socket?.remoteAddress ||
-    'unknown';
+  const clientIp = clientIpFrom(req);
 
   if (!checkRateLimit(clientIp)) {
     return res.status(429).send('Too many preview requests. Please wait a minute and retry.');

@@ -30,7 +30,7 @@ describe('Media access against the catalog and tutorial lifecycle', () => {
   it.each([url.replace('/main/', '/other-ref/'), url.replace('/sap-tutorials/', '/attacker/')])
     ('never opens stored bytes for a source outside the published catalog: %s', async source => {
       expect(await mediaAccess(source, 'image', store({ exists: true, channel: 'prod', slug: 'sample' })))
-        .toMatchObject({ status: 200, stored: false, mayPersist: false, cacheable: false });
+        .toMatchObject({ status: 404 });
     });
   it('does not overwrite historical stored metadata on a public cold fetch', async () => {
     expect(await mediaAccess(url, 'image', store({ exists: true, channel: 'qa', slug: '' })))
@@ -43,7 +43,23 @@ describe('Media access against the catalog and tutorial lifecycle', () => {
   it('does not serve a stored asset from an inactive tutorial', async () => {
     await UPDATE(Tutorials).set({ status: 'INACTIVE' }).where({ slug: 'sample' });
     expect(await mediaAccess(url, 'image', store({ exists: true, channel: 'prod', slug: 'sample' })))
-      .toMatchObject({ stored: false, mayPersist: false });
+      .toMatchObject({ status: 404 });
+  });
+  it('does not proxy arbitrary public GitHub repositories or uncatalogued paths', async () => {
+    for (const source of [
+      'https://raw.githubusercontent.com/any-attacker/any-repo/main/x/big.zip',
+      'https://raw.githubusercontent.com/sap-tutorials/r/main/x/big.zip',
+    ]) {
+      expect(await mediaAccess(source, 'attachment', store({ exists: false }))).toMatchObject({ status: 404 });
+    }
+  });
+  it('recognizes GitHub owner/repo casing without weakening ref or lifecycle checks', async () => {
+    expect(await mediaAccess(url.replace('/sap-tutorials/r/', '/SAP-TUTORIALS/R/'), 'image', store({ exists: false })))
+      .toMatchObject({ status: 200, mayPersist: true, allowPrivate: false });
+  });
+  it('rejects oversized stored media before opening its BLOB', async () => {
+    expect(await mediaAccess(url, 'image', store({ exists: true, channel: 'prod', slug: 'sample', byteSize: 26 * 1024 * 1024 })))
+      .toMatchObject({ status: 413 });
   });
   it('requires the author role and an approved QA branch before allowing a token fetch', async () => {
     const qa = url.replace('/r/', '/r-Contribution/');

@@ -7,6 +7,7 @@
 const crypto = require('node:crypto')
 const { createCodeStore } = require('./github-oidc-code-store')
 const { resolveSecret } = require('./credstore-secret')
+const { allowOAuth } = require('./oauth-rate-limit')
 const BASE = '/sap-oauth'
 const COOKIE = '__Host-sap-oauth-binding'
 const TTL = 300
@@ -107,6 +108,9 @@ function createBroker(dependencies = {}) {
   const env = dependencies.env || process.env
   const store = dependencies.store || createCodeStore(undefined, 'sap-default-oauth')
   const getSecret = dependencies.getSecret || (() => resolveSecret('MCP_CONSENT_STATE_SECRET', { logTag: '[sap-oauth]' }))
+  async function rate(req, tier, identity) {
+    if (!await allowOAuth(store, req, new URL(req.url, 'https://unused.invalid').pathname, tier, identity, env)) fail(429, 'rate_limit_exceeded')
+  }
   let service, bindingCredentials
   function xsuaa() {
     if (service) return service
@@ -129,7 +133,8 @@ function createBroker(dependencies = {}) {
       .setIssuer(config.baseUrl).setAudience(BASE).setIssuedAt().setExpirationTime(TTL + 's').setJti(random()).encrypt(await key())
   }
   async function open(value, kind, config) {
-    if (typeof value !== 'string' || value.length > 24000) fail(400, 'invalid_grant')
+    if (typeof value !== 'string' || value.length > 24000 ||
+        !/^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) fail(400, 'invalid_grant')
     const { jwtDecrypt } = await import('jose')
     let payload
     try { ({ payload } = await jwtDecrypt(value, await key(), { issuer:config.baseUrl, audience:BASE, keyManagementAlgorithms:['dir'], contentEncryptionAlgorithms:['A256GCM'] })) }
@@ -154,6 +159,7 @@ function createBroker(dependencies = {}) {
   const exchangeToken = dependencies.exchangeToken || (async (token, scopes) => xsuaa().fetchJwtBearerToken(token, { scope:scopes.join(' '), timeout:10000 }))
   async function authorize(req, res, config, params) {
     if (req.method !== 'GET') fail(405, 'invalid_request')
+    await rate(req, 'unverified')
     const policy = requestPolicy(params, config)
     if (params.get('response_type') !== 'code' || params.get('code_challenge_method') !== 'S256' ||
         !/^[A-Za-z0-9_-]{43}$/.test(params.get('code_challenge') || '') || (params.get('state') || '').length > 1024) fail(400, 'invalid_request')
@@ -205,6 +211,7 @@ function createBroker(dependencies = {}) {
     recheck(ctx, config)
     if (!browserMatches(req, ctx)) fail(403, 'invalid_request')
     if (!['allow', 'deny'].includes(params.get('decision'))) fail(400, 'invalid_request')
+    await rate(req, 'verified', ctx.clientId + ':' + ctx.browserHash)
     if (!await store.consume(params.get('txn'), config.baseUrl + '/consent')) fail(400, 'invalid_grant')
     if (params.get('decision') === 'deny') {
       const callback = new URL(ctx.redirectUri); callback.searchParams.set('error', 'access_denied'); callback.searchParams.set('state', ctx.state); callback.searchParams.set('iss', config.baseUrl + BASE)
@@ -223,6 +230,7 @@ function createBroker(dependencies = {}) {
     if (!browserToken) fail(401, 'login_required')
     const source = await validateToken(browserToken)
     if (ctx.scopes.some(scope => !source.scopes.includes(scope))) fail(403, 'insufficient_scope')
+    await rate(req, 'verified', ctx.clientId + ':' + source.zoneId + ':' + source.issuer + ':' + source.principalId)
     if (!await store.consume(params.get('txn'), config.baseUrl + '/login')) fail(400, 'invalid_grant')
     const response = await exchangeToken(browserToken, ctx.scopes)
     const reduced = await validateToken(response.access_token)
@@ -249,6 +257,7 @@ function createBroker(dependencies = {}) {
     if (!Number.isFinite(validated.expiresAt) || validated.expiresAt <= Date.now()/1000 ||
         ctx.scopes.some(scope => !validated.scopes.includes(scope)) || validated.scopes.some(scope => !ctx.scopes.includes(scope) && !housekeeping.has(scope))) fail(403, 'token_boundary_invalid')
     if (!await store.consume(params.get('code'), config.baseUrl + '/code')) fail(400, 'invalid_grant')
+    await rate(req, 'verified', ctx.clientId + ':' + validated.zoneId + ':' + validated.issuer + ':' + validated.principalId)
     json(res, 200, { access_token:ctx.accessToken, token_type:'Bearer', expires_in:Math.max(0, Math.floor(validated.expiresAt-Date.now()/1000)), scope:ctx.scopes.join(' ') })
   }
   async function route(req, res, next, protectedPhase) {
@@ -262,13 +271,7 @@ function createBroker(dependencies = {}) {
       if (!enabled(env)) return json(res, 404, { error:'not_found' })
       const config = configuration(env)
       for (const k of new Set(url.searchParams.keys())) if (url.searchParams.getAll(k).length !== 1) fail(400, 'invalid_request')
-      // Fixed-cardinality distributed buckets bound public crypto/store work.
-      // These conservative DEV limits are not a substitute for identity quotas.
-      if (!protectedPhase && !metadataPaths.includes(url.pathname) &&
-          !await store.allow(url.pathname, config.baseUrl, 60, url.pathname.endsWith('/authorize') ? 120 : 240)) {
-        res.setHeader('Retry-After', '60')
-        fail(429, 'rate_limit_exceeded')
-      }
+      if (!metadataPaths.includes(url.pathname)) await rate(req, 'backstop')
       if (metadataPaths.includes(url.pathname)) {
         if (req.method !== 'GET') fail(405, 'invalid_request')
         return json(res, 200, { issuer:config.baseUrl+BASE, authorization_endpoint:config.baseUrl+BASE+'/authorize', token_endpoint:config.baseUrl+BASE+'/token',
@@ -280,7 +283,13 @@ function createBroker(dependencies = {}) {
       if (url.pathname.endsWith('/consent')) return await consent(req, res, config)
       return await token(req, res, config)
     } catch (error) {
+      // Failed validation never debits a verified user's budget, including when
+      // the attacker names an approved shared client or uses the same NAT.
+      if (error instanceof BrokerError && error.status < 429) {
+        try { await rate(req, 'unverified') } catch (rateError) { error = rateError }
+      }
       const status = error instanceof BrokerError ? error.status : 503
+      if (status === 429) res.setHeader('Retry-After', '60')
       return json(res, status, { error:error instanceof BrokerError ? error.code : 'broker_unavailable' })
     }
   }

@@ -34,6 +34,7 @@ import { embed as defaultEmbed } from './embedding-client.js';
 import { topConceptsByCosine } from './kg/concept-embedding-query.js';
 import { filterServableSlugs } from './servable-slugs.js';
 import { expandQueryWithNaming } from './naming/naming-queries.js';
+import { reserveAnonymousEmbedding } from './anonymous-embedding-budget.js';
 
 const LOG = cds.log('semantic-search');
 
@@ -111,6 +112,7 @@ async function getQueryEmbedding(query, model) {
       if (Array.isArray(hit) && hit.length) return Float32Array.from(hit);
     } catch (err) { LOG.warn('query-embedding cache get failed', err.message); }
   }
+  reserveAnonymousEmbedding();
   const [vec] = await embedFn()([query], model);
   if (!vec) return null;
   if (c) {

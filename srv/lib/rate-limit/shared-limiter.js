@@ -27,6 +27,7 @@
 //   requiring exactness (quotas, billing, dedup).
 
 import cds from '@sap/cds';
+export { clientIpFrom } from '../trusted-client-ip.js';
 
 const LOG = cds.log('rate-limit');
 
@@ -34,14 +35,13 @@ const LOG = cds.log('rate-limit');
 // also lives there) — keeps rate-limit keys from colliding with cache entries
 // and gives deleteByTag() a single tag to wipe all of them.
 const KEY_PREFIX = 'rl';
-const PRUNE_EVERY = 1024; // periodic GC of the in-memory fallback Map
+const MAX_FALLBACK_ENTRIES = 5000;
 
 // In-memory fallback + warn-window pinned to globalThis so module-singleton
 // multiplicity (Vitest+CDS on Windows loads a file:// dup) shares ONE fallback
 // Map across instances — same rationale as the feature-flags STATE cache.
 const FALLBACK = (globalThis[Symbol.for('com.sap.developers.ims:rate-limit-fallback')] ??= {
   map: new Map(),
-  writes: 0,
   warnedAt: 0,
 });
 
@@ -59,21 +59,11 @@ export function _resetConnectionForTest() {
 /** Test seam: clear the in-memory fallback counters + warn-window. */
 export function _resetFallbackForTest() {
   FALLBACK.map.clear();
-  FALLBACK.writes = 0;
   FALLBACK.warnedAt = 0;
+  FALLBACK.sweep = undefined;
 }
 
-// Derive the originating client IP from the leftmost X-Forwarded-For entry
-// (BTP Gorouter strips client-supplied XFF before AppRouter sees it, so the
-// leftmost is trustworthy as long as ingress is constrained to AppRouter).
-// Falls back to req.ip. Identical policy to ip-rate-limit.js.
-export function clientIpFrom(req) {
-  const xff = String(req.headers?.['x-forwarded-for'] || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return xff.length ? xff[0] : req.ip || 'unknown';
-}
+export function _fallbackSizeForTest() { return FALLBACK.map.size; }
 
 function makeKey({ routeClass, tier, clientKey }) {
   return `${KEY_PREFIX}:${routeClass}:${tier}:${clientKey}`;
@@ -83,9 +73,10 @@ function makeKey({ routeClass, tier, clientKey }) {
 // Returns the (possibly new) record plus the decision. Never mutates its input
 // beyond incrementing count on an allow.
 function evaluate(rec, { windowMs, max, t }) {
-  if (!rec || t - rec.windowStart >= windowMs) rec = { count: 0, windowStart: t };
+  if (!rec || t - rec.windowStart >= (rec.windowMs ?? windowMs)) rec = { count: 0, windowStart: t, windowMs };
+  rec.windowMs ??= windowMs;
   if (rec.count >= max) {
-    const retryAfterSec = Math.max(1, Math.ceil((rec.windowStart + windowMs - t) / 1000));
+    const retryAfterSec = Math.max(1, Math.ceil((rec.windowStart + rec.windowMs - t) / 1000));
     return { rec, allowed: false, retryAfterSec, count: rec.count };
   }
   rec.count += 1;
@@ -94,12 +85,18 @@ function evaluate(rec, { windowMs, max, t }) {
 
 function fallbackCheck(key, { windowMs, max, t }) {
   const { map } = FALLBACK;
+  FALLBACK.sweep ??= map.entries();
+  for (let i = 0; i < 32; i++) {
+    const item = FALLBACK.sweep.next();
+    if (item.done) { FALLBACK.sweep = map.entries(); break; }
+    const [k, v] = item.value;
+    if (t - v.windowStart >= v.windowMs) map.delete(k);
+  }
+  if (!map.has(key) && map.size >= MAX_FALLBACK_ENTRIES) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil(windowMs / 1000)), count: 0 };
+  }
   const res = evaluate(map.get(key), { windowMs, max, t });
   map.set(key, res.rec);
-  if (++FALLBACK.writes >= PRUNE_EVERY) {
-    FALLBACK.writes = 0;
-    for (const [k, v] of map) if (t - v.windowStart >= windowMs) map.delete(k);
-  }
   return res;
 }
 
@@ -119,7 +116,7 @@ export async function checkRateLimit({ tier, clientKey, routeClass, windowMs, ma
     // reset). A block within the same window leaves the record untouched, so
     // skipping the write saves a round-trip and can't lose state.
     if (res.allowed) {
-      await c.set(key, res.rec, { ttl: windowMs * 2, tags: [{ value: KEY_PREFIX }] });
+      await c.set(key, res.rec, { ttl: Math.max(windowMs, res.rec.windowMs) * 2, tags: [{ value: KEY_PREFIX }] });
     }
     return { allowed: res.allowed, retryAfterSec: res.retryAfterSec, count: res.count, store: 'cds' };
   } catch (err) {
