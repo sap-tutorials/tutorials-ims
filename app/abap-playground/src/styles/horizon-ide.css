@@ -1,0 +1,563 @@
+/* ─── SAP Fiori Horizon Light & Dark Design System for ABAP Cloud Web IDE ─── */
+
+:root,
+:root[data-theme='light'] {
+  --ide-editor-bg: #ffffff;
+  --ide-gutter-bg: #f5f6f7;
+  --ide-gutter-fg: #6a6d70;
+  --ide-active-line: rgba(0, 112, 242, 0.06);
+  --ide-selection: rgba(0, 112, 242, 0.18);
+  --ide-debug-line: rgba(231, 101, 0, 0.16);
+  --ide-debug-border: #e76500;
+  --ide-surface: var(--sapGroup_ContentBackground, #ffffff);
+  --ide-surface-subtle: var(--sapBackgroundColor, #f5f6f7);
+  --ide-border: var(--sapList_BorderColor, #d9d9d9);
+  --ide-text: var(--sapTextColor, #1d2d3e);
+  --ide-muted: var(--sapContent_LabelColor, #556b82);
+  --ide-brand: var(--sapBrandColor, #0070f2);
+  --ide-mono: '72Mono', 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+
+  /* Morning Horizon (Eclipse ADT / SAP Light) semantic token palette — WCAG AA */
+  --tok-keyword: #0057d2;
+  --tok-type: #00707a;
+  --tok-definition: #795e26;
+  --tok-function: #795e26;
+  --tok-variable: #1d2d3e;
+  --tok-variable-special: #8b1d8b;
+  --tok-string: #a31515;
+  --tok-number: #098658;
+  --tok-comment: #2b7a2b;
+  --tok-annotation: #b25000;
+  --tok-enum: #0064d9;
+  --tok-operator: #32363a;
+}
+
+:root[data-theme='dark'] {
+  --ide-editor-bg: #12171c;
+  --ide-gutter-bg: #171e26;
+  --ide-gutter-fg: #8396a8;
+  --ide-active-line: rgba(77, 177, 255, 0.08);
+  --ide-selection: rgba(0, 112, 242, 0.35);
+  --ide-debug-line: rgba(255, 185, 56, 0.2);
+  --ide-debug-border: #ffb938;
+  --ide-surface: var(--sapGroup_ContentBackground, #1d232a);
+  --ide-surface-subtle: var(--sapBackgroundColor, #12171c);
+  --ide-border: var(--sapList_BorderColor, #2e3742);
+  --ide-text: var(--sapTextColor, #eaecee);
+  --ide-muted: var(--sapContent_LabelColor, #8396a8);
+  --ide-brand: var(--sapBrandColor, #4db1ff);
+
+  /* Evening Horizon (SAP Dark) semantic token palette */
+  --tok-keyword: #4db1ff;
+  --tok-type: #4ec9b0;
+  --tok-definition: #dcdcaa;
+  --tok-function: #dcdcaa;
+  --tok-variable: #9cdcfe;
+  --tok-variable-special: #d68fd6;
+  --tok-string: #ce9178;
+  --tok-number: #b5cea8;
+  --tok-comment: #6a9955;
+  --tok-annotation: #ffb938;
+  --tok-enum: #4fc1ff;
+  --tok-operator: #d4d4d4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-family: var(--sapFontFamily, '72', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+}
+
+.ide-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+}
+
+/* ─── Horizon Action Bar beneath UI5 ShellBar ─────────────────────────────── */
+
+.ide-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--ide-surface);
+  border-bottom: 1px solid var(--ide-border);
+  flex-wrap: wrap;
+}
+
+.ide-action-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ─── Main Multi-Pane Workbench Grid ──────────────────────────────────────── */
+
+.ide-workbench {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ide-explorer {
+  width: 258px;
+  min-width: 200px;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ide-surface);
+  border-right: 1px solid var(--ide-border);
+  min-height: 0;
+  user-select: none;
+}
+
+.ide-explorer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ide-border);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ide-muted);
+}
+
+.ide-tree-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.ide-tree-section {
+  padding: 6px 12px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ide-muted);
+}
+
+.ide-tree-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 12px 5px 20px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--ide-text);
+  border-left: 3px solid transparent;
+}
+
+.ide-tree-item:hover {
+  background: var(--ide-active-line);
+}
+
+.ide-tree-item.active {
+  background: var(--ide-active-line);
+  border-left-color: var(--ide-brand);
+  font-weight: 600;
+}
+
+.ide-tree-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+}
+
+/* ─── Center + Output Split Container ─────────────────────────────────────── */
+
+.ide-center-split {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ide-center-split.dock-bottom {
+  flex-direction: column;
+}
+
+.ide-editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  min-height: 180px;
+  background: var(--ide-editor-bg);
+}
+
+.ide-splitter {
+  flex: 0 0 5px;
+  background: var(--ide-surface-subtle);
+  border-left: 1px solid var(--ide-border);
+  border-right: 1px solid var(--ide-border);
+  cursor: col-resize;
+  transition: background 0.12s;
+}
+
+.ide-center-split.dock-bottom .ide-splitter {
+  border-left: none;
+  border-right: none;
+  border-top: 1px solid var(--ide-border);
+  border-bottom: 1px solid var(--ide-border);
+  cursor: row-resize;
+}
+
+.ide-splitter:hover,
+.ide-splitter.dragging {
+  background: var(--ide-brand);
+}
+
+.ide-output-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 260px;
+  min-height: 160px;
+  background: var(--ide-surface);
+}
+
+/* ─── File Tab Bar above CodeMirror ───────────────────────────────────────── */
+
+.ide-file-tabs {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  min-height: 36px;
+}
+
+.ide-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  border-right: 1px solid var(--ide-border);
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  border-top: 2px solid transparent;
+}
+
+.ide-file-tab.active {
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  border-top-color: var(--ide-brand);
+  font-weight: 600;
+}
+
+.ide-file-tab-close {
+  border: none;
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+  border-radius: 3px;
+}
+
+.ide-file-tab-close:hover {
+  background: rgba(128, 128, 128, 0.2);
+  color: var(--ide-text);
+}
+
+/* ─── CodeMirror 6 Dual-Theme Styling ─────────────────────────────────────── */
+
+.ide-cm-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ide-editor-bg);
+}
+
+.ide-cm-host .cm-editor {
+  height: 100%;
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 13.5px;
+}
+
+.ide-cm-host .cm-scroller {
+  font-family: var(--ide-mono);
+  line-height: 1.56;
+}
+
+.ide-cm-host .cm-gutters {
+  background: var(--ide-gutter-bg);
+  color: var(--ide-gutter-fg);
+  border-right: 1px solid var(--ide-border);
+}
+
+.ide-cm-host .cm-activeLine {
+  background: var(--ide-active-line);
+}
+
+.ide-cm-host .cm-activeLineGutter {
+  background: var(--ide-active-line);
+  color: var(--ide-text);
+}
+
+.ide-cm-host .cm-selectionBackground,
+.ide-cm-host .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--ide-selection) !important;
+}
+
+.ide-cm-host .cm-cursor {
+  border-left-color: var(--ide-brand);
+}
+
+.tok-keyword {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+.tok-type {
+  color: var(--tok-type);
+}
+.tok-definition {
+  color: var(--tok-definition);
+  font-weight: 600;
+}
+.tok-function {
+  color: var(--tok-function);
+}
+.tok-variable {
+  color: var(--tok-variable);
+}
+.tok-variable_special {
+  color: var(--tok-variable-special);
+  font-weight: 500;
+}
+.tok-string {
+  color: var(--tok-string);
+}
+.tok-number {
+  color: var(--tok-number);
+}
+.tok-comment,
+.tok-doc_comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+.tok-annotation {
+  color: var(--tok-annotation);
+}
+.tok-enum {
+  color: var(--tok-enum);
+}
+.tok-operator {
+  color: var(--tok-operator);
+}
+
+.cm-breakpoint-gutter {
+  width: 18px;
+  cursor: pointer;
+}
+
+.cm-bp-dot {
+  color: #dc2626;
+  font-size: 13px;
+  padding-left: 3px;
+  user-select: none;
+}
+
+.cm-debug-active-line {
+  background: var(--ide-debug-line) !important;
+  box-shadow: inset 3px 0 0 var(--ide-debug-border);
+}
+
+.cm-tooltip {
+  background: var(--ide-surface) !important;
+  color: var(--ide-text) !important;
+  border: 1px solid var(--ide-border) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22) !important;
+}
+
+.abap-hover-card {
+  padding: 8px 12px;
+  max-width: 460px;
+  font-size: 12.5px;
+}
+
+.abap-hover-cat {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--ide-brand);
+  margin-bottom: 3px;
+}
+
+.abap-hover-sig {
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+  margin-bottom: 5px;
+}
+
+.abap-hover-fields {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+}
+
+.abap-hover-fields td {
+  padding: 2px 6px;
+  border-top: 1px solid var(--ide-border);
+}
+
+/* ─── Output Dock Tables & Cards ──────────────────────────────────────────── */
+
+.ide-output-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  min-height: 36px;
+}
+
+.ide-output-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.ide-output-tab-btn {
+  padding: 7px 11px;
+  font-size: 12.5px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ide-output-tab-btn.active {
+  color: var(--ide-brand);
+  border-bottom-color: var(--ide-brand);
+  font-weight: 700;
+}
+
+.ide-output-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+table.horizon-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ide-mono);
+  font-size: 12.5px;
+  background: var(--ide-surface);
+  border: 1px solid var(--ide-border);
+  margin-bottom: 14px;
+}
+
+table.horizon-data-table th,
+table.horizon-data-table td {
+  padding: 6px 10px;
+  border: 1px solid var(--ide-border);
+  text-align: left;
+}
+
+table.horizon-data-table th {
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-weight: 700;
+}
+
+.horizon-console-pre {
+  font-family: var(--ide-mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  padding: 9px 12px;
+  margin: 0 0 12px;
+  border-radius: 6px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+}
+
+.horizon-section-caption {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ide-muted);
+  margin-bottom: 5px;
+}
+
+/* ─── Status Footer Bar ───────────────────────────────────────────────────── */
+
+.ide-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 14px;
+  font-size: 11.5px;
+  background: var(--ide-surface);
+  border-top: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+}
+
+/* ─── Starter Gallery Grid ────────────────────────────────────────────────── */
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.starter-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.starter-card:hover {
+  border-color: var(--ide-brand);
+  box-shadow: 0 4px 12px rgba(0, 112, 242, 0.12);
+}

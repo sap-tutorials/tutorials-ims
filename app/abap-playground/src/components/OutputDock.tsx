@@ -1,0 +1,579 @@
+import { Button, MessageStrip, Option, Select, Tag } from '@ui5/webcomponents-react';
+import type { DebugValueView, OutputTabId } from '../types/playground';
+import { usePlaygroundStore } from '../store/usePlaygroundStore';
+
+function DebugValueRenderer({ view }: { view: DebugValueView }) {
+  if (view.kind === 'scalar') {
+    return <div style={{ fontFamily: 'var(--ide-mono)', marginTop: 3 }}>{view.value || '""'}</div>;
+  }
+  if (view.kind === 'struct') {
+    return (
+      <table className="horizon-data-table" style={{ marginTop: 6, marginBottom: 0 }}>
+        <tbody>
+          {view.fields.map(([k, fv]) => (
+            <tr key={k}>
+              <th>{k}</th>
+              <td>{fv.kind === 'scalar' ? fv.value : fv.typeLabel}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  if (view.kind === 'table') {
+    if (view.rowCount === 0) {
+      return <div style={{ color: 'var(--ide-muted)', fontSize: 12 }}>[empty table: 0 rows]</div>;
+    }
+    return (
+      <table className="horizon-data-table" style={{ marginTop: 6, marginBottom: 0 }}>
+        <thead>
+          <tr>
+            {view.columns.map((c) => (
+              <th key={c}>{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {view.rows.map((r, rIdx) => (
+            <tr key={rIdx}>
+              {r.map((cell, cIdx) => (
+                <td key={cIdx}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  if (view.kind === 'objRef') {
+    if (!view.objectId) {
+      return <div style={{ color: 'var(--ide-muted)', fontSize: 12 }}>&lt;initial ref&gt;</div>;
+    }
+    return (
+      <div>
+        <div style={{ fontFamily: 'var(--ide-mono)', fontSize: 12 }}>&lt;obj#{view.objectId}&gt;</div>
+        {view.attrs.length > 0 && (
+          <table className="horizon-data-table" style={{ marginTop: 4, marginBottom: 0 }}>
+            <tbody>
+              {view.attrs.map(([ak, av]) => (
+                <tr key={ak}>
+                  <th>{ak}</th>
+                  <td>{av.kind === 'scalar' ? av.value : av.typeLabel}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
+
+export function OutputDock({ style }: { style?: React.CSSProperties }) {
+  const activeOutputTab = usePlaygroundStore((s) => s.activeOutputTab);
+  const setActiveOutputTab = usePlaygroundStore((s) => s.setActiveOutputTab);
+  const diagnostics = usePlaygroundStore((s) => s.diagnostics);
+  const execution = usePlaygroundStore((s) => s.execution);
+  const availableEntities = usePlaygroundStore((s) => s.availableEntities);
+  const selectedPreviewEntity = usePlaygroundStore((s) => s.selectedPreviewEntity);
+  const previewResult = usePlaygroundStore((s) => s.previewResult);
+  const previewError = usePlaygroundStore((s) => s.previewError);
+  const disassembly = usePlaygroundStore((s) => s.disassembly);
+  const debugTrace = usePlaygroundStore((s) => s.debugTrace);
+  const debugStepIdx = usePlaygroundStore((s) => s.debugStepIdx);
+
+  const files = usePlaygroundStore((s) => s.files);
+  const selectFile = usePlaygroundStore((s) => s.selectFile);
+  const updateFileContent = usePlaygroundStore((s) => s.updateFileContent);
+  const runDataPreview = usePlaygroundStore((s) => s.runDataPreview);
+  const runDisassembly = usePlaygroundStore((s) => s.runDisassembly);
+  const startDebug = usePlaygroundStore((s) => s.startDebug);
+  const debugStepBack = usePlaygroundStore((s) => s.debugStepBack);
+  const debugStepInto = usePlaygroundStore((s) => s.debugStepInto);
+  const debugStepOver = usePlaygroundStore((s) => s.debugStepOver);
+  const debugStepOut = usePlaygroundStore((s) => s.debugStepOut);
+  const debugContinue = usePlaygroundStore((s) => s.debugContinue);
+  const debugStop = usePlaygroundStore((s) => s.debugStop);
+
+  const unitCount = execution?.unitTests?.length ?? 0;
+  const probCount = diagnostics.length;
+
+  const tabs: Array<{ id: OutputTabId; label: string }> = [
+    { id: 'console', label: 'ADT Console' },
+    {
+      id: 'debug',
+      label: debugTrace
+        ? `Debugger (${debugStepIdx + 1}/${debugTrace.steps.length})`
+        : 'Debugger (/h)',
+    },
+    { id: 'preview', label: 'Data Preview (F8)' },
+    { id: 'unit', label: unitCount > 0 ? `ABAP Unit (${unitCount})` : 'ABAP Unit' },
+    { id: 'problems', label: probCount > 0 ? `Problems (${probCount})` : 'Problems' },
+    { id: 'disasm', label: 'Bytecode' },
+  ];
+
+  const onSelectTab = (id: OutputTabId) => {
+    if (id === 'disasm' && !disassembly) {
+      void runDisassembly();
+      return;
+    }
+    if (id === 'preview' && !previewResult) {
+      void runDataPreview(null);
+      return;
+    }
+    setActiveOutputTab(id);
+  };
+
+  const applyQuickFixInStore = (fileName: string, startUtf16: number, endUtf16: number, replacement: string) => {
+    const f = files.find((x) => x.name === fileName);
+    if (!f) return;
+    const next = (f.content.slice(0, startUtf16) + replacement + f.content.slice(endUtf16)).replace(/^\n+/, '');
+    updateFileContent(fileName, next);
+    selectFile(fileName);
+  };
+
+  return (
+    <section className="ide-output-pane" style={style} aria-label="Output and Inspection Tools">
+      <div className="ide-output-tabs">
+        <div className="ide-output-tab-list" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeOutputTab === t.id}
+              className={`ide-output-tab-btn ${activeOutputTab === t.id ? 'active' : ''}`}
+              onClick={() => onSelectTab(t.id)}
+              data-testid={`out-tab-${t.id}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {activeOutputTab === 'preview' && availableEntities.length > 0 && (
+          <Select
+            accessibleName="Select Entity for Data Preview"
+            onChange={(e) => {
+              const val = e.detail.selectedOption?.getAttribute('data-entity');
+              if (val) void runDataPreview(val);
+            }}
+          >
+            {availableEntities.map((ent) => (
+              <Option
+                key={ent}
+                data-entity={ent}
+                selected={ent === selectedPreviewEntity}
+              >
+                {ent}
+              </Option>
+            ))}
+          </Select>
+        )}
+      </div>
+
+      <div className="ide-output-body" data-testid="output-body">
+        {/* 1. ADT Console */}
+        {activeOutputTab === 'console' && (
+          <>
+            {execution?.runtimeError && (
+              <div style={{ marginBottom: 12 }}>
+                <MessageStrip design="Negative" hideCloseButton>
+                  <b>{execution.runtimeError.exceptionClass}</b> ({execution.runtimeError.loc.file}:
+                  {execution.runtimeError.loc.line}) — {execution.runtimeError.message}
+                </MessageStrip>
+              </div>
+            )}
+            {!execution ? (
+              <div style={{ color: 'var(--ide-muted)' }}>
+                Press <b>Run (F9)</b> to execute in WebAssembly.
+              </div>
+            ) : execution.console.entries.length === 0 && !execution.runtimeError ? (
+              <div style={{ color: 'var(--ide-muted)' }}>
+                Execution completed cleanly with no console output (<code>sy-subrc = {execution.sy.subrc}</code>).
+              </div>
+            ) : (
+              execution.console.entries.map((entry, idx) => (
+                <div key={idx} style={{ marginBottom: 14 }}>
+                  {entry.name && <div className="horizon-section-caption">{entry.name}</div>}
+                  {entry.kind === 'text' && (
+                    <pre className="horizon-console-pre">{entry.text}</pre>
+                  )}
+                  {entry.kind === 'struct' && (
+                    <table className="horizon-data-table">
+                      <tbody>
+                        {entry.fields.map(([k, v]) => (
+                          <tr key={k}>
+                            <th>{k}</th>
+                            <td>{v}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {entry.kind === 'table' && (
+                    <table className="horizon-data-table">
+                      <thead>
+                        <tr>
+                          {entry.columns.map((c) => (
+                            <th key={c}>{c}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {entry.rows.map((r, rIdx) => (
+                          <tr key={rIdx}>
+                            {r.map((cell, cIdx) => (
+                              <td key={cIdx}>{cell}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              ))
+            )}
+          </>
+        )}
+
+        {/* 2. Interactive Time-Travel Debugger (/h) */}
+        {activeOutputTab === 'debug' && (
+          <>
+            {!debugTrace ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+                <div style={{ color: 'var(--ide-muted)', lineHeight: 1.55 }}>
+                  Click the left editor gutter next to any line number to toggle a red <b>●</b> breakpoint
+                  (even across multiple tabs like <code>zbp_i_rap_travel.clas.abap</code>), or launch the
+                  deterministic Time-Travel Debugger directly.
+                </div>
+                <Button design="Emphasized" onClick={() => void startDebug()}>
+                  Start Debugger (/h)
+                </Button>
+              </div>
+            ) : (
+              (() => {
+                const step = debugTrace.steps[debugStepIdx];
+                const total = debugTrace.steps.length;
+                return (
+                  <div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        marginBottom: 10,
+                        paddingBottom: 8,
+                        borderBottom: '1px solid var(--ide-border)',
+                      }}
+                    >
+                      <Tag design="Critical" hideStateIcon>
+                        Step {debugStepIdx + 1} / {total}
+                      </Tag>
+                      <Button
+                        design="Default"
+                        disabled={debugStepIdx === 0}
+                        onClick={debugStepBack}
+                        tooltip="Time-travel one statement backward"
+                      >
+                        ◀ Back
+                      </Button>
+                      <Button
+                        design="Default"
+                        disabled={debugStepIdx >= total - 1}
+                        onClick={debugStepInto}
+                      >
+                        Into (F5)
+                      </Button>
+                      <Button
+                        design="Default"
+                        disabled={debugStepIdx >= total - 1}
+                        onClick={debugStepOver}
+                      >
+                        Over (F6)
+                      </Button>
+                      <Button
+                        design="Default"
+                        disabled={debugStepIdx >= total - 1}
+                        onClick={debugStepOut}
+                      >
+                        Out (F7)
+                      </Button>
+                      <Button
+                        design="Emphasized"
+                        disabled={debugStepIdx >= total - 1}
+                        onClick={debugContinue}
+                      >
+                        Continue (F8)
+                      </Button>
+                      <Button design="Transparent" onClick={debugStop}>
+                        Stop
+                      </Button>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 14,
+                        flexWrap: 'wrap',
+                        fontFamily: 'var(--ide-mono)',
+                        fontSize: 12,
+                        padding: '6px 10px',
+                        borderRadius: 6,
+                        background: 'var(--ide-surface-subtle)',
+                        border: '1px solid var(--ide-border)',
+                        marginBottom: 12,
+                      }}
+                    >
+                      <span>
+                        <b>sy-subrc:</b> {step.sy.subrc}
+                      </span>
+                      <span>
+                        <b>sy-tabix:</b> {step.sy.tabix}
+                      </span>
+                      <span>
+                        <b>sy-index:</b> {step.sy.index}
+                      </span>
+                      <span>
+                        <b>sy-dbcnt:</b> {step.sy.dbcnt}
+                      </span>
+                      <span>
+                        <b>At:</b> {step.loc.file}:{step.loc.line}
+                      </span>
+                    </div>
+
+                    <div className="horizon-section-caption">Call Stack ({step.stack.length})</div>
+                    <div style={{ marginBottom: 12 }}>
+                      {step.stack.map((fr, fIdx) => (
+                        <div
+                          key={fIdx}
+                          onClick={() => selectFile(fr.loc.file)}
+                          style={{
+                            padding: '5px 9px',
+                            marginBottom: 4,
+                            borderRadius: 4,
+                            cursor: 'pointer',
+                            fontFamily: 'var(--ide-mono)',
+                            fontSize: 12,
+                            background: 'var(--ide-surface-subtle)',
+                            border: '1px solid var(--ide-border)',
+                            borderLeft: fIdx === 0 ? '3px solid var(--ide-brand)' : undefined,
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                          }}
+                        >
+                          <span>
+                            {fr.className}-&gt;{fr.methodName}
+                          </span>
+                          <span style={{ color: 'var(--ide-muted)' }}>
+                            {fr.loc.file}:{fr.loc.line}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {step.rapBuffer && step.rapBuffer.length > 0 && (
+                      <div style={{ marginBottom: 12 }}>
+                        <div className="horizon-section-caption">
+                          RAP Transactional Buffer (Uncommitted LUW)
+                        </div>
+                        {step.rapBuffer.map((eb) => (
+                          <div key={eb.entityName} style={{ marginBottom: 8 }}>
+                            <div style={{ fontSize: 12, marginBottom: 4 }}>
+                              <b>{eb.entityName}</b> — created: {eb.createdCount} · updated:{' '}
+                              {eb.updatedCount} · deleted: {eb.deletedCount}
+                            </div>
+                            {eb.rows.length > 0 && (
+                              <table className="horizon-data-table">
+                                <thead>
+                                  <tr>
+                                    <th>Op</th>
+                                    {eb.columns.map((c) => (
+                                      <th key={c}>{c}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {eb.rows.map(([op, vals], rIdx) => (
+                                    <tr key={rIdx}>
+                                      <td>
+                                        <b>{op}</b>
+                                      </td>
+                                      {vals.map((v, cIdx) => (
+                                        <td key={cIdx}>{v}</td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="horizon-section-caption">
+                      Variables &amp; Internal Tables ({step.variables.length})
+                    </div>
+                    {step.variables.length === 0 ? (
+                      <div style={{ color: 'var(--ide-muted)', fontSize: 12 }}>
+                        (No local variables initialized yet in this frame)
+                      </div>
+                    ) : (
+                      step.variables.map(([vname, vview]) => (
+                        <div
+                          key={vname}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: 6,
+                            border: '1px solid var(--ide-border)',
+                            background: 'var(--ide-surface-subtle)',
+                            marginBottom: 8,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontFamily: 'var(--ide-mono)',
+                              fontSize: 12,
+                            }}
+                          >
+                            <b>{vname}</b>
+                            <span style={{ color: 'var(--tok-type)' }}>{vview.typeLabel}</span>
+                          </div>
+                          <DebugValueRenderer view={vview} />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                );
+              })()
+            )}
+          </>
+        )}
+
+        {/* 3. F8 Data Preview */}
+        {activeOutputTab === 'preview' && (
+          <>
+            {previewError && (
+              <MessageStrip design="Negative" hideCloseButton>
+                {previewError}
+              </MessageStrip>
+            )}
+            {previewResult && (
+              <div>
+                <div className="horizon-section-caption">
+                  {previewResult.entityName}
+                  {previewResult.label ? ` — ${previewResult.label}` : ''} ({previewResult.rowCount}{' '}
+                  rows)
+                </div>
+                <table className="horizon-data-table">
+                  <thead>
+                    <tr>
+                      {previewResult.columns.map(([cname, ctype]) => (
+                        <th key={cname}>
+                          <div>{cname}</div>
+                          <div style={{ fontSize: 10.5, fontWeight: 400, color: 'var(--ide-muted)' }}>
+                            {ctype}
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewResult.rows.map((r, rIdx) => (
+                      <tr key={rIdx}>
+                        {r.map((cell, cIdx) => (
+                          <td key={cIdx}>{cell}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* 4. ABAP Unit Results */}
+        {activeOutputTab === 'unit' && (
+          <>
+            {!execution?.unitTests || execution.unitTests.length === 0 ? (
+              <div style={{ color: 'var(--ide-muted)' }}>
+                Click <b>ABAP Unit</b> above to run all <code>FOR TESTING</code> test classes in the
+                workspace.
+              </div>
+            ) : (
+              execution.unitTests.map((u, idx) => (
+                <div key={idx} style={{ marginBottom: 8 }}>
+                  <MessageStrip design={u.passed ? 'Positive' : 'Negative'} hideCloseButton>
+                    <b>{u.passed ? 'PASS' : 'FAIL'}</b> {u.className}-&gt;{u.methodName}
+                    {u.failureMessage ? ` — ${u.failureMessage}` : ''}
+                  </MessageStrip>
+                </div>
+              ))
+            )}
+          </>
+        )}
+
+        {/* 5. Problems & Cloud Gatekeeper Quick Fixes */}
+        {activeOutputTab === 'problems' && (
+          <>
+            {diagnostics.length === 0 ? (
+              <MessageStrip design="Positive" hideCloseButton>
+                0 errors — Workspace complies with ABAP for Cloud Development (Language Version 5).
+              </MessageStrip>
+            ) : (
+              diagnostics.map((d, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--ide-border)',
+                    marginBottom: 8,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <div
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => selectFile(d.loc.file)}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: 12 }}>
+                      {d.loc.file}:{d.loc.line}:{d.loc.column} [{d.code}]
+                    </div>
+                    <div style={{ fontSize: 12.5, marginTop: 2 }}>{d.message}</div>
+                  </div>
+                  {d.quickFix && (
+                    <Button
+                      design="Positive"
+                      onClick={() =>
+                        applyQuickFixInStore(
+                          d.loc.file,
+                          d.quickFix!.startUtf16,
+                          d.quickFix!.endUtf16,
+                          d.quickFix!.replacement
+                        )
+                      }
+                    >
+                      {d.quickFix.title}
+                    </Button>
+                  )}
+                </div>
+              ))
+            )}
+          </>
+        )}
+
+        {/* 6. Bytecode Disassembly */}
+        {activeOutputTab === 'disasm' && <pre className="horizon-console-pre">{disassembly}</pre>}
+      </div>
+    </section>
+  );
+}
