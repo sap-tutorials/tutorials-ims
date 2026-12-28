@@ -392,7 +392,7 @@ jobs:
         continue-on-error: true
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TUTORIALS_APP_CLIENT_ID || 'Iv23liDSGThl5z20wQbt' }}
+          client-id: ${{ vars.TUTORIALS_DISPATCH_APP_CLIENT_ID || vars.TUTORIALS_APP_CLIENT_ID || 'Iv23liDSGThl5z20wQbt' }}
           private-key: ${{ secrets.TUTORIALS_DISPATCH_APP_PRIVATE_KEY }}
           owner: sap-tutorials
           repositories: tutorials-ims
@@ -411,6 +411,10 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_ACTOR: ${{ github.actor }}
         run: |
+          if [ -z "${DISPATCH_TOKEN:-}" ]; then
+            echo "::error::No QA dispatch token available — verify TUTORIALS_DISPATCH_APP_PRIVATE_KEY is a valid raw multi-line PEM matching TUTORIALS_DISPATCH_APP_CLIENT_ID (or configure a fallback dispatch PAT)."
+            exit 1
+          fi
           HEAD_CURRENT=$(git rev-parse HEAD)
           jq -n \
             --arg repo "$REPO_NAME" \
