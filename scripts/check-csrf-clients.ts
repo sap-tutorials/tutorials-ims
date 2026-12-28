@@ -52,6 +52,9 @@ const CSRF_EXEMPT_SOURCES = new Set([
   // #3531 Track 2 MCP offload: non-browser JSON-RPC MCP routes split between
   // tutorials-mcp-rs (srv-mcp-public-api) and CAP AdminService (srv-api).
   '^/mcp/(search|graph|homepage)(.*)$',
+  // #3643 ABAP Cloud Playground MCP server: non-browser JSON-RPC MCP route on
+  // standalone pure-Rust abap-cloud-mcp (srv-mcp-abap-api).
+  '^/mcp/abap(.*)$',
   '^/mcp/(.*)$',
   '^/mcp-pat/admin(.*)$',
   '^/mcp-pat/(api|search|graph|homepage)(.*)$',

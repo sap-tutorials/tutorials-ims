@@ -17,6 +17,8 @@ parameters:
   # Offload DEV public (/mcp/{search,graph,homepage}) & PAT (/mcp-pat/{api,search,graph,homepage})
   # MCP traffic to tutorials-mcp-rs (#3531). /mcp-pat/admin & /mcp-admin/* remain on CAP srv-api.
   srv-mcp-public-url: https://tutorial-system-dev-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
+  # Standalone pure-Rust ABAP Cloud Playground MCP server (/mcp/abap, #3643).
+  srv-mcp-abap-url: https://tutorial-system-dev-abap-cloud-mcp.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv

@@ -762,6 +762,13 @@
       "csrfProtection": false
     },
     {
+      "source": "^/mcp/abap(.*)$",
+      "target": "/mcp/abap$1",
+      "destination": "srv-mcp-abap-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
       "source": "^/mcp/(.*)$",
       "target": "/mcp/$1",
       "destination": "srv-api",

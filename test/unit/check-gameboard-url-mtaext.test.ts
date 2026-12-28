@@ -66,4 +66,11 @@ describe('check-gameboard-url-mtaext parser', () => {
     expect(effectiveUrl(baseMcp, ext, 'srv-mcp-url')).toBe('https://prod-mcp.example');
     expect(effectiveUrl(baseMcp, 'modules:\n  - name: x', 'srv-mcp-url')).toBe('UNSET-see-env-mtaext');
   });
+
+  it('effectiveUrl: resolves srv-mcp-abap-url via override, else base placeholder (#3643)', () => {
+    const baseAbap = 'parameters:\n  srv-mcp-abap-url: UNSET-see-env-mtaext\nmodules:\n  - name: x';
+    const ext = 'extends: tutorials-ims\nparameters:\n  srv-mcp-abap-url: https://dev-abap-mcp.example\nmodules:\n  - name: x';
+    expect(effectiveUrl(baseAbap, ext, 'srv-mcp-abap-url')).toBe('https://dev-abap-mcp.example');
+    expect(effectiveUrl(baseAbap, 'modules:\n  - name: x', 'srv-mcp-abap-url')).toBe('UNSET-see-env-mtaext');
+  });
 });

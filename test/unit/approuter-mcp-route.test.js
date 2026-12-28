@@ -30,6 +30,17 @@ describe('approuter /mcp/* route (#912)', () => {
     expect(fallbackRoute.destination).toBe('srv-api');
   });
 
+  it('registers /mcp/abap on srv-mcp-abap-api ahead of /mcp/* fallback (#3643)', () => {
+    const abapIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp/abap(.*)$');
+    const fallbackIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp/(.*)$');
+    expect(abapIdx, 'no /mcp/abap route in approuter/xs-app.json').toBeGreaterThan(-1);
+    expect(abapIdx).toBeLessThan(fallbackIdx);
+    const abapRoute = xsapp.routes[abapIdx];
+    expect(abapRoute.destination).toBe('srv-mcp-abap-api');
+    expect(abapRoute.authenticationType).toBe('none');
+    expect(abapRoute.csrfProtection).toBe(false);
+  });
+
   it('keeps /mcp-pat/admin on CAP srv-api ahead of /mcp-pat/{api,search,graph,homepage} (#3531)', () => {
     const adminIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/admin(.*)$');
     const patPublicIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/(api|search|graph|homepage)(.*)$');

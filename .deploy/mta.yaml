@@ -36,6 +36,9 @@ parameters:
   # MCP offload (#3531). Separate from srv-mcp-url so DEV can soak tutorials-mcp-rs across all
   # MCP surfaces while PROD stays on tutorials-srv until signed off (instant 1-line mtaext flip).
   srv-mcp-public-url: UNSET-see-env-mtaext
+  # URL for standalone pure-Rust ABAP Cloud Playground MCP server (/mcp/abap, #3643).
+  # Zero BTP bindings, deployed from sap-tutorials/abap-cloud-rs (mta/abap-cloud-mcp/mta.yaml).
+  srv-mcp-abap-url: UNSET-see-env-mtaext
 
 # Full MTA for deploying: db-deployer + CAP srv + approuter (with admin UI).
 #
@@ -457,6 +460,9 @@ modules:
       - name: srv-mcp-public-dest
         properties:
           srv-mcp-public-url: ${srv-mcp-public-url}
+      - name: srv-mcp-abap-dest
+        properties:
+          srv-mcp-abap-url: ${srv-mcp-abap-url}
     requires:
       - name: tutorials-xsuaa
       # Dual auth binding (approuter 23.x). XSUAA is kept for authorization/scopes;
@@ -531,6 +537,11 @@ modules:
         properties:
           name: srv-mcp-public-api
           url: ~{srv-mcp-public-url}
+      - name: srv-mcp-abap-dest
+        group: destinations
+        properties:
+          name: srv-mcp-abap-api
+          url: ~{srv-mcp-abap-url}
       # CF Autoscaler binding (#749 phase-1). Policy is inlined here per
       # SAP BTP convention — putting it on the resource block via path: is
       # silently ignored. Range 1..4, CPU 70% / 30% thresholds. Memory metric

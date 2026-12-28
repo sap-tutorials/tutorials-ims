@@ -20,6 +20,7 @@ function buildManifest(baseUrl, scope) {
       { name: 'search',    url: `${baseUrl}/mcp/search`,   auth: 'none' },
       { name: 'homepage',  url: `${baseUrl}/mcp/homepage`, auth: 'none' },
       { name: 'graph',     url: `${baseUrl}/mcp/graph`,    auth: 'none' },
+      { name: 'abap',      url: `${baseUrl}/mcp/abap`,     auth: 'none' },
       { name: 'developer', url: `${baseUrl}/mcp-auth/api`,  auth: 'oauth2', scope },
     ],
     authorization: { protected_resource: `${baseUrl}/.well-known/oauth-protected-resource` },
