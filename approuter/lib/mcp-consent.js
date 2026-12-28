@@ -59,7 +59,12 @@ const SERVICE_NAME = 'SAP Developers MCP'
 const STATE_SECRET_ALIAS = 'MCP_CONSENT_STATE_SECRET'
 const BINDING_COOKIE_HTTPS = '__Host-mcp-oauth-binding'
 const BINDING_COOKIE_HTTP = 'mcp-oauth-binding'
-const CONSENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+// Omit `form-action`: under CSP Level 3 §6.2.1.3, Chromium/WebKit apply `form-action`
+// to every HTTP 302 redirect hop after form submission — blocking POST /mcp-oauth/consent's
+// 302 to IAS (`https://<tenant>.accounts.ondemand.com`), federated IdPs, and loopback/vscode
+// client callbacks (`http://127.0.0.1:<port>/callback`). `default-src 'none'` + `base-uri 'none'`
+// with server-escaped static HTML already prevents any script or base-tag tampering.
+const CONSENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 const TXN_TTL_S = 600 // 10 min: a human reads the consent page before deciding
 const CODE_TTL_S = 300 // 5 min: authorize→token window
 const MAX_BODY_BYTES = 32 * 1024 // 32 KB request body ceiling

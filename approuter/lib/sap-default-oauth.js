@@ -174,7 +174,9 @@ function createBroker(dependencies = {}) {
     // responses retain no-referrer.
     res.setHeader('Referrer-Policy', 'strict-origin')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+    // Omit `form-action`: Chromium/WebKit apply `form-action` to post-submit 302
+    // redirects (CSP3 §6.2.1.3), which blocks Cancel/Deny 302s to loopback/vscode:// callbacks.
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
     res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAP account access</title><style>' +
       '*{box-sizing:border-box}' +
       'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;font-family:"72","72full",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f5f6f7;color:#1d2d3e}' +
