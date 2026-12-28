@@ -1,0 +1,1508 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bar } from '@ui5/webcomponents-react/Bar';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { Dialog } from '@ui5/webcomponents-react/Dialog';
+import { Input } from '@ui5/webcomponents-react/Input';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
+import { Option } from '@ui5/webcomponents-react/Option';
+import { Select } from '@ui5/webcomponents-react/Select';
+import { Tag } from '@ui5/webcomponents-react/Tag';
+import '@ui5/webcomponents-icons/dist/add.js';
+import '@ui5/webcomponents-icons/dist/delete.js';
+import '@ui5/webcomponents-icons/dist/edit.js';
+import '@ui5/webcomponents-icons/dist/nav-back.js';
+import '@ui5/webcomponents-icons/dist/refresh.js';
+import '@ui5/webcomponents-icons/dist/search.js';
+import '@ui5/webcomponents-icons/dist/value-help.js';
+import '@ui5/webcomponents-icons/dist/full-screen.js';
+import '@ui5/webcomponents-icons/dist/exit-full-screen.js';
+import '@ui5/webcomponents-icons/dist/upload.js';
+import type {
+  ServiceActionInfo,
+  ServiceEntityInfo,
+  ServiceFieldInfo,
+  UiActionAnnotation,
+  UiFieldAnnotation,
+  ValueHelpDef,
+} from '../types/playground';
+import { wasmClient } from '../lib/wasm-client';
+import { usePlaygroundStore } from '../store/usePlaygroundStore';
+
+interface RowFeatureFlags {
+  update?: boolean;
+  delete?: boolean;
+  actions?: Record<string, boolean>;
+}
+
+interface ODataRow extends Record<string, unknown> {
+  IsActiveEntity?: boolean;
+  HasActiveEntity?: boolean;
+  HasDraftEntity?: boolean;
+  '@sap.features'?: RowFeatureFlags;
+}
+
+interface ValidationDetail {
+  code?: string;
+  message: string;
+  target?: string;
+}
+
+function normId(s: string): string {
+  return s.replace(/_/g, '').toUpperCase();
+}
+
+function humanizeFieldName(name: string): string {
+  return name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .trim();
+}
+
+function getRowValue(row: ODataRow, field: ServiceFieldInfo): unknown {
+  if (field.jsonName in row) return row[field.jsonName];
+  if (field.displayName in row) return row[field.displayName];
+  const target = normId(field.name);
+  for (const [k, v] of Object.entries(row)) {
+    if (normId(k) === target) return v;
+  }
+  return '';
+}
+
+function getRowValueByName(row: ODataRow, rawName: string): string {
+  if (rawName in row && row[rawName] != null) return String(row[rawName]);
+  const target = normId(rawName);
+  for (const [k, v] of Object.entries(row)) {
+    if (normId(k) === target && v != null) return String(v);
+  }
+  return '';
+}
+
+function buildKeyPredicate(ent: ServiceEntityInfo, row: ODataRow): string {
+  const keyInfos = (ent.fields ?? []).filter((f) => f.isKey);
+  const parts: string[] = [];
+  if (keyInfos.length > 0) {
+    for (const kf of keyInfos) {
+      const val = String(getRowValue(row, kf) ?? '').replace(/'/g, "''");
+      parts.push(`${kf.displayName}='${val}'`);
+    }
+  } else if (ent.keys.length > 0) {
+    for (const k of ent.keys) {
+      const val = getRowValueByName(row, k).replace(/'/g, "''");
+      parts.push(`${k}='${val}'`);
+    }
+  }
+  if (ent.withDraft) {
+    const isActive = row.IsActiveEntity !== false;
+    parts.push(`IsActiveEntity=${isActive ? 'true' : 'false'}`);
+  }
+  return `(${parts.join(',')})`;
+}
+
+function rowUid(ent: ServiceEntityInfo, row: ODataRow): string {
+  return buildKeyPredicate(ent, row);
+}
+
+function statusTagDesign(codeOrText: string): 'Positive' | 'Information' | 'Negative' | 'Neutral' {
+  const u = codeOrText.trim().toUpperCase();
+  if (u === 'A' || u === 'ACCEPTED' || u === 'B' || u === 'BOOKED') return 'Positive';
+  if (u === 'O' || u === 'OPEN' || u === 'N' || u === 'NEW') return 'Information';
+  if (u === 'X' || u === 'REJECTED' || u === 'CANCELLED') return 'Negative';
+  return 'Neutral';
+}
+
+function isActionEnabled(row: ODataRow | null, actionName: string): boolean {
+  if (!row) return false;
+  const actions = row['@sap.features']?.actions;
+  if (!actions) return true;
+  const up = actionName.toUpperCase();
+  for (const [k, v] of Object.entries(actions)) {
+    if (k.toUpperCase() === up) return v;
+  }
+  return true;
+}
+
+function parseODataError(body: string): { summary: string; details: ValidationDetail[] } {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { message?: string; details?: ValidationDetail[] };
+    };
+    const summary = parsed.error?.message || 'Request failed';
+    const details = Array.isArray(parsed.error?.details)
+      ? parsed.error.details
+      : [{ message: summary }];
+    return { summary, details };
+  } catch {
+    return { summary: body || 'Request failed', details: [{ message: body || 'Request failed' }] };
+  }
+}
+
+export function FioriPreview() {
+  const files = usePlaygroundStore((s) => s.files);
+  const publishedProgramId = usePlaygroundStore((s) => s.publishedProgramId);
+  const publishedServices = usePlaygroundStore((s) => s.publishedServices);
+  const fioriPreviewTarget = usePlaygroundStore((s) => s.fioriPreviewTarget);
+  const serviceRoles = usePlaygroundStore((s) => s.serviceRoles);
+  const publishServices = usePlaygroundStore((s) => s.publishServices);
+  const openFioriPreview = usePlaygroundStore((s) => s.openFioriPreview);
+  const setActiveOutputTab = usePlaygroundStore((s) => s.setActiveOutputTab);
+  const setToastMessage = usePlaygroundStore((s) => s.setToastMessage);
+  const loadStarter = usePlaygroundStore((s) => s.loadStarter);
+
+  const activeService = useMemo(() => {
+    if (!publishedServices.length) return null;
+    if (fioriPreviewTarget) {
+      return (
+        publishedServices.find((s) => s.name === fioriPreviewTarget.serviceName) ||
+        publishedServices[0]
+      );
+    }
+    return publishedServices[0];
+  }, [publishedServices, fioriPreviewTarget]);
+
+  const activeEntity: ServiceEntityInfo | null = useMemo(() => {
+    if (!activeService || !activeService.entities.length) return null;
+    if (fioriPreviewTarget) {
+      return (
+        activeService.entities.find((e) => e.alias === fioriPreviewTarget.entityAlias) ||
+        activeService.entities[0]
+      );
+    }
+    return activeService.entities[0];
+  }, [activeService, fioriPreviewTarget]);
+
+  const [fullscreen, setFullscreen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [rows, setRows] = useState<ODataRow[]>([]);
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState('');
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [editingStatusFilter, setEditingStatusFilter] = useState<'all' | 'draft' | 'active'>('all');
+
+  // Object Page state
+  const [openRow, setOpenRow] = useState<ODataRow | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [formDraft, setFormDraft] = useState<Record<string, string>>({});
+  const [validationErrors, setValidationErrors] = useState<ValidationDetail[]>([]);
+  const [bannerInfo, setBannerInfo] = useState<string | null>(null);
+
+  // Action Parameter Dialog state
+  const [pendingAction, setPendingAction] = useState<{
+    action: ServiceActionInfo;
+    label: string;
+    targetRow: ODataRow;
+  } | null>(null);
+  const [actionParamValues, setActionParamValues] = useState<Record<string, string>>({});
+
+  // Value Help Dialog state
+  const [vhModal, setVhModal] = useState<{
+    field: ServiceFieldInfo;
+    def: ValueHelpDef;
+    columns: string[];
+    rows: string[][];
+    filter: string;
+  } | null>(null);
+
+  const roles = useMemo(
+    () =>
+      serviceRoles
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [serviceRoles]
+  );
+
+  // Merge ServiceFieldInfo with DDLX/DDLS UiFieldAnnotation
+  const uiAnnotMap = useMemo(() => {
+    const map = new Map<string, UiFieldAnnotation>();
+    for (const f of activeEntity?.uiMetadata?.fields ?? []) {
+      map.set(f.fieldUpper, f);
+    }
+    return map;
+  }, [activeEntity]);
+
+  const allFields = useMemo(() => activeEntity?.fields ?? [], [activeEntity]);
+
+  const lineItemColumns = useMemo(() => {
+    if (!allFields.length) return [];
+    const annotated = allFields
+      .map((f) => ({ field: f, ui: uiAnnotMap.get(f.name) }))
+      .filter((x) => !x.ui?.hidden && x.ui?.lineItemPosition != null)
+      .sort((a, b) => (a.ui?.lineItemPosition ?? 999) - (b.ui?.lineItemPosition ?? 999));
+    if (annotated.length > 0) return annotated;
+    return allFields
+      .map((f) => ({ field: f, ui: uiAnnotMap.get(f.name) }))
+      .filter((x) => !x.ui?.hidden)
+      .slice(0, 7);
+  }, [allFields, uiAnnotMap]);
+
+  const selectionFields = useMemo(() => {
+    return allFields
+      .map((f) => ({ field: f, ui: uiAnnotMap.get(f.name) }))
+      .filter((x) => x.ui?.selectionFieldPosition != null)
+      .sort(
+        (a, b) =>
+          (a.ui?.selectionFieldPosition ?? 999) - (b.ui?.selectionFieldPosition ?? 999)
+      );
+  }, [allFields, uiAnnotMap]);
+
+  const identificationFields = useMemo(() => {
+    if (!allFields.length) return [];
+    const annotated = allFields
+      .map((f) => ({ field: f, ui: uiAnnotMap.get(f.name) }))
+      .filter((x) => !x.ui?.hidden && x.ui?.identificationPosition != null)
+      .sort(
+        (a, b) =>
+          (a.ui?.identificationPosition ?? 999) - (b.ui?.identificationPosition ?? 999)
+      );
+    if (annotated.length > 0) return annotated;
+    return allFields
+      .map((f) => ({ field: f, ui: uiAnnotMap.get(f.name) }))
+      .filter((x) => !x.ui?.hidden);
+  }, [allFields, uiAnnotMap]);
+
+  const listActions = useMemo<UiActionAnnotation[]>(() => {
+    const out: UiActionAnnotation[] = [];
+    for (const f of activeEntity?.uiMetadata?.fields ?? []) {
+      for (const a of f.lineItemActions ?? []) {
+        if (!out.some((x) => x.dataAction.toUpperCase() === a.dataAction.toUpperCase())) {
+          out.push(a);
+        }
+      }
+    }
+    if (out.length === 0 && activeEntity?.actionDefs) {
+      for (const a of activeEntity.actionDefs) {
+        out.push({ dataAction: a.name, label: humanizeFieldName(a.name), position: 100 });
+      }
+    }
+    return out.sort((a, b) => a.position - b.position);
+  }, [activeEntity]);
+
+  const objectPageActions = useMemo<UiActionAnnotation[]>(() => {
+    const out: UiActionAnnotation[] = [];
+    for (const f of activeEntity?.uiMetadata?.fields ?? []) {
+      for (const a of f.identificationActions ?? []) {
+        if (!out.some((x) => x.dataAction.toUpperCase() === a.dataAction.toUpperCase())) {
+          out.push(a);
+        }
+      }
+    }
+    if (out.length === 0) return listActions;
+    return out.sort((a, b) => a.position - b.position);
+  }, [activeEntity, listActions]);
+
+  const callOdata = useCallback(
+    async (
+      method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+      path: string,
+      body?: Record<string, unknown>,
+      query?: Record<string, string>
+    ) => {
+      if (publishedProgramId === null || !activeService) return null;
+      const { data } = await wasmClient.handleOdata({
+        programId: publishedProgramId,
+        serviceName: activeService.name,
+        roles,
+        request: {
+          method,
+          path,
+          query: query ?? {},
+          headers:
+            method === 'POST' || method === 'PATCH'
+              ? { 'Content-Type': 'application/json' }
+              : {},
+          body: body ? JSON.stringify(body) : '',
+        },
+      });
+      if (data.dirtyTables) {
+        usePlaygroundStore.setState({ dirtyTables: data.dirtyTables });
+      }
+      return data.result ?? null;
+    },
+    [publishedProgramId, activeService, roles]
+  );
+
+  const loadList = useCallback(async () => {
+    if (!activeService || !activeEntity || publishedProgramId === null) return;
+    setLoading(true);
+    try {
+      const filters: string[] = [];
+      for (const [jsonName, rawVal] of Object.entries(filterValues)) {
+        const v = rawVal.trim();
+        if (!v) continue;
+        filters.push(`contains(${jsonName},'${v.replace(/'/g, "''")}')`);
+      }
+      if (activeEntity.withDraft && editingStatusFilter === 'draft') {
+        filters.push('IsActiveEntity eq false');
+      } else if (activeEntity.withDraft && editingStatusFilter === 'active') {
+        filters.push('IsActiveEntity eq true');
+      }
+      const query: Record<string, string> = { $count: 'true' };
+      if (filters.length > 0) {
+        query.$filter = filters.join(' and ');
+      }
+      const res = await callOdata('GET', `${activeService.basePath}/${activeEntity.alias}`, undefined, query);
+      if (res && res.ok) {
+        const parsed = JSON.parse(res.response.body) as { value?: ODataRow[] };
+        let loaded = parsed.value ?? [];
+        const q = searchText.trim().toLowerCase();
+        if (q) {
+          const searchFields = allFields.filter(
+            (f) => uiAnnotMap.get(f.name)?.defaultSearchElement
+          );
+          const pool = searchFields.length > 0 ? searchFields : allFields;
+          loaded = loaded.filter((r) =>
+            pool.some((f) =>
+              String(getRowValue(r, f) ?? '')
+                .toLowerCase()
+                .includes(q)
+            )
+          );
+        }
+        setRows(loaded);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    activeService,
+    activeEntity,
+    publishedProgramId,
+    filterValues,
+    editingStatusFilter,
+    searchText,
+    allFields,
+    uiAnnotMap,
+    callOdata,
+  ]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const populateFormFromRow = useCallback(
+    (row: ODataRow) => {
+      const draft: Record<string, string> = {};
+      for (const f of allFields) {
+        const raw = getRowValue(row, f);
+        draft[f.jsonName] = raw == null ? '' : String(raw);
+      }
+      setFormDraft(draft);
+    },
+    [allFields]
+  );
+
+  const openObjectPage = (row: ODataRow) => {
+    setOpenRow(row);
+    setEditMode(row.IsActiveEntity === false);
+    populateFormFromRow(row);
+    setValidationErrors([]);
+    setBannerInfo(null);
+  };
+
+  const handleCreate = async () => {
+    if (!activeService || !activeEntity) return;
+    setLoading(true);
+    setValidationErrors([]);
+    setBannerInfo(null);
+    try {
+      if (activeEntity.withDraft) {
+        const res = await callOdata('POST', `${activeService.basePath}/${activeEntity.alias}`, {
+          IsActiveEntity: false,
+        });
+        if (res?.ok) {
+          const created = JSON.parse(res.response.body) as ODataRow;
+          await loadList();
+          openObjectPage(created);
+          setEditMode(true);
+          setToastMessage('Created new Draft instance.');
+        } else if (res) {
+          const err = parseODataError(res.response.body);
+          setValidationErrors(err.details);
+        }
+      } else {
+        const blank: ODataRow = { IsActiveEntity: true };
+        setOpenRow(blank);
+        setEditMode(true);
+        populateFormFromRow(blank);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEdit = async () => {
+    if (!activeService || !activeEntity || !openRow) return;
+    setValidationErrors([]);
+    if (!activeEntity.withDraft) {
+      setEditMode(true);
+      return;
+    }
+    setLoading(true);
+    try {
+      const pred = buildKeyPredicate(activeEntity, openRow);
+      const res = await callOdata(
+        'POST',
+        `${activeService.basePath}/${activeEntity.alias}${pred}/draftEdit`,
+        {}
+      );
+      if (res?.ok) {
+        const draftRow = JSON.parse(res.response.body) as ODataRow;
+        setOpenRow(draftRow);
+        populateFormFromRow(draftRow);
+        setEditMode(true);
+        await loadList();
+      } else if (res) {
+        const err = parseODataError(res.response.body);
+        setValidationErrors(err.details);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const buildWritablePayload = (): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {};
+    for (const f of allFields) {
+      if (f.isKey || f.isReadonly) continue;
+      if (f.jsonName in formDraft) {
+        const raw = formDraft[f.jsonName];
+        if (f.edmType === 'Edm.Decimal' || f.edmType === 'Edm.Int32' || f.edmType === 'Edm.Int64') {
+          const n = Number(raw);
+          payload[f.displayName] = Number.isFinite(n) && raw.trim() !== '' ? n : 0;
+        } else {
+          payload[f.displayName] = raw;
+        }
+      }
+    }
+    return payload;
+  };
+
+  const handlePrepareDraft = async () => {
+    if (!activeService || !activeEntity || !openRow) return;
+    setLoading(true);
+    setValidationErrors([]);
+    setBannerInfo(null);
+    try {
+      const pred = buildKeyPredicate(activeEntity, openRow);
+      const patchRes = await callOdata(
+        'PATCH',
+        `${activeService.basePath}/${activeEntity.alias}${pred}`,
+        buildWritablePayload()
+      );
+      if (patchRes && !patchRes.ok) {
+        setValidationErrors(parseODataError(patchRes.response.body).details);
+        return;
+      }
+      const prepRes = await callOdata(
+        'POST',
+        `${activeService.basePath}/${activeEntity.alias}${pred}/draftPrepare`,
+        {}
+      );
+      if (prepRes?.ok) {
+        const updated = JSON.parse(prepRes.response.body) as ODataRow;
+        setOpenRow(updated);
+        populateFormFromRow(updated);
+        setBannerInfo('Draft validation passed (0 errors). Ready to Save!');
+      } else if (prepRes) {
+        setValidationErrors(parseODataError(prepRes.response.body).details);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!activeService || !activeEntity || !openRow) return;
+    setLoading(true);
+    setValidationErrors([]);
+    setBannerInfo(null);
+    try {
+      const payload = buildWritablePayload();
+      if (activeEntity.withDraft && openRow.IsActiveEntity === false) {
+        const pred = buildKeyPredicate(activeEntity, openRow);
+        const patchRes = await callOdata(
+          'PATCH',
+          `${activeService.basePath}/${activeEntity.alias}${pred}`,
+          payload
+        );
+        if (patchRes && !patchRes.ok) {
+          setValidationErrors(parseODataError(patchRes.response.body).details);
+          return;
+        }
+        const actRes = await callOdata(
+          'POST',
+          `${activeService.basePath}/${activeEntity.alias}${pred}/draftActivate`,
+          {}
+        );
+        if (actRes?.ok) {
+          const activeRow = JSON.parse(actRes.response.body) as ODataRow;
+          setOpenRow(activeRow);
+          populateFormFromRow(activeRow);
+          setEditMode(false);
+          await loadList();
+          setToastMessage('Draft activated & saved!');
+        } else if (actRes) {
+          setValidationErrors(parseODataError(actRes.response.body).details);
+        }
+      } else {
+        const isNew = allFields.filter((f) => f.isKey).every((kf) => !getRowValue(openRow, kf));
+        const res = isNew
+          ? await callOdata('POST', `${activeService.basePath}/${activeEntity.alias}`, payload)
+          : await callOdata(
+              'PATCH',
+              `${activeService.basePath}/${activeEntity.alias}${buildKeyPredicate(activeEntity, openRow)}`,
+              payload
+            );
+        if (res?.ok) {
+          const saved = JSON.parse(res.response.body) as ODataRow;
+          setOpenRow(saved);
+          populateFormFromRow(saved);
+          setEditMode(false);
+          await loadList();
+          setToastMessage('Changes saved!');
+        } else if (res) {
+          setValidationErrors(parseODataError(res.response.body).details);
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDiscardDraft = async () => {
+    if (!activeService || !activeEntity || !openRow) return;
+    setLoading(true);
+    setValidationErrors([]);
+    try {
+      const pred = buildKeyPredicate(activeEntity, openRow);
+      await callOdata(
+        'POST',
+        `${activeService.basePath}/${activeEntity.alias}${pred}/draftDiscard`,
+        {}
+      );
+      await loadList();
+      setOpenRow(null);
+      setEditMode(false);
+      setToastMessage('Draft discarded.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteRow = async (targetRow: ODataRow) => {
+    if (!activeService || !activeEntity) return;
+    setLoading(true);
+    try {
+      const pred = buildKeyPredicate(activeEntity, targetRow);
+      const res = await callOdata('DELETE', `${activeService.basePath}/${activeEntity.alias}${pred}`);
+      if (res?.ok) {
+        if (openRow && rowUid(activeEntity, openRow) === rowUid(activeEntity, targetRow)) {
+          setOpenRow(null);
+          setEditMode(false);
+        }
+        setSelectedUid(null);
+        await loadList();
+        setToastMessage('Entity deleted.');
+      } else if (res) {
+        setValidationErrors(parseODataError(res.response.body).details);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const executeActionNow = async (
+    actionName: string,
+    targetRow: ODataRow,
+    paramsBody: Record<string, unknown> = {}
+  ) => {
+    if (!activeService || !activeEntity) return;
+    setLoading(true);
+    setValidationErrors([]);
+    setBannerInfo(null);
+    try {
+      const pred = buildKeyPredicate(activeEntity, targetRow);
+      const res = await callOdata(
+        'POST',
+        `${activeService.basePath}/${activeEntity.alias}${pred}/${actionName}`,
+        paramsBody
+      );
+      if (res?.ok) {
+        const resultRow = JSON.parse(res.response.body) as ODataRow;
+        await loadList();
+        if (openRow) {
+          setOpenRow(resultRow);
+          populateFormFromRow(resultRow);
+          setEditMode(resultRow.IsActiveEntity === false);
+        }
+        setToastMessage(`Executed action ${actionName}.`);
+      } else if (res) {
+        const err = parseODataError(res.response.body);
+        setValidationErrors(err.details);
+        setToastMessage(err.summary);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const triggerAction = (actAnnot: UiActionAnnotation, targetRow: ODataRow) => {
+    const def = activeEntity?.actionDefs?.find(
+      (a) => a.name.toUpperCase() === actAnnot.dataAction.toUpperCase()
+    );
+    if (def && def.params && def.params.length > 0) {
+      const initParams: Record<string, string> = {};
+      for (const p of def.params) {
+        initParams[p.jsonName] = '';
+      }
+      setActionParamValues(initParams);
+      setPendingAction({ action: def, label: actAnnot.label, targetRow });
+      return;
+    }
+    void executeActionNow(actAnnot.dataAction, targetRow, {});
+  };
+
+  const openValueHelp = async (field: ServiceFieldInfo, def: ValueHelpDef) => {
+    const { data } = await wasmClient.preview(files, def.entityName, 50);
+    if (data.ok && data.preview) {
+      setVhModal({
+        field,
+        def,
+        columns: data.preview.columns.map(([c]) => c),
+        rows: data.preview.rows,
+        filter: '',
+      });
+    } else {
+      setToastMessage(`Value Help ${def.entityName}: ${data.error || 'No rows available'}`);
+    }
+  };
+
+  const handleAttachmentUpload = (
+    field: ServiceFieldInfo,
+    lo: { mimeType?: string; fileName?: string },
+    file: File
+  ) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      setFormDraft((prev) => {
+        const next = { ...prev, [field.jsonName]: dataUrl };
+        if (lo.mimeType) {
+          const mf = allFields.find((f) => normId(f.name) === normId(lo.mimeType!));
+          if (mf) next[mf.jsonName] = file.type || 'image/png';
+        }
+        if (lo.fileName) {
+          const ff = allFields.find((f) => normId(f.name) === normId(lo.fileName!));
+          if (ff) next[ff.jsonName] = file.name;
+        }
+        return next;
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const selectedRow = useMemo(() => {
+    if (!activeEntity || !selectedUid) return null;
+    return rows.find((r) => rowUid(activeEntity, r) === selectedUid) || null;
+  }, [activeEntity, rows, selectedUid]);
+
+  const fieldErrorMessage = (field: ServiceFieldInfo): string | null => {
+    const match = validationErrors.find(
+      (d) =>
+        d.target &&
+        (normId(d.target) === normId(field.name) ||
+          d.target.toLowerCase() === field.jsonName.toLowerCase())
+    );
+    return match ? match.message : null;
+  };
+
+  if (publishedProgramId === null || !activeService || !activeEntity) {
+    return (
+      <div className="fiori-empty-state" data-testid="fiori-preview-empty">
+        <MessageStrip design="Information" hideCloseButton>
+          Publish an OData V4 CDS Service Definition (<code>SRVD</code>) to launch the interactive
+          SAP Fiori Elements Preview (List Report &amp; Object Page).
+        </MessageStrip>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+          <Button design="Emphasized" onClick={() => void publishServices()}>
+            Publish Current Workspace
+          </Button>
+          <Button
+            design="Default"
+            onClick={() => void loadStarter('rap100-travel-app')}
+            data-testid="btn-load-rap100-starter"
+          >
+            Load RAP100 Travel App (Full Workshop Solution)
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const headerInfo = activeEntity.uiMetadata?.headerInfo;
+  const listTitle =
+    headerInfo?.typeNamePlural || activeEntity.uiMetadata?.label || activeEntity.alias;
+  const objectTypeName = headerInfo?.typeName || activeEntity.alias;
+
+  const renderCellDisplay = (row: ODataRow, field: ServiceFieldInfo, ui?: UiFieldAnnotation) => {
+    const raw = String(getRowValue(row, field) ?? '');
+    const textVal = ui?.textElement ? getRowValueByName(row, ui.textElement) : '';
+    const currencyVal = ui?.currencyCodeField ? getRowValueByName(row, ui.currencyCodeField) : '';
+
+    if (field.name.includes('STATUS')) {
+      const label =
+        ui?.textArrangement === 'TEXT_ONLY' && textVal
+          ? textVal
+          : textVal
+          ? `${textVal} (${raw})`
+          : raw;
+      return (
+        <Tag design={statusTagDesign(raw || textVal)} hideStateIcon>
+          {label || '—'}
+        </Tag>
+      );
+    }
+    if (currencyVal && raw) {
+      return (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {raw} <b>{currencyVal}</b>
+        </span>
+      );
+    }
+    if (textVal) {
+      if (ui?.textArrangement === 'TEXT_ONLY') return textVal;
+      return (
+        <span>
+          {textVal}{' '}
+          <span style={{ color: 'var(--ide-muted)', fontSize: 11.5 }}>({raw})</span>
+        </span>
+      );
+    }
+    return raw || '—';
+  };
+
+  return (
+    <div
+      className={`fiori-preview-shell ${fullscreen ? 'fiori-fullscreen' : ''}`}
+      data-testid="fiori-preview-shell"
+    >
+      {/* Fiori Preview Chrome Bar */}
+      <div className="fiori-chrome-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 700, fontSize: 13 }}>SAP Fiori Preview</span>
+          <Tag design="Positive" hideStateIcon>
+            {activeService.displayName}
+          </Tag>
+          {activeService.entities.length > 1 && (
+            <Select
+              accessibleName="Fiori Entity Set"
+              onChange={(e) => {
+                const alias = e.detail.selectedOption?.getAttribute('data-alias');
+                if (alias) {
+                  setOpenRow(null);
+                  setEditMode(false);
+                  void openFioriPreview(activeService.name, alias);
+                }
+              }}
+            >
+              {activeService.entities.map((e) => (
+                <Option key={e.alias} data-alias={e.alias} selected={e.alias === activeEntity.alias}>
+                  {e.alias}
+                </Option>
+              ))}
+            </Select>
+          )}
+          {activeEntity.withDraft && (
+            <Tag design="Information" hideStateIcon>
+              Draft-Enabled
+            </Tag>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Button
+            design="Transparent"
+            icon="refresh"
+            disabled={loading}
+            onClick={() => void loadList()}
+            tooltip="Refresh OData Entity Set"
+          />
+          <Button
+            design="Transparent"
+            onClick={() => setActiveOutputTab('services')}
+            tooltip="Inspect raw OData V4 Service Binding & HTTP Tester"
+          >
+            OData Tester
+          </Button>
+          <Button
+            design="Transparent"
+            icon={fullscreen ? 'exit-full-screen' : 'full-screen'}
+            onClick={() => setFullscreen(!fullscreen)}
+            tooltip={fullscreen ? 'Exit Fullscreen Preview' : 'Expand Fiori Preview Fullscreen'}
+            data-testid="btn-fiori-fullscreen"
+          />
+        </div>
+      </div>
+
+      {/* ─── VIEW 1: FIORI LIST REPORT ─────────────────────────────────────── */}
+      {!openRow && (
+        <div className="fiori-list-report" data-testid="fiori-list-report">
+          {/* Filter Bar */}
+          <div className="fiori-filter-bar">
+            {activeEntity.uiMetadata?.searchable && (
+              <div className="fiori-filter-item">
+                <label>Search</label>
+                <Input
+                  placeholder="Search…"
+                  value={searchText}
+                  onInput={(e) => setSearchText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void loadList();
+                  }}
+                  data-testid="fiori-search-input"
+                />
+              </div>
+            )}
+            {activeEntity.withDraft && (
+              <div className="fiori-filter-item">
+                <label>Editing Status</label>
+                <Select
+                  onChange={(e) => {
+                    const v = (e.detail.selectedOption?.getAttribute('data-st') || 'all') as
+                      | 'all'
+                      | 'draft'
+                      | 'active';
+                    setEditingStatusFilter(v);
+                  }}
+                >
+                  <Option data-st="all" selected={editingStatusFilter === 'all'}>
+                    All
+                  </Option>
+                  <Option data-st="draft" selected={editingStatusFilter === 'draft'}>
+                    Own Draft
+                  </Option>
+                  <Option data-st="active" selected={editingStatusFilter === 'active'}>
+                    Unchanged (Active)
+                  </Option>
+                </Select>
+              </div>
+            )}
+            {selectionFields.map(({ field, ui }) => (
+              <div key={field.name} className="fiori-filter-item">
+                <label>{ui?.label || humanizeFieldName(field.displayName)}</label>
+                <Input
+                  value={filterValues[field.jsonName] || ''}
+                  onInput={(e) =>
+                    setFilterValues((prev) => ({ ...prev, [field.jsonName]: e.target.value }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void loadList();
+                  }}
+                />
+              </div>
+            ))}
+            <div className="fiori-filter-actions">
+              <Button
+                design="Emphasized"
+                icon="search"
+                disabled={loading}
+                onClick={() => void loadList()}
+                data-testid="fiori-btn-go"
+              >
+                Go
+              </Button>
+              <Button
+                design="Transparent"
+                onClick={() => {
+                  setSearchText('');
+                  setFilterValues({});
+                  setEditingStatusFilter('all');
+                }}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+
+          {validationErrors.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <MessageStrip design="Negative" onClose={() => setValidationErrors([])}>
+                {validationErrors.map((d) => d.message).join(' · ')}
+              </MessageStrip>
+            </div>
+          )}
+
+          {/* List Report Toolbar */}
+          <div className="fiori-table-toolbar">
+            <div style={{ fontWeight: 700, fontSize: 14 }}>
+              {listTitle} ({rows.length})
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {listActions.map((act) => (
+                <Button
+                  key={act.dataAction}
+                  design="Default"
+                  disabled={
+                    loading || !selectedRow || !isActionEnabled(selectedRow, act.dataAction)
+                  }
+                  onClick={() => selectedRow && triggerAction(act, selectedRow)}
+                  data-testid={`fiori-list-action-${act.dataAction}`}
+                >
+                  {act.label}
+                </Button>
+              ))}
+              {activeEntity.hasCreate && (
+                <Button
+                  design="Emphasized"
+                  icon="add"
+                  disabled={loading}
+                  onClick={() => void handleCreate()}
+                  data-testid="fiori-btn-create"
+                >
+                  Create
+                </Button>
+              )}
+              {activeEntity.hasDelete && (
+                <Button
+                  design="Transparent"
+                  icon="delete"
+                  disabled={
+                    loading ||
+                    !selectedRow ||
+                    selectedRow['@sap.features']?.delete === false
+                  }
+                  onClick={() => selectedRow && void handleDeleteRow(selectedRow)}
+                  data-testid="fiori-btn-delete"
+                >
+                  Delete
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* List Report Data Table */}
+          <div style={{ overflowX: 'auto' }}>
+            <table className="horizon-data-table fiori-lr-table" data-testid="fiori-lr-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 32 }} />
+                  {lineItemColumns.map(({ field, ui }) => (
+                    <th key={field.name}>{ui?.label || humanizeFieldName(field.displayName)}</th>
+                  ))}
+                  {activeEntity.withDraft && <th>State</th>}
+                  <th style={{ width: 64 }} />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={lineItemColumns.length + (activeEntity.withDraft ? 3 : 2)}
+                      style={{ textAlign: 'center', color: 'var(--ide-muted)', padding: 18 }}
+                    >
+                      No {listTitle.toLowerCase()} found. Press <b>Run (F9)</b> if your workspace has
+                      a data generator, or click <b>Create</b>.
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((row) => {
+                    const uid = rowUid(activeEntity, row);
+                    const isSelected = uid === selectedUid;
+                    return (
+                      <tr
+                        key={uid}
+                        className={isSelected ? 'fiori-row-selected' : ''}
+                        onClick={() => setSelectedUid(uid)}
+                        onDoubleClick={() => openObjectPage(row)}
+                        data-testid={`fiori-row-${uid}`}
+                      >
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="radio"
+                            name="fiori-lr-sel"
+                            checked={isSelected}
+                            onChange={() => setSelectedUid(uid)}
+                            aria-label={`Select row ${uid}`}
+                          />
+                        </td>
+                        {lineItemColumns.map(({ field, ui }) => (
+                          <td key={field.name}>{renderCellDisplay(row, field, ui)}</td>
+                        ))}
+                        {activeEntity.withDraft && (
+                          <td>
+                            {row.IsActiveEntity === false ? (
+                              <Tag design="Critical" hideStateIcon>
+                                Draft
+                              </Tag>
+                            ) : row.HasDraftEntity ? (
+                              <Tag design="Information" hideStateIcon>
+                                Active (Draft exists)
+                              </Tag>
+                            ) : (
+                              <Tag design="Neutral" hideStateIcon>
+                                Active
+                              </Tag>
+                            )}
+                          </td>
+                        )}
+                        <td>
+                          <Button
+                            design="Transparent"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openObjectPage(row);
+                            }}
+                            data-testid={`fiori-open-${uid}`}
+                          >
+                            Open →
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ─── VIEW 2: FIORI OBJECT PAGE ─────────────────────────────────────── */}
+      {openRow && (
+        <div className="fiori-object-page" data-testid="fiori-object-page">
+          {/* Object Page Header */}
+          <div className="fiori-op-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Button
+                design="Transparent"
+                icon="nav-back"
+                onClick={() => {
+                  setOpenRow(null);
+                  setEditMode(false);
+                  setValidationErrors([]);
+                  void loadList();
+                }}
+                data-testid="fiori-op-back"
+              >
+                {listTitle}
+              </Button>
+              {headerInfo?.imageUrl &&
+                formDraft[
+                  allFields.find((f) => normId(f.name) === normId(headerInfo.imageUrl!))?.jsonName ??
+                    ''
+                ]?.startsWith('data:image') && (
+                  <img
+                    src={
+                      formDraft[
+                        allFields.find((f) => normId(f.name) === normId(headerInfo.imageUrl!))!
+                          .jsonName
+                      ]
+                    }
+                    alt={objectTypeName}
+                    className="fiori-op-avatar"
+                  />
+                )}
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                  {objectTypeName}{' '}
+                  {headerInfo?.descriptionValue
+                    ? getRowValueByName(openRow, headerInfo.descriptionValue)
+                    : ''}
+                </div>
+                <div style={{ display: 'flex', gap: 6, marginTop: 3, alignItems: 'center' }}>
+                  {openRow.IsActiveEntity === false ? (
+                    <Tag design="Critical" hideStateIcon>
+                      Draft (Unsaved)
+                    </Tag>
+                  ) : (
+                    <Tag design="Positive" hideStateIcon>
+                      Active
+                    </Tag>
+                  )}
+                  {editMode && (
+                    <Tag design="Information" hideStateIcon>
+                      Edit Mode
+                    </Tag>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {!editMode &&
+                objectPageActions.map((act) => (
+                  <Button
+                    key={act.dataAction}
+                    design="Default"
+                    disabled={loading || !isActionEnabled(openRow, act.dataAction)}
+                    onClick={() => triggerAction(act, openRow)}
+                    data-testid={`fiori-op-action-${act.dataAction}`}
+                  >
+                    {act.label}
+                  </Button>
+                ))}
+              {!editMode && activeEntity.hasUpdate && (
+                <Button
+                  design="Emphasized"
+                  icon="edit"
+                  disabled={loading || openRow['@sap.features']?.update === false}
+                  onClick={() => void handleEdit()}
+                  data-testid="fiori-op-btn-edit"
+                >
+                  Edit
+                </Button>
+              )}
+              {!editMode && activeEntity.hasDelete && (
+                <Button
+                  design="Transparent"
+                  icon="delete"
+                  disabled={loading || openRow['@sap.features']?.delete === false}
+                  onClick={() => void handleDeleteRow(openRow)}
+                  data-testid="fiori-op-btn-delete"
+                >
+                  Delete
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Validation / Info Banners */}
+          {validationErrors.length > 0 && (
+            <div style={{ marginBottom: 10 }} data-testid="fiori-validation-messages">
+              <MessageStrip design="Negative" hideCloseButton>
+                <div>
+                  <b>Validation Messages ({validationErrors.length}):</b>
+                  <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                    {validationErrors.map((d, i) => (
+                      <li key={i}>
+                        {d.target ? <b>{d.target}: </b> : null}
+                        {d.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </MessageStrip>
+            </div>
+          )}
+          {bannerInfo && (
+            <div style={{ marginBottom: 10 }}>
+              <MessageStrip design="Positive" onClose={() => setBannerInfo(null)}>
+                {bannerInfo}
+              </MessageStrip>
+            </div>
+          )}
+
+          {/* Object Page Section / Identification Form */}
+          <div className="fiori-op-section">
+            <div className="fiori-op-section-title">
+              {activeEntity.uiMetadata?.facets?.[0]?.label || `${objectTypeName} Details`}
+            </div>
+            <div className="fiori-op-form-grid">
+              {identificationFields.map(({ field, ui }) => {
+                const label = ui?.label || humanizeFieldName(field.displayName);
+                const val = formDraft[field.jsonName] ?? '';
+                const readOnly = !editMode || field.isKey || field.isReadonly;
+                const errMsg = fieldErrorMessage(field);
+                const textVal = ui?.textElement ? getRowValueByName(openRow, ui.textElement) : '';
+                const currVal = ui?.currencyCodeField
+                  ? formDraft[
+                      allFields.find((f) => normId(f.name) === normId(ui.currencyCodeField!))
+                        ?.jsonName ?? ''
+                    ] || getRowValueByName(openRow, ui.currencyCodeField)
+                  : '';
+
+                // Attachment Stream (`@Semantics.largeObject`)
+                if (ui?.largeObject) {
+                  return (
+                    <div key={field.name} className="fiori-form-field">
+                      <label>{label}</label>
+                      {val.startsWith('data:image') && (
+                        <img
+                          src={val}
+                          alt={label}
+                          style={{
+                            maxWidth: 160,
+                            maxHeight: 110,
+                            borderRadius: 6,
+                            border: '1px solid var(--ide-border)',
+                            marginBottom: 6,
+                          }}
+                        />
+                      )}
+                      {editMode ? (
+                        <label className="fiori-upload-label">
+                          <input
+                            type="file"
+                            accept={ui.largeObject.acceptableMimeTypes?.join(',') || 'image/*'}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleAttachmentUpload(field, ui.largeObject!, file);
+                            }}
+                          />
+                          <span>Upload {label} (PNG/JPEG)</span>
+                        </label>
+                      ) : (
+                        <div className="fiori-readonly-val">
+                          {val ? 'Image attached' : 'No attachment'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={field.name} className="fiori-form-field">
+                    <label>
+                      {label}
+                      {field.isMandatory && <span style={{ color: '#dc2626' }}> *</span>}
+                    </label>
+                    {readOnly ? (
+                      <div className="fiori-readonly-val">
+                        {renderCellDisplay(openRow, field, ui)}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <Input
+                          type={
+                            field.edmType === 'Edm.Date'
+                              ? 'Text'
+                              : field.edmType === 'Edm.Decimal' ||
+                                field.edmType === 'Edm.Int32' ||
+                                field.edmType === 'Edm.Int64'
+                              ? 'Number'
+                              : 'Text'
+                          }
+                          value={val}
+                          valueState={errMsg ? 'Negative' : 'None'}
+                          placeholder={field.edmType === 'Edm.Date' ? 'YYYY-MM-DD' : undefined}
+                          onInput={(e) =>
+                            setFormDraft((prev) => ({ ...prev, [field.jsonName]: e.target.value }))
+                          }
+                          style={{ flex: 1 }}
+                          data-testid={`fiori-field-${field.jsonName}`}
+                        />
+                        {currVal && (
+                          <span style={{ fontWeight: 600, fontSize: 12, color: 'var(--ide-muted)' }}>
+                            {currVal}
+                          </span>
+                        )}
+                        {ui?.valueHelp && (
+                          <Button
+                            design="Transparent"
+                            icon="value-help"
+                            tooltip={`Value Help: ${ui.valueHelp.entityName}`}
+                            onClick={() => void openValueHelp(field, ui.valueHelp!)}
+                            data-testid={`fiori-vh-${field.jsonName}`}
+                          />
+                        )}
+                      </div>
+                    )}
+                    {!readOnly && textVal && (
+                      <div style={{ fontSize: 11, color: 'var(--ide-muted)', marginTop: 2 }}>
+                        {textVal}
+                      </div>
+                    )}
+                    {errMsg && (
+                      <div style={{ fontSize: 11.5, color: '#dc2626', marginTop: 2 }}>{errMsg}</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Sticky Draft / Save Footer */}
+          {editMode && (
+            <div className="fiori-op-footer" data-testid="fiori-op-footer">
+              <div>
+                {validationErrors.length > 0 && (
+                  <Tag design="Negative" hideStateIcon>
+                    {validationErrors.length} error{validationErrors.length === 1 ? '' : 's'}
+                  </Tag>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {activeEntity.withDraft && openRow.IsActiveEntity === false && (
+                  <Button
+                    design="Default"
+                    disabled={loading}
+                    onClick={() => void handlePrepareDraft()}
+                    data-testid="fiori-op-btn-prepare"
+                  >
+                    Validate (Prepare)
+                  </Button>
+                )}
+                <Button
+                  design="Emphasized"
+                  disabled={loading}
+                  onClick={() => void handleSave()}
+                  data-testid="fiori-op-btn-save"
+                >
+                  Save
+                </Button>
+                {activeEntity.withDraft && openRow.IsActiveEntity === false ? (
+                  <Button
+                    design="Transparent"
+                    disabled={loading}
+                    onClick={() => void handleDiscardDraft()}
+                    data-testid="fiori-op-btn-discard"
+                  >
+                    Discard Draft
+                  </Button>
+                ) : (
+                  <Button
+                    design="Transparent"
+                    onClick={() => {
+                      setEditMode(false);
+                      populateFormFromRow(openRow);
+                      setValidationErrors([]);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Action Parameter Modal (e.g. `Deduct Discount` `%`) */}
+      <Dialog
+        open={Boolean(pendingAction)}
+        headerText={pendingAction?.label || 'Action Parameters'}
+        onClose={() => setPendingAction(null)}
+        footer={
+          <Bar
+            endContent={
+              <>
+                <Button design="Transparent" onClick={() => setPendingAction(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  design="Emphasized"
+                  onClick={() => {
+                    if (!pendingAction) return;
+                    const body: Record<string, unknown> = {};
+                    for (const p of pendingAction.action.params ?? []) {
+                      const raw = actionParamValues[p.jsonName] ?? '';
+                      body[p.jsonName] =
+                        p.edmType === 'Edm.Int32' ||
+                        p.edmType === 'Edm.Int64' ||
+                        p.edmType === 'Edm.Decimal'
+                          ? Number(raw)
+                          : raw;
+                    }
+                    const tgt = pendingAction.targetRow;
+                    const actName = pendingAction.action.name;
+                    setPendingAction(null);
+                    void executeActionNow(actName, tgt, body);
+                  }}
+                  data-testid="fiori-action-param-confirm"
+                >
+                  {pendingAction?.label || 'Execute'}
+                </Button>
+              </>
+            }
+          />
+        }
+      >
+        <div style={{ padding: '14px 18px', minWidth: 320, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {(pendingAction?.action.params ?? []).map((p) => (
+            <div key={p.name}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                {humanizeFieldName(p.displayName)}
+              </div>
+              <Input
+                type={
+                  p.edmType === 'Edm.Int32' || p.edmType === 'Edm.Decimal' ? 'Number' : 'Text'
+                }
+                value={actionParamValues[p.jsonName] ?? ''}
+                onInput={(e) =>
+                  setActionParamValues((prev) => ({ ...prev, [p.jsonName]: e.target.value }))
+                }
+                style={{ width: '100%' }}
+                data-testid={`fiori-action-param-${p.jsonName}`}
+              />
+            </div>
+          ))}
+        </div>
+      </Dialog>
+
+      {/* Value Help Dialog (`@Consumption.valueHelpDefinition`) */}
+      <Dialog
+        open={Boolean(vhModal)}
+        headerText={vhModal ? `Select ${humanizeFieldName(vhModal.field.displayName)} (${vhModal.def.entityName})` : 'Value Help'}
+        onClose={() => setVhModal(null)}
+        style={{ width: 'min(640px, 92vw)' }}
+        footer={
+          <Bar
+            endContent={
+              <Button design="Transparent" onClick={() => setVhModal(null)}>
+                Close
+              </Button>
+            }
+          />
+        }
+      >
+        {vhModal && (
+          <div style={{ padding: '12px 16px' }}>
+            <Input
+              placeholder="Filter values…"
+              value={vhModal.filter}
+              onInput={(e) =>
+                setVhModal((prev) => (prev ? { ...prev, filter: e.target.value } : null))
+              }
+              style={{ width: '100%', marginBottom: 10 }}
+            />
+            <div style={{ maxHeight: 320, overflow: 'auto' }}>
+              <table className="horizon-data-table" style={{ marginBottom: 0 }}>
+                <thead>
+                  <tr>
+                    {vhModal.columns.map((c) => (
+                      <th key={c}>{c}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {vhModal.rows
+                    .filter((r) => {
+                      const q = vhModal.filter.trim().toLowerCase();
+                      return !q || r.some((cell) => cell.toLowerCase().includes(q));
+                    })
+                    .map((r, rIdx) => {
+                      const colIdx = Math.max(
+                        0,
+                        vhModal.columns.findIndex(
+                          (c) => normId(c) === normId(vhModal.def.element)
+                        )
+                      );
+                      return (
+                        <tr
+                          key={rIdx}
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            const chosen = r[colIdx] ?? r[0] ?? '';
+                            setFormDraft((prev) => ({
+                              ...prev,
+                              [vhModal.field.jsonName]: chosen,
+                            }));
+                            setVhModal(null);
+                          }}
+                        >
+                          {r.map((cell, cIdx) => (
+                            <td key={cIdx}>{cell}</td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </div>
+  );
+}

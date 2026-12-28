@@ -24,6 +24,66 @@ exports.checkWorkspaceJson = checkWorkspaceJson;
  * @param {string} req_json
  * @returns {string}
  */
+function compileDeltaSqlJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.compileDeltaSqlJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.compileDeltaSqlJson = compileDeltaSqlJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function compileScriptWorkspaceJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.compileScriptWorkspaceJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.compileScriptWorkspaceJson = compileScriptWorkspaceJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function compileSqlJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.compileSqlJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.compileSqlJson = compileSqlJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
 function completeAtJson(req_json) {
     let deferred2_0;
     let deferred2_1;
@@ -84,6 +144,26 @@ exports.disassembleWorkspaceJson = disassembleWorkspaceJson;
  * @param {string} req_json
  * @returns {string}
  */
+function disposeProgramJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.disposeProgramJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.disposeProgramJson = disposeProgramJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
 function expandScratchpadJson(req_json) {
     let deferred2_0;
     let deferred2_1;
@@ -124,6 +204,46 @@ exports.formatSourceJson = formatSourceJson;
  * @param {string} req_json
  * @returns {string}
  */
+function handleHttpJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.handleHttpJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.handleHttpJson = handleHttpJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function handleOdataJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.handleOdataJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.handleOdataJson = handleOdataJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
 function highlightSourceJson(req_json) {
     let deferred2_0;
     let deferred2_1;
@@ -159,6 +279,26 @@ function hoverAtJson(req_json) {
     }
 }
 exports.hoverAtJson = hoverAtJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function invokeScriptJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.invokeScriptJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.invokeScriptJson = invokeScriptJson;
 
 /**
  * @param {string} req_json
