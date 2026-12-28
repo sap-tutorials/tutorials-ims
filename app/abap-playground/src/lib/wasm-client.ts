@@ -6,7 +6,11 @@ import type {
   ExecutionResult,
   HighlightSpan,
   HoverInfo,
+  HttpInvokeResult,
+  HttpRequestData,
+  ODataServiceInfo,
   SourceFile,
+  TableDelta,
 } from '../types/playground';
 
 let workerInstance: Worker | null = null;
@@ -58,6 +62,8 @@ export interface RunResponse {
   diagnostics: CloudDiagnostic[];
   execution?: ExecutionResult;
   plainConsole?: string;
+  tableDeltas?: TableDelta[];
+  dirtyTables?: string[];
 }
 
 export interface DebugResponse {
@@ -72,6 +78,23 @@ export interface PreviewResponse {
   availableEntities: string[];
   preview?: DataPreviewResult;
   error?: string;
+}
+
+export interface CompileServiceResponse {
+  ok: boolean;
+  programId?: number;
+  diagnostics: CloudDiagnostic[];
+  httpHandlers: string[];
+  services: ODataServiceInfo[];
+  tables: string[];
+}
+
+export interface HandleServiceResponse {
+  ok: boolean;
+  diagnostics: CloudDiagnostic[];
+  result?: HttpInvokeResult;
+  error?: string;
+  dirtyTables?: string[];
 }
 
 export const wasmClient = {
@@ -94,4 +117,41 @@ export const wasmClient = {
     call<{ ok: boolean; diagnostics: CloudDiagnostic[]; disassembly: string }>('disasm', { files }),
   format: (fileName: string, content: string) =>
     call<{ formatted: string }>('format', { fileName, content }),
+  compileService: (files: SourceFile[]) =>
+    call<CompileServiceResponse>('compileService', { files }),
+  handleOdata: (params: {
+    programId?: number;
+    files?: SourceFile[];
+    serviceName?: string;
+    request: HttpRequestData;
+    roles?: string[];
+    maxFuel?: number;
+  }) =>
+    call<HandleServiceResponse>('handleOdata', {
+      programId: params.programId,
+      files: params.files,
+      serviceName: params.serviceName || undefined,
+      request: params.request,
+      context: { roles: params.roles ?? [] },
+      maxFuel: params.maxFuel ?? 200_000,
+    }),
+  handleHttp: (params: {
+    programId?: number;
+    files?: SourceFile[];
+    className?: string;
+    request: HttpRequestData;
+    roles?: string[];
+    maxFuel?: number;
+  }) =>
+    call<HandleServiceResponse>('handleHttp', {
+      programId: params.programId,
+      files: params.files,
+      className: params.className || undefined,
+      request: params.request,
+      context: { roles: params.roles ?? [] },
+      maxFuel: params.maxFuel ?? 200_000,
+    }),
+  disposeProgram: (programId: number) =>
+    call<{ ok: boolean; disposed: boolean }>('disposeProgram', { programId }),
+  resetDb: () => call<{ ok: boolean; dirtyTables: string[] }>('resetDb', {}),
 };

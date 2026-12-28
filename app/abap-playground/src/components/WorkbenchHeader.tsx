@@ -20,6 +20,7 @@ import '@ui5/webcomponents-icons/dist/menu2.js';
 import '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
 import '@ui5/webcomponents-icons/dist/question-mark.js';
 import '@ui5/webcomponents-icons/dist/border.js';
+import '@ui5/webcomponents-icons/dist/connected.js';
 import { useHorizonTheme } from '../lib/theme';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
 
@@ -36,6 +37,7 @@ export function WorkbenchHeader() {
   const setDockPosition = usePlaygroundStore((s) => s.setDockPosition);
 
   const runConsole = usePlaygroundStore((s) => s.runConsole);
+  const publishServices = usePlaygroundStore((s) => s.publishServices);
   const startDebug = usePlaygroundStore((s) => s.startDebug);
   const runDataPreview = usePlaygroundStore((s) => s.runDataPreview);
   const runUnitTests = usePlaygroundStore((s) => s.runUnitTests);
@@ -115,6 +117,16 @@ export function WorkbenchHeader() {
             data-testid="btn-run-f9"
           >
             Run (F9)
+          </Button>
+          <Button
+            design="Default"
+            icon="connected"
+            disabled={busyAction !== null}
+            onClick={() => void publishServices()}
+            tooltip="Publish & Test OData V4 (SRVD) and ICM HTTP (IF_HTTP_SERVICE_EXTENSION) Services"
+            data-testid="btn-toolbar-publish"
+          >
+            Publish Service
           </Button>
           <Button
             design="Default"

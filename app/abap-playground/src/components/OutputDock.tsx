@@ -5,6 +5,8 @@ import { Select } from '@ui5/webcomponents-react/Select';
 import { Tag } from '@ui5/webcomponents-react/Tag';
 import type { DebugValueView, OutputTabId } from '../types/playground';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
+import { ServicesPanel } from './ServicesPanel';
+import { FioriPreview } from './FioriPreview';
 
 function DebugValueRenderer({ view }: { view: DebugValueView }) {
   if (view.kind === 'scalar') {
@@ -86,12 +88,17 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
   const disassembly = usePlaygroundStore((s) => s.disassembly);
   const debugTrace = usePlaygroundStore((s) => s.debugTrace);
   const debugStepIdx = usePlaygroundStore((s) => s.debugStepIdx);
+  const publishedProgramId = usePlaygroundStore((s) => s.publishedProgramId);
+  const publishedServices = usePlaygroundStore((s) => s.publishedServices);
+  const publishedHttpHandlers = usePlaygroundStore((s) => s.publishedHttpHandlers);
 
   const files = usePlaygroundStore((s) => s.files);
   const selectFile = usePlaygroundStore((s) => s.selectFile);
   const updateFileContent = usePlaygroundStore((s) => s.updateFileContent);
   const runDataPreview = usePlaygroundStore((s) => s.runDataPreview);
   const runDisassembly = usePlaygroundStore((s) => s.runDisassembly);
+  const publishServices = usePlaygroundStore((s) => s.publishServices);
+  const openFioriPreview = usePlaygroundStore((s) => s.openFioriPreview);
   const startDebug = usePlaygroundStore((s) => s.startDebug);
   const debugStepBack = usePlaygroundStore((s) => s.debugStepBack);
   const debugStepInto = usePlaygroundStore((s) => s.debugStepInto);
@@ -102,9 +109,18 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
 
   const unitCount = execution?.unitTests?.length ?? 0;
   const probCount = diagnostics.length;
+  const liveSvcCount = publishedServices.length + publishedHttpHandlers.length;
 
   const tabs: Array<{ id: OutputTabId; label: string }> = [
     { id: 'console', label: 'ADT Console' },
+    {
+      id: 'services',
+      label:
+        publishedProgramId !== null
+          ? `Services (${liveSvcCount} live)`
+          : 'Services (OData/HTTP)',
+    },
+    { id: 'fiori', label: 'Fiori Preview' },
     {
       id: 'debug',
       label: debugTrace
@@ -124,6 +140,35 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
     }
     if (id === 'preview' && !previewResult) {
       void runDataPreview(null);
+      return;
+    }
+    if (id === 'services' && publishedProgramId === null) {
+      setActiveOutputTab('services');
+      const hasPotentialService = files.some((f) => {
+        const l = f.name.toLowerCase();
+        return (
+          l.includes('.srvd') ||
+          l.endsWith('.srvdsrv') ||
+          f.content.toLowerCase().includes('if_http_service_extension')
+        );
+      });
+      if (hasPotentialService) {
+        void publishServices();
+      }
+      return;
+    }
+    if (id === 'fiori') {
+      if (publishedProgramId === null) {
+        const hasPotentialSrvd = files.some((f) => {
+          const l = f.name.toLowerCase();
+          return l.includes('.srvd') || l.endsWith('.srvdsrv');
+        });
+        if (hasPotentialSrvd) {
+          void openFioriPreview();
+          return;
+        }
+      }
+      setActiveOutputTab('fiori');
       return;
     }
     setActiveOutputTab(id);
@@ -178,6 +223,12 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
       </div>
 
       <div className="ide-output-body" data-testid="output-body">
+        {/* 0. OData V4 & ICM HTTP Service Binding / Tester */}
+        {activeOutputTab === 'services' && <ServicesPanel />}
+
+        {/* 0b. Annotation-Driven SAP Fiori Elements Previewer */}
+        {activeOutputTab === 'fiori' && <FioriPreview />}
+
         {/* 1. ADT Console */}
         {activeOutputTab === 'console' && (
           <>
