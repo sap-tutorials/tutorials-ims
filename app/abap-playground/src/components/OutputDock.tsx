@@ -1,4 +1,8 @@
-import { Button, MessageStrip, Option, Select, Tag } from '@ui5/webcomponents-react';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
+import { Option } from '@ui5/webcomponents-react/Option';
+import { Select } from '@ui5/webcomponents-react/Select';
+import { Tag } from '@ui5/webcomponents-react/Tag';
 import type { DebugValueView, OutputTabId } from '../types/playground';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
 

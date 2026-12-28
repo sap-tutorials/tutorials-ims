@@ -1,16 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { Toast } from '@ui5/webcomponents-react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Toast } from '@ui5/webcomponents-react/Toast';
 import { WorkbenchHeader } from './components/WorkbenchHeader';
 import { ProjectExplorer } from './components/ProjectExplorer';
 import { CodeMirrorPane } from './components/CodeMirrorPane';
 import { OutputDock } from './components/OutputDock';
-import {
-  CommandPaletteDialog,
-  NewArtifactDialog,
-  ShortcutsDialog,
-  StarterGalleryDialog,
-} from './components/Dialogs';
 import { usePlaygroundStore } from './store/usePlaygroundStore';
+
+const IdeDialogs = lazy(() => import('./components/Dialogs'));
 
 export default function App() {
   const bootstrap = usePlaygroundStore((s) => s.bootstrap);
@@ -22,6 +18,13 @@ export default function App() {
   const toastMessage = usePlaygroundStore((s) => s.toastMessage);
   const setToastMessage = usePlaygroundStore((s) => s.setToastMessage);
   const setCommandPaletteOpen = usePlaygroundStore((s) => s.setCommandPaletteOpen);
+  const anyDialogOpen = usePlaygroundStore(
+    (s) =>
+      s.starterDialogOpen ||
+      s.newArtifactDialogOpen ||
+      s.commandPaletteOpen ||
+      s.shortcutsDialogOpen
+  );
 
   const [outputRatio, setOutputRatio] = useState(0.46);
   const [dragging, setDragging] = useState(false);
@@ -116,10 +119,11 @@ export default function App() {
         {toastMessage}
       </Toast>
 
-      <StarterGalleryDialog />
-      <NewArtifactDialog />
-      <CommandPaletteDialog />
-      <ShortcutsDialog />
+      {anyDialogOpen && (
+        <Suspense fallback={null}>
+          <IdeDialogs />
+        </Suspense>
+      )}
     </div>
   );
 }

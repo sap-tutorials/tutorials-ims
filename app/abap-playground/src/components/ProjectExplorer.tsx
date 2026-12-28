@@ -1,4 +1,4 @@
-import { Button } from '@ui5/webcomponents-react';
+import { Button } from '@ui5/webcomponents-react/Button';
 import '@ui5/webcomponents-icons/dist/add-document.js';
 import '@ui5/webcomponents-icons/dist/delete.js';
 import { DMO_REFERENCE_TABLES } from '../data/starters';

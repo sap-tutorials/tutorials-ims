@@ -10,6 +10,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsInlineLimit: 0,
+    chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
         entryFileNames: 'assets/[name]-[hash].js',

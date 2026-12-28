@@ -1,15 +1,13 @@
 import { useMemo, useState } from 'react';
-import {
-  Bar,
-  Button,
-  Dialog,
-  Input,
-  List,
-  ListItemStandard,
-  Option,
-  Select,
-  Tag,
-} from '@ui5/webcomponents-react';
+import { Bar } from '@ui5/webcomponents-react/Bar';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { Dialog } from '@ui5/webcomponents-react/Dialog';
+import { Input } from '@ui5/webcomponents-react/Input';
+import { List } from '@ui5/webcomponents-react/List';
+import { ListItemStandard } from '@ui5/webcomponents-react/ListItemStandard';
+import { Option } from '@ui5/webcomponents-react/Option';
+import { Select } from '@ui5/webcomponents-react/Select';
+import { Tag } from '@ui5/webcomponents-react/Tag';
 import { STARTER_TEMPLATES, type ArtifactKind } from '../data/starters';
 import { useHorizonTheme } from '../lib/theme';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
@@ -288,5 +286,16 @@ export function ShortcutsDialog() {
         </table>
       </div>
     </Dialog>
+  );
+}
+
+export default function IdeDialogs() {
+  return (
+    <>
+      <StarterGalleryDialog />
+      <NewArtifactDialog />
+      <CommandPaletteDialog />
+      <ShortcutsDialog />
+    </>
   );
 }

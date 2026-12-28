@@ -1,10 +1,8 @@
 import { useRef } from 'react';
-import {
-  Button,
-  ShellBar,
-  ShellBarItem,
-  Tag,
-} from '@ui5/webcomponents-react';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { ShellBar } from '@ui5/webcomponents-react/ShellBar';
+import { ShellBarItem } from '@ui5/webcomponents-react/ShellBarItem';
+import { Tag } from '@ui5/webcomponents-react/Tag';
 import '@ui5/webcomponents-icons/dist/media-play.js';
 import '@ui5/webcomponents-icons/dist/inspect.js';
 import '@ui5/webcomponents-icons/dist/table-view.js';
