@@ -109,10 +109,15 @@ jobs:
         env:
           LOAD_BASE_URL: ${{ steps.resolve.outputs.base_url }}
           LOAD_SRV_URL: ${{ steps.resolve.outputs.srv_url }}
+          LOAD_AGENT_HMAC_SECRET: ${{ secrets.LOAD_AGENT_HMAC_SECRET }}
+          LOAD_AGENT_KEY_ID: k6-load-test
           FILES: ${{ steps.scenarios.outputs.files }}
         run: |
           set +e
           set -uo pipefail
+          if [ -z "${LOAD_AGENT_HMAC_SECRET:-}" ]; then
+            echo "::warning::LOAD_AGENT_HMAC_SECRET secret is unset — single-IP k6 runs will hit CAP anonymous rate limits when RATE_LIMIT_ENABLED is on in DEV. Pair LOAD_AGENT_HMAC_SECRET with DEV CredStore AGENT_HMAC_SECRET."
+          fi
           overall=0
           for f in $FILES; do
             name=$(basename "$f" .js)
@@ -123,6 +128,8 @@ jobs:
               -e HOME=/tmp \
               -e LOAD_BASE_URL \
               -e LOAD_SRV_URL \
+              -e LOAD_AGENT_HMAC_SECRET \
+              -e LOAD_AGENT_KEY_ID \
               -e LOAD_SUMMARY_PATH="k6-summary-${name}.json" \
               grafana/k6:0.51.0 run "$f"
             rc=$?

@@ -57,6 +57,13 @@ const MODEL = process.env.CHAT_MODEL_NAME || DEFAULT_MODEL_NAME;
 const TEMPERATURE = 0;
 const MAX_TOKENS  = 1024;
 
+// Static system prompt required by @sap-ai-sdk/orchestration v2 when sending
+// per-turn user prompts via messagesHistory (leaving prompt.template empty
+// throws "Either a prompt template or messages must be defined.").
+const SYSTEM_PROMPT =
+  'You are an assistant for the SAP Developers Portal MCP server. ' +
+  'Choose the single most appropriate tool to fulfill the user request.';
+
 const LOCAL_BASE    = process.env.MCP_LLM_UX_BASE ?? 'http://localhost:4004';
 const PROMPTS_FILE  = path.join(__dir, 'prompts.yaml');
 const BASELINE_FILE = path.join(__dir, 'baseline.json');
@@ -123,16 +130,81 @@ function toOrchestrationTool(t) {
 }
 
 /**
+ * Build the @sap-ai-sdk/orchestration v2 module config for tool-routing checks.
+ * Includes a static system `template` so single-turn prompts passed in
+ * `messagesHistory` satisfy the SDK's non-empty template/messages invariant.
+ */
+export function buildOrchestrationConfig({ model = MODEL, tools }) {
+  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(model).trim());
+  return {
+    promptTemplating: {
+      model: {
+        name: model,
+        params: {
+          max_tokens: MAX_TOKENS,
+          ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
+        },
+      },
+      prompt: {
+        template: [{ role: 'system', content: SYSTEM_PROMPT }],
+        tools,
+      },
+    },
+  };
+}
+
+export function buildChatCompletionRequest(prompt) {
+  return {
+    messagesHistory: [{ role: 'user', content: prompt }],
+  };
+}
+
+/**
  * Ask the model to pick one tool for a single prompt. Returns the picked tool
  * name, or null if the model called no tool (or the call failed upstream).
  */
 async function pickTool({ client, prompt }) {
-  const response = await client.chatCompletion({
-    messagesHistory: [{ role: 'user', content: prompt }],
-  });
+  const response = await client.chatCompletion(buildChatCompletionRequest(prompt));
   const toolCalls = response.getToolCalls?.();
   if (!Array.isArray(toolCalls) || toolCalls.length === 0) return null;
   return toolCalls[0]?.function?.name ?? null;
+}
+
+/**
+ * Decide the runner's verdict without writing files or calling process.exit.
+ * Prevents a total LLM-transport outage (every prompt threw) from silently
+ * re-seeding baseline.json with 0% accuracy and exiting green.
+ */
+export function evaluateRunOutcome({ accuracy, llmErrors, totalPrompts, model, baseline }) {
+  if (totalPrompts > 0 && llmErrors >= totalPrompts) {
+    return {
+      action: 'error',
+      exitCode: 2,
+      reason: `All ${llmErrors}/${totalPrompts} LLM calls failed — refusing to seed or pass on transport/SDK errors.`,
+    };
+  }
+  if (!baseline) {
+    return { action: 'seed', exitCode: 0, reason: 'No existing baseline.json — seeding.' };
+  }
+  if (baseline.model !== model) {
+    return {
+      action: 'seed',
+      exitCode: 0,
+      reason: `Baseline model (${baseline.model}) differs from current model (${model}) — re-seeding.`,
+    };
+  }
+  if (!(baseline.accuracy > 0)) {
+    return {
+      action: 'seed',
+      exitCode: 0,
+      reason: 'Baseline accuracy is 0 (seed) — re-seeding with the first real run.',
+    };
+  }
+  const threshold = baseline.accuracy - 0.05;
+  if (accuracy < threshold) {
+    return { action: 'regress', exitCode: 1, threshold };
+  }
+  return { action: 'pass', exitCode: 0, threshold };
 }
 
 function seedBaseline(accuracy, results) {
@@ -173,20 +245,8 @@ async function run() {
 
   // One client for the whole run. Auto tool_choice (unset) — the model picks
   // freely among all tools, which is the routing behaviour we measure.
-  const supportsTemp = !/^(gpt-[56]|o[134])(?:[-.]|$)/i.test(String(MODEL).trim());
   const client = new OrchestrationClient(
-    {
-      promptTemplating: {
-        model: {
-          name: MODEL,
-          params: {
-            max_tokens:  MAX_TOKENS,
-            ...(supportsTemp ? { temperature: TEMPERATURE } : {}),
-          },
-        },
-        prompt: { tools },
-      },
-    },
+    buildOrchestrationConfig({ model: MODEL, tools }),
     { deploymentId }
   );
 
@@ -194,12 +254,14 @@ async function run() {
 
   const results = {};
   let correct = 0;
+  let llmErrors = 0;
 
   for (const p of prompts) {
     let pickedTool = null;
     try {
       pickedTool = await pickTool({ client, prompt: p.prompt });
     } catch (e) {
+      llmErrors++;
       console.warn(`  [${p.id}] LLM call failed: ${e.message}`);
     }
     const isCorrect = pickedTool === p.expectedTool;
@@ -219,33 +281,30 @@ async function run() {
 
   // ─── Baseline handling ────────────────────────────────────────────────────
 
-  if (!fs.existsSync(BASELINE_FILE)) {
+  const baseline = fs.existsSync(BASELINE_FILE)
+    ? JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8'))
+    : null;
+
+  const outcome = evaluateRunOutcome({
+    accuracy,
+    llmErrors,
+    totalPrompts: prompts.length,
+    model: MODEL,
+    baseline,
+  });
+
+  if (outcome.action === 'error') {
+    console.error(`\nERROR: ${outcome.reason}`);
+    process.exit(outcome.exitCode);
+  }
+
+  if (outcome.action === 'seed') {
+    console.log(outcome.reason);
     seedBaseline(accuracy, results);
     process.exit(0);
   }
 
-  const baseline = JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8'));
-
-  // Re-seed (never gate) when the baseline is not comparable to this run:
-  //   - model changed: a cross-model regression comparison is meaningless.
-  //   - accuracy==0:  the committed seed ships accuracy=0; the first real run
-  //                   must overwrite it before the gate can ever fire.
-  if (baseline.model !== MODEL) {
-    console.log(
-      `Baseline model (${baseline.model}) differs from current model (${MODEL}) — re-seeding.`
-    );
-    seedBaseline(accuracy, results);
-    process.exit(0);
-  }
-  if (!(baseline.accuracy > 0)) {
-    console.log('Baseline accuracy is 0 (seed) — re-seeding with the first real run.');
-    seedBaseline(accuracy, results);
-    process.exit(0);
-  }
-
-  const threshold = baseline.accuracy - 0.05;
-
-  if (accuracy < threshold) {
+  if (outcome.action === 'regress') {
     console.error(
       `\nREGRESSION: accuracy ${(accuracy * 100).toFixed(1)}% ` +
       `< baseline ${(baseline.accuracy * 100).toFixed(1)}% - 5pp threshold`
@@ -261,8 +320,11 @@ async function run() {
 
   console.log(
     `Accuracy within threshold (baseline: ${(baseline.accuracy * 100).toFixed(1)}%, ` +
-    `threshold: ${(threshold * 100).toFixed(1)}%). OK.`
+    `threshold: ${(outcome.threshold * 100).toFixed(1)}%). OK.`
   );
 }
 
-run().catch(e => { console.error(e); process.exit(2); });
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  run().catch(e => { console.error(e); process.exit(2); });
+}

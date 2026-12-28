@@ -4,13 +4,18 @@
 // default export and shared across VUs (immutable in workers).
 
 import http from 'k6/http';
+import { withAgentHeaders } from './http.js';
 import { extractTutorialSlugs, extractAdvocateSlugs } from './slug-parsers.js';
 
 export default function fetchSlugs(srvUrl) {
-  const res = http.get(`${srvUrl}/build/catalog`, {
-    tags: { endpoint: 'setup-catalog' },
-    timeout: '30s',
-  });
+  const catalogUrl = `${srvUrl}/build/catalog`;
+  const res = http.get(
+    catalogUrl,
+    withAgentHeaders(catalogUrl, 'GET', {
+      tags: { endpoint: 'setup-catalog' },
+      timeout: '30s',
+    }),
+  );
   if (res.status !== 200) {
     throw new Error(
       `setup: /build/catalog returned ${res.status} — cannot resolve slugs`,
@@ -22,10 +27,14 @@ export default function fetchSlugs(srvUrl) {
   // (which return 404 at /tutorials/<slug>/) don't trip the <1% error ceiling.
   // Fail-open to the raw catalog list if /content/hashes is unreachable.
   let hashesBody = null;
-  const hashesRes = http.get(`${srvUrl}/content/hashes`, {
-    tags: { endpoint: 'setup-hashes' },
-    timeout: '30s',
-  });
+  const hashesUrl = `${srvUrl}/content/hashes`;
+  const hashesRes = http.get(
+    hashesUrl,
+    withAgentHeaders(hashesUrl, 'GET', {
+      tags: { endpoint: 'setup-hashes' },
+      timeout: '30s',
+    }),
+  );
   if (hashesRes.status === 200) {
     hashesBody = hashesRes.json();
   } else {
@@ -42,10 +51,14 @@ export default function fetchSlugs(srvUrl) {
   }
 
   // Advocates list — separate endpoint, one lookup.
-  const advRes = http.get(`${srvUrl}/api/advocates`, {
-    tags: { endpoint: 'setup-advocates' },
-    timeout: '30s',
-  });
+  const advUrl = `${srvUrl}/api/advocates`;
+  const advRes = http.get(
+    advUrl,
+    withAgentHeaders(advUrl, 'GET', {
+      tags: { endpoint: 'setup-advocates' },
+      timeout: '30s',
+    }),
+  );
   const advocateSlugs =
     advRes.status === 200 ? extractAdvocateSlugs(advRes.json()) : [];
   // Advocates being empty is a warning, not fatal — the /api/advocates/:slug/photo
