@@ -1243,8 +1243,11 @@ describe('security(#3608) — self-contained consent HTML & strict security head
     expect(res.body).toContain(`action="${consent.CONSENT_PATH}"`)
 
     expect(res.headers['Content-Security-Policy']).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
     )
+    // Regression guard: `form-action 'self'` causes Chromium/Edge to block the 302
+    // redirect from POST /mcp-oauth/consent to IAS and loopback/vscode callbacks.
+    expect(res.headers['Content-Security-Policy']).not.toContain('form-action')
     expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
     expect(res.headers['Cache-Control']).toBe('no-store, private')
     expect(res.headers['Pragma']).toBe('no-cache')
