@@ -25,6 +25,7 @@ const { gitHubOidcShimHandler } = require('./lib/github-oidc-shim')
 const { mcpManifestHandler } = require('./lib/well-known-mcp-manifest')
 const { mcpAuthChallengeHandler } = require('./lib/mcp-auth-challenge')
 const { mcpConsentHandler } = require('./lib/mcp-consent')
+const { createAbapAdtProxyHandler } = require('./lib/abap-adt-proxy')
 const sapDefaultOAuth = require('./lib/sap-default-oauth')
 const { securityTxtHandler } = require('./lib/security-txt')
 const { sitemapIndexRedirectHandler } = require('./lib/sitemap-index-redirect')
@@ -530,12 +531,15 @@ function proxyHandler(req, res, next) {
   req.pipe(proxyReq)
 }
 
+const abapAdtProxyHandler = createAbapAdtProxyHandler()
+
 const ar = approuter()
 ar.start({
   extensions: [
     {
       insertMiddleware: {
         first: [
+          { path: '/', handler: abapAdtProxyHandler },
           { path: '/', handler: sapDefaultOAuth.publicHandler },
           { path: '/', handler: wellKnownOAuthHandler },
           { path: '/', handler: gitHubOidcShimHandler },
