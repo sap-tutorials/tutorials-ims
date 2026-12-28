@@ -1,0 +1,23 @@
+{{- /*
+  tut-playground — renders a runnable client-side ABAP Cloud & CDS WebAssembly playground.
+  Emitted by expandDirectives when a :::playground container directive is expanded.
+  Decodes escapeShortcodeParam entities via htmlUnescape, embeds a script-safe JSON
+  manifest (`<` escaped as `\u003c`), and renders a static `<pre><code>` fallback that
+  `abap-playground-embed.ts` upgrades lazily on interaction.
+*/ -}}
+{{- $filesRaw := .Get "files" | htmlUnescape | replaceRE "\r" "" -}}
+{{- $title := .Get "title" | default "ABAP Cloud & CDS Playground" | htmlUnescape -}}
+{{- $entity := .Get "entity" | default "" | htmlUnescape -}}
+{{- $unit := .Get "unit" | default "false" | htmlUnescape -}}
+{{- $safeJson := replace $filesRaw "<" "\\u003c" -}}
+{{- $parsedFiles := slice -}}
+{{- with $filesRaw -}}{{- $parsedFiles = transform.Unmarshal . -}}{{- end -}}
+<div class="tut-abap-playground" data-abap-playground data-title="{{ $title }}"{{ if ne $entity "" }} data-entity="{{ $entity }}"{{ end }}{{ if eq $unit "true" }} data-unit="true"{{ end }}>
+  <script type="application/json" class="tut-abap-playground-files">{{ $safeJson | safeJS }}</script>
+  <div class="tut-abap-playground__fallback">
+    {{- range $parsedFiles -}}
+    <pre class="tut-abap-playground__pre"><code data-file="{{ .name }}">{{ .content }}</code></pre>
+    {{- end -}}
+  </div>
+  {{- with .Inner }}{{ . }}{{ end -}}
+</div>

@@ -168,6 +168,18 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/abap-playground/?(\\?.*)?$",
+      "target": "/abap-playground-ui/index.html$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
+      "source": "^/abap-playground-ui/(.*)$",
+      "target": "/abap-playground-ui/$1",
+      "localDir": "static",
+      "authenticationType": "none"
+    },
+    {
       "source": "^/homepage-editor/?(\\?.*)?$",
       "target": "/homepage-editor-ui/index.html$1",
       "localDir": "static",

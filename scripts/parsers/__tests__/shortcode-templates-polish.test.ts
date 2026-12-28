@@ -33,6 +33,7 @@ describe('tut-*.html shortcode entity decoding & inline whitespace', () => {
     'tut-spoiler',
     'tut-qa-only',
     'tut-walkthrough',
+    'tut-playground',
     'tut-echo',
   ]
 

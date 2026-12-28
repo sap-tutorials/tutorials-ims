@@ -133,6 +133,12 @@ build-parameters:
         - rm -rf approuter/static/prompt-optimizer-ui
         - mkdir -p approuter/static/prompt-optimizer-ui
         - cp -r app/prompt-optimizer/dist/. approuter/static/prompt-optimizer-ui/
+        # ABAP Cloud & CDS Playground — standalone React 19 + UI5 Web Components + Vite 6 + WASM SPA, base '/abap-playground-ui/'.
+        - npm --prefix app/abap-playground install --no-audit --no-fund
+        - npm --prefix app/abap-playground run build
+        - rm -rf approuter/static/abap-playground-ui
+        - mkdir -p approuter/static/abap-playground-ui
+        - cp -r app/abap-playground/dist/. approuter/static/abap-playground-ui/
         # Data Inspector UI (#999) — bundled inside @cap-js/data-inspector's
         # node_modules. Rewrite the UI5 bootstrap CDN in index.html from
         # sapui5.hana.ondemand.com (plugin default) to ui5.sap.com — the
