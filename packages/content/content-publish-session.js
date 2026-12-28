@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { acquireLock, releaseLock } from '@tutorials/core/jobs/job-lock.js';
+import { acquireLock, releaseLock, verifyOrRenewLock } from '@tutorials/core/jobs/job-lock.js';
 import { getNextLegacyId } from '@tutorials/core/legacy-id.js';
 import { toBuffer } from '@tutorials/core/buffers.js';
 import * as metrics from '@tutorials/core/metrics.js';
@@ -153,6 +153,12 @@ export function createSessionHelpers({ namespace }) {
 
   async function findActiveSession(sessionId) {
     const { ContentManifest } = cds.entities(namespace);
+    const lockCheck = await verifyOrRenewLock(LOCK_NAME, sessionId, LOCK_DURATION_MS, namespace);
+    if (!lockCheck.ok) {
+      const err = new Error(`Publish session ${sessionId} lost lock ownership`);
+      err.statusCode = 409;
+      throw err;
+    }
     const row = await SELECT.one.from(ContentManifest).where({ sessionId, status: 'PUBLISHING' });
     if (!row) {
       const err = new Error(`No PUBLISHING session for sessionId ${sessionId}`);
@@ -170,17 +176,13 @@ export function createSessionHelpers({ namespace }) {
     const slugs = Object.keys(files);
 
     // Public-namespace -Contribution guard. QA/working repos (owner/name ending
-    // in "-Contribution") must never be published into the PUBLIC content
-    // namespace. The QA channel (namespace com.sap.developers.ims.qa) is a
-    // legitimate home for -Contribution content, so the guard is dormant there.
-    // Fail-safe: a slug with null/absent/empty sourceRepo is NOT blocked — only
-    // positively-identified -Contribution repos are skipped. Blocked slugs are
-    // excluded from this write; existing rows are left untouched (no eviction).
+    // in "-Contribution", case-insensitive) must never be published into the PUBLIC content
+    // namespace.
     const isPublicNamespace = namespace === 'com.sap.developers.ims';
     const blockedContributionSlugs = isPublicNamespace
       ? slugs.filter((s) => {
           const repo = sourceRepos[s];
-          return typeof repo === 'string' && repo.endsWith('-Contribution');
+          return typeof repo === 'string' && /[-_]contribution$/i.test(repo.trim());
         })
       : [];
     const blockedSet = new Set(blockedContributionSlugs);
@@ -528,6 +530,34 @@ export function createSessionHelpers({ namespace }) {
       throw err;
     }
 
+    // [#NEW-03] Fence stale lease-holders and atomically claim PUBLISHING -> COMMITTING
+    // so neither duplicate commit requests, late appends, nor the 5-min watchdog can race.
+    const lockCheck = await verifyOrRenewLock(LOCK_NAME, sessionId, LOCK_DURATION_MS, namespace);
+    if (!lockCheck.ok) {
+      const err = new Error(`Publish session ${sessionId} lost lock ownership`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const claimed = await UPDATE(ContentManifest)
+      .where({ sessionId, status: 'PUBLISHING' })
+      .set({ status: 'COMMITTING', lastAppendAt: new Date().toISOString() });
+    if (!claimed) {
+      const latest = await SELECT.one.from(ContentManifest).where({ sessionId });
+      if (latest?.status === 'ACTIVE') {
+        return {
+          version: latest.version,
+          fileCount: latest.fileCount,
+          totalSizeBytes: latest.totalSizeBytes,
+          durationMs: latest.publishDurationMs || 0,
+          freshSlugs: [],
+          alreadyActive: true,
+        };
+      }
+      const err = new Error(`Cannot commit session in status ${latest?.status ?? 'UNKNOWN'}`);
+      err.statusCode = 409;
+      throw err;
+    }
+
     const startTime = Date.now();
     const newVersion = existing.version;
 
@@ -623,8 +653,8 @@ export function createSessionHelpers({ namespace }) {
       .set({ status: 'SUPERSEDED' });
 
     const durationMs = Date.now() - startTime;
-    await UPDATE(ContentManifest)
-      .where({ sessionId })
+    const activated = await UPDATE(ContentManifest)
+      .where({ sessionId, status: 'COMMITTING' })
       .set({
         status: 'ACTIVE',
         fileCount: freshCount + carriedForward,
@@ -642,6 +672,11 @@ export function createSessionHelpers({ namespace }) {
         // on the next publish, which is the safe degrade.
         conceptPhaseToken: conceptPhaseToken ?? null
       });
+    if (!activated) {
+      const err = new Error(`Publish session ${sessionId} was invalidated before final activation`);
+      err.statusCode = 409;
+      throw err;
+    }
 
     await releaseLock(LOCK_NAME, sessionId, namespace).catch(() => {});
 

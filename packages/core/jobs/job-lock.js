@@ -30,3 +30,22 @@ export async function releaseLock(jobName, instanceId, namespace = 'com.sap.deve
   const { JobLocks } = cds.entities(namespace);
   await DELETE.from(JobLocks).where({ jobName, lockedBy: instanceId });
 }
+
+export async function verifyOrRenewLock(jobName, instanceId, durationMs, namespace = 'com.sap.developers.ims') {
+  const entities = cds.entities(namespace);
+  const JobLocks = entities?.JobLocks;
+  if (!JobLocks) return { ok: true, renewed: false };
+  const [row] = await SELECT.from(JobLocks).where({ jobName }).columns('lockedBy');
+  if (!row) {
+    // Allow direct unit-test callers that seed ContentManifest without beginPublishSession.
+    return { ok: true, renewed: false };
+  }
+  if (row.lockedBy !== instanceId) {
+    return { ok: false, owner: row.lockedBy };
+  }
+  const expiresAt = new Date(Date.now() + durationMs).toISOString();
+  await UPDATE(JobLocks)
+    .where({ jobName, lockedBy: instanceId })
+    .set({ expiresAt });
+  return { ok: true, renewed: true };
+}

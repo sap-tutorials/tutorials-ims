@@ -305,6 +305,8 @@ export async function resolveUser(user, db) {
     let principal = null;
     try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed */ }
     if (!isSapDefaultPrincipal(principal) || principal.principalId !== canonicalSapId) canonicalSapId = null;
+  } else if (canonicalSapId && user?.authInfo?.token?.payload?.origin && user.authInfo.token.payload.origin !== 'sap.default') {
+    canonicalSapId = null;
   }
   if (canonicalSapId) {
     const row = await run(SELECT.one.from(Users).where({ sapId: canonicalSapId }));
@@ -654,8 +656,14 @@ export async function refreshUserPicture(user) {
  * @returns {Promise<object | null>} the Users row, or null if anonymous /
  *   unprovisionable.
  */
+function isClientCredentialsToken(user) {
+  const payload = user?.authInfo?.token?.getPayload?.() ?? user?.authInfo?.token?.payload;
+  return payload?.grant_type === 'client_credentials';
+}
+
 export async function provisionDbUser(user, columns) {
   if (!user || !user.id || user.id === 'anonymous') return null;
+  if (isClientCredentialsToken(user)) return null;
   if (usesPrincipalRegistry(user)) {
     const owner = (requestPrincipalBinding(user) || await ensurePrincipalUser(user)).owner;
     return columns?.length ? Object.fromEntries(columns.map(key => [key, owner[key]])) : owner;
@@ -681,7 +689,14 @@ export async function provisionDbUser(user, columns) {
   // Create: brand-new identity. Only mint when the token carries a usable
   // identity (email or a name) — never an empty-profile row.
   const sapId = resolveUserSapId(user);
-  const canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
+  let canonicalSapId = sapId && !SCIM_UUID_RE.test(sapId) && !sapId.includes('@') ? sapId : null;
+  if (canonicalSapId && hasSdkIdentity(user)) {
+    let principal = null;
+    try { principal = verifiedPrincipalFromUser(user); } catch { /* fail closed */ }
+    if (!isSapDefaultPrincipal(principal) || principal.principalId !== canonicalSapId) canonicalSapId = null;
+  } else if (canonicalSapId && user?.authInfo?.token?.payload?.origin && user.authInfo.token.payload.origin !== 'sap.default') {
+    canonicalSapId = null;
+  }
   const claimFirstName = user.attr?.given_name || user.attr?.givenName;
   const claimLastName  = user.attr?.family_name || user.attr?.familyName;
   const claimEmail     = emailFromUser(user);
@@ -718,16 +733,23 @@ export async function provisionDbUser(user, columns) {
   const ghNew = githubIdentityFromUser(user);
   if (ghNew) await linkGithubIdentity(newId, ghNew);
   // If a concurrent racer already minted the row (the INSERT above was caught
-  // as a duplicate / no-op), re-resolve by trusted email so we return the
-  // surviving row rather than a phantom newId. (#2651)
+  // as a duplicate / no-op), re-resolve via the verified tiered resolver (#3306 / A-02:
+  // never fall back to unverified cross-provider email matching).
   let finalId = newId;
   const minted = await SELECT.one.from(Users).where({ ID: newId });
   if (!minted) {
-    const te = tokenEmail(user);
-    const surv = te ? pickCanonicalRow(
-      ((await SELECT.from(Users).where`lower(email) = ${te}`) ?? [])
-        .filter((r) => r.email && !NOREPLY_GITHUB_RE.test(r.email))) : null;
-    if (surv) finalId = surv.ID;
+    const survByLink = await resolveUser(user);
+    if (survByLink) {
+      finalId = survByLink.ID;
+    } else if (user?.authInfo?.token?.payload?.email_verified !== false) {
+      const te = tokenEmail(user);
+      const surv = te ? pickCanonicalRow(
+        ((await SELECT.from(Users).where`lower(email) = ${te}`) ?? [])
+          .filter((r) => r.email && !NOREPLY_GITHUB_RE.test(r.email))) : null;
+      if (surv) finalId = surv.ID;
+    } else {
+      return null;
+    }
   }
   const q = SELECT.one.from(Users).where({ ID: finalId });
   return (columns && columns.length) ? await q.columns(...columns) : await q;
@@ -782,41 +804,34 @@ export async function resolveDbUserScoped(req, columns) {
  * @param {{sapId?: string|null}} opts
  * @param {string[]} [columns]
  */
-export async function getOrProvisionDbUser(req, { sapId } = {}, columns) {
+export async function getOrProvisionDbUser(req, { sapId, ignoreRequestToken = false } = {}, columns) {
   const user = req?.user;
-  if (usesPrincipalRegistry(user)) return provisionDbUser(user, columns);
-  // #2738: honor the before('*') pin FIRST. A PAT req.user (mcp-pat-middleware.js)
-  // pins the exact attr.dbUserId but has NO iss/sub and, for a migrated user, a
-  // NULL sapId → hasToken is false and the sapId fallback below would mint a
-  // spurious sapId=<email-shaped user.id> Users row instead of resolving the
-  // pinned one. Resolve by the pinned PK first (mirrors resolveDbUser's fast-path).
-  if (user?.attr?.dbUserId) {
-    const { Users } = cds.entities('com.sap.developers.ims');
-    // Thread the request tx when present; fall back to ambient when req.tx is
-    // absent (unit-test synthetic req / MCP path) — mirrors resolveDbUserScoped
-    // and avoids the single-connection SQLite deadlock cds.tx(req) would cause.
-    const db = req?.tx ? cds.tx(req) : undefined;
-    let sel = SELECT.one.from(Users).where({ ID: user.attr.dbUserId });
-    if (columns && columns.length) sel = sel.columns(...columns);
-    const pinned = db ? await db.run(sel) : await sel;
-    if (pinned) return pinned;
-    // Pin set but row gone (deleted mid-request): fall through to tiered/sapId.
+  if (!ignoreRequestToken && !isClientCredentialsToken(user)) {
+    if (usesPrincipalRegistry(user)) return provisionDbUser(user, columns);
+    // #2738: honor the before('*') pin FIRST. A PAT req.user (mcp-pat-middleware.js)
+    // pins the exact attr.dbUserId but has NO iss/sub and, for a migrated user, a
+    // NULL sapId → hasToken is false and the sapId fallback below would mint a
+    // spurious sapId=<email-shaped user.id> Users row instead of resolving the
+    // pinned one. Resolve by the pinned PK first (mirrors resolveDbUser's fast-path).
+    if (user?.attr?.dbUserId) {
+      const { Users } = cds.entities('com.sap.developers.ims');
+      const db = req?.tx ? cds.tx(req) : undefined;
+      let sel = SELECT.one.from(Users).where({ ID: user.attr.dbUserId });
+      if (columns && columns.length) sel = sel.columns(...columns);
+      const pinned = db ? await db.run(sel) : await sel;
+      if (pinned) return pinned;
+    }
+    const hasToken = !!issuerSubjectFromUser(user)
+      || (user?.attr && (user.attr.email || user.attr.given_name || user.attr.family_name));
+    if (hasToken) {
+      const row = await provisionDbUser(user, columns);
+      if (row) return row;
+    }
   }
-  // Browser/IAS token present → tiered provision (handles null-sapId correctly).
-  // Use iss+sub (OIDC), attr.email (XS token attribute), or name attrs as the
-  // signal. Do NOT use emailFromUser's user.id fallback — basic-auth test users
-  // also have email-shaped user.id values, which would falsely trigger this path
-  // for legacy sapId-keyed test rows (e.g. the #1614 overflow regression test).
-  const hasToken = !!issuerSubjectFromUser(user)
-    || (user?.attr && (user.attr.email || user.attr.given_name || user.attr.family_name));
-  if (hasToken) {
-    const row = await provisionDbUser(user, columns);
-    if (row) return row;
-  }
-  // Token-less MCP path: resolve/mint by sapId (unchanged legacy behavior).
+  // Token-less / technical-delegated MCP *For path: resolve/mint by sapId.
   if (!sapId) return null;
   const { Users } = cds.entities('com.sap.developers.ims');
-  const db = cds.tx(req);
+  const db = req?.tx ? cds.tx(req) : await cds.connect.to('db');
   let row = await db.run(SELECT.one.from(Users).where({ sapId }));
   if (!row) {
     const newId = cds.utils.uuid();

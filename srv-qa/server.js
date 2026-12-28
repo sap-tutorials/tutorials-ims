@@ -12,6 +12,27 @@ import { renderPreview, errorHtml } from './preview-renderer.js';
 cds.on('bootstrap', (app) => {
   app.disable('x-powered-by');
 
+  // [#MED-11] Enforce #3306 sap.default privileged-role stripping and principal
+  // policy on all srv-qa CAP protocols (e.g. SearchService at /search), matching
+  // srv/server.js. Custom Express content routes continue using requireXsuaaScope.
+  if (cds.middlewares?.add) {
+    let _coreModPromise = null;
+    const loadCorePrincipal = () => {
+      if (!_coreModPromise) {
+        _coreModPromise = import('@tutorials/core/principal-policy.js')
+          .catch(() => import('./lib/_shared/core.bundle.mjs'));
+      }
+      return _coreModPromise;
+    };
+    cds.middlewares.add((req, res, next) => {
+      const user = cds.context?.user;
+      if (!user || user._is_anonymous) return next();
+      return loadCorePrincipal()
+        .then((core) => core.principalPolicyMiddleware(req, res, next))
+        .catch(next);
+    }, { after: 'auth' });
+  }
+
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', channel: 'qa' }));
   // #2975 readiness gate: the MTA sets srv-qa's CF startup health check to
   // http /health/ready (parity with tutorials-srv). srv-qa has NO scheduler,

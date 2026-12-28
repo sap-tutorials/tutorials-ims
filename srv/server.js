@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { principalPolicyMiddleware, principalAuthMiddleware } from './lib/principal-policy.js';
+import { registerAssociationBoundaryGuards } from './lib/cqn-association-boundary-guard.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -37,7 +38,7 @@ import { decideHandler } from './lib/branch/decide.js';
 import { getTagLabelMap } from './lib/tag-label-map.js';
 import { myProgressHandler } from './lib/my-progress-handler.js';
 import { basicAuthMiddleware } from './lib/tech-user-auth.js';
-import { contentAuthMiddleware, publishHandler, serveHandler, markdownServeHandler, pageServeHandler, authorServeHandler, advocateServeHandler, hashesHandler, sourceHashesHandler, excludedSlugsHandler, navHandler, preReleaseNavHandler, rollbackHandler, orphanPurgeHandler, invalidateRenderCache, beginHandler, appendHandler, commitHandler, abortHandler, pipelineLogFailureHandler, quarantineIngestHandler, snippetDepsHandler } from './lib/content-store.js';
+import { contentAuthMiddleware, contentStagingOrPublishAuthMiddleware, publishHandler, serveHandler, markdownServeHandler, pageServeHandler, authorServeHandler, advocateServeHandler, hashesHandler, sourceHashesHandler, excludedSlugsHandler, navHandler, preReleaseNavHandler, rollbackHandler, orphanPurgeHandler, invalidateRenderCache, beginHandler, appendHandler, commitHandler, abortHandler, pipelineLogFailureHandler, quarantineIngestHandler, snippetDepsHandler } from './lib/content-store.js';
 import { recordPublishMonitorEvent } from './lib/publish-monitor.js';
 import { imageSourceHandler } from './lib/image-source-handler.js';
 import { imageIngestHandler } from './lib/image-ingest-handler.js';
@@ -1238,17 +1239,15 @@ cds.on('bootstrap', (app) => {
   app.post('/content/rollback', contentAuthMiddleware, express.json({ limit: '64kb' }), rollbackHandler);
   // Issue #orphan-purge — CI-only batched soft-delete. Same auth as /content/publish.
   app.post('/content/orphan-purge', contentAuthMiddleware, express.json({ limit: '1mb' }), orphanPurgeHandler);
-  app.post('/content/code-check-specs', contentAuthMiddleware, express.json({ limit: '5mb' }), codeCheckSpecPublishHandler);
+  app.post('/content/code-check-specs', contentStagingOrPublishAuthMiddleware, express.json({ limit: '5mb' }), codeCheckSpecPublishHandler);
   app.post('/content/assert-specs', contentAuthMiddleware, express.json({ limit: '5mb' }), assertSpecPublishHandler);
 
   // Validate-answer specs publish endpoint (issue #209). Now uses
-  // contentAuthMiddleware (#242) for symmetry with /content/code-check-specs
-  // and /content/publish: 503 "Content API not configured" when
-  // CONTENT_API_KEY is unset, 401 missing/403 wrong key, timing-safe.
-  // REPLACE-per-slug semantics: each call clears and re-inserts the slug's
-  // ValidateAnswerSpecs rows in one transaction.
+  // contentStagingOrPublishAuthMiddleware for symmetry with /content/code-check-specs
+  // and /content/publish-validation-rules: staging keys may ONLY write stageOnly:true
+  // for slugs owned by their repository; full publish requires CONTENT_API_KEY.
   app.post('/content/validate-answer-specs',
-    contentAuthMiddleware,
+    contentStagingOrPublishAuthMiddleware,
     express.json({ limit: '5mb' }),
     publishValidateAnswerSpecs
   );
@@ -1271,9 +1270,9 @@ cds.on('bootstrap', (app) => {
   );
 
   // REPLACE-per-slug handler for TutorialValidationRules (WS3 #task-13).
-  // Same auth guard and body parser shape as publish-contributors.
+  // Staging keys may ONLY write stageOnly:true for slugs owned by their repository.
   app.post('/content/publish-validation-rules',
-    contentAuthMiddleware,
+    contentStagingOrPublishAuthMiddleware,
     express.json({ limit: '4mb' }),
     publishValidationRules
   );
@@ -1292,7 +1291,7 @@ cds.on('bootstrap', (app) => {
     publishValidationRulesBulk
   );
 
-  // [#3483] Staged single-repo rules.vr management (CONTENT_API_KEY protected):
+  // [#3483] Staged single-repo rules.vr management:
   //   - GET  /content/staged-rules-vr-slugs  — lets publish-content.ts promote
   //     staged answers even when HTML/source hashes didn't change (#672).
   //   - DELETE /content/staged-rules-vr/:slug — lets tutorial-pr.yml discard
@@ -1302,7 +1301,7 @@ cds.on('bootstrap', (app) => {
     stagedRulesVrSlugsHandler
   );
   app.delete('/content/staged-rules-vr/:slug',
-    contentAuthMiddleware,
+    contentStagingOrPublishAuthMiddleware,
     discardStagedRulesVrHandler
   );
 
@@ -1505,24 +1504,46 @@ cds.on('bootstrap', (app) => {
     next();
   });
 
-  // /mcp-admin/* (OAuth tier, admin tools) → /mcp/admin/* rewrite (Phase 3 WS2 #1106).
-  // Mirrors /mcp-auth above. The approuter gates /mcp-admin/* with authenticationType:'xsuaa'
-  // + scope:'Tutorial.MCP'; per-action @requires (Admin/SuperAdmin/etc.) hides individual
-  // tools at the adapter level. Kill switch: MCP_PHASE3_ENABLED=false or
-  // MCP_ADMIN_TOOLS_ENABLED=false both return 503 before the rewrite so no requests reach
-  // the mount. Docs guarantee: MCP_PHASE3_ENABLED=false → /mcp-admin/* returns 503.
-  app.use(async (req, res, next) => {
-    if (!req.url.startsWith('/mcp-admin/') && req.url !== '/mcp-admin') return next();
+  // [#MED-10] Canonicalize case on MCP / headless-PAT prefixes and MCP service
+  // segment ONLY (preserving OData entity case after /admin-pat/, e.g. /admin-pat/Tutorials).
+  app.use((req, _res, next) => {
+    const qIdx = req.url.indexOf('?');
+    const pathname = qIdx >= 0 ? req.url.slice(0, qIdx) : req.url;
+    const query = qIdx >= 0 ? req.url.slice(qIdx) : '';
+    let rewritten = pathname;
+    const mcpMatch = pathname.match(/^\/(mcp(?:-pat|-admin|-auth)?)(?:\/([^/]+))?(\/.*)?$/i);
+    if (mcpMatch) {
+      const prefix = '/' + mcpMatch[1].toLowerCase();
+      const seg = mcpMatch[2] ? '/' + mcpMatch[2].toLowerCase() : '';
+      const tail = mcpMatch[3] || '';
+      rewritten = prefix + seg + tail;
+    } else if (/^\/admin-pat(?=\/|$)/i.test(pathname)) {
+      rewritten = '/admin-pat' + pathname.slice('/admin-pat'.length);
+    } else if (/^\/graphql-pat$/i.test(pathname)) {
+      rewritten = '/graphql-pat';
+    }
+    if (rewritten !== pathname) {
+      req.url = rewritten + query;
+      if (req.originalUrl) req.originalUrl = req.url;
+    }
+    next();
+  });
+
+  async function enforceMcpAdminGate(req, res) {
     const f = mcpFlags();
-    if (f.phase3 === false || f.adminTools === false) { return res.status(503).send('Phase 3 admin MCP disabled'); }
+    if (f.phase3 === false || f.adminTools === false) {
+      res.status(503).send('Phase 3 admin MCP disabled');
+      return false;
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
       if (secFetchSite === 'cross-site') {
-        return res.status(403).json({
+        res.status(403).json({
           jsonrpc: '2.0',
           error: { code: -32003, message: 'Forbidden: cross-site request rejected.' },
           id: null,
         });
+        return false;
       }
       const origin = req.headers.origin;
       if (origin !== undefined) {
@@ -1541,18 +1562,32 @@ cds.on('bootstrap', (app) => {
             String(allowedCorsOrigins || '').split(',').map((s) => s.trim()).filter(Boolean),
           );
           if (!allowed.has(origin)) {
-            return res.status(403).json({
+            res.status(403).json({
               jsonrpc: '2.0',
               error: { code: -32003, message: 'Forbidden: untrusted Origin rejected.' },
               id: null,
             });
+            return false;
           }
         }
       }
     }
-    const rest = req.url.slice('/mcp-admin'.length) || '/';
-    req.url = '/mcp/admin' + (rest === '/' ? '' : rest);
-    if (req.originalUrl) req.originalUrl = req.url;
+    return true;
+  }
+
+  // /mcp-admin/* (OAuth tier, admin tools) → /mcp/admin/* rewrite (Phase 3 WS2 #1106).
+  // [#MED-10] Also enforce the same kill-switch & Origin/Sec-Fetch-Site gate directly
+  // on `/mcp/admin` so reaching srv bypassing `/mcp-admin` gets identical protection.
+  app.use(async (req, res, next) => {
+    const isAlias = req.url.startsWith('/mcp-admin/') || req.url.startsWith('/mcp-admin?') || req.url === '/mcp-admin';
+    const isDirectMount = req.url.startsWith('/mcp/admin/') || req.url.startsWith('/mcp/admin?') || req.url === '/mcp/admin';
+    if (!isAlias && !isDirectMount) return next();
+    if (!(await enforceMcpAdminGate(req, res))) return;
+    if (isAlias) {
+      const rest = req.url.slice('/mcp-admin'.length) || '/';
+      req.url = '/mcp/admin' + (rest === '/' ? '' : rest);
+      if (req.originalUrl) req.originalUrl = req.url;
+    }
     next();
   });
 
@@ -2156,6 +2191,7 @@ cds.on('served', async () => {
     });
     globalThis.__feedbackBeforeHookRegistered = true;
   }
+  registerAssociationBoundaryGuards(cds.services);
 
   // Warm the Content Option-B delta flags (ImsConfig-backed) once at boot so the
   // synchronous hot-path getters (isDeltaRead/isDeltaWrite/isDeltaSkipCarryForward

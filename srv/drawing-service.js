@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { randomInt } from 'node:crypto';
 
 export default class DrawingService extends cds.ApplicationService {
 
@@ -106,7 +107,7 @@ export default class DrawingService extends cds.ApplicationService {
         return { winner: null, eligibleCount: 0 };
       }
 
-      const winner = eligible[Math.floor(Math.random() * eligible.length)];
+      const winner = eligible[randomInt(eligible.length)];
       return {
         winner: { displayName: winner.displayName, email: winner.email ?? null },
         eligibleCount: eligible.length

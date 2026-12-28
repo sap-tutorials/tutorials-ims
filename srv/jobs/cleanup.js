@@ -211,9 +211,24 @@ export async function cleanupStuckPublishing(olderThanMinutes = 30, legacyOlderT
     return { reaped: 0 };
   }
 
-  await UPDATE(ContentManifest)
-    .where({ version: { in: stuck.map(r => r.version) } })
-    .set({ status: 'FAILED' });
+  // [#NEW-03] Re-check status = 'PUBLISHING' and the staleness predicate in the
+  // UPDATE itself so a concurrent append heartbeat or COMMITTING/ACTIVE transition
+  // between SELECT and UPDATE can never be overwritten with FAILED.
+  const reapedRows = [];
+  for (const row of stuck) {
+    const updated = row.sessionId
+      ? await UPDATE(ContentManifest)
+          .where`version = ${row.version} and status = 'PUBLISHING' and lastAppendAt < ${sessionCutoff}`
+          .set({ status: 'FAILED' })
+      : await UPDATE(ContentManifest)
+          .where`version = ${row.version} and status = 'PUBLISHING' and sessionId is null and createdAt < ${legacyCutoff}`
+          .set({ status: 'FAILED' });
+    if (updated > 0) reapedRows.push(row);
+  }
+  if (reapedRows.length === 0) {
+    LOG.info('Stuck PUBLISHING candidates progressed concurrently; 0 reaped');
+    return { reaped: 0 };
+  }
 
   // Best-effort lock release — chunked sessions hold the content-publish lock
   // and we want a fresh begin to be able to acquire it without waiting for TTL.
@@ -223,21 +238,21 @@ export async function cleanupStuckPublishing(olderThanMinutes = 30, legacyOlderT
   // lock's owner, so a stale lock only ever cleared via its 30-min TTL.
   try {
     const { releaseLock } = await import('./job-lock.js');
-    for (const row of stuck) {
+    for (const row of reapedRows) {
       if (row.sessionId) {
         await releaseLock('content-publish', row.sessionId, 'com.sap.developers.ims').catch(() => {});
       }
     }
   } catch { /* job-lock unavailable in test contexts is fine */ }
 
-  const chunked = stuck.filter(r => r.sessionId).length;
-  const legacy  = stuck.length - chunked;
-  LOG.info(`Marked ${stuck.length} stuck PUBLISHING manifests as FAILED (chunked: ${chunked} > ${olderThanMinutes}m, legacy: ${legacy} > ${legacyOlderThanMinutes}m)`);
-  const sessionIds = stuck.filter(r => r.sessionId).map(r => r.sessionId);
+  const chunked = reapedRows.filter(r => r.sessionId).length;
+  const legacy  = reapedRows.length - chunked;
+  LOG.info(`Marked ${reapedRows.length} stuck PUBLISHING manifests as FAILED (chunked: ${chunked} > ${olderThanMinutes}m, legacy: ${legacy} > ${legacyOlderThanMinutes}m)`);
+  const sessionIds = reapedRows.filter(r => r.sessionId).map(r => r.sessionId);
 
   // Push-alert on findings (fail-open, DB-gated, no-op when disabled). Sits
   // BESIDE the FAILED-status write + PipelineLog summary — never replaces them.
-  const alert = buildPublishStuckAlert({ reaped: stuck.length, sessionIds });
+  const alert = buildPublishStuckAlert({ reaped: reapedRows.length, sessionIds });
   if (alert) {
     await alerting.raise({
       ...alert,
@@ -246,7 +261,7 @@ export async function cleanupStuckPublishing(olderThanMinutes = 30, legacyOlderT
     });
   }
 
-  return { reaped: stuck.length, sessionIds };
+  return { reaped: reapedRows.length, sessionIds };
 }
 
 export async function pruneOrphanEmbeddings() {

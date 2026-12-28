@@ -4,6 +4,7 @@
 import cds from '@sap/cds';
 import { isFlagEnabled } from './lib/feature-flags/db-flags.js';
 import { checkRateLimit, clientIpFrom } from './lib/rate-limit/shared-limiter.js';
+import { reserveOptimizeQuota } from './lib/prompt-optimizer/quota.js';
 import { resolveDbUser, resolveUserSapId } from './lib/resolve-db-user.js';
 import {
   ANALYZE_RATE_LIMIT_PER_MIN,
@@ -147,13 +148,7 @@ export default class PromptOptimizerService extends cds.ApplicationService {
       }
 
       const sapId = resolveUserSapId(req.user) || uid;
-      const rl = await checkRateLimit({
-        tier: 'auth',
-        clientKey: sapId,
-        routeClass: 'promptOptimizerOptimize',
-        windowMs: 60 * 60 * 1000,
-        max: OPTIMIZE_RATE_LIMIT_PER_HOUR,
-      });
+      const rl = await reserveOptimizeQuota(sapId, OPTIMIZE_RATE_LIMIT_PER_HOUR);
       if (!rl.allowed) {
         return req.reject(429, `AI optimization quota reached (${OPTIMIZE_RATE_LIMIT_PER_HOUR}/hour). Retry after ${rl.retryAfterSec}s.`);
       }
@@ -171,7 +166,10 @@ export default class PromptOptimizerService extends cds.ApplicationService {
       try {
         return await runOptimizePipeline(req.data || {}, { dbUserId });
       } catch (err) {
-        if (err?.status === 400) return req.reject(400, err.message);
+        if (err?.status === 400) {
+          rl.release();
+          return req.reject(400, err.message);
+        }
         throw err;
       }
     });

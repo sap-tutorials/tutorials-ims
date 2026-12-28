@@ -18,6 +18,7 @@ const PER_STEP_LIMIT = { count: 5,  windowMs: 5  * 60 * 1000 };   // 5  / 5 min
 const MAX_ANSWER_BYTES = 5_000;
 const PREFLIGHT_ERROR_REASONS = new Set(['disabled', 'question_missing']);
 
+const MAX_LIMITER_BUCKETS = 5000;
 const userCalls = new Map();
 const stepCalls = new Map();
 
@@ -27,23 +28,53 @@ export function _resetRateLimitForTest() {
   stepCalls.clear();
 }
 
-function overLimit(map, key, now, limit) {
-  const arr = map.get(key) || [];
-  while (arr.length && now - arr[0] > limit.windowMs) arr.shift();
-  map.set(key, arr);
-  return arr.length >= limit.count;
+function pruneBucket(map, key, now, windowMs) {
+  const arr = map.get(key);
+  if (!arr) return null;
+  while (arr.length && now - arr[0].ts > windowMs) arr.shift();
+  if (arr.length === 0) {
+    map.delete(key);
+    return null;
+  }
+  return arr;
 }
 
-function record(map, key, now, windowMs) {
-  const arr = map.get(key) || [];
-  arr.push(now);
-  while (arr.length > 1 && now - arr[0] > windowMs) arr.shift();
-  map.set(key, arr);
+function sweepMap(map, now, windowMs) {
+  for (const k of map.keys()) {
+    pruneBucket(map, k, now, windowMs);
+  }
 }
 
-function rateLimitResponse(res, arr, now, limit) {
-  const oldest = arr[0] ?? now;
-  const retryAfterSec = Math.ceil((limit.windowMs - (now - oldest)) / 1000);
+function tryReserve(map, key, now, limit) {
+  let arr = pruneBucket(map, key, now, limit.windowMs);
+  if (!arr && map.size >= MAX_LIMITER_BUCKETS) {
+    sweepMap(map, now, limit.windowMs);
+    if (map.size >= MAX_LIMITER_BUCKETS) {
+      return { ok: false, oldest: now };
+    }
+  }
+  if (arr && arr.length >= limit.count) {
+    return { ok: false, oldest: arr[0]?.ts ?? now };
+  }
+  const token = Symbol('cg-slot');
+  if (!arr) {
+    arr = [];
+    map.set(key, arr);
+  }
+  arr.push({ ts: now, token });
+  return { ok: true, token };
+}
+
+function releaseSlot(map, key, token) {
+  const arr = map.get(key);
+  if (!arr) return;
+  const idx = arr.findIndex((e) => e.token === token);
+  if (idx >= 0) arr.splice(idx, 1);
+  if (arr.length === 0) map.delete(key);
+}
+
+function rateLimitResponse(res, oldest, now, limit) {
+  const retryAfterSec = Math.ceil((limit.windowMs - (now - (oldest ?? now))) / 1000);
   const safe = Math.max(1, retryAfterSec);
   res.setHeader('Retry-After', String(safe));
   return res.status(429).json({ error: 'rate_limited', retryAfter: safe });
@@ -94,18 +125,25 @@ export function makeChallengeGradeHandler(deps = {}) {
       return res.status(400).json({ error: 'too_long' });
     }
 
-    // 3. Rate-limit checks
+    // 3. Synchronous pre-work quota reservation (#NEW-02 / #MED-13)
     const now = Date.now();
     const uid = user.id;
-    const stepKey = `${uid}|${tutorialSlug.toLowerCase()}|${stepNumber}`;
-    if (overLimit(userCalls, uid, now, PER_USER_LIMIT)) {
-      return rateLimitResponse(res, userCalls.get(uid), now, PER_USER_LIMIT);
+    const stepKey = `${uid}|${tutorialSlug.toLowerCase().slice(0, 160)}|${stepNumber}`;
+    const userSlot = tryReserve(userCalls, uid, now, PER_USER_LIMIT);
+    if (!userSlot.ok) {
+      return rateLimitResponse(res, userSlot.oldest, now, PER_USER_LIMIT);
     }
-    if (overLimit(stepCalls, stepKey, now, PER_STEP_LIMIT)) {
-      return rateLimitResponse(res, stepCalls.get(stepKey), now, PER_STEP_LIMIT);
+    const stepSlot = tryReserve(stepCalls, stepKey, now, PER_STEP_LIMIT);
+    if (!stepSlot.ok) {
+      releaseSlot(userCalls, uid, userSlot.token);
+      return rateLimitResponse(res, stepSlot.oldest, now, PER_STEP_LIMIT);
     }
+    const refundReservation = () => {
+      releaseSlot(userCalls, uid, userSlot.token);
+      releaseSlot(stepCalls, stepKey, stepSlot.token);
+    };
 
-    // 4. Dispatch to core tool (#3614: count every actual LLM invocation)
+    // 4. Dispatch to core tool (#3614: count every actual LLM invocation; #MED-03: pass user)
     let modelInvoked = false;
     const countedCallModel = (...args) => {
       modelInvoked = true;
@@ -115,14 +153,15 @@ export function makeChallengeGradeHandler(deps = {}) {
     try {
       verdict = await dispatchChallengeGrade(
         { tutorialSlug, stepNumber, nodeId, submittedAnswer },
-        { callModel: countedCallModel, loadAnswer, loadGradingContext }
+        { user, callModel: countedCallModel, loadAnswer, loadGradingContext }
       );
-    } catch (err) {
-      if (modelInvoked) {
-        record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
-        record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
-      }
+    } catch {
+      if (!modelInvoked) refundReservation();
       return res.status(500).json({ error: 'internal' });
+    }
+
+    if (!modelInvoked && PREFLIGHT_ERROR_REASONS.has(verdict.errorReason)) {
+      refundReservation();
     }
 
     // 5. Special error outcomes
@@ -130,13 +169,7 @@ export function makeChallengeGradeHandler(deps = {}) {
       return res.status(503).json({ error: 'disabled' });
     }
 
-    // 6. Rate-limit accounting: every LLM invocation counts (#3614)
-    if (modelInvoked || !PREFLIGHT_ERROR_REASONS.has(verdict.errorReason)) {
-      record(userCalls, uid, now, PER_USER_LIMIT.windowMs);
-      record(stepCalls, stepKey, now, PER_STEP_LIMIT.windowMs);
-    }
-
-    // 7. Success
+    // 6. Success
     return res.status(200).json(verdict);
   };
 }

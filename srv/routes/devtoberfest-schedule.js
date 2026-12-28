@@ -434,6 +434,41 @@ async function transcriptHandler(req, res) {
 // @cds.persistence.exists entities are named by the HDI synonym: EXTERNAL_DEVTOBERFEST_SPEAKER.
 // Raw SQL is required to avoid HANA LOB locator expiry when reading a BLOB alongside metadata.
 const SPEAKER_TABLE = '"EXTERNAL_DEVTOBERFEST_SPEAKER"';
+const ALLOWED_SPEAKER_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+function sniffRasterImageMime(buf) {
+  if (!buf || buf.length < 4) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return 'image/png';
+  if (
+    buf.length >= 6 &&
+    buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) && buf[5] === 0x61
+  ) return 'image/gif';
+  if (
+    buf.length >= 12 &&
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) return 'image/webp';
+  return null;
+}
+
+function looksLikeMarkupPayload(buf) {
+  const head = buf.subarray(0, Math.min(buf.length, 256)).toString('utf8').trimStart();
+  return head.startsWith('<');
+}
+
+function resolveSafeSpeakerPhotoMime(rawMime, buf) {
+  const sniffed = sniffRasterImageMime(buf);
+  if (sniffed) return sniffed;
+  const normalized = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (normalized === 'image/jpg') return 'image/jpeg';
+  return ALLOWED_SPEAKER_PHOTO_TYPES.has(normalized) ? normalized : 'image/jpeg';
+}
 
 async function speakerPhotoHandler(req, res) {
   try {
@@ -456,11 +491,19 @@ async function speakerPhotoHandler(req, res) {
       return res.status(503).json({ error: 'EVENT_NOT_CONFIGURED' });
     }
     const row = Array.isArray(rows) ? rows[0] : rows;
-    const buf = row && (row.PHOTO || row.photo);
-    if (!buf) return res.status(404).end();
-    res.setHeader('Content-Type', (row.PHOTOTYPE || row.phototype) || 'image/jpeg');
+    const rawBuf = row && (row.PHOTO || row.photo);
+    if (!rawBuf) return res.status(404).end();
+    const buf = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf);
+    if (looksLikeMarkupPayload(buf)) {
+      return res.status(415).json({ error: 'UNSUPPORTED_MEDIA_TYPE' });
+    }
+    const safeMime = resolveSafeSpeakerPhotoMime(row.PHOTOTYPE || row.phototype, buf);
+    res.setHeader('Content-Type', safeMime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    res.setHeader('Content-Disposition', 'inline; filename="speaker-photo"');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    return res.status(200).end(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+    return res.status(200).end(buf);
   } catch (err) {
     LOG.error('GET /api/devtoberfest/speaker/:id/photo failed:', err);
     return res.status(500).json({ error: 'INTERNAL' });

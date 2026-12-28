@@ -1,11 +1,11 @@
 {
   "name": "tutorials-approuter",
   "dependencies": {
-    "@sap-tutorials/approuter-rs": "^0.1.6",
+    "@sap-tutorials/approuter-rs": "^0.1.7",
     "@sap/approuter": "23.5.0",
     "@sap/xssec": "^4.12.2",
-    "jose": "^5.10.0",
     "ioredis": "^6.0.0",
+    "jose": "^5.10.0",
     "sharp": "0.35.6",
     "tar": "8.1.3",
     "undici": "6.29.2"

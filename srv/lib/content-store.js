@@ -17,6 +17,7 @@ export const invalidateRenderCache = mod.invalidateRenderCache;
 export const invalidateContentCache = mod.invalidateContentCache;
 export const createContentHandlers = mod.createContentHandlers;
 export const contentAuthMiddleware = mod.contentAuthMiddleware;
+export const contentStagingOrPublishAuthMiddleware = mod.contentStagingOrPublishAuthMiddleware;
 export const publishHandler = mod.publishHandler;
 export const serveHandler = mod.serveHandler;
 export const gatedServeHandler = mod.gatedServeHandler;
