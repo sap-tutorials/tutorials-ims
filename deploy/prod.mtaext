@@ -14,6 +14,8 @@ parameters:
   # Instant 1-line rollback: restore tutorials-srv-mcp / tutorials-srv URLs here.
   srv-mcp-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
   srv-mcp-public-url: https://tutorial-system-prod-tutorials-mcp-rs.cfapps.eu10-005.hana.ondemand.com
+  # Standalone pure-Rust ABAP Cloud Playground MCP server (/mcp/abap, #3643).
+  srv-mcp-abap-url: https://tutorial-system-prod-abap-cloud-mcp.cfapps.eu10-005.hana.ondemand.com
 
 modules:
   - name: tutorials-srv

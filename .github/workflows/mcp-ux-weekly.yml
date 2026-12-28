@@ -42,26 +42,35 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - name: Start CAP dev server (anonymous MCP routes only)
+      - name: Start CAP server (anonymous MCP routes only)
         run: |
-          # Start cds watch in the background. The LLM-UX runner only hits
-          # anonymous routes (/mcp/search, /mcp/homepage, /mcp/graph), so
-          # no HANA binding is needed — SQLite in-memory is sufficient for
-          # tool schema discovery.
-          npx cds watch &
+          # Start `cds serve` (NOT `cds watch`) in the background. `cds watch`
+          # invokes @sap/cds-dk's vite-watch middleware across every app/*/vite.config.*
+          # sub-app, which crashes on sub-apps whose own dependencies (e.g.
+          # @vitejs/plugin-react in app/homepage-editor) are not installed by root
+          # `npm ci`. The LLM-UX runner only hits anonymous MCP routes (/mcp/search,
+          # /mcp/homepage, /mcp/graph), so SQLite in-memory via `cds serve` is
+          # sufficient and avoids Vite dev servers altogether.
+          npx cds serve all --with-mocks --in-memory &
           # Wait until the anonymous MCP endpoint is reachable (max 60s).
+          READY=0
           for i in $(seq 1 20); do
             if curl -sf -X POST http://localhost:4004/mcp/search \
                  -H 'Content-Type: application/json' \
-                 -H 'Accept: application/json' \
+                 -H 'Accept: application/json, text/event-stream' \
                  -d '{"jsonrpc":"2.0","id":0,"method":"tools/list"}' \
                  | grep -q '"tools"'; then
               echo "CAP MCP endpoint is ready."
+              READY=1
               break
             fi
             echo "Waiting for CAP... (attempt $i/20)"
             sleep 3
           done
+          if [ "$READY" != "1" ]; then
+            echo "::error::CAP MCP endpoint did not become ready within 60s."
+            exit 1
+          fi
 
       # Construct VCAP_SERVICES so @sap-ai-sdk/orchestration can authenticate
       # against SAP AI Core. Mirrors the step in rebuild-content.yml. The secret

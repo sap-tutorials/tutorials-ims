@@ -1,0 +1,594 @@
+import { create } from 'zustand';
+import type {
+  CloudDiagnostic,
+  DataPreviewResult,
+  DebugSessionTrace,
+  DockPosition,
+  ExecutionResult,
+  OutputTabId,
+  SourceFile,
+} from '../types/playground';
+import { STARTER_TEMPLATES, buildNewArtifactFile, type ArtifactKind } from '../data/starters';
+import { wasmClient } from '../lib/wasm-client';
+import { loadWorkspaceDraft, saveWorkspaceDraft } from '../lib/workspace-storage';
+import { decodeWorkspaceFromHash, encodeWorkspaceToHash } from '../lib/share-url';
+import { buildAbapGitZipBytes } from '../lib/abapgit-zip';
+
+export interface PlaygroundState {
+  starterId: string;
+  workspaceTitle: string;
+  files: SourceFile[];
+  openTabs: string[];
+  activeFile: string;
+  modeBadge: string;
+  perfBadge: string;
+
+  // Layout & UI state
+  explorerOpen: boolean;
+  dockPosition: DockPosition;
+  activeOutputTab: OutputTabId;
+  toastMessage: string | null;
+
+  // Dialogs
+  starterDialogOpen: boolean;
+  newArtifactDialogOpen: boolean;
+  commandPaletteOpen: boolean;
+  shortcutsDialogOpen: boolean;
+
+  // Engine outputs
+  busyAction: string | null;
+  diagnostics: CloudDiagnostic[];
+  execution: ExecutionResult | null;
+  availableEntities: string[];
+  selectedPreviewEntity: string;
+  previewResult: DataPreviewResult | null;
+  previewError: string | null;
+  disassembly: string;
+
+  // Debugger (`/h`)
+  breakpoints: Record<string, number[]>;
+  debugTrace: DebugSessionTrace | null;
+  debugStepIdx: number;
+
+  // Actions
+  bootstrap: () => Promise<void>;
+  loadStarter: (id: string) => Promise<void>;
+  resetCurrentStarter: () => Promise<void>;
+  selectFile: (name: string) => void;
+  closeTab: (name: string) => void;
+  updateFileContent: (name: string, content: string) => void;
+  createArtifact: (kind: ArtifactKind, rawName: string) => void;
+  deleteFile: (name: string) => void;
+  importFiles: (incoming: SourceFile[]) => void;
+
+  runCheck: () => Promise<CloudDiagnostic[]>;
+  runConsole: () => Promise<void>;
+  runUnitTests: () => Promise<void>;
+  runDataPreview: (entity?: string | null) => Promise<void>;
+  runDisassembly: () => Promise<void>;
+  formatActiveFile: () => Promise<void>;
+  expandScratchpad: () => Promise<void>;
+
+  // Debugger controls
+  toggleBreakpoint: (fileName: string, line: number) => void;
+  startDebug: () => Promise<void>;
+  debugStepBack: () => void;
+  debugStepInto: () => void;
+  debugStepOver: () => void;
+  debugStepOut: () => void;
+  debugContinue: () => void;
+  debugStop: () => void;
+
+  // Sharing & Export
+  copyShareUrl: () => Promise<void>;
+  exportAbapGitZip: () => void;
+
+  // UI Setters
+  setExplorerOpen: (v: boolean) => void;
+  setDockPosition: (pos: DockPosition) => void;
+  setActiveOutputTab: (tab: OutputTabId) => void;
+  setToastMessage: (msg: string | null) => void;
+  setStarterDialogOpen: (v: boolean) => void;
+  setNewArtifactDialogOpen: (v: boolean) => void;
+  setCommandPaletteOpen: (v: boolean) => void;
+  setShortcutsDialogOpen: (v: boolean) => void;
+}
+
+const initialStarter = STARTER_TEMPLATES[0];
+
+function computeModeLabel(fileName: string, engineMode?: 'scratchpad' | 'adtClass'): string {
+  const low = fileName.toLowerCase();
+  if (low.endsWith('.asddls') || low.endsWith('.ddls')) return 'ABAP CDS (DDLS)';
+  if (low.endsWith('.asbdef') || low.endsWith('.bdef')) return 'RAP Behavior (BDEF)';
+  return engineMode === 'scratchpad' ? 'Scratchpad Mode' : 'Strict ADT Class';
+}
+
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleDraftSave(get: () => PlaygroundState): void {
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    const s = get();
+    void saveWorkspaceDraft({
+      id: 'current',
+      starterId: s.starterId,
+      title: s.workspaceTitle,
+      activeFile: s.activeFile,
+      files: s.files,
+      updatedAt: Date.now(),
+    });
+  }, 450);
+}
+
+export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
+  starterId: initialStarter.id,
+  workspaceTitle: initialStarter.title,
+  files: initialStarter.files.map((f) => ({ ...f })),
+  openTabs: initialStarter.files.map((f) => f.name),
+  activeFile: initialStarter.defaultActiveFile || initialStarter.files[0].name,
+  modeBadge: 'Strict ADT Class',
+  perfBadge: 'WASM Ready',
+
+  explorerOpen: true,
+  dockPosition: 'right',
+  activeOutputTab: 'console',
+  toastMessage: null,
+
+  starterDialogOpen: false,
+  newArtifactDialogOpen: false,
+  commandPaletteOpen: false,
+  shortcutsDialogOpen: false,
+
+  busyAction: null,
+  diagnostics: [],
+  execution: null,
+  availableEntities: [],
+  selectedPreviewEntity: '/DMO/TRAVEL',
+  previewResult: null,
+  previewError: null,
+  disassembly: '',
+
+  breakpoints: {},
+  debugTrace: null,
+  debugStepIdx: 0,
+
+  bootstrap: async () => {
+    // 1. Check URL `#ws=...` permalink first!
+    if (typeof window !== 'undefined' && window.location.hash.includes('ws=')) {
+      const shared = await decodeWorkspaceFromHash(window.location.hash);
+      if (shared && shared.files.length > 0) {
+        const active = shared.active || shared.files[0].name;
+        set({
+          starterId: 'shared',
+          workspaceTitle: shared.title || 'Shared Workspace',
+          files: shared.files,
+          openTabs: shared.files.map((f) => f.name),
+          activeFile: active,
+          toastMessage: 'Loaded shared workspace from URL permalink.',
+        });
+        await get().runConsole();
+        return;
+      }
+    }
+
+    // 2. Restore auto-saved IndexedDB workspace if present
+    const saved = await loadWorkspaceDraft('current');
+    if (saved && saved.files.length > 0) {
+      set({
+        starterId: saved.starterId,
+        workspaceTitle: saved.title,
+        files: saved.files,
+        openTabs: saved.files.map((f) => f.name),
+        activeFile: saved.activeFile || saved.files[0].name,
+      });
+    }
+
+    await get().runConsole();
+  },
+
+  loadStarter: async (id: string) => {
+    const tpl = STARTER_TEMPLATES.find((t) => t.id === id);
+    if (!tpl) return;
+    const files = tpl.files.map((f) => ({ ...f }));
+    const active = tpl.defaultActiveFile || files[files.length - 1].name;
+    if (typeof window !== 'undefined' && window.location.hash) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    set({
+      starterId: tpl.id,
+      workspaceTitle: tpl.title,
+      files,
+      openTabs: files.map((f) => f.name),
+      activeFile: active,
+      debugTrace: null,
+      starterDialogOpen: false,
+    });
+    scheduleDraftSave(get);
+    if (tpl.runUnitOnLoad) {
+      await get().runUnitTests();
+    } else {
+      await get().runConsole();
+    }
+  },
+
+  resetCurrentStarter: async () => {
+    const curId = get().starterId;
+    const tpl = STARTER_TEMPLATES.find((t) => t.id === curId) || STARTER_TEMPLATES[0];
+    await get().loadStarter(tpl.id);
+    set({ toastMessage: `Reset workspace to "${tpl.title}".` });
+  },
+
+  selectFile: (name: string) => {
+    const s = get();
+    if (!s.files.some((f) => f.name === name)) return;
+    const openTabs = s.openTabs.includes(name) ? s.openTabs : [...s.openTabs, name];
+    set({
+      activeFile: name,
+      openTabs,
+      modeBadge: computeModeLabel(name, s.execution?.mode),
+    });
+    scheduleDraftSave(get);
+  },
+
+  closeTab: (name: string) => {
+    const s = get();
+    if (s.openTabs.length <= 1) return;
+    const nextTabs = s.openTabs.filter((t) => t !== name);
+    const nextActive =
+      s.activeFile === name ? nextTabs[nextTabs.length - 1] : s.activeFile;
+    set({ openTabs: nextTabs, activeFile: nextActive });
+  },
+
+  updateFileContent: (name: string, content: string) => {
+    set((s) => ({
+      files: s.files.map((f) => (f.name === name ? { ...f, content } : f)),
+    }));
+    scheduleDraftSave(get);
+  },
+
+  createArtifact: (kind: ArtifactKind, rawName: string) => {
+    const newFile = buildNewArtifactFile(kind, rawName);
+    const s = get();
+    const uniqueName = s.files.some((f) => f.name === newFile.name)
+      ? `2_${newFile.name}`
+      : newFile.name;
+    const file = { ...newFile, name: uniqueName };
+    set({
+      files: [...s.files, file],
+      openTabs: [...s.openTabs, file.name],
+      activeFile: file.name,
+      newArtifactDialogOpen: false,
+      toastMessage: `Created ${file.name}`,
+    });
+    scheduleDraftSave(get);
+  },
+
+  deleteFile: (name: string) => {
+    const s = get();
+    if (s.files.length <= 1) {
+      set({ toastMessage: 'Workspace must keep at least one source file.' });
+      return;
+    }
+    const nextFiles = s.files.filter((f) => f.name !== name);
+    const nextTabs = s.openTabs.filter((t) => t !== name);
+    const tabs = nextTabs.length > 0 ? nextTabs : [nextFiles[0].name];
+    const nextActive = tabs.includes(s.activeFile) ? s.activeFile : tabs[0];
+    set({ files: nextFiles, openTabs: tabs, activeFile: nextActive });
+    scheduleDraftSave(get);
+  },
+
+  importFiles: (incoming: SourceFile[]) => {
+    if (incoming.length === 0) return;
+    const s = get();
+    const byName = new Map(s.files.map((f) => [f.name, f]));
+    for (const f of incoming) {
+      byName.set(f.name, f);
+    }
+    const merged = [...byName.values()];
+    const active = incoming[0].name;
+    const openTabs = [...new Set([...s.openTabs, ...incoming.map((f) => f.name)])];
+    set({
+      files: merged,
+      openTabs,
+      activeFile: active,
+      toastMessage: `Imported ${incoming.length} file(s) into workspace.`,
+    });
+    scheduleDraftSave(get);
+  },
+
+  runCheck: async () => {
+    const { files, activeFile } = get();
+    const { elapsedMs, data } = await wasmClient.check(files);
+    set({
+      diagnostics: data.diagnostics || [],
+      modeBadge: computeModeLabel(activeFile, data.mode),
+      perfBadge: `Check ${elapsedMs} ms`,
+    });
+    return data.diagnostics || [];
+  },
+
+  runConsole: async () => {
+    const s = get();
+    const hasAbap = s.files.some((f) => f.name.endsWith('.abap'));
+    if (!hasAbap) {
+      await get().runDataPreview(null);
+      return;
+    }
+    set({ busyAction: 'run', debugTrace: null });
+    try {
+      const { elapsedMs, data } = await wasmClient.run(s.files, false);
+      const diags = data.diagnostics || [];
+      set({
+        diagnostics: diags,
+        execution: data.execution || null,
+        activeOutputTab: diags.some((d) => d.severity === 'error') && !data.execution ? 'problems' : 'console',
+        modeBadge: computeModeLabel(s.activeFile, data.execution?.mode),
+        perfBadge: `${elapsedMs} ms` + (data.execution ? ` · ${data.execution.fuelUsed} ops` : ''),
+      });
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  runUnitTests: async () => {
+    const s = get();
+    set({ busyAction: 'unit', debugTrace: null });
+    try {
+      const { elapsedMs, data } = await wasmClient.run(s.files, true);
+      set({
+        diagnostics: data.diagnostics || [],
+        execution: data.execution || null,
+        activeOutputTab: 'unit',
+        perfBadge: `ABAP Unit ${elapsedMs} ms`,
+      });
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  runDataPreview: async (entity = null) => {
+    const s = get();
+    set({ busyAction: 'preview' });
+    try {
+      const { elapsedMs, data } = await wasmClient.preview(s.files, entity);
+      const chosen =
+        data.preview?.entityName || entity || data.availableEntities?.[0] || '/DMO/TRAVEL';
+      set({
+        diagnostics: data.diagnostics || [],
+        availableEntities: data.availableEntities || [],
+        selectedPreviewEntity: chosen,
+        previewResult: data.preview || null,
+        previewError: data.error || null,
+        activeOutputTab: 'preview',
+        perfBadge: `F8 Preview ${elapsedMs} ms` + (data.preview ? ` · ${data.preview.rowCount} rows` : ''),
+      });
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  runDisassembly: async () => {
+    const s = get();
+    const { elapsedMs, data } = await wasmClient.disasm(s.files);
+    set({
+      diagnostics: data.diagnostics || [],
+      disassembly: data.disassembly || '(No ABAP bytecode in current workspace)',
+      activeOutputTab: 'disasm',
+      perfBadge: `Disasm ${elapsedMs} ms`,
+    });
+  },
+
+  formatActiveFile: async () => {
+    const s = get();
+    const cur = s.files.find((f) => f.name === s.activeFile);
+    if (!cur) return;
+    const { elapsedMs, data } = await wasmClient.format(cur.name, cur.content);
+    if (data.formatted && data.formatted !== cur.content) {
+      get().updateFileContent(cur.name, data.formatted);
+      set({
+        perfBadge: `Pretty Printer ${elapsedMs} ms`,
+        toastMessage: `Pretty Printer formatted ${cur.name}`,
+      });
+    } else {
+      set({ toastMessage: `${cur.name} is already formatted.` });
+    }
+  },
+
+  expandScratchpad: async () => {
+    const s = get();
+    const cur = s.files.find((f) => f.name === s.activeFile);
+    if (!cur || !cur.name.endsWith('.abap')) return;
+    const { data } = await wasmClient.expand(cur.content, 'zcl_playground_demo');
+    if (!data.source) return;
+    const newName = cur.name.includes('.clas.') ? cur.name : 'zcl_playground_demo.clas.abap';
+    set({
+      files: s.files.map((f) =>
+        f.name === cur.name ? { name: newName, content: data.source } : f
+      ),
+      openTabs: s.openTabs.map((t) => (t === cur.name ? newName : t)),
+      activeFile: newName,
+      modeBadge: 'Strict ADT Class',
+      toastMessage: `Expanded Scratchpad into ${newName}`,
+    });
+    scheduleDraftSave(get);
+  },
+
+  toggleBreakpoint: (fileName: string, line: number) => {
+    set((s) => {
+      const existing = new Set(s.breakpoints[fileName] || []);
+      if (existing.has(line)) existing.delete(line);
+      else existing.add(line);
+      return {
+        breakpoints: {
+          ...s.breakpoints,
+          [fileName]: [...existing].sort((a, b) => a - b),
+        },
+      };
+    });
+  },
+
+  startDebug: async () => {
+    const s = get();
+    set({ busyAction: 'debug' });
+    try {
+      const { elapsedMs, data } = await wasmClient.debug(s.files);
+      const steps = data.trace?.steps || [];
+      if (!data.trace || steps.length === 0) {
+        set({
+          diagnostics: data.diagnostics || [],
+          debugTrace: null,
+          activeOutputTab: data.diagnostics?.length ? 'problems' : 'debug',
+        });
+        return;
+      }
+
+      const isBp = (st: (typeof steps)[number]) =>
+        st.isExplicitBreakpoint || (s.breakpoints[st.loc.file] || []).includes(st.loc.line);
+      const firstHit = steps.findIndex(isBp);
+      const idx = firstHit >= 0 ? firstHit : 0;
+      const targetFile = steps[idx].loc.file;
+      const openTabs = s.openTabs.includes(targetFile) ? s.openTabs : [...s.openTabs, targetFile];
+
+      set({
+        diagnostics: data.diagnostics || [],
+        execution: data.trace.execution,
+        debugTrace: data.trace,
+        debugStepIdx: idx,
+        activeFile: targetFile,
+        openTabs,
+        activeOutputTab: 'debug',
+        perfBadge: `Debug Trace ${elapsedMs} ms · ${steps.length} steps`,
+      });
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  debugStepBack: () => {
+    const s = get();
+    if (!s.debugTrace) return;
+    const idx = Math.max(0, s.debugStepIdx - 1);
+    const f = s.debugTrace.steps[idx].loc.file;
+    set({
+      debugStepIdx: idx,
+      activeFile: f,
+      openTabs: s.openTabs.includes(f) ? s.openTabs : [...s.openTabs, f],
+    });
+  },
+
+  debugStepInto: () => {
+    const s = get();
+    if (!s.debugTrace) return;
+    const idx = Math.min(s.debugTrace.steps.length - 1, s.debugStepIdx + 1);
+    const f = s.debugTrace.steps[idx].loc.file;
+    set({
+      debugStepIdx: idx,
+      activeFile: f,
+      openTabs: s.openTabs.includes(f) ? s.openTabs : [...s.openTabs, f],
+    });
+  },
+
+  debugStepOver: () => {
+    const s = get();
+    if (!s.debugTrace) return;
+    const steps = s.debugTrace.steps;
+    const curDepth = steps[s.debugStepIdx].stackDepth;
+    let target = steps.length - 1;
+    for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
+      const hitBp =
+        steps[i].isExplicitBreakpoint ||
+        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
+      if (steps[i].stackDepth <= curDepth || hitBp) {
+        target = i;
+        break;
+      }
+    }
+    const f = steps[target].loc.file;
+    set({
+      debugStepIdx: target,
+      activeFile: f,
+      openTabs: s.openTabs.includes(f) ? s.openTabs : [...s.openTabs, f],
+    });
+  },
+
+  debugStepOut: () => {
+    const s = get();
+    if (!s.debugTrace) return;
+    const steps = s.debugTrace.steps;
+    const curDepth = steps[s.debugStepIdx].stackDepth;
+    let target = steps.length - 1;
+    for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
+      const hitBp =
+        steps[i].isExplicitBreakpoint ||
+        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
+      if (steps[i].stackDepth < curDepth || hitBp) {
+        target = i;
+        break;
+      }
+    }
+    const f = steps[target].loc.file;
+    set({
+      debugStepIdx: target,
+      activeFile: f,
+      openTabs: s.openTabs.includes(f) ? s.openTabs : [...s.openTabs, f],
+    });
+  },
+
+  debugContinue: () => {
+    const s = get();
+    if (!s.debugTrace) return;
+    const steps = s.debugTrace.steps;
+    let target = steps.length - 1;
+    for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
+      const hitBp =
+        steps[i].isExplicitBreakpoint ||
+        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
+      if (hitBp) {
+        target = i;
+        break;
+      }
+    }
+    const f = steps[target].loc.file;
+    set({
+      debugStepIdx: target,
+      activeFile: f,
+      openTabs: s.openTabs.includes(f) ? s.openTabs : [...s.openTabs, f],
+    });
+  },
+
+  debugStop: () => set({ debugTrace: null, debugStepIdx: 0 }),
+
+  copyShareUrl: async () => {
+    const s = get();
+    const hash = await encodeWorkspaceToHash(s.files, s.activeFile, s.workspaceTitle);
+    const fullUrl = `${window.location.origin}${window.location.pathname}#${hash}`;
+    history.replaceState(null, '', `#${hash}`);
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      set({ toastMessage: 'Copied compressed workspace Share URL to clipboard!' });
+    } catch {
+      set({ toastMessage: 'Updated browser URL hash (#ws=...) — copy from address bar!' });
+    }
+  },
+
+  exportAbapGitZip: () => {
+    const s = get();
+    const bytes = buildAbapGitZipBytes(s.files);
+    const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'abap-cloud-playground-abapgit.zip';
+    a.click();
+    URL.revokeObjectURL(url);
+    set({ toastMessage: 'Downloaded abapGit-compatible .zip archive!' });
+  },
+
+  setExplorerOpen: (explorerOpen) => set({ explorerOpen }),
+  setDockPosition: (dockPosition) => set({ dockPosition }),
+  setActiveOutputTab: (activeOutputTab) => set({ activeOutputTab }),
+  setToastMessage: (toastMessage) => set({ toastMessage }),
+  setStarterDialogOpen: (starterDialogOpen) => set({ starterDialogOpen }),
+  setNewArtifactDialogOpen: (newArtifactDialogOpen) => set({ newArtifactDialogOpen }),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setShortcutsDialogOpen: (shortcutsDialogOpen) => set({ shortcutsDialogOpen }),
+}));

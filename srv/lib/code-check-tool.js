@@ -10,6 +10,7 @@ import {
   CHECK_CODE_OUTPUT_SCHEMA,
   redactReferenceLeaks,
 } from './code-check-prompt.js';
+import { tryGradeAbapCodeCheck } from './abap-codecheck-grader.js';
 
 const LOG = cds.log('code-check');
 
@@ -213,37 +214,56 @@ export async function dispatchCheckCode(input, deps) {
     tutorialSamples = blocks.length > 0 ? blocks.join('\n\n') : undefined;
   }
 
-  // 6. Build prompts
-  const system = buildSystemPrompt();
   let parsedHints;
   try {
     parsedHints = spec.hints ? JSON.parse(spec.hints) : undefined;
   } catch { parsedHints = undefined; }
-  const userMessage = buildUserMessage({
-    goal: spec.goal,
-    hints: parsedHints,
-    stepText: stepText || undefined,
-    tutorialSamples,
-    referenceSolution: spec.referenceSolution || undefined,
-    language: language || spec.language || undefined,
+
+  // 6a. Deterministic ABAP Cloud Gatekeeper + ABAP Unit WASM fast-path (0 LLM tokens, < 5 ms)
+  const effectiveLang = language || spec.language || undefined;
+  const abapGraded = tryGradeAbapCodeCheck({
     submittedCode,
-    submittedFiles: submittedFiles || undefined,
-    gradingContext: grounding || undefined,
+    submittedFiles,
+    language: effectiveLang,
+    referenceSolution: spec.referenceSolution || undefined,
+    hints: parsedHints,
   });
 
-  // 7. Call the LLM
   let llmResult;
-  try {
-    llmResult = await callModel({
-      system,
-      user: userMessage,
-      schema: CHECK_CODE_OUTPUT_SCHEMA,
-      language: language || spec.language || undefined,
+  if (abapGraded) {
+    llmResult = {
+      verdict: abapGraded.verdict,
+      modelName: abapGraded.modelName,
+      promptTokens: 0,
+      completionTokens: 0,
+    };
+  } else {
+    // 6b. Build prompts & call the LLM
+    const system = buildSystemPrompt();
+    const userMessage = buildUserMessage({
+      goal: spec.goal,
+      hints: parsedHints,
+      stepText: stepText || undefined,
+      tutorialSamples,
+      referenceSolution: spec.referenceSolution || undefined,
+      language: effectiveLang,
+      submittedCode,
+      submittedFiles: submittedFiles || undefined,
+      gradingContext: grounding || undefined,
     });
-  } catch (e) {
-    LOG.error('LLM call failed', e?.message);
-    await persistError({ ...baseCtx, extra: { errorReason: 'upstream' } });
-    return { verdict: 'error', errorReason: 'upstream' };
+
+    try {
+      llmResult = await callModel({
+        system,
+        user: userMessage,
+        schema: CHECK_CODE_OUTPUT_SCHEMA,
+        language: effectiveLang,
+      });
+    } catch (e) {
+      LOG.error('LLM call failed', e?.message);
+      await persistError({ ...baseCtx, extra: { errorReason: 'upstream' } });
+      return { verdict: 'error', errorReason: 'upstream' };
+    }
   }
 
   // 8. Validate verdict shape

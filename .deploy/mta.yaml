@@ -10,7 +10,7 @@ ID: tutorials-ims
 # Bump this on each release you deploy — it's the version shown by `cf mtas`
 # and in the mtar filename (tutorials-ims_<version>.mtar). Deploy is manual:
 # `cd .deploy && mbt build && cf deploy mta_archives/tutorials-ims_<version>.mtar -e ../deploy/<env>.mtaext -f`.
-version: 1.58.0
+version: 1.59.0
 
 # Top-level parameters (overridable per-env via deploy/<env>.mtaext).
 parameters:
@@ -36,6 +36,9 @@ parameters:
   # MCP offload (#3531). Separate from srv-mcp-url so DEV can soak tutorials-mcp-rs across all
   # MCP surfaces while PROD stays on tutorials-srv until signed off (instant 1-line mtaext flip).
   srv-mcp-public-url: UNSET-see-env-mtaext
+  # URL for standalone pure-Rust ABAP Cloud Playground MCP server (/mcp/abap, #3643).
+  # Zero BTP bindings, deployed from sap-tutorials/abap-cloud-rs (mta/abap-cloud-mcp/mta.yaml).
+  srv-mcp-abap-url: UNSET-see-env-mtaext
 
 # Full MTA for deploying: db-deployer + CAP srv + approuter (with admin UI).
 #
@@ -308,7 +311,7 @@ modules:
         # Wipe each static dir BEFORE cp'ing fresh content. Hugo public, qa, admin-ui,
         # analytics-ui, scanner-ui all need this; everything not under static/ here
         # (e.g. node_modules, package.json) is preserved.
-        - rm -rf static/admin-ui static/analytics-ui static/ontology-ui static/homepage-editor-ui static/prompt-optimizer-ui static/scanner-ui static/explore-ui static/channel-atlas-ui static/data-inspector-ui static/qa static/prerelease
+        - rm -rf static/admin-ui static/analytics-ui static/ontology-ui static/homepage-editor-ui static/prompt-optimizer-ui static/abap-playground-ui static/scanner-ui static/explore-ui static/channel-atlas-ui static/data-inspector-ui static/qa static/prerelease
         # CAP-sourced Hugo sections (concepts, developer-advocates, browse) are
         # generated at build time from /build/* endpoints. Because `cp -r` is
         # union (see comment above), a build against a backend with FEWER rows
@@ -350,6 +353,10 @@ modules:
         - npm --prefix ../app/prompt-optimizer run build
         - mkdir -p static/prompt-optimizer-ui
         - cp -r ../app/prompt-optimizer/dist/. static/prompt-optimizer-ui/
+        - npm --prefix ../app/abap-playground install --no-audit --no-fund
+        - npm --prefix ../app/abap-playground run build
+        - mkdir -p static/abap-playground-ui
+        - cp -r ../app/abap-playground/dist/. static/abap-playground-ui/
         - cp -r ../app/scanner/webapp static/scanner-ui
         # Display App (event-monitor dashboard) — Vue 3 + Vite, base '/display-app/'.
         # Served from static/display-app via the /display-app/ approuter route. This
@@ -453,6 +460,9 @@ modules:
       - name: srv-mcp-public-dest
         properties:
           srv-mcp-public-url: ${srv-mcp-public-url}
+      - name: srv-mcp-abap-dest
+        properties:
+          srv-mcp-abap-url: ${srv-mcp-abap-url}
     requires:
       - name: tutorials-xsuaa
       # Dual auth binding (approuter 23.x). XSUAA is kept for authorization/scopes;
@@ -527,6 +537,11 @@ modules:
         properties:
           name: srv-mcp-public-api
           url: ~{srv-mcp-public-url}
+      - name: srv-mcp-abap-dest
+        group: destinations
+        properties:
+          name: srv-mcp-abap-api
+          url: ~{srv-mcp-abap-url}
       # CF Autoscaler binding (#749 phase-1). Policy is inlined here per
       # SAP BTP convention — putting it on the resource block via path: is
       # silently ignored. Range 1..4, CPU 70% / 30% thresholds. Memory metric

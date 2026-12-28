@@ -1,0 +1,186 @@
+export interface SourceFile {
+  name: string;
+  content: string;
+}
+
+export interface SourceLoc {
+  file: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  startByte: number;
+  endByte: number;
+  startUtf16: number;
+  endUtf16: number;
+}
+
+export interface QuickFix {
+  title: string;
+  startByte: number;
+  endByte: number;
+  startUtf16: number;
+  endUtf16: number;
+  replacement: string;
+}
+
+export interface CloudDiagnostic {
+  code: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  loc: SourceLoc;
+  quickFix?: QuickFix;
+}
+
+export type ConsoleEntry =
+  | { kind: 'text'; name?: string; text: string }
+  | { kind: 'struct'; name?: string; fields: Array<[string, string]> }
+  | { kind: 'table'; name?: string; columns: string[]; rows: string[][] };
+
+export interface SyState {
+  subrc: number;
+  tabix: number;
+  index: number;
+  dbcnt: number;
+  datum: string;
+  uzeit: string;
+  mandt: string;
+  sysid: string;
+  uname: string;
+  langu: string;
+}
+
+export interface StackFrameInfo {
+  className: string;
+  methodName: string;
+  loc: SourceLoc;
+}
+
+export interface RuntimeError {
+  exceptionClass: string;
+  message: string;
+  loc: SourceLoc;
+  stackTrace: StackFrameInfo[];
+}
+
+export interface UnitMethodResult {
+  className: string;
+  methodName: string;
+  passed: boolean;
+  failureMessage?: string;
+  expected?: string;
+  actual?: string;
+  loc?: SourceLoc;
+}
+
+export interface ExecutionResult {
+  mode: 'scratchpad' | 'adtClass';
+  console: { entries: ConsoleEntry[] };
+  sy: SyState;
+  unitTests: UnitMethodResult[];
+  fuelUsed: number;
+  runtimeError?: RuntimeError;
+}
+
+export interface DataPreviewResult {
+  entityName: string;
+  label?: string;
+  columns: Array<[string, string]>;
+  rows: string[][];
+  rowCount: number;
+  fuelUsed: number;
+}
+
+export type DebugValueView =
+  | { kind: 'scalar'; typeLabel: string; value: string }
+  | { kind: 'struct'; typeLabel: string; fields: Array<[string, DebugValueView]> }
+  | {
+      kind: 'table';
+      typeLabel: string;
+      rowCount: number;
+      columns: string[];
+      rows: string[][];
+    }
+  | {
+      kind: 'objRef';
+      typeLabel: string;
+      objectId?: number;
+      attrs: Array<[string, DebugValueView]>;
+    };
+
+export interface RapBufferEntitySnapshot {
+  entityName: string;
+  createdCount: number;
+  updatedCount: number;
+  deletedCount: number;
+  columns: string[];
+  rows: Array<[string, string[]]>;
+}
+
+export interface DebugStepSnapshot {
+  stepIndex: number;
+  loc: SourceLoc;
+  isExplicitBreakpoint: boolean;
+  stackDepth: number;
+  stack: StackFrameInfo[];
+  sy: SyState;
+  variables: Array<[string, DebugValueView]>;
+  rapBuffer?: RapBufferEntitySnapshot[];
+  consoleEntryCount: number;
+}
+
+export interface DebugSessionTrace {
+  execution: ExecutionResult;
+  steps: DebugStepSnapshot[];
+  traceTruncated: boolean;
+}
+
+export interface HighlightSpan {
+  startUtf16: number;
+  endUtf16: number;
+  kind: string;
+}
+
+export interface CompletionItem {
+  label: string;
+  kind: string;
+  detail?: string;
+  documentation?: string;
+  snippet?: string;
+  boost: number;
+}
+
+export interface CompletionResponse {
+  fromUtf16: number;
+  toUtf16: number;
+  items: CompletionItem[];
+}
+
+export interface HoverInfo {
+  startUtf16: number;
+  endUtf16: number;
+  signature: string;
+  category: string;
+  documentation?: string;
+  fields?: Array<[string, string]>;
+}
+
+export type StarterCategory =
+  | 'Full-Stack RAP'
+  | 'CDS & ABAP SQL'
+  | 'Modern ABAP Syntax'
+  | 'Testing & Clean Core';
+
+export interface StarterTemplate {
+  id: string;
+  title: string;
+  category: StarterCategory;
+  summary: string;
+  tags: string[];
+  files: SourceFile[];
+  defaultActiveFile?: string;
+  runUnitOnLoad?: boolean;
+}
+
+export type OutputTabId = 'console' | 'debug' | 'preview' | 'unit' | 'problems' | 'disasm';
+export type DockPosition = 'right' | 'bottom';

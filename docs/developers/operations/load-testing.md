@@ -42,6 +42,12 @@ LOAD_BASE_URL=https://tutorial-system-dev-tutorials-approuter.cfapps.eu10-005.ha
   npm run loadtest:smoke
 ```
 
+### Rate-limit trusted tier (CI & multi-VU runs)
+
+When `RATE_LIMIT_ENABLED` is active on DEV, CAP's origin rate limiter (`srv/lib/rate-limit/register.js`) enforces anonymous per-IP ceilings (`api`: 60/min, `build`: 120/min) — which a single-IP 10-VU k6 runner exceeds immediately with HTTP `429`.
+
+To run multi-VU scenarios without tripping anonymous scraper limits, set `LOAD_AGENT_HMAC_SECRET` to match the target environment's BTP Credential Store `AGENT_HMAC_SECRET` (rotatable via `/admin-ui/#secrets`). `test/load/lib/http.js` signs every request with `x-agent-key-id` (default `k6-load-test`, overridable via `LOAD_AGENT_KEY_ID`), `x-agent-timestamp`, and `x-agent-signature`, placing k6 in CAP's `trusted` rate-limit tier (20× anonymous budget). In GitHub Actions, store the secret as `LOAD_AGENT_HMAC_SECRET` on `sap-tutorials/tutorials-ims`.
+
 ## Interpret the summary
 
 Every scenario writes `k6-summary.json` at the end of the run (path overridable via `LOAD_SUMMARY_PATH`). Key fields:

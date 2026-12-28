@@ -37,6 +37,12 @@ const SRV_URL = envOr(
 );
 const SUMMARY_PATH = envOr('LOAD_SUMMARY_PATH', 'k6-summary.json');
 const MODE = envOr('LOAD_MODE', 'cold');
+// Optional HMAC secret matching BTP Credential Store `AGENT_HMAC_SECRET` on the
+// target env. When set, k6 signs requests into CAP's `trusted` rate-limit tier
+// (20x anon budget) so single-IP CI runners measure throughput instead of
+// tripping anonymous scraper caps (srv/lib/rate-limit/agent-identity.js).
+const AGENT_HMAC_SECRET = envOr('LOAD_AGENT_HMAC_SECRET', '');
+const AGENT_KEY_ID = envOr('LOAD_AGENT_KEY_ID', 'k6-load-test');
 
 // Threshold table. Keys map to `endpoint` tag values stamped on requests
 // by lib/http.js. k6 evaluates these at the end of the run and exits
@@ -84,6 +90,8 @@ export {
   SRV_URL,
   SUMMARY_PATH,
   MODE,
+  AGENT_HMAC_SECRET,
+  AGENT_KEY_ID,
   THRESHOLDS,
   wsSessionErrors,
   envInt,

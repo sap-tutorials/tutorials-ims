@@ -47,6 +47,7 @@ function authUrl(changes={}) {
 async function start(f) {
   const authorized=await invoke(f.broker.publicHandler,authUrl());
   expect(authorized.statusCode).toBe(200);
+  expect(authorized.headers['content-security-policy']).not.toContain('form-action');
   const txn=authorized.body.match(/name="txn" value="([^"]+)"/)[1];
   const cookie=authorized.headers['set-cookie'].split(';')[0];
   const consent=await invoke(f.broker.publicHandler,'/sap-oauth/consent',{ method:'POST', headers:{ 'content-type':'application/x-www-form-urlencoded', origin:base, cookie }, body:new URLSearchParams({ txn, decision:'allow' }).toString() });
