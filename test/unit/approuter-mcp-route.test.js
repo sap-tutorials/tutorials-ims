@@ -41,6 +41,25 @@ describe('approuter /mcp/* route (#912)', () => {
     expect(abapRoute.csrfProtection).toBe(false);
   });
 
+  it('registers /sap/bc/adt/* and /sap/public/bc/icf/logoff on srv-mcp-abap-api ahead of catch-all (#3644)', () => {
+    const catchAllIdx = xsapp.routes.findIndex((r) => r.source === '^(.*)$');
+    expect(catchAllIdx).toBeGreaterThan(-1);
+
+    for (const [source, target] of [
+      ['^/sap/bc/adt/(.*)$', '/sap/bc/adt/$1'],
+      ['^/sap/public/bc/icf/logoff(.*)$', '/sap/public/bc/icf/logoff$1'],
+    ]) {
+      const idx = xsapp.routes.findIndex((r) => r.source === source);
+      expect(idx, `missing ${source} route in approuter/xs-app.json`).toBeGreaterThan(-1);
+      expect(idx).toBeLessThan(catchAllIdx);
+      const route = xsapp.routes[idx];
+      expect(route.target).toBe(target);
+      expect(route.destination).toBe('srv-mcp-abap-api');
+      expect(route.authenticationType).toBe('none');
+      expect(route.csrfProtection).toBe(false);
+    }
+  });
+
   it('keeps /mcp-pat/admin on CAP srv-api ahead of /mcp-pat/{api,search,graph,homepage} (#3531)', () => {
     const adminIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/admin(.*)$');
     const patPublicIdx = xsapp.routes.findIndex((r) => r.source === '^/mcp-pat/(api|search|graph|homepage)(.*)$');
