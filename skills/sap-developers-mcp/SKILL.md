@@ -51,6 +51,7 @@ Each service also auto-exposes `describe` (returns the service CSN) and a generi
 - **`semantic_search(query, corpus?, topK?, minScore?)`** — Vector search over `'tutorials'` (default), `'concepts'`, `'external'`, `'teched'`, or `'all'`. The server embeds the text query server-side.
 - **`lookup_sap_term(query, limit?)`** — Query the SAP Naming Center catalog (supports bidirectional old↔new product name lookup) to verify canonical SAP product/service names, approved abbreviations, definitions, and `formerlyKnownAs` mappings.
 - **`search_events` / `search_channels` / `search_teched`** — Search upcoming SAP community events (CodeJams, Devtoberfest, TechEd, user groups), curated SAP/community channels (YouTube, blogs, podcasts), and SAP TechEd 2026 sessions (`BERLIN` or `VIRTUAL`).
+- **`abap-cloud` CLI companion (`/mcp/abap`)** — For offline/CI Clean Core linting (`abap-cloud check ./src --format sarif` / `--fix`), formatting (`fmt --check`), local ABAP Unit testing (`test --format junit`), or running the local stdio/HTTP MCP server from one binary (`abap-cloud mcp --stdio`), see the prebuilt binaries at [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases/tag/abap-cloud-cli/v0.1.0). Pass `--remote` to hit `https://developers.sap.com/mcp/abap` from the CLI.
 
 **Add to Claude Code:**
 
