@@ -80,10 +80,11 @@ sections:
           - "/health/db"
       - path: "/mcp/*"
         auth: "None"
-        purpose: 'Hosted <a href="https://modelcontextprotocol.io">MCP</a> server — anonymous read tier. Per-service mounts: <code>/mcp/search</code>, <code>/mcp/graph</code>, <code>/mcp/homepage</code>. Streamable HTTP; connect any MCP client (Claude Desktop, Claude Code). See the MCP section below.'
+        purpose: 'Hosted <a href="https://modelcontextprotocol.io">MCP</a> server — anonymous read & sandbox tier. Per-service mounts: <code>/mcp/search</code>, <code>/mcp/graph</code>, <code>/mcp/homepage</code>, and <code>/mcp/abap</code> (stateless ABAP Cloud / CDS / RAP educational playground, surface-compatible with <code>SAPSE.adt-vscode</code>). Streamable HTTP; connect any MCP client (Claude Desktop, Claude Code). See the MCP section below.'
         driftMarkers:
           - "/mcp/search"
           - "/mcp/graph"
+          - "/mcp/abap"
 
   developer:
     columns: [path, purpose]

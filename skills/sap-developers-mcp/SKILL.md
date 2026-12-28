@@ -25,7 +25,7 @@ Replace `<base>` below with the right host.
 
 | Namespace | Auth | Use for |
 | --- | --- | --- |
-| `/mcp/*` | none (anonymous, read-only) | search, step content, missions, news/videos, events/channels/TechEd, knowledge graph |
+| `/mcp/*` | none (anonymous, read-only / stateless sandbox) | search, step content, missions, news/videos, events/channels/TechEd, knowledge graph, ABAP Cloud Playground |
 | `/mcp-pat/*` | Personal Access Token (`Bearer pat_...`) | headless/CI + personal progress — **simplest** |
 | `/mcp-auth/*` | OAuth 2.1 + PKCE (SAP IAS, supports RFC 7591 DCR) | interactive personal progress in desktop/CLI clients |
 | `/mcp-admin/*` | XSUAA/IAS (`Admin` + per-tool scope) | admin/author curation (`trigger_rebuild`, `merge_concepts`, etc.) |
@@ -34,13 +34,14 @@ Pick anonymous unless you need *your* tutorial progress, personalized recommenda
 
 ## Anonymous (read-only) — start here
 
-Three services, each mounted separately:
+Four services, each mounted separately:
 
 | Service | Endpoint | Curated Tools |
 | --- | --- | --- |
 | Search | `<base>/mcp/search` | `search_tutorials`, `get_tutorial`, `get_tutorial_step`, `list_missions`, `get_mission`, `search_events`, `search_channels`, `search_teched`, `semantic_search`, `lookup_sap_term` |
 | Homepage | `<base>/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
 | Knowledge graph | `<base>/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_neighborhood`, `kg_shared_concepts`, `kg_search_concepts`, `kg_community`, `learningPath`, `searchKG` |
+| ABAP Cloud Playground | `<base>/mcp/abap` | `SAPSE.adt-vscode`-compatible tools (`abap_destination_list`, `abap_repository_search_object`, `abap_object_create`, `abap_object_check`, `abap_object_activate`, `abap_unit_run_tests`, `abap_atc_*`, `abap_object_get_document_symbols`, `abap_object_run_action`) + `abap_playground_run`, `abap_playground_preview_entity`, `abap_playground_debug_trace`, `abap_playground_expand_to_class`, `abap_playground_compile_cds_sql` (plus `abap://dmo/schemas` resource) |
 
 Each service also auto-exposes `describe` (returns the service CSN) and a generic CQN `query` tool.
 
@@ -56,6 +57,7 @@ Each service also auto-exposes `describe` (returns the service CSN) and a generi
 ```bash
 claude mcp add --transport http sap-developers-search https://developers.sap.com/mcp/search
 claude mcp add --transport http sap-developers-graph  https://developers.sap.com/mcp/graph
+claude mcp add --transport http sap-developers-abap   https://developers.sap.com/mcp/abap
 ```
 
 **Claude Desktop / Cursor / OpenCode / any MCP client** (`.mcp.json` or client config):
@@ -65,7 +67,8 @@ claude mcp add --transport http sap-developers-graph  https://developers.sap.com
   "mcpServers": {
     "sap-developers-search":   { "type": "http", "url": "https://developers.sap.com/mcp/search" },
     "sap-developers-homepage": { "type": "http", "url": "https://developers.sap.com/mcp/homepage" },
-    "sap-developers-graph":    { "type": "http", "url": "https://developers.sap.com/mcp/graph" }
+    "sap-developers-graph":    { "type": "http", "url": "https://developers.sap.com/mcp/graph" },
+    "sap-developers-abap":     { "type": "http", "url": "https://developers.sap.com/mcp/abap" }
   }
 }
 ```
@@ -228,7 +231,7 @@ Clients that only speak stdio bridge through `mcp-remote`:
 | Symptom | Cause / fix |
 | --- | --- |
 | `initialize` returns `401` | You hit `/mcp-auth/*` or `/mcp-pat/*` anonymously. Use `/mcp/*` for anonymous access. |
-| `tools/list` is empty | Wrong path. Each service mounts separately — `/mcp/search`, `/mcp/homepage`, `/mcp/graph`. No aggregate `/mcp` root. |
+| `tools/list` is empty | Wrong path. Each service mounts separately — `/mcp/search`, `/mcp/homepage`, `/mcp/graph`, `/mcp/abap`. No aggregate `/mcp` root. |
 | `WrongAudience` / `invalid_token` `401` after browser login | Used the Dev IAS `client_id` against Prod (or vice versa) with `mcp-remote`, or used a retired `sb-tutorials*` XSUAA ID. Match the IAS `client_id` table above, or use native HTTP OAuth (DCR). |
 | `redirect_uri does not match` | `mcp-remote` bound the callback to `127.0.0.1`. Pass `--host localhost`; delete `~/.mcp-auth/` and reconnect. |
 | Silent `mcp-remote` OAuth failure | You used `--static-oauth-client-id` (not a real flag — ignored). Use `--static-oauth-client-info '{"client_id":"…"}'`. |
