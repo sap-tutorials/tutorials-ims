@@ -55,6 +55,11 @@ const CSRF_EXEMPT_SOURCES = new Set([
   // #3643 ABAP Cloud Playground MCP server: non-browser JSON-RPC MCP route on
   // standalone pure-Rust abap-cloud-mcp (srv-mcp-abap-api).
   '^/mcp/abap(.*)$',
+  // #3644 ABAP Cloud Playground ADT emulator for SAPSE.adt-vscode: non-browser
+  // Eclipse/VS Code ADT language server routes on abap-cloud-mcp (srv-mcp-abap-api).
+  // ADT manages its own x-csrf-token and SAP_SESSIONID session cookies end-to-end.
+  '^/sap/bc/adt/(.*)$',
+  '^/sap/public/bc/icf/logoff(.*)$',
   '^/mcp/(.*)$',
   '^/mcp-pat/admin(.*)$',
   '^/mcp-pat/(api|search|graph|homepage)(.*)$',
