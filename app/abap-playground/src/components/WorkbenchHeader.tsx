@@ -73,7 +73,7 @@ export function WorkbenchHeader() {
     <>
       <ShellBar
         primaryTitle="SAP ABAP Cloud & CDS Playground"
-        secondaryTitle="developers.sap.com · Pure-Rust WebAssembly Runtime"
+        secondaryTitle="developers.sap.com · Educational ABAP Cloud Sandbox (WASM)"
         data-testid="fiori-shellbar"
         startButton={
           <Button

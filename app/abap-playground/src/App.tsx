@@ -107,7 +107,8 @@ export default function App() {
           </span>
         </div>
         <div>
-          ABAP for Cloud Development (Language Version 5) · Auto-saved locally · Shift+F1 Pretty Printer
+          ABAP Cloud Educational Sandbox (/DMO/ sample data only · Not a production ABAP runtime) ·
+          SAP Developer License 3.2 · Shift+F1 Pretty Printer
         </div>
       </footer>
 
