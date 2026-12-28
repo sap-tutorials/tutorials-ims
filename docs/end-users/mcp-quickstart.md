@@ -43,7 +43,7 @@ One-liners:
 - **`kg_prerequisites`** - concepts you should already know before this tutorial.
 - **`kg_what_to_learn_next`** - recommended follow-on tutorials from the knowledge graph.
 - **`kg_learning_path`** - ordered prerequisite path toward a tutorial, mission, or group goal.
-- **`abap_object_check` / `abap_object_activate` / `abap_unit_run_tests` / `abap_playground_run`** (`/mcp/abap`) - validate, compile, unit-test, and execute clean-core ABAP Cloud (Language Version 5, 2611/2702), ABAP CDS View Entities, and Managed RAP against the pre-seeded `/DMO/*` Flight Reference dataset in a stateless educational sandbox (surface-compatible with [`SAPSE.adt-vscode`](https://marketplace.visualstudio.com/items?itemName=SAPSE.adt-vscode)). Prebuilt local binaries (`--stdio` and `http://localhost:2236/mcp` over a local AFF directory) are published under [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases).
+- **`abap_object_check` / `abap_object_activate` / `abap_unit_run_tests` / `abap_playground_run`** (`/mcp/abap`) - validate, compile, unit-test, and execute clean-core ABAP Cloud (Language Version 5, 2611/2702), ABAP CDS View Entities, and Managed RAP against the pre-seeded `/DMO/*` Flight Reference dataset in a stateless educational sandbox (surface-compatible with [`SAPSE.adt-vscode`](https://marketplace.visualstudio.com/items?itemName=SAPSE.adt-vscode)). Prebuilt local binaries for both the standalone MCP server (`abap-cloud-mcp`) and the unified **`abap-cloud` CLI** (`check --fix --format sarif`, `fmt`, `run`, `test --format junit`, `--remote`, and `abap-cloud mcp`) are published under [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases).
 
 Full parameter reference: [docs/developers/reference/mcp-server.md](../developers/reference/mcp-server.md).
 
@@ -185,6 +185,35 @@ Then in your client config:
 ```
 
 Repeat the block for `/mcp/homepage` and `/mcp/graph` as needed.
+
+## ABAP Cloud Playground CLI (`abap-cloud`)
+
+If you want ABAP Cloud Clean Core linting, formatting, ABAP Unit testing, CDS SQL compilation, or local MCP hosting directly from your terminal or CI pipeline, download the prebuilt pure-Rust **`abap-cloud`** binary from [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases/tag/abap-cloud-cli/v0.1.0) (`abap-cloud-linux-x64-musl`, `abap-cloud-darwin-arm64`, `abap-cloud-win32-x64.exe`, plus `SHA256SUMS.txt`).
+
+By default `abap-cloud` runs the embedded pure-Rust engine locally (instant startup, offline, zero rate limits, automatic per-file static linting on repositories > 20 files), or pass `--remote` to execute against `<base>/mcp/abap` or a local MCP server:
+
+```bash
+# Clean Core (ABAP Cloud v5) linting with SARIF 2.1.0 output or deterministic Quick Fixes
+abap-cloud check ./src --format sarif
+abap-cloud check ./src --fix
+
+# Format ABAP Cloud & CDS sources (`Shift+F1` Pretty Printer)
+abap-cloud fmt --check ./src
+
+# Scaffold AFF objects, run `if_oo_adt_classrun`, and emit JUnit XML from ABAP Unit tests
+abap-cloud new clas zcl_demo --dir ./src --with-tests
+abap-cloud run ./src
+abap-cloud test ./src --format junit
+
+# Target the hosted /mcp/abap endpoint (or a local http://localhost:2236/mcp + --token)
+abap-cloud --remote preview /DMO/TRAVEL --max-rows 5
+abap-cloud --remote http://localhost:2236/mcp --token <secret> check ./src
+
+# Start the ADT-compatible MCP server directly from the same single binary
+abap-cloud mcp --stdio --workspace ./src --enable-edit-file
+```
+
+> **Educational Sandbox Scope:** `abap-cloud` is licensed under the SAP Developer License Agreement v3.2 for non-production learning, Clean Core linting, and evaluation against the `/DMO/*` Flight Reference dataset — it is not a standalone production ABAP runtime. See [`CLI_DESIGN.md`](https://github.com/sap-tutorials/abap-cloud-rs/blob/main/docs/CLI_DESIGN.md) for the full command reference.
 
 ## Transport notes
 
