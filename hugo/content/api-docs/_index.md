@@ -105,6 +105,7 @@ Each CDS service is mounted separately under `/mcp/*` over the [Model Context Pr
 |---|---|---|
 | `/mcp/search` | none | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial` |
 | `/mcp/graph` | none | `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community` |
+| `/mcp/abap` | none | ABAP Cloud Playground (`SAPSE.adt-vscode`-compatible): `abap_object_check`, `abap_object_activate`, `abap_unit_run_tests`, `abap_atc_run_start`, `abap_atc_quickfixes_apply`, `abap_playground_run`, `abap_playground_preview_entity`, `abap_playground_debug_trace` |
 | `/mcp/homepage` | signed-in | `get_my_recommended_tutorials`, `get_my_recommended_missions` |
 | `/mcp/api` | signed-in | `get_my_tutorials`, `get_my_missions`, `get_my_events`, `get_my_completed_steps`, `get_tutorial_step`, `complete_step`, `reset_tutorial_progress` |
 
@@ -116,7 +117,8 @@ Each CDS service is mounted separately under `/mcp/*` over the [Model Context Pr
 {
   "mcpServers": {
     "sap-developers-search": { "type": "http", "url": "https://developers.sap.com/mcp/search" },
-    "sap-developers-graph":  { "type": "http", "url": "https://developers.sap.com/mcp/graph" }
+    "sap-developers-graph":  { "type": "http", "url": "https://developers.sap.com/mcp/graph" },
+    "sap-developers-abap":   { "type": "http", "url": "https://developers.sap.com/mcp/abap" }
   }
 }
 ```

@@ -22,6 +22,7 @@ Three CDS services are mounted under `/mcp/*` using `@cap-js/mcp@1.1.1` over the
 | SearchService | `/mcp/search` | `search_tutorials`, `list_missions`, `get_mission`, `get_tutorial`, `get_tutorial_step`, `search_events`, `search_teched`, `search_channels`, `semantic_search`, `lookup_sap_term`, `analyze_and_ground_sap_prompt` |
 | HomepageService | `/mcp/homepage` | `get_recent_news`, `get_recent_videos`, `get_news_detail` |
 | KnowledgeGraphService | `/mcp/graph` | `kg_prerequisites`, `kg_what_to_learn_next`, `kg_learning_path` (plus `kg_shared_concepts`, `kg_neighborhood`, `kg_search_concepts`, `kg_community`) |
+| ABAP Cloud Playground | `/mcp/abap` | `SAPSE.adt-vscode`-compatible tools (`abap_destination_list`, `abap_repository_search_object`, `abap_object_create`, `abap_object_check`, `abap_object_activate`, `abap_unit_run_tests`, `abap_atc_run_start`, `abap_atc_quickfixes_apply`, `abap_object_get_document_symbols`, `abap_object_run_action`) + `abap_playground_run`, `abap_playground_preview_entity`, `abap_playground_debug_trace`, `abap_playground_expand_to_class`, `abap_playground_compile_cds_sql` (plus `abap://dmo/schemas` resource) |
 
 One-liners:
 
@@ -42,6 +43,7 @@ One-liners:
 - **`kg_prerequisites`** - concepts you should already know before this tutorial.
 - **`kg_what_to_learn_next`** - recommended follow-on tutorials from the knowledge graph.
 - **`kg_learning_path`** - ordered prerequisite path toward a tutorial, mission, or group goal.
+- **`abap_object_check` / `abap_object_activate` / `abap_unit_run_tests` / `abap_playground_run`** (`/mcp/abap`) - validate, compile, unit-test, and execute clean-core ABAP Cloud (Language Version 5, 2611/2702), ABAP CDS View Entities, and Managed RAP against the pre-seeded `/DMO/*` Flight Reference dataset in a stateless educational sandbox (surface-compatible with [`SAPSE.adt-vscode`](https://marketplace.visualstudio.com/items?itemName=SAPSE.adt-vscode)). Prebuilt local binaries (`--stdio` and `http://localhost:2236/mcp` over a local AFF directory) are published under [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases).
 
 Full parameter reference: [docs/developers/reference/mcp-server.md](../developers/reference/mcp-server.md).
 
@@ -67,6 +69,9 @@ Edit `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/
     },
     "sap-developers-graph": {
       "url": "<base>/mcp/graph"
+    },
+    "sap-developers-abap": {
+      "url": "<base>/mcp/abap"
     }
   }
 }
@@ -92,6 +97,10 @@ Add a `.mcp.json` at the root of your project:
     "sap-developers-graph": {
       "type": "http",
       "url": "<base>/mcp/graph"
+    },
+    "sap-developers-abap": {
+      "type": "http",
+      "url": "<base>/mcp/abap"
     }
   }
 }
@@ -183,8 +192,8 @@ The server speaks Streamable HTTP. Clients may send `Accept: application/json` o
 
 ## Troubleshooting
 
-- **`initialize` returns 401.** You hit `/mcp-auth/*`, the **authenticated** surface — it needs an OAuth bearer (IAS/XSUAA). For the anonymous tools use `/mcp/*` (`/mcp/search`, `/mcp/homepage`, `/mcp/graph`).
-- **`tools/list` returns an empty array.** Wrong service path. Each service is mounted separately — `/mcp/search`, `/mcp/homepage`, `/mcp/graph`. There is no aggregate `/mcp` root.
+- **`initialize` returns 401.** You hit `/mcp-auth/*`, the **authenticated** surface — it needs an OAuth bearer (IAS/XSUAA). For the anonymous tools use `/mcp/*` (`/mcp/search`, `/mcp/homepage`, `/mcp/graph`, `/mcp/abap`).
+- **`tools/list` returns an empty array.** Wrong service path. Each service is mounted separately — `/mcp/search`, `/mcp/homepage`, `/mcp/graph`, `/mcp/abap`. There is no aggregate `/mcp` root.
 - **First response is slow (5–15s).** Cold start. The CAP backend spins down when idle. Subsequent requests are fast.
 - **Nothing returns and no error.** Anonymous IP throttle. Back off and retry.
 
