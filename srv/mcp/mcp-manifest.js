@@ -87,6 +87,37 @@ function buildMcpManifest({ baseUrl } = {}) {
         ],
       },
       {
+        name: 'abap',
+        description:
+          'Anonymous, stateless ABAP Cloud (Language Version 5, 2611/2702), CDS, and Managed RAP ' +
+          'educational playground MCP server, surface-compatible with SAPSE.adt-vscode.',
+        url: `${base}/mcp/abap`,
+        transport: 'http',
+        authentication: { type: 'none' },
+        tools: [
+          {
+            name: 'abap_object_check',
+            description: 'Syntax and ABAP Cloud Gatekeeper v5 validation with 1-click Quick Fixes.',
+          },
+          {
+            name: 'abap_object_activate',
+            description: 'Cross-file HIR lowering and VM bytecode compilation verification.',
+          },
+          {
+            name: 'abap_unit_run_tests',
+            description: 'Run FOR TESTING ABAP Unit classes (cl_abap_unit_assert).',
+          },
+          {
+            name: 'abap_playground_run',
+            description: 'Compile and execute ABAP Cloud, ABAP SQL, CDS, and Managed RAP against /DMO/*.',
+          },
+          {
+            name: 'abap_playground_preview_entity',
+            description: 'ADT F8 Data Preview on workspace CDS View Entities or /DMO/* tables.',
+          },
+        ],
+      },
+      {
         name: 'api',
         description:
           'Authenticated MCP tools (tutorial progress, personalized recommendations, ' +

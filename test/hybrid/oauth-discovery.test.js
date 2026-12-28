@@ -76,12 +76,12 @@ describeIf('OAuth discovery documents (deployed dev)', { timeout: 20_000 }, () =
     expect(oidc).toEqual(as);
   });
 
-  it('serves /.well-known/mcp.json with the four servers', async () => {
+  it('serves /.well-known/mcp.json with the five servers', async () => {
     const res = await fetch(`${BASE}/.well-known/mcp.json`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toMatch(/application\/json/);
     const doc = await res.json();
-    expect(doc.servers.map(s => s.name)).toEqual(['search', 'homepage', 'graph', 'developer']);
+    expect(doc.servers.map(s => s.name)).toEqual(['search', 'homepage', 'graph', 'abap', 'developer']);
     expect(doc.authorization.protected_resource).toContain('/.well-known/oauth-protected-resource');
   });
 });

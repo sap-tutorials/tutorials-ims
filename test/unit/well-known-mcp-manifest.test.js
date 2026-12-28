@@ -29,7 +29,10 @@ describe('well-known-mcp-manifest', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['Content-Type']).toMatch(/application\/json/);
     const doc = JSON.parse(res.body);
-    expect(doc.servers.map(s => s.name)).toEqual(['search', 'homepage', 'graph', 'developer']);
+    expect(doc.servers.map(s => s.name)).toEqual(['search', 'homepage', 'graph', 'abap', 'developer']);
+    const abap = doc.servers.find(s => s.name === 'abap');
+    expect(abap.url).toBe('https://developers.sap.com/mcp/abap');
+    expect(abap.auth).toBe('none');
     const dev = doc.servers.find(s => s.name === 'developer');
     expect(dev.url).toBe('https://developers.sap.com/mcp-auth/api');
     expect(dev.scope).toBe('tutorials!t676072.Everyone'); // T14 changed baseline MCP scope from Tutorial.MCP → Everyone
