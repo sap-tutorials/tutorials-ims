@@ -168,6 +168,8 @@ modules:
       # #3217: independent image policy; no implicit PAT dependency.
       IMG_GITHUB_AUTH_MODE: 'app'
       IMG_GITHUB_OWNER: 'sap-tutorials'
+      # #3664: standalone pure-Rust abap-cloud-mcp URL for best-effort ADT session eviction on /me/ reset.
+      ABAP_MCP_URL: ${srv-mcp-abap-url}
       # Rust CAP data-plane edge accelerator (#3523 PR 3/3). Safe default is bypassed ("true")
       # for QA/PROD until DEV soak passes; deploy/dev.mtaext overrides to "false".
       # Instant runtime rollback: `cf set-env tutorials-srv CAP_EDGE_RS_BYPASS true && cf restart`

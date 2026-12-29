@@ -70,6 +70,7 @@ sap.ui.define([
     channelTopicMap: "channelTopicMap",
     channelSubmissions: "channelSubmissions",
     semaphoreConfig: "semaphoreConfig",
+    abapWorkspaceConfig: "abapWorkspaceConfig",
     health: "health",
     quarantineEvents: "quarantineEvents",
     sageReleases: "sageReleases"
@@ -138,6 +139,7 @@ sap.ui.define([
     channelTopicMap: "Channel Topic Map",
     channelSubmissions: "Channel Submissions",
     semaphoreConfig: "Semaphore Config",
+    abapWorkspaceConfig: "ABAP Sandbox Config",
     quarantineEvents: "Quarantined Tutorials",
     sageReleases: "SAGE Releases"
   };

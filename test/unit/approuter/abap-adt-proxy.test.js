@@ -611,4 +611,61 @@ describe('approuter/lib/abap-adt-proxy.js signed identity forwarding (#3664)', (
       },
     });
   });
+
+  it('resolves ABAP_WORKSPACE_API_KEY via approuter credstore-secret by default (#3664)', async () => {
+    const credstore = require('../../../approuter/lib/credstore-secret.js');
+    const prevEnv = process.env.ABAP_WORKSPACE_API_KEY;
+    delete process.env.ABAP_WORKSPACE_API_KEY;
+    credstore._resetForTests();
+    credstore._primeForTests('ABAP_WORKSPACE_API_KEY', 'cred-aaa');
+
+    try {
+      const fetchMock = vi.fn().mockImplementation(async (url) => {
+        if (url.includes('/api/getAbapWorkspaceIdentity()')) {
+          return { status: 200, json: async () => ({ dbUserId: 'usr-cred-1', enabled: true }) };
+        }
+        return {
+          status: 200,
+          headers: new Headers(),
+          arrayBuffer: async () => Buffer.from('PLG_RT_CRED'),
+        };
+      });
+
+      const fixedNowMs = 1_750_000_000_000;
+      const handler = createAbapAdtReentranceHandler({
+        fetch: fetchMock,
+        getBaseUrl: () => 'https://abap.example',
+        getCapBaseUrl: () => 'https://srv.example',
+        now: () => fixedNowMs,
+      });
+
+      const res = makeRes();
+      await handler(
+        makeReq(
+          'GET',
+          '/sap/bc/adt/core/http/reentranceticket',
+          {},
+          '',
+          { user: { token: { accessToken: 'jwt-cred' } } },
+        ),
+        res,
+        vi.fn(),
+      );
+
+      expect(res.state.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const upstreamHeaders = fetchMock.mock.calls[1][1].headers;
+      const expectedTs = String(Math.floor(fixedNowMs / 1000));
+      const expectedSig = crypto
+        .createHmac('sha256', 'cred-aaa')
+        .update(`usr-cred-1:${expectedTs}`)
+        .digest('hex');
+      expect(upstreamHeaders['x-abap-user-id']).toBe('usr-cred-1');
+      expect(upstreamHeaders['x-abap-user-ts']).toBe(expectedTs);
+      expect(upstreamHeaders['x-abap-user-sig']).toBe(expectedSig);
+    } finally {
+      credstore._resetForTests();
+      if (prevEnv !== undefined) process.env.ABAP_WORKSPACE_API_KEY = prevEnv;
+    }
+  });
 });

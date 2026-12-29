@@ -1,0 +1,12 @@
+{
+  "name": "sap.tutorials.admin.abapWorkspaceConfig",
+  "version": "0.0.1",
+  "private": true,
+  "description": "abapWorkspaceConfig - Admin Fiori Elements viewer for abap.workspace.* limits",
+  "scripts": {
+    "build": "ui5 build --clean-dest"
+  },
+  "devDependencies": {
+    "@ui5/cli": "^4.0.0"
+  }
+}

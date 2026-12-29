@@ -4332,6 +4332,64 @@ annotate AdminService.SemaphoreConfig with {
   description    @Common.Label: 'Description';
 };
 
+// --- ABAP Cloud Playground persistent workspace config (#3664) ---
+// Synthesized @cds.persistence.skip viewer over `abap.workspace.*` ImsConfig
+// rows, mirroring SemaphoreConfig. setValue validates bounds and clamps against
+// abap-cloud-rs hard ceilings; resetToDefault removes the override row.
+annotate AdminService.AbapWorkspaceConfig with @UI: {
+  HeaderInfo: {
+    TypeName: 'ABAP Sandbox Config Key', TypeNamePlural: 'ABAP Sandbox Config Keys',
+    Title: { Value: label },
+    Description: { Value: key }
+  },
+  SelectionFields: [ valueType ],
+  LineItem: [
+    { Value: label },
+    { Value: key, Label: 'Config key' },
+    { Value: valueType, Label: 'Type' },
+    {
+      $Type: 'UI.DataField', Value: effectiveValue, Label: 'Effective value',
+      // Positive (3) when explicitly overridden, Critical (2) when using default.
+      Criticality: { $edmJson: { $If: [ { $Path: 'isDefault' }, 2, 3 ] } }
+    },
+    { Value: defaultValue, Label: 'Default' },
+    { Value: minValue, Label: 'Min' },
+    { Value: maxValue, Label: 'Max' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.setValue',       Label: 'Set value' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.resetToDefault', Label: 'Reset to default' }
+  ],
+  Identification: [
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.setValue',       Label: 'Set value' },
+    { $Type: 'UI.DataFieldForAction', Action: 'AdminService.resetToDefault', Label: 'Reset to default' }
+  ],
+  Facets: [
+    { $Type: 'UI.ReferenceFacet', ID: 'General', Label: 'General', Target: '@UI.FieldGroup#General' },
+    { $Type: 'UI.ReferenceFacet', ID: 'Value',   Label: 'Value & Bounds', Target: '@UI.FieldGroup#Value' }
+  ],
+  FieldGroup#General: { Data: [
+    { Value: key }, { Value: label }, { Value: valueType }, { Value: description }
+  ]},
+  FieldGroup#Value: { Data: [
+    { Value: effectiveValue, Label: 'Effective value' },
+    { Value: rawDbValue, Label: 'Raw DB value' },
+    { Value: defaultValue, Label: 'Default value' },
+    { Value: minValue, Label: 'Minimum' },
+    { Value: maxValue, Label: 'Maximum' }
+  ]}
+};
+
+annotate AdminService.AbapWorkspaceConfig with {
+  ![key]         @Common.Label: 'Config key';
+  label          @Common.Label: 'Setting';
+  valueType      @Common.Label: 'Type';
+  effectiveValue @Common.Label: 'Effective value';
+  rawDbValue     @Common.Label: 'Raw DB value';
+  defaultValue   @Common.Label: 'Default value';
+  minValue       @Common.Label: 'Min';
+  maxValue       @Common.Label: 'Max';
+  description    @Common.Label: 'Description';
+};
+
 // --- Petoberfest admin moderation surface ---
 // PetSubmissions: moderation queue list report with approve/hide actions.
 // Blob columns (photoDisplay/photoThumb) are NOT exposed here; thumbnails are
