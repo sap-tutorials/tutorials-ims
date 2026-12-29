@@ -28,6 +28,8 @@ delegate_prefixes = [
   "/mcp-admin",
   "/media-qa",
   "/media-prerelease",
+  "/sap/bc/adt",
+  "/sap/public/bc/icf/logoff",
 ]
 
 # Route-scoped 'unsafe-eval' CSP grant for /devtoberfest/* selfie background removal
