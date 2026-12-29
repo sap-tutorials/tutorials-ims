@@ -33,6 +33,7 @@
 // #958 spec: docs/superpowers/specs/2026-07-04-958-cap10-scheduler-migration-design.md
 
 import { cleanupStepFailures, cleanupUnusedTags, cleanupContentVersions, cleanupPipelineLog, cleanupStuckPublishing, pruneOrphanEmbeddings, pruneAnalyticsHistory, cleanupChangeLog, cleanupMetricSnapshots, cleanupPublishTimings, cleanupDeletedMemories } from './cleanup.js';
+import { runCleanupAbapWorkspacesJob } from './cleanup-abap-workspaces-job.js';
 import { runMetricsRollup } from './metrics-rollup-job.js';
 import { retryNgds } from './ngds-retry.js';
 import { processAccountMerges } from './account-merge-job.js';
@@ -1190,6 +1191,17 @@ export function registerJobs() {
     ttlMs: 5 * 60_000,
     description: '#3476 daily purge of expired soft-deleted DeveloperMemories (>24h)',
     fn: () => cleanupDeletedMemories(24),
+  });
+
+  // #3664 — nightly two-phase cleanup for persistent ABAP Cloud Playground workspaces
+  // (Phase 1: pre-deletion warning emails; Phase 2: purge expired workspaces with
+  // grace-period safeguard). 03:34 UTC is an unused off-minute slot.
+  registerJob({
+    jobName: 'cleanup-abap-workspaces',
+    schedule: '34 3 * * *',
+    ttlMs: 15 * 60 * 1000,
+    description: 'Send pre-deletion warning emails and purge expired ABAP Cloud Playground workspaces',
+    fn: () => runCleanupAbapWorkspacesJob(),
   });
 
   // #948: on-demand KG extraction drain. Every 2 minutes on odd minutes,

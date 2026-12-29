@@ -130,6 +130,7 @@ export async function executeAnonymizationCascade(user, db) {
       'TutorialMonitors',
       'EventRegistrations',
       'CatGameAwards',
+      'AbapPlaygroundWorkspaces',
     ]) {
       if (model[name]) await tx.run(cds.ql.DELETE.from(model[name]).where({ user_ID: user.ID }));
     }

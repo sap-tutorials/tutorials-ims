@@ -528,6 +528,53 @@ service sap.dpp.InformationService @(path: '/dpp/information') {
         null as dppBlockingDate            : Date,
         null as ilmEarliestDestructionDate : Date
   };
+
+  // #3664 — Metadata-only projection (excludes binary bundleGzip BLOB so DPI
+  // personal-data exports stay HANA-safe and never stream gzip bytes).
+  @readonly
+  @PersonalData: {
+    EntitySemantics: 'DataSubjectDetails'
+  }
+  @UI.LineItem: [
+    { Value: ID },
+    { Value: fileCount },
+    { Value: rawBytes },
+    { Value: lastClient },
+    { Value: isCustomized },
+    { Value: lastAccessedAt },
+    { Value: expiresAt }
+  ]
+  @UI.FieldGroup#CAP_DPI_GENERATED: {
+    Label: 'ABAP Cloud Playground Workspaces',
+    Data : [
+      { Value: ID },
+      { Value: user_ID },
+      { Value: fileCount },
+      { Value: rawBytes },
+      { Value: lastClient },
+      { Value: isCustomized },
+      { Value: lastAccessedAt },
+      { Value: expiresAt },
+      { Value: objectSummaryJson },
+      { Value: createdAt },
+      { Value: modifiedAt }
+    ]
+  }
+  entity AbapPlaygroundWorkspaces as projection on ims.AbapPlaygroundWorkspaces {
+    key ID,
+        user,
+        fileCount,
+        rawBytes,
+        lastClient,
+        isCustomized,
+        lastAccessedAt,
+        expiresAt,
+        objectSummaryJson,
+        createdAt,
+        modifiedAt,
+        null as dppBlockingDate            : Date,
+        null as ilmEarliestDestructionDate : Date
+  };
 }
 
 annotate sap.dpp.InformationService.Users with {
@@ -640,6 +687,14 @@ annotate sap.dpp.InformationService.DeveloperMemories with {
   content                    @PersonalData.IsPotentiallyPersonal;
   previousContent            @PersonalData.IsPotentiallyPersonal;
   modifiedAt                 @PersonalData.FieldSemantics: 'EndOfBusinessDate';
+  dppBlockingDate            @UI.HiddenFilter @PersonalData.FieldSemantics: 'BlockingDate';
+  ilmEarliestDestructionDate @UI.HiddenFilter @PersonalData.FieldSemantics: 'EndOfRetentionDate';
+};
+
+annotate sap.dpp.InformationService.AbapPlaygroundWorkspaces with {
+  user                       @PersonalData.FieldSemantics: 'DataSubjectID';
+  objectSummaryJson          @PersonalData.IsPotentiallyPersonal;
+  lastAccessedAt             @PersonalData.FieldSemantics: 'EndOfBusinessDate';
   dppBlockingDate            @UI.HiddenFilter @PersonalData.FieldSemantics: 'BlockingDate';
   ilmEarliestDestructionDate @UI.HiddenFilter @PersonalData.FieldSemantics: 'EndOfRetentionDate';
 };

@@ -207,3 +207,13 @@ annotate ims.DeveloperMemories with @PersonalData: {
   content         @PersonalData.IsPotentiallyPersonal;
   previousContent @PersonalData.IsPotentiallyPersonal;
 };
+
+// #3664 — Per-user persistent ABAP Cloud Playground workspaces are user-owned
+// personal data; cascade-delete on GDPR/DPI user erasure.
+annotate ims.AbapPlaygroundWorkspaces with @PersonalData: {
+  EntitySemantics: 'DataSubjectDetails',
+  cascade        : 'delete'
+} {
+  user              @PersonalData.FieldSemantics: 'DataSubjectID';
+  objectSummaryJson @PersonalData.IsPotentiallyPersonal;
+};

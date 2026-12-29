@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stripPrecompiledPluginRoots } from './lib/strip-precompiled-plugin-roots.js';
 import { resolveSecret } from './lib/secret-resolver.js';
+import { verifyServiceRequest } from './lib/abap-workspace-hmac.js';
+import { getWorkspace as getAbapWorkspaceInternal, saveWorkspace as saveAbapWorkspaceInternal } from './lib/abap-workspace-store.js';
 import { mediaAccess } from './lib/media-access.js';
 import imageStore from './lib/image-store.cjs';
 import { bustPublishedConceptsCache } from './lib/kg-published-concepts-cache.js';
@@ -1315,6 +1317,127 @@ cds.on('bootstrap', (app) => {
     express.json({ limit: '64kb' }),
     ipRateLimitMiddleware(validateRuleIpLimiter, { logName: 'validate-rule-rate-limit' }),
     checkValidationRuleHandler
+  );
+
+  // #3664 — Internal HMAC-authenticated ABAP workspace bridge for abap-cloud-mcp
+  // (keeps abap-cloud-mcp free of direct HANA bindings). Uses express.raw on PUT
+  // so SHA-256 HMAC verification runs over exact wire bytes.
+  const abapWorkspaceAuthMiddleware = async (req, res, next) => {
+    try {
+      const secret = await resolveSecret('ABAP_WORKSPACE_API_KEY', { logTag: '[abap-workspace:auth]' });
+      if (!secret) {
+        return res.status(503).json({
+          ok: false,
+          errorCode: 'not_configured',
+          ephemeralFallback: true,
+          message: 'ABAP workspace internal API key is not configured.',
+        });
+      }
+      const ts = req.headers['x-abap-auth-ts'];
+      const sig = req.headers['x-abap-auth-sig'];
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const valid = verifyServiceRequest(secret, {
+        method: req.method,
+        pathname: req.path,
+        rawBody,
+        ts: Array.isArray(ts) ? ts[0] : ts,
+        sig: Array.isArray(sig) ? sig[0] : sig,
+      });
+      if (!valid) {
+        return res.status(401).json({
+          ok: false,
+          errorCode: 'unauthorized',
+          message: 'Invalid or expired ABAP workspace HMAC signature.',
+        });
+      }
+      return next();
+    } catch (err) {
+      cds.log('abap-workspace').error('Internal auth middleware error:', err?.message ?? err);
+      return res.status(500).json({ ok: false, errorCode: 'internal_error', message: 'Internal authentication error.' });
+    }
+  };
+
+  app.get('/internal/abap-workspace/:userId', abapWorkspaceAuthMiddleware, async (req, res) => {
+    const userId = String(req.params.userId || '').trim();
+    if (!userId || userId.length > 128) {
+      return res.status(400).json({ ok: false, errorCode: 'invalid_user', message: 'Invalid userId.' });
+    }
+    try {
+      const ws = await getAbapWorkspaceInternal(userId);
+      if (!ws.enabled) {
+        return res.status(503).json({
+          ok: false,
+          enabled: false,
+          ephemeralFallback: true,
+          errorCode: 'disabled',
+          message: 'ABAP workspace persistence is currently disabled.',
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        enabled: ws.enabled,
+        exists: ws.exists,
+        revision: ws.revision,
+        starterId: ws.starterId,
+        activeFile: ws.activeFile,
+        isCustomized: ws.isCustomized,
+        lastClient: ws.lastClient,
+        expiresAt: ws.expiresAt,
+        fileCount: ws.fileCount,
+        maxFiles: ws.maxFiles,
+        rawBytes: ws.rawBytes,
+        maxRawBytes: ws.maxRawBytes,
+        debounceMs: ws.debounceMs,
+        files: ws.files,
+      });
+    } catch (err) {
+      cds.log('abap-workspace').error('GET /internal/abap-workspace failed:', err?.message ?? err);
+      return res.status(500).json({ ok: false, errorCode: 'internal_error', message: 'Failed to load workspace.' });
+    }
+  });
+
+  app.put(
+    '/internal/abap-workspace/:userId',
+    express.raw({ type: '*/*', limit: '512kb' }),
+    abapWorkspaceAuthMiddleware,
+    async (req, res) => {
+      const userId = String(req.params.userId || '').trim();
+      if (!userId || userId.length > 128) {
+        return res.status(400).json({ ok: false, errorCode: 'invalid_user', message: 'Invalid userId.' });
+      }
+      let body;
+      try {
+        const text = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+        body = JSON.parse(text);
+      } catch {
+        return res.status(400).json({
+          ok: false,
+          errorCode: 'invalid_json',
+          message: 'Request body must be valid JSON.',
+        });
+      }
+      if (!body || typeof body !== 'object') {
+        return res.status(400).json({
+          ok: false,
+          errorCode: 'invalid_json',
+          message: 'Request body must be a JSON object.',
+        });
+      }
+      try {
+        const result = await saveAbapWorkspaceInternal(userId, {
+          files: body.files,
+          expectedRevision: body.expectedRevision,
+          client: body.client || 'vscode-adt',
+          starterId: body.starterId,
+          activeFile: body.activeFile,
+        });
+        const status = result.status || (result.ok ? 200 : 500);
+        return res.status(status).json(result);
+      } catch (err) {
+        cds.log('abap-workspace').error('PUT /internal/abap-workspace failed:', err?.message ?? err);
+        return res.status(500).json({ ok: false, errorCode: 'internal_error', message: 'Failed to save workspace.' });
+      }
+    }
   );
 
   // Tutorial feedback bridge. Express handler (rather than letting CAP expose

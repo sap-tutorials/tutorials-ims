@@ -6,6 +6,7 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
           PuzzleProgress, PetSubmissions, UserMetaData, UserLearningPreferences,
           SessionFavorites, DeveloperEnvironmentTabs,
           DeveloperMemorySettings, DeveloperMemories, ChatSettings,
+          AbapPlaygroundWorkspaces,
           PrimaryAccounts, SecondaryAccounts } = cds.entities('com.sap.developers.ims');
   const LOG = cds.log('account-merge');
 
@@ -243,6 +244,23 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
     return movedCount;
   }
 
+  // AbapPlaygroundWorkspaces (#3664): unique user_ID — primary wins if it already
+  // has a workspace (delete secondary's row to avoid unique-constraint collision or
+  // orphan); otherwise reassign secondary's workspace to primary. Projects ID only so
+  // HANA never selects bundleGzip alongside metadata.
+  async function transferAbapPlaygroundWorkspace(AbapPlaygroundWorkspaces, pId, sId) {
+    if (!AbapPlaygroundWorkspaces) return 0;
+    const sec = await SELECT.one.from(AbapPlaygroundWorkspaces).columns('ID').where({ user_ID: sId });
+    if (!sec) return 0;
+    const primary = await SELECT.one.from(AbapPlaygroundWorkspaces).columns('ID').where({ user_ID: pId });
+    if (primary) {
+      await DELETE.from(AbapPlaygroundWorkspaces).where({ ID: sec.ID });
+      return 0;
+    }
+    await UPDATE(AbapPlaygroundWorkspaces).where({ ID: sec.ID }).set({ user_ID: pId });
+    return 1;
+  }
+
   const moved = {};
   moved.puzzleProgress   = await transferPuzzleProgress(PuzzleProgress, primaryUser.ID, secondaryUser.ID);
   moved.petSubmissions   = await transferPetSubmissions(PetSubmissions, primaryUser.ID, secondaryUser.ID);
@@ -252,6 +270,7 @@ export async function mergeAccounts(primaryUuid, secondaryUuid) {
   moved.learningPrefs    = await transferLearningPrefs(UserLearningPreferences, primaryUser.ID, secondaryUser.ID);
   moved.developerMemorySettings = await transferDeveloperMemorySettings(DeveloperMemorySettings, primaryUser.ID, secondaryUser.ID);
   moved.developerMemories       = await transferDeveloperMemories(DeveloperMemories, ChatSettings, primaryUser.ID, secondaryUser.ID);
+  moved.abapPlaygroundWorkspaces = await transferAbapPlaygroundWorkspace(AbapPlaygroundWorkspaces, primaryUser.ID, secondaryUser.ID);
 
   // Dedupe TaskRecords on (taskType, taskLegacyId)
   moved.taskRecordsDeduped = await dedupeTaskRecords(TaskRecords, primaryUser.ID);
