@@ -461,6 +461,7 @@ The approuter (`approuter/xs-app.json`) fronts additional prefixes that `srv/ser
 | `/mcp-auth/*` | none at approuter (bearer validated in the app) | `/mcp/*` | OAuth/JWT tier — served by the separate `tutorials-srv-mcp` app (`srv-mcp-api` destination, `tutorials-mcp` MTA), not `tutorials-srv` |
 | `/mcp-admin/*` | xsuaa, scope `Tutorial.MCP` | `/mcp/admin/*` | Phase 3 admin tools incl. #3393 batch curation |
 | `/admin-pat/*`, `/graphql-pat` | none (PAT checked in CAP) | `/admin/*`, `/graphql` | Headless admin OData / GraphQL with an `admin`-scoped PAT; inert (404) unless `PAT_ADMIN_SCOPE_ENABLED` is on |
+| `/sap/bc/adt/*`, `/sap/public/bc/icf/{logoff,virtualhost}` | none (XSUAA session read on `reentranceticket`) | `srv-mcp-abap-api` (`abap-cloud-mcp`) | SAP ADT emulator for **Eclipse ADT** & **`SAPSE.adt-vscode`** (#3644, #3663, #3664). `/sap/public/bc/icf/virtualhost` returns `{ relatedUrls: { ui, api } }` so browser logon (`reentranceticket`) keeps SAP Universal ID auth on the portal host while `GET`/`POST`/`PUT`/`DELETE` API calls route directly to `srv-mcp-abap-api` (bypassing Akamai's 501 on `PUT`/`DELETE`) |
 
 Kill switches: `MCP_AUTH_ENABLED=false` → `/mcp-auth/*` + `/mcp-pat/*` return 503 (the flag is read by the app that serves each prefix). `MCP_PHASE3_ENABLED=false` or `MCP_ADMIN_TOOLS_ENABLED=false` → `/mcp-admin/*` returns 503. Transport is Streamable HTTP (MCP protocol 2025-06); clients negotiate JSON vs SSE via `Accept`.
 

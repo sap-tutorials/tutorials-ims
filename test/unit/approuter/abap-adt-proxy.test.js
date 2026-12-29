@@ -13,6 +13,8 @@ const {
   createAbapAdtReentranceHandler,
   isAbapAdtPath,
   isAbapAdtReentrancePath,
+  isAbapAdtVirtualHostPath,
+  buildVirtualHostPayload,
   resolveAbapMcpBaseUrl,
   resolveCapSrvBaseUrl,
 } = require('../../../approuter/lib/abap-adt-proxy.js');
@@ -52,6 +54,9 @@ describe('approuter/lib/abap-adt-proxy.js (#3644)', () => {
     expect(isAbapAdtPath('/sap/bc/adt/discovery')).toBe(true);
     expect(isAbapAdtPath('/sap/bc/adt/core/http/sessions?_=123')).toBe(true);
     expect(isAbapAdtPath('/sap/public/bc/icf/logoff?_=1')).toBe(true);
+    expect(isAbapAdtPath('/sap/public/bc/icf/virtualhost')).toBe(true);
+    expect(isAbapAdtVirtualHostPath('/sap/public/bc/icf/virtualhost?_=1')).toBe(true);
+    expect(isAbapAdtVirtualHostPath('/sap/public/bc/icf/logoff')).toBe(false);
     expect(isAbapAdtPath('/tutorials/abap-cloud/')).toBe(false);
     expect(isAbapAdtPath('/mcp/abap')).toBe(false);
     expect(isAbapAdtPath('/sap/bc/other')).toBe(false);
@@ -554,5 +559,56 @@ describe('approuter/lib/abap-adt-proxy.js signed identity forwarding (#3664)', (
     );
     expect(fetchDisabled).toHaveBeenCalledTimes(2);
     expect(fetchDisabled.mock.calls[1][1].headers['x-abap-user-id']).toBeUndefined();
+  });
+
+  it('serves GET /sap/public/bc/icf/virtualhost with split UI (portal) and API (direct MCP) URLs (#3663)', async () => {
+    const fetchMock = vi.fn();
+    const handler = createAbapAdtProxyHandler({
+      fetch: fetchMock,
+      getBaseUrl: () => 'https://tutorial-system-prod-abap-cloud-mcp.cfapps.eu10-005.hana.ondemand.com/',
+    });
+
+    const res = makeRes();
+    await handler(
+      makeReq('GET', '/sap/public/bc/icf/virtualhost', {
+        host: 'developers.sap.com',
+      }),
+      res,
+      vi.fn(),
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(res.state.status).toBe(200);
+    expect(res.state.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(res.state.headers['cache-control']).toBe('no-store');
+    expect(JSON.parse(res.state.body.toString('utf8'))).toEqual({
+      relatedUrls: {
+        ui: 'https://developers.sap.com',
+        api: 'https://tutorial-system-prod-abap-cloud-mcp.cfapps.eu10-005.hana.ondemand.com',
+      },
+    });
+  });
+
+  it('virtualhost falls back to {} for non-https upstreams or invalid Host headers (#3663)', () => {
+    expect(
+      buildVirtualHostPayload({ headers: { host: 'developers.sap.com' } }, 'http://127.0.0.1:2236'),
+    ).toEqual({});
+    expect(
+      buildVirtualHostPayload(
+        { headers: { host: 'evil.example/path' } },
+        'https://abap.example',
+      ),
+    ).toEqual({});
+    expect(
+      buildVirtualHostPayload(
+        { headers: { 'x-forwarded-host': 'developers.sap.com, edge.internal' } },
+        'https://abap.example/',
+      ),
+    ).toEqual({
+      relatedUrls: {
+        ui: 'https://developers.sap.com',
+        api: 'https://abap.example',
+      },
+    });
   });
 });

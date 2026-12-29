@@ -1,6 +1,6 @@
 'use strict'
 
-// Transparent HTTP reverse-proxy middleware for SAP ADT (`SAPSE.adt-vscode`)
+// Transparent HTTP reverse-proxy middleware for SAP ADT (Eclipse ADT & `SAPSE.adt-vscode`)
 // endpoints served by the standalone pure-Rust `abap-cloud-mcp` microservice
 // (`srv-mcp-abap-api`).
 //
@@ -20,6 +20,8 @@ const UPSTREAM_TIMEOUT_MS = 30_000
 const IDENTITY_TIMEOUT_MS = 5_000
 
 const ABAP_ADT_REENTRANCE_PATH = '/sap/bc/adt/core/http/reentranceticket'
+const ABAP_ADT_VIRTUALHOST_PATH = '/sap/public/bc/icf/virtualhost'
+const VALID_HOST_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/
 
 const STRIPPED_INTERNAL_HEADERS = new Set([
   'x-abap-user-id',
@@ -64,7 +66,11 @@ const HOP_BY_HOP_RES = new Set([
   'set-cookie',
 ])
 
-const ABAP_ADT_DELEGATE_PREFIXES = ['/sap/bc/adt', '/sap/public/bc/icf/logoff']
+const ABAP_ADT_DELEGATE_PREFIXES = [
+  '/sap/bc/adt',
+  '/sap/public/bc/icf/logoff',
+  '/sap/public/bc/icf/virtualhost',
+]
 
 function isAbapAdtPath(rawUrl) {
   if (typeof rawUrl !== 'string') return false
@@ -74,8 +80,35 @@ function isAbapAdtPath(rawUrl) {
     pathname === '/sap/bc/adt' ||
     pathname.startsWith('/sap/bc/adt/') ||
     pathname === '/sap/public/bc/icf/logoff' ||
-    pathname.startsWith('/sap/public/bc/icf/logoff/')
+    pathname.startsWith('/sap/public/bc/icf/logoff/') ||
+    pathname === ABAP_ADT_VIRTUALHOST_PATH
   )
+}
+
+function isAbapAdtVirtualHostPath(rawUrl) {
+  if (typeof rawUrl !== 'string') return false
+  const qIdx = rawUrl.indexOf('?')
+  const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
+  return pathname === ABAP_ADT_VIRTUALHOST_PATH
+}
+
+function buildVirtualHostPayload(req, baseUrl) {
+  const cleanApi = typeof baseUrl === 'string' ? baseUrl.replace(/\/+$/, '') : ''
+  if (!cleanApi.startsWith('https://')) return {}
+
+  const rawHost =
+    (req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || ''
+  const firstHost = String(Array.isArray(rawHost) ? rawHost[0] : rawHost)
+    .split(',')[0]
+    .trim()
+  if (!firstHost || !VALID_HOST_RE.test(firstHost)) return {}
+
+  return {
+    relatedUrls: {
+      ui: `https://${firstHost}`,
+      api: cleanApi,
+    },
+  }
 }
 
 function isAbapAdtReentrancePath(rawUrl) {
@@ -227,6 +260,17 @@ function createAbapAdtProxyHandler(options = {}) {
     const baseUrl = getBaseUrl()
     if (!baseUrl) return next()
 
+    if (isAbapAdtVirtualHostPath(rawUrl) && (req.method || 'GET').toUpperCase() === 'GET') {
+      const payload = Buffer.from(JSON.stringify(buildVirtualHostPayload(req, baseUrl)), 'utf8')
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-length': String(payload.length),
+      })
+      res.end(payload)
+      return
+    }
+
     return proxyAbapAdtRequest(req, res, {
       baseUrl,
       fetchImpl,
@@ -318,10 +362,13 @@ module.exports = {
   createAbapAdtReentranceHandler,
   isAbapAdtPath,
   isAbapAdtReentrancePath,
+  isAbapAdtVirtualHostPath,
+  buildVirtualHostPayload,
   resolveAbapMcpBaseUrl,
   resolveCapSrvBaseUrl,
   ABAP_ADT_DELEGATE_PREFIXES,
   ABAP_ADT_REENTRANCE_PATH,
+  ABAP_ADT_VIRTUALHOST_PATH,
   MAX_BODY_BYTES,
   IDENTITY_TIMEOUT_MS,
 }
