@@ -158,7 +158,8 @@
         { "key": "tenant", "title": "Tenant" },
         { "key": "ngds", "title": "NGDS Auto-Send", "requiredScope": "Admin" },
         { "key": "featureFlags", "title": "Feature Flags", "requiredScope": "Admin" },
-        { "key": "semaphoreConfig", "title": "Semaphore Config", "requiredScope": "Admin" }
+        { "key": "semaphoreConfig", "title": "Semaphore Config", "requiredScope": "Admin" },
+        { "key": "abapWorkspaceConfig", "title": "ABAP Sandbox Config", "requiredScope": "Admin" }
       ]
     },
     {
