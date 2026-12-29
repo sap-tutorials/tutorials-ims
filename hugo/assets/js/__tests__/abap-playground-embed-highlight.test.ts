@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   highlightSourceToHtml,
@@ -92,5 +95,14 @@ describe('inline :::playground syntax highlighting (abap-playground-embed)', () 
     expect(html).toContain('<span class="tok-keyword">FINAL</span>');
     expect(html).toContain('<span class="tok-string">`<script>'.replace('<script>', '&lt;script&gt;'));
     expect(stripTagsAndUnescape(html)).toBe(src);
+  });
+
+  it('loads WASM lazily with native dynamic import() instead of new Function() so strict CSP passes without unsafe-eval', () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(join(dir, '..', 'abap-playground-embed.ts'), 'utf8');
+    expect(source).not.toMatch(/\bnew\s+Function\b/);
+    expect(source).not.toMatch(/\beval\s*\(/);
+    expect(source).toContain('await import(');
+    expect(source).toContain("new URL('/vendor/abap-wasm/abap_cloud_wasm.js', window.location.origin).href");
   });
 });
