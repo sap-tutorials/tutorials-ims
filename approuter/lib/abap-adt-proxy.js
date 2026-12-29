@@ -43,6 +43,8 @@ const HOP_BY_HOP_RES = new Set([
   'set-cookie',
 ])
 
+const ABAP_ADT_DELEGATE_PREFIXES = ['/sap/bc/adt', '/sap/public/bc/icf/logoff']
+
 function isAbapAdtPath(rawUrl) {
   if (typeof rawUrl !== 'string') return false
   const qIdx = rawUrl.indexOf('?')
@@ -173,5 +175,6 @@ module.exports = {
   createAbapAdtProxyHandler,
   isAbapAdtPath,
   resolveAbapMcpBaseUrl,
+  ABAP_ADT_DELEGATE_PREFIXES,
   MAX_BODY_BYTES,
 }
