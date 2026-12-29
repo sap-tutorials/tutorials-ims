@@ -447,7 +447,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
     set({ busyAction: 'run', debugTrace: null });
     try {
-      const { elapsedMs, data } = await wasmClient.run(s.files, false);
+      const { elapsedMs, data } = await wasmClient.run(s.files, false, 150_000, s.activeFile);
       const diags = data.diagnostics || [];
       set({
         diagnostics: diags,
@@ -563,7 +563,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const s = get();
     set({ busyAction: 'debug' });
     try {
-      const { elapsedMs, data } = await wasmClient.debug(s.files);
+      const { elapsedMs, data } = await wasmClient.debug(s.files, 1_500, 150_000, s.activeFile);
       const steps = data.trace?.steps || [];
       if (!data.trace || steps.length === 0) {
         set({

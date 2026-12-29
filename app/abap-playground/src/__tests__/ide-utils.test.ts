@@ -41,7 +41,7 @@ describe('Web IDE Share URL & abapGit Export Utilities', () => {
   it('uses Clean ABAP naming without Hungarian notation across all starter templates', () => {
     const hungarianRe =
       /\b(lv|lt|ls|lo|lr|iv|is|it|io|ir|ev|es|et|cv|cs|ct|rv|rs|rt|mv|ms|mt|ty)_[a-zA-Z0-9_]+/gi;
-    const allowedPredicates = new Set(['is_enabled', 'is_2027', 'is_draft']);
+    const allowedPredicates = new Set(['is_enabled', 'is_2027', 'is_draft', 'is_active']);
     for (const tpl of STARTER_TEMPLATES) {
       for (const f of tpl.files) {
         const hits = [...f.content.matchAll(hungarianRe)]
@@ -366,6 +366,41 @@ describe('Web IDE Share URL & abapGit Export Utilities', () => {
     const accRow = JSON.parse(accepted.result.response.body);
     expect(accRow.overallStatus).toBe('A');
     expect(accRow['@sap.features'].update).toBe(false);
+    expect(accRow['@sap.features'].actions.EDIT).toBe(false);
+
+    // 5. Invalid deductDiscount reports accurate projection target field (`bookingFee`, not positional!)
+    const badDisc = JSON.parse(
+      wasm.handleOdataJson(
+        JSON.stringify({
+          programId: comp.programId,
+          tables: sessionTables,
+          request: {
+            method: 'POST',
+            path: `/odata/v4/ZRAP100_UI_TRAVEL/Travel(TravelID='00000002',IsActiveEntity=true)/deductDiscount`,
+            body: JSON.stringify({ discount_percent: 150 }),
+          },
+        })
+      )
+    );
+    expect(badDisc.result.response.status).toBe(400);
+    const badDiscErr = JSON.parse(badDisc.result.response.body);
+    expect(
+      badDiscErr.error.details.some((d: { target?: string }) => d.target === 'bookingFee')
+    ).toBe(true);
+
+    // 6. Ex 9 activeFile entrypoint selection runs `zrap100_cl_eml.clas.abap` against sessionTables!
+    const emlRes = JSON.parse(
+      wasm.runWorkspaceJson(
+        JSON.stringify({
+          files: tpl.files,
+          tables: sessionTables,
+          activeFile: 'zrap100_cl_eml.clas.abap',
+          runUnitTests: false,
+        })
+      )
+    );
+    expect(emlRes.ok).toBe(true);
+    expect(emlRes.plainConsole).toContain('Exercise 9.2: READ Travel BO instance (00000001)');
 
     wasm.disposeProgramJson(JSON.stringify({ programId: comp.programId }));
   });
