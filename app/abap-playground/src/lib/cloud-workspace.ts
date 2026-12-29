@@ -3,10 +3,87 @@ import type { SourceFile } from '../types/playground';
 const GET_WORKSPACE_URL = '/api/getMyAbapWorkspace()';
 const SAVE_WORKSPACE_URL = '/api/saveMyAbapWorkspace';
 const RESET_WORKSPACE_URL = '/api/resetMyAbapWorkspace';
+const CSRF_FETCH_URL = '/auth/user';
 
 const DEFAULT_DEBOUNCE_MS = 4000;
 const DEFAULT_MAX_FILES = 20;
 const DEFAULT_MAX_RAW_BYTES = 262144;
+
+let cachedCsrfToken: string | null = null;
+
+/** Test-only helper to clear the cached AppRouter CSRF token between tests. */
+export function _resetCloudCsrfTokenForTests(): void {
+  cachedCsrfToken = null;
+}
+
+function captureCsrfToken(res: Response): string | null {
+  const raw = res.headers?.get?.('x-csrf-token');
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'required' || trimmed.toLowerCase() === 'fetch') {
+    return null;
+  }
+  cachedCsrfToken = trimmed;
+  return trimmed;
+}
+
+function isCsrfRequiredResponse(res: Response): boolean {
+  if (res.status !== 403) return false;
+  const hdr = (res.headers?.get?.('x-csrf-token') || '').trim().toLowerCase();
+  return hdr === 'required' || hdr === '';
+}
+
+async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedCsrfToken) {
+    return cachedCsrfToken;
+  }
+  if (forceRefresh) {
+    cachedCsrfToken = null;
+  }
+  try {
+    const res = await fetch(CSRF_FETCH_URL, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'x-csrf-token': 'fetch',
+      },
+    });
+    return captureCsrfToken(res);
+  } catch {
+    return null;
+  }
+}
+
+async function postJsonWithCsrf(url: string, bodyObj: Record<string, unknown>): Promise<Response> {
+  const payload = JSON.stringify(bodyObj);
+  const send = async (token: string | null): Promise<Response> => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (token) {
+      headers['x-csrf-token'] = token;
+    }
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: payload,
+    });
+  };
+
+  const res = await send(cachedCsrfToken);
+  if (isCsrfRequiredResponse(res)) {
+    const freshToken = await ensureCsrfToken(true);
+    if (freshToken) {
+      return send(freshToken);
+    }
+  }
+  return res;
+}
 
 export interface CloudQuotaInfo {
   fileCount: number;
@@ -135,12 +212,15 @@ export async function fetchCloudWorkspace(): Promise<FetchCloudWorkspaceResult> 
       headers: {
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        'x-csrf-token': 'fetch',
       },
     });
 
     if (isUnauthenticatedStatus(res.status) || !res.ok || !isJsonResponse(res)) {
       return { authenticated: false };
     }
+
+    captureCsrfToken(res);
 
     const data = (await res.json()) as Record<string, unknown> | null;
     if (!data || typeof data !== 'object') {
@@ -185,24 +265,28 @@ export async function saveCloudWorkspace(
   input: SaveCloudWorkspaceInput
 ): Promise<SaveCloudWorkspaceResult> {
   try {
-    const res = await fetch(SAVE_WORKSPACE_URL, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: JSON.stringify({
-        filesJson: serializeCloudFilesJson(input.files),
-        expectedRevision: input.expectedRevision ?? 0,
-        starterId: input.starterId,
-        activeFile: input.activeFile,
-      }),
+    const res = await postJsonWithCsrf(SAVE_WORKSPACE_URL, {
+      filesJson: serializeCloudFilesJson(input.files),
+      expectedRevision: input.expectedRevision ?? 0,
+      starterId: input.starterId,
+      activeFile: input.activeFile,
     });
 
-    if (isUnauthenticatedStatus(res.status)) {
+    if (res.status === 401) {
       return { authenticated: false };
+    }
+
+    if (res.status === 403) {
+      return {
+        authenticated: true,
+        ok: false,
+        revision: input.expectedRevision ?? 0,
+        fileCount: input.files.length,
+        rawBytes: 0,
+        conflict: false,
+        errorCode: 'forbidden',
+        message: 'Could not save to Cloud Sandbox (CSRF or permission check failed). Refresh and retry.',
+      };
     }
 
     if (!isJsonResponse(res)) {
@@ -287,18 +371,25 @@ export async function saveCloudWorkspace(
 
 export async function resetCloudWorkspace(): Promise<ResetCloudWorkspaceResult> {
   try {
-    const res = await fetch(RESET_WORKSPACE_URL, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: JSON.stringify({}),
-    });
+    const res = await postJsonWithCsrf(RESET_WORKSPACE_URL, {});
 
-    if (isUnauthenticatedStatus(res.status) || !isJsonResponse(res)) {
+    if (res.status === 401) {
+      return { authenticated: false };
+    }
+
+    if (res.status === 403) {
+      return {
+        authenticated: true,
+        ok: false,
+        revision: 0,
+        fileCount: 0,
+        rawBytes: 0,
+        files: [],
+        message: 'Could not reset Cloud Sandbox (CSRF or permission check failed). Refresh and retry.',
+      };
+    }
+
+    if (!isJsonResponse(res)) {
       return { authenticated: false };
     }
 
