@@ -38,6 +38,23 @@ describe('Web IDE Share URL & abapGit Export Utilities', () => {
     expect(ascii).toContain('src/zcl_demo.clas.abap');
   });
 
+  it('uses Clean ABAP naming without Hungarian notation across all starter templates', () => {
+    const hungarianRe =
+      /\b(lv|lt|ls|lo|lr|iv|is|it|io|ir|ev|es|et|cv|cs|ct|rv|rs|rt|mv|ms|mt|ty)_[a-zA-Z0-9_]+/gi;
+    const allowedPredicates = new Set(['is_enabled', 'is_2027', 'is_draft']);
+    for (const tpl of STARTER_TEMPLATES) {
+      for (const f of tpl.files) {
+        const hits = [...f.content.matchAll(hungarianRe)]
+          .map((m) => m[0])
+          .filter((id) => !allowedPredicates.has(id.toLowerCase()));
+        expect(hits, `${tpl.id}/${f.name} should not use Hungarian notation`).toEqual([]);
+      }
+    }
+    const scratch = buildNewArtifactFile('scratchpad', 'z_demo');
+    const scratchHits = [...scratch.content.matchAll(hungarianRe)].map((m) => m[0]);
+    expect(scratchHits).toEqual([]);
+  });
+
   it('compiles and executes all runnable Web IDE starter templates (including ABAP 2611/2702 & SQL CTE/Window) via WebAssembly', () => {
     const wasm = require('../../../../srv/lib/abap-wasm/abap_cloud_wasm.js');
     for (const tpl of STARTER_TEMPLATES) {
