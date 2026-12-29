@@ -20,6 +20,7 @@ vi.mock('../lib/workspace-storage', () => ({
 }));
 
 import {
+  _resetCloudCsrfTokenForTests,
   fetchCloudWorkspace,
   parseCloudFilesJson,
   resetCloudWorkspace,
@@ -30,10 +31,10 @@ import { loadWorkspaceDraft, saveWorkspaceDraft, type SavedWorkspaceRecord } fro
 import { STARTER_TEMPLATES } from '../data/starters';
 import { clearPendingWorkspaceTimers, usePlaygroundStore } from '../store/usePlaygroundStore';
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
   });
 }
 
@@ -69,6 +70,7 @@ describe('cloud-workspace API client', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
+    _resetCloudCsrfTokenForTests();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -203,6 +205,7 @@ describe('usePlaygroundStore cloud workspace sync', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
+    _resetCloudCsrfTokenForTests();
     vi.useFakeTimers();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
@@ -627,5 +630,79 @@ describe('usePlaygroundStore cloud workspace sync', () => {
 
     expect(usePlaygroundStore.getState().pendingLocalImport).toBeNull();
     expect(usePlaygroundStore.getState().cloudRevision).toBe(0);
+  });
+
+  it('captures x-csrf-token on GET and attaches it to POST saves', async () => {
+    _resetCloudCsrfTokenForTests();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { enabled: true, exists: false, revision: 0, fileCount: 0, maxFiles: 20, rawBytes: 0, maxRawBytes: 262144, debounceMs: 4000, filesJson: '[]' },
+        200,
+        { 'x-csrf-token': 'csrf-aaa' }
+      )
+    );
+    const loaded = await fetchCloudWorkspace();
+    expect(loaded.authenticated).toBe(true);
+    expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>)['x-csrf-token']).toBe('fetch');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true, revision: 1, fileCount: 1, rawBytes: 20, conflict: false }));
+    const saved = await saveCloudWorkspace({
+      files: [{ name: 'zcl_demo.clas.abap', content: 'CLASS zcl_demo DEFINITION. ENDCLASS.' }],
+      expectedRevision: 0,
+      starterId: 'default',
+      activeFile: 'zcl_demo.clas.abap',
+    });
+    expect(saved.authenticated).toBe(true);
+    if (saved.authenticated) expect(saved.ok).toBe(true);
+    expect((fetchMock.mock.calls[1][1]?.headers as Record<string, string>)['x-csrf-token']).toBe('csrf-aaa');
+  });
+
+  it('refreshes CSRF token from /auth/user and retries once on 403 Required', async () => {
+    _resetCloudCsrfTokenForTests();
+    // 1st POST hits 403 CSRF required
+    fetchMock.mockResolvedValueOnce(
+      new Response('Forbidden', { status: 403, headers: { 'x-csrf-token': 'Required' } })
+    );
+    // Refresh token via GET /auth/user
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ authenticated: true }, 200, { 'x-csrf-token': 'csrf-bbb' })
+    );
+    // Retry POST succeeds
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true, revision: 2, fileCount: 1, rawBytes: 20, conflict: false }));
+
+    const saved = await saveCloudWorkspace({
+      files: [{ name: 'zcl_demo.clas.abap', content: 'CLASS zcl_demo DEFINITION. ENDCLASS.' }],
+      expectedRevision: 1,
+      starterId: 'default',
+      activeFile: 'zcl_demo.clas.abap',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][0]).toBe('/auth/user');
+    expect((fetchMock.mock.calls[2][1]?.headers as Record<string, string>)['x-csrf-token']).toBe('csrf-bbb');
+    expect(saved.authenticated).toBe(true);
+    if (saved.authenticated) {
+      expect(saved.ok).toBe(true);
+      expect(saved.revision).toBe(2);
+    }
+  });
+
+  it('keeps authenticated=true on persistent 403 so toolbar badge does not vanish', async () => {
+    _resetCloudCsrfTokenForTests();
+    fetchMock.mockResolvedValueOnce(new Response('Forbidden', { status: 403 }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ authenticated: true }, 200)); // no token header
+
+    const saved = await saveCloudWorkspace({
+      files: [{ name: 'zcl_demo.clas.abap', content: 'CLASS zcl_demo DEFINITION. ENDCLASS.' }],
+      expectedRevision: 0,
+      starterId: 'default',
+      activeFile: 'zcl_demo.clas.abap',
+    });
+
+    expect(saved.authenticated).toBe(true);
+    if (saved.authenticated) {
+      expect(saved.ok).toBe(false);
+      expect(saved.errorCode).toBe('forbidden');
+    }
   });
 });
