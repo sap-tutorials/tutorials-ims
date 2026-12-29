@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T01:28:00.000Z",
+  "generatedAt": "2026-12-29T18:49:39.908Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,97 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3668",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3668,
+      "title": "Fix CSRF token handling for ABAP Cloud Playground cloud saves",
+      "summary": "Added automatic CSRF token fetching and refresh for authenticated ABAP Cloud Playground saves so workspace changes persist reliably and the cloud sync badge stays visible in the toolbar.",
+      "category": "Fix",
+      "mergedAt": "2026-12-29T17:30:42Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3668"
+    },
+    {
+      "id": "tutorials-ims#3667",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3667,
+      "title": "Enable split UI/API virtualhost discovery for Eclipse ADT and VS Code",
+      "summary": "Added the /sap/public/bc/icf/virtualhost endpoint so ABAP Development Tools in Eclipse and VS Code authenticate through developers.sap.com while routing object saves and deletes directly to the ABAP Cloud ADT backend without edge PUT/DELETE restrictions.",
+      "category": "Feature",
+      "mergedAt": "2026-12-29T16:25:04Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3667"
+    },
+    {
+      "id": "tutorials-ims#3666",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3666,
+      "title": "Per-user persistent ABAP Cloud Sandbox across VS Code ADT and Web IDE",
+      "summary": "Added persistent, cloud-synced ABAP Cloud sandboxes for signed-in developers across VS Code ADT and the browser Playground, complete with configurable quotas, 5-day pre-deletion email warnings, and self-service storage stats, abapGit backup, and reset controls on My Profile.",
+      "category": "Feature",
+      "mergedAt": "2026-12-29T14:36:50Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3666"
+    },
+    {
+      "id": "tutorials-ims#3665",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3665,
+      "title": "Full verbatim RAP100 (Exercises 1-9) parity in ABAP Cloud Playground",
+      "summary": "Upgraded the ABAP Cloud WebAssembly runtime and Web IDE so all nine verbatim RAP100 workshop exercises—including persisted draft lifecycles, dynamic Edit feature control, attachment downloads, and multi-class F9 execution—run end-to-end in the browser.",
+      "category": "Fix",
+      "mergedAt": "2026-12-29T14:14:44Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3665"
+    },
+    {
+      "id": "tutorials-ims#3662",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3662,
+      "title": "Inline ABAP/CDS syntax highlighting in tutorials and Clean ABAP starters",
+      "summary": "Added instant light and dark Horizon syntax highlighting to inline runnable ABAP Cloud tutorial blocks and modernized all Playground starter templates to Clean ABAP naming without Hungarian notation.",
+      "category": "Feature",
+      "mergedAt": "2026-12-29T07:53:48Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3662"
+    },
+    {
+      "id": "tutorials-ims#3661",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3661,
+      "title": "Release 1.60.0: SAPSE.adt-vscode ADT endpoint and OData V4 / Fiori Preview",
+      "summary": "Promoted Release 1.60.0 to production with ABAP Development Tools for VS Code connectivity, interactive Fiori Elements List Report and Object Page previews, and ABAP Cloud CLI documentation.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-29T02:03:43Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3661"
+    },
+    {
+      "id": "tutorials-ims#3660",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3660,
+      "title": "Prepare Release 1.60.0 and refresh What's New",
+      "summary": "Bumped the platform release version to 1.60.0 and published the weekly What's New digest.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-29T02:03:06Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3660"
+    },
     {
       "id": "tutorials-ims#3659",
       "repo": "tutorials-ims",
@@ -22,19 +113,6 @@
       "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3659"
     },
     {
-      "id": "tutorials-ims#3658",
-      "repo": "tutorials-ims",
-      "label": "Developer Portal",
-      "number": 3658,
-      "title": "Preserve SAP ADT session cookies in the AppRouter proxy",
-      "summary": "Added a transparent reverse-proxy middleware for /sap/bc/adt/* and /sap/public/bc/icf/logoff that preserves multi-value Set-Cookie and x-csrf-token headers required by ABAP Development Tools for VS Code.",
-      "category": "Fix",
-      "mergedAt": "2026-12-28T23:53:08Z",
-      "week": "2026-W53",
-      "weekStart": "2026-12-28",
-      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3658"
-    },
-    {
       "id": "tutorials-ims#3657",
       "repo": "tutorials-ims",
       "label": "Developer Portal",
@@ -46,6 +124,19 @@
       "week": "2026-W53",
       "weekStart": "2026-12-28",
       "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3657"
+    },
+    {
+      "id": "tutorials-ims#3658",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3658,
+      "title": "Preserve SAP ADT session cookies in the AppRouter proxy",
+      "summary": "Added a transparent reverse-proxy middleware for /sap/bc/adt/* and /sap/public/bc/icf/logoff that preserves multi-value Set-Cookie and x-csrf-token headers required by ABAP Development Tools for VS Code.",
+      "category": "Fix",
+      "mergedAt": "2026-12-28T23:53:08Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3658"
     },
     {
       "id": "tutorials-ims#3656",
