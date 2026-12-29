@@ -1,11 +1,9 @@
-import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import {
   highlightSourceToHtml,
   renderWasmSpansToHtml,
-} from '../../hugo/assets/js/abap-playground-embed.ts';
-
-const require = createRequire(import.meta.url);
+  type HighlightSpan,
+} from '../abap-playground-embed.ts';
 
 function stripTagsAndUnescape(html: string): string {
   return html
@@ -32,7 +30,9 @@ describe('inline :::playground syntax highlighting (abap-playground-embed)', () 
     expect(html).toContain('<span class="tok-comment">&quot; ABAP 2611 Typed Literals</span>');
     expect(html).toContain('<span class="tok-comment">* Full-line comment</span>');
     expect(html).toContain('<span class="tok-keyword">FINAL</span>');
-    expect(html).toContain('<span class="tok-type">string</span><span class="tok-string">`Welcome to ABAP &lt;Cloud&gt;!`</span>');
+    expect(html).toContain(
+      '<span class="tok-type">string</span><span class="tok-string">`Welcome to ABAP &lt;Cloud&gt;!`</span>',
+    );
     expect(html).toContain('<span class="tok-type">p</span><span class="tok-string">`849.50`</span>');
     expect(html).toContain('<span class="tok-type">b</span>');
     expect(html).toContain('<span class="tok-variable_special">%chg</span>');
@@ -74,19 +74,23 @@ describe('inline :::playground syntax highlighting (abap-playground-embed)', () 
     expect(stripTagsAndUnescape(html)).toBe(src);
   });
 
-  it('renders compiler spans from abap-cloud-wasm highlightSourceJson cleanly and escapes HTML', () => {
-    const wasm = require('../../srv/lib/abap-wasm/abap_cloud_wasm.js');
+  it('renders WASM highlightSourceJson spans cleanly, sanitizes unknown kinds, and escapes HTML', () => {
     const src = 'FINAL(banner) = string`<script>alert(1)</script>`.';
-    const res = JSON.parse(
-      wasm.highlightSourceJson(JSON.stringify({ fileName: 'demo.abap', content: src })),
-    );
-    expect(Array.isArray(res.spans)).toBe(true);
-    expect(res.spans.length).toBeGreaterThan(0);
+    const spans: HighlightSpan[] = [
+      { startUtf16: 0, endUtf16: 5, kind: 'keyword' },
+      { startUtf16: 6, endUtf16: 12, kind: 'variable' },
+      { startUtf16: 14, endUtf16: 15, kind: 'operator' },
+      { startUtf16: 16, endUtf16: 22, kind: 'keyword' },
+      { startUtf16: 22, endUtf16: 49, kind: 'string' },
+      { startUtf16: 49, endUtf16: 50, kind: 'evil" onclick="x' },
+    ];
 
-    const html = renderWasmSpansToHtml(src, res.spans);
+    const html = renderWasmSpansToHtml(src, spans);
     expect(html).not.toContain('<script>');
+    expect(html).not.toContain('onclick');
     expect(html).toContain('&lt;script&gt;');
-    expect(html).toContain('class="tok-keyword"');
+    expect(html).toContain('<span class="tok-keyword">FINAL</span>');
+    expect(html).toContain('<span class="tok-string">`<script>'.replace('<script>', '&lt;script&gt;'));
     expect(stripTagsAndUnescape(html)).toBe(src);
   });
 });
