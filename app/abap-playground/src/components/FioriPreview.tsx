@@ -680,9 +680,20 @@ export function FioriPreview() {
 
   const handleAttachmentUpload = (
     field: ServiceFieldInfo,
-    lo: { mimeType?: string; fileName?: string },
+    lo: { mimeType?: string; fileName?: string; acceptableMimeTypes?: string[] },
     file: File
   ) => {
+    if (
+      lo.acceptableMimeTypes &&
+      lo.acceptableMimeTypes.length > 0 &&
+      file.type &&
+      !lo.acceptableMimeTypes.some((m) => m.toLowerCase() === file.type.toLowerCase())
+    ) {
+      setToastMessage(
+        `Unsupported MIME type "${file.type}". Allowed: ${lo.acceptableMimeTypes.join(', ')}`
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -1146,7 +1157,11 @@ export function FioriPreview() {
                 <Button
                   design="Emphasized"
                   icon="edit"
-                  disabled={loading || openRow['@sap.features']?.update === false}
+                  disabled={
+                    loading ||
+                    openRow['@sap.features']?.update === false ||
+                    (activeEntity.withDraft && !isActionEnabled(openRow, 'Edit'))
+                  }
                   onClick={() => void handleEdit()}
                   data-testid="fiori-op-btn-edit"
                 >
@@ -1214,13 +1229,24 @@ export function FioriPreview() {
 
                 // Attachment Stream (`@Semantics.largeObject`)
                 if (ui?.largeObject) {
+                  const fileNameField = ui.largeObject.fileName
+                    ? allFields.find(
+                        (f) => normId(f.name) === normId(ui.largeObject!.fileName!)
+                      )
+                    : undefined;
+                  const attachedFileName =
+                    (fileNameField ? formDraft[fileNameField.jsonName] : '') ||
+                    (ui.largeObject.fileName
+                      ? getRowValueByName(openRow, ui.largeObject.fileName)
+                      : '') ||
+                    'attachment';
                   return (
                     <div key={field.name} className="fiori-form-field">
                       <label>{label}</label>
                       {val.startsWith('data:image') && (
                         <img
                           src={val}
-                          alt={label}
+                          alt={attachedFileName || label}
                           style={{
                             maxWidth: 160,
                             maxHeight: 110,
@@ -1229,6 +1255,18 @@ export function FioriPreview() {
                             marginBottom: 6,
                           }}
                         />
+                      )}
+                      {val && (
+                        <div style={{ marginBottom: 6 }}>
+                          <a
+                            href={val}
+                            download={attachedFileName}
+                            data-testid="fiori-attachment-download"
+                            style={{ fontSize: 12, color: 'var(--ide-brand)', fontWeight: 600 }}
+                          >
+                            Download {attachedFileName}
+                          </a>
+                        </div>
                       )}
                       {editMode ? (
                         <label className="fiori-upload-label">
@@ -1243,9 +1281,7 @@ export function FioriPreview() {
                           <span>Upload {label} (PNG/JPEG)</span>
                         </label>
                       ) : (
-                        <div className="fiori-readonly-val">
-                          {val ? 'Image attached' : 'No attachment'}
-                        </div>
+                        !val && <div className="fiori-readonly-val">No attachment</div>
                       )}
                     </div>
                   );
