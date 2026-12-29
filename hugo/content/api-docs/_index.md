@@ -154,6 +154,21 @@ claude mcp add sap-devs-server -- sap-devs mcp serve
 
 Once connected, ask your agent "what's new in SAP" or paste an SAP error and it will resolve against the live content instead of stale training data.
 
+### ABAP Cloud Playground CLI (`abap-cloud`)
+
+For terminal and CI workflows alongside `/mcp/abap`, prebuilt pure-Rust **`abap-cloud`** binaries (`linux-x64-musl`, `darwin-arm64`, `win32-x64.exe`, plus `SHA256SUMS.txt`) are published on [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases/tag/abap-cloud-cli/v0.1.0).
+
+`abap-cloud` embeds the ABAP Cloud v5 / CDS / Managed RAP sandbox engine natively by default, supports an opt-in `--remote [URL]` Streamable HTTP client against `https://developers.sap.com/mcp/abap` (or a local `SAPSE.adt-vscode`-compatible MCP server with `--token`), and bundles the MCP server under `abap-cloud mcp`:
+
+```bash
+abap-cloud check ./src --format sarif    # ABAP Cloud v5 Gatekeeper lint (SARIF 2.1.0)
+abap-cloud check ./src --fix             # Auto-apply deterministic Quick Fixes
+abap-cloud fmt --check ./src             # ABAP & CDS Pretty Printer CI check
+abap-cloud test ./src --format junit     # ABAP Unit runner (JUnit XML / JSON)
+abap-cloud --remote preview /DMO/TRAVEL  # Query hosted /mcp/abap remotely
+abap-cloud mcp --stdio --workspace ./src # Run local stdio MCP server from the same binary
+```
+
 ## A2A agent
 
 Alongside the MCP server, this site exposes a first-party **[A2A protocol](https://a2a-protocol.org)** agent — so a *central* SAP Joule instance (or another trusted BTP integration) can consume the platform's Joule capabilities **agent-to-agent**, without going through MCP. Same brain as the site's own Joule; different wire protocol.

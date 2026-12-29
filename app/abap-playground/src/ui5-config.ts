@@ -11,15 +11,39 @@ for (const theme of HORIZON_THEMES) {
       ? (await import('@ui5/webcomponents-theming/dist/generated/assets/themes/sap_horizon_dark/parameters-bundle.css.json')).default
       : (await import('@ui5/webcomponents-theming/dist/generated/assets/themes/sap_horizon/parameters-bundle.css.json')).default
   );
-  registerThemePropertiesLoader('@ui5/webcomponents', theme, async () =>
-    theme === 'sap_horizon_dark'
-      ? (await import('@ui5/webcomponents/dist/generated/assets/themes/sap_horizon_dark/parameters-bundle.css.json')).default
-      : (await import('@ui5/webcomponents/dist/generated/assets/themes/sap_horizon/parameters-bundle.css.json')).default
+  registerThemePropertiesLoader(
+    '@ui5/webcomponents',
+    theme,
+    async () =>
+      theme === 'sap_horizon_dark'
+        ? (
+            await import(
+              '@ui5/webcomponents/dist/generated/assets/themes/sap_horizon_dark/parameters-bundle.css.json'
+            )
+          ).default
+        : (
+            await import(
+              '@ui5/webcomponents/dist/generated/assets/themes/sap_horizon/parameters-bundle.css.json'
+            )
+          ).default,
+    'host'
   );
-  registerThemePropertiesLoader('@ui5/webcomponents-fiori', theme, async () =>
-    theme === 'sap_horizon_dark'
-      ? (await import('@ui5/webcomponents-fiori/dist/generated/assets/themes/sap_horizon_dark/parameters-bundle.css.json')).default
-      : (await import('@ui5/webcomponents-fiori/dist/generated/assets/themes/sap_horizon/parameters-bundle.css.json')).default
+  registerThemePropertiesLoader(
+    '@ui5/webcomponents-fiori',
+    theme,
+    async () =>
+      theme === 'sap_horizon_dark'
+        ? (
+            await import(
+              '@ui5/webcomponents-fiori/dist/generated/assets/themes/sap_horizon_dark/parameters-bundle.css.json'
+            )
+          ).default
+        : (
+            await import(
+              '@ui5/webcomponents-fiori/dist/generated/assets/themes/sap_horizon/parameters-bundle.css.json'
+            )
+          ).default,
+    'host'
   );
 }
 

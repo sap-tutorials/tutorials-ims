@@ -561,3 +561,319 @@ table.horizon-data-table th {
   border-color: var(--ide-brand);
   box-shadow: 0 4px 12px rgba(0, 112, 242, 0.12);
 }
+
+/* ─── Services (OData V4 Service Binding & ICM HTTP Tester) ───────────────── */
+
+.services-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.services-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+}
+
+.services-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.services-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ide-muted);
+}
+
+.service-binding-box {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+}
+
+.service-binding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.services-tester-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.services-tester-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.services-json-textarea {
+  width: 100%;
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  resize: vertical;
+}
+
+.services-subtab-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  border-radius: 4px;
+  border: 1px solid var(--ide-border);
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+}
+
+.services-subtab-btn.active {
+  background: var(--ide-brand);
+  border-color: var(--ide-brand);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.services-response-pre {
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 10px 12px;
+  margin: 8px 0 0;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  max-height: 340px;
+  overflow: auto;
+}
+
+.services-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.services-history-row:hover {
+  border-color: var(--ide-brand);
+}
+
+/* ─── SAP Fiori Elements Previewer (List Report & Object Page) ────────────── */
+
+.fiori-preview-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+.fiori-preview-shell.fiori-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: var(--ide-surface-subtle);
+  padding: 16px 22px;
+  overflow: auto;
+}
+
+.fiori-chrome-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  flex-wrap: wrap;
+}
+
+.fiori-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.fiori-filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 145px;
+}
+
+.fiori-filter-item label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ide-muted);
+}
+
+.fiori-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.fiori-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid var(--ide-border);
+  border-bottom: none;
+  background: var(--ide-surface);
+  flex-wrap: wrap;
+}
+
+table.fiori-lr-table {
+  font-family: var(--sapFontFamily, '72', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-size: 13px;
+}
+
+table.fiori-lr-table tbody tr {
+  cursor: pointer;
+}
+
+table.fiori-lr-table tbody tr:hover {
+  background: var(--ide-active-line);
+}
+
+table.fiori-lr-table tbody tr.fiori-row-selected {
+  background: var(--ide-selection);
+}
+
+.fiori-object-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fiori-op-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  flex-wrap: wrap;
+}
+
+.fiori-op-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--ide-border);
+}
+
+.fiori-op-section {
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+}
+
+.fiori-op-section-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ide-border);
+}
+
+.fiori-op-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px 18px;
+}
+
+.fiori-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fiori-form-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ide-muted);
+}
+
+.fiori-readonly-val {
+  font-size: 13.5px;
+  padding: 6px 0;
+  color: var(--ide-text);
+}
+
+.fiori-op-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.08);
+}
+
+.fiori-upload-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--ide-brand);
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--ide-brand);
+}
+
+.fiori-upload-label input {
+  display: none;
+}
+
+.fiori-empty-state {
+  padding: 12px 4px;
+}

@@ -5,7 +5,10 @@ import type {
   DebugSessionTrace,
   DockPosition,
   ExecutionResult,
+  HttpInvokeResult,
+  ODataServiceInfo,
   OutputTabId,
+  ServiceHistoryEntry,
   SourceFile,
 } from '../types/playground';
 import { STARTER_TEMPLATES, buildNewArtifactFile, type ArtifactKind } from '../data/starters';
@@ -50,6 +53,24 @@ export interface PlaygroundState {
   debugTrace: DebugSessionTrace | null;
   debugStepIdx: number;
 
+  // Services (OData V4 Service Binding & ICM HTTP Services) + Persistent Sandbox DB
+  dirtyTables: string[];
+  publishedProgramId: number | null;
+  publishedFilesSignature: string;
+  publishedServices: ODataServiceInfo[];
+  publishedHttpHandlers: string[];
+  serviceRequestKind: 'odata' | 'http';
+  selectedODataService: string;
+  selectedHttpHandler: string;
+  serviceMethod: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  servicePath: string;
+  serviceRoles: string;
+  serviceBody: string;
+  lastServiceResult: HttpInvokeResult | null;
+  lastServiceElapsedMs: number | null;
+  serviceHistory: ServiceHistoryEntry[];
+  fioriPreviewTarget: { serviceName: string; entityAlias: string } | null;
+
   // Actions
   bootstrap: () => Promise<void>;
   loadStarter: (id: string) => Promise<void>;
@@ -79,6 +100,29 @@ export interface PlaygroundState {
   debugContinue: () => void;
   debugStop: () => void;
 
+  // Service Binding, OData/HTTP Tester & Persistent Sandbox DB
+  publishServices: () => Promise<boolean>;
+  unpublishServices: () => Promise<void>;
+  sendServiceRequest: (override?: {
+    kind?: 'odata' | 'http';
+    target?: string;
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    path?: string;
+    body?: string;
+    roles?: string;
+  }) => Promise<void>;
+  resetSandboxDb: () => Promise<void>;
+  openFioriPreview: (serviceName?: string, entityAlias?: string) => Promise<void>;
+  setServiceRequestDraft: (patch: {
+    kind?: 'odata' | 'http';
+    selectedODataService?: string;
+    selectedHttpHandler?: string;
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    path?: string;
+    roles?: string;
+    body?: string;
+  }) => void;
+
   // Sharing & Export
   copyShareUrl: () => Promise<void>;
   exportAbapGitZip: () => void;
@@ -98,10 +142,52 @@ const initialStarter = STARTER_TEMPLATES[0];
 
 function computeModeLabel(fileName: string, engineMode?: 'scratchpad' | 'adtClass'): string {
   const low = fileName.toLowerCase();
-  if (low.endsWith('.asddls') || low.endsWith('.ddls')) return 'ABAP CDS (DDLS)';
-  if (low.endsWith('.asbdef') || low.endsWith('.bdef')) return 'RAP Behavior (BDEF)';
+  if (low.endsWith('.tabl.abap') || low.endsWith('.astabl') || low.endsWith('.tabl')) {
+    return 'DDIC Table (TABL)';
+  }
+  if (low.endsWith('.asddls') || low.endsWith('.ddls') || low.endsWith('.ddls.acds')) {
+    return 'ABAP CDS (DDLS)';
+  }
+  if (low.endsWith('.asbdef') || low.endsWith('.bdef') || low.endsWith('.bdef.acds')) {
+    return 'RAP Behavior (BDEF)';
+  }
+  if (low.endsWith('.srvdsrv') || low.endsWith('.assrvd') || low.endsWith('.srvd')) {
+    return 'Service Definition (SRVD)';
+  }
+  if (low.endsWith('.asdcls') || low.endsWith('.dcls') || low.endsWith('.dcl')) {
+    return 'Access Control (DCL)';
+  }
+  if (low.endsWith('.asddlxs') || low.endsWith('.asddlx') || low.endsWith('.ddlx')) {
+    return 'Metadata Extension (DDLX)';
+  }
   return engineMode === 'scratchpad' ? 'Scratchpad Mode' : 'Strict ADT Class';
 }
+
+export function computeFilesSignature(files: SourceFile[]): string {
+  return files.map((f) => `${f.name}:${f.content.length}:${f.content}`).join('\u0000');
+}
+
+export function splitPathAndQuery(raw: string): { path: string; query: Record<string, string> } {
+  const trimmed = raw.trim() || '/';
+  const qIdx = trimmed.indexOf('?');
+  if (qIdx < 0) return { path: trimmed, query: {} };
+  const path = trimmed.slice(0, qIdx) || '/';
+  const query: Record<string, string> = {};
+  const sp = new URLSearchParams(trimmed.slice(qIdx + 1));
+  sp.forEach((value, key) => {
+    query[key] = value;
+  });
+  return { path, query };
+}
+
+function parseRolesInput(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+let nextServiceHistoryId = 1;
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleDraftSave(get: () => PlaygroundState): void {
@@ -151,6 +237,23 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   debugTrace: null,
   debugStepIdx: 0,
 
+  dirtyTables: [],
+  publishedProgramId: null,
+  publishedFilesSignature: '',
+  publishedServices: [],
+  publishedHttpHandlers: [],
+  serviceRequestKind: 'odata',
+  selectedODataService: '',
+  selectedHttpHandler: '',
+  serviceMethod: 'GET',
+  servicePath: '/',
+  serviceRoles: '*',
+  serviceBody: '{}',
+  lastServiceResult: null,
+  lastServiceElapsedMs: null,
+  serviceHistory: [],
+  fioriPreviewTarget: null,
+
   bootstrap: async () => {
     // 1. Check URL `#ws=...` permalink first!
     if (typeof window !== 'undefined' && window.location.hash.includes('ws=')) {
@@ -188,6 +291,11 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   loadStarter: async (id: string) => {
     const tpl = STARTER_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
+    const prevPid = get().publishedProgramId;
+    if (prevPid !== null) {
+      void wasmClient.disposeProgram(prevPid);
+    }
+    await wasmClient.resetDb();
     const files = tpl.files.map((f) => ({ ...f }));
     const active = tpl.defaultActiveFile || files[files.length - 1].name;
     if (typeof window !== 'undefined' && window.location.hash) {
@@ -199,11 +307,35 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       files,
       openTabs: files.map((f) => f.name),
       activeFile: active,
+      modeBadge: computeModeLabel(active),
       debugTrace: null,
       starterDialogOpen: false,
+      dirtyTables: [],
+      publishedProgramId: null,
+      publishedFilesSignature: '',
+      publishedServices: [],
+      publishedHttpHandlers: [],
+      lastServiceResult: null,
+      lastServiceElapsedMs: null,
+      serviceHistory: [],
+      fioriPreviewTarget: null,
     });
     scheduleDraftSave(get);
-    if (tpl.runUnitOnLoad) {
+    if (tpl.openFioriOnLoad) {
+      // Seed custom table via F9 data generator if present, publish OData V4 service, and open Fiori Preview!
+      const hasClassrun = files.some(
+        (f) => f.name.endsWith('.clas.abap') && f.content.toLowerCase().includes('if_oo_adt_classrun')
+      );
+      if (hasClassrun) {
+        await get().runConsole();
+      }
+      await get().openFioriPreview();
+    } else if (tpl.publishOnLoad) {
+      const ok = await get().publishServices();
+      if (ok) {
+        await get().sendServiceRequest();
+      }
+    } else if (tpl.runUnitOnLoad) {
       await get().runUnitTests();
     } else {
       await get().runConsole();
@@ -320,6 +452,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       set({
         diagnostics: diags,
         execution: data.execution || null,
+        dirtyTables: data.dirtyTables ?? s.dirtyTables,
         activeOutputTab: diags.some((d) => d.severity === 'error') && !data.execution ? 'problems' : 'console',
         modeBadge: computeModeLabel(s.activeFile, data.execution?.mode),
         perfBadge: `${elapsedMs} ms` + (data.execution ? ` · ${data.execution.fuelUsed} ops` : ''),
@@ -556,6 +689,252 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   },
 
   debugStop: () => set({ debugTrace: null, debugStepIdx: 0 }),
+
+  publishServices: async () => {
+    const s = get();
+    set({ busyAction: 'publish' });
+    try {
+      const prevPid = s.publishedProgramId;
+      const { elapsedMs, data } = await wasmClient.compileService(s.files);
+      const diags = data.diagnostics || [];
+      if (!data.ok || data.programId == null) {
+        set({
+          diagnostics: diags,
+          activeOutputTab: diags.length > 0 ? 'problems' : 'services',
+          perfBadge: `Publish failed (${elapsedMs} ms)`,
+          toastMessage: 'Fix compilation errors before publishing services.',
+        });
+        return false;
+      }
+      if (prevPid !== null && prevPid !== data.programId) {
+        void wasmClient.disposeProgram(prevPid);
+      }
+
+      const services = data.services || [];
+      const httpHandlers = data.httpHandlers || [];
+      const hasOdata = services.length > 0;
+      const hasHttp = httpHandlers.length > 0;
+
+      let kind: 'odata' | 'http' = s.serviceRequestKind;
+      let selectedODataService = s.selectedODataService;
+      let selectedHttpHandler = s.selectedHttpHandler;
+      let servicePath = s.servicePath;
+      let serviceMethod = s.serviceMethod;
+
+      if (hasOdata && (!selectedODataService || !services.some((x) => x.name === selectedODataService))) {
+        selectedODataService = services[0].name;
+      }
+      if (hasHttp && (!selectedHttpHandler || !httpHandlers.includes(selectedHttpHandler))) {
+        selectedHttpHandler = httpHandlers[0];
+      }
+
+      if (hasOdata && (!hasHttp || kind === 'odata')) {
+        kind = 'odata';
+        const activeSrv = services.find((x) => x.name === selectedODataService) || services[0];
+        const firstEnt = activeSrv.entities[0];
+        serviceMethod = 'GET';
+        servicePath = firstEnt
+          ? `${activeSrv.basePath}/${firstEnt.alias}`
+          : `${activeSrv.basePath}/`;
+      } else if (hasHttp) {
+        kind = 'http';
+        serviceMethod = 'GET';
+        servicePath = '/flights';
+      }
+
+      set({
+        diagnostics: diags,
+        publishedProgramId: data.programId,
+        publishedFilesSignature: computeFilesSignature(s.files),
+        publishedServices: services,
+        publishedHttpHandlers: httpHandlers,
+        serviceRequestKind: kind,
+        selectedODataService,
+        selectedHttpHandler,
+        serviceMethod,
+        servicePath,
+        activeOutputTab: 'services',
+        perfBadge: `Published (${elapsedMs} ms) · ${services.length} OData · ${httpHandlers.length} HTTP`,
+        toastMessage:
+          hasOdata || hasHttp
+            ? `Published ${services.length} OData V4 service(s) & ${httpHandlers.length} HTTP handler(s).`
+            : 'Workspace compiled, but no SRVD or IF_HTTP_SERVICE_EXTENSION was found.',
+      });
+      return true;
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  unpublishServices: async () => {
+    const pid = get().publishedProgramId;
+    if (pid !== null) {
+      await wasmClient.disposeProgram(pid);
+    }
+    set({
+      publishedProgramId: null,
+      publishedFilesSignature: '',
+      publishedServices: [],
+      publishedHttpHandlers: [],
+      lastServiceResult: null,
+      lastServiceElapsedMs: null,
+      toastMessage: 'Unpublished workspace services.',
+    });
+  },
+
+  sendServiceRequest: async (override) => {
+    let s = get();
+    const curSig = computeFilesSignature(s.files);
+    if (s.publishedProgramId === null || s.publishedFilesSignature !== curSig) {
+      const ok = await get().publishServices();
+      if (!ok) return;
+      s = get();
+    }
+    const pid = s.publishedProgramId;
+    if (pid === null) return;
+
+    const kind = override?.kind ?? s.serviceRequestKind;
+    const method = override?.method ?? s.serviceMethod;
+    const rawPath = override?.path ?? s.servicePath;
+    const body = override?.body ?? s.serviceBody;
+    const rolesStr = override?.roles ?? s.serviceRoles;
+    const target =
+      override?.target ??
+      (kind === 'odata' ? s.selectedODataService : s.selectedHttpHandler);
+
+    const { path, query } = splitPathAndQuery(rawPath);
+    const roles = parseRolesInput(rolesStr);
+    const headers: Record<string, string> = {};
+    if (method === 'POST' || method === 'PATCH') {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (roles.length > 0) {
+      headers['X-Roles'] = roles.join(',');
+    }
+
+    set({
+      busyAction: 'service-call',
+      serviceRequestKind: kind,
+      ...(kind === 'odata' && target ? { selectedODataService: target } : {}),
+      ...(kind === 'http' && target ? { selectedHttpHandler: target } : {}),
+      serviceMethod: method,
+      servicePath: rawPath,
+      serviceBody: body,
+      serviceRoles: rolesStr,
+      activeOutputTab: 'services',
+    });
+
+    try {
+      const req = {
+        method,
+        path,
+        query,
+        headers,
+        body: method === 'GET' || method === 'DELETE' ? '' : body,
+      };
+      const { elapsedMs, data } =
+        kind === 'odata'
+          ? await wasmClient.handleOdata({
+              programId: pid,
+              serviceName: target || undefined,
+              request: req,
+              roles,
+            })
+          : await wasmClient.handleHttp({
+              programId: pid,
+              className: target || undefined,
+              request: req,
+              roles,
+            });
+
+      const res = data.result ?? null;
+      const deltaCount = res?.tableDeltas?.reduce(
+        (acc, d) => acc + d.inserted.length + d.updated.length + d.deleted.length,
+        0
+      ) ?? 0;
+
+      const entry: ServiceHistoryEntry | null = res
+        ? {
+            id: nextServiceHistoryId++,
+            timestamp: new Date().toLocaleTimeString(),
+            kind,
+            target: target || (kind === 'odata' ? 'OData' : 'HTTP'),
+            method,
+            path: rawPath,
+            status: res.response.status,
+            elapsedMs,
+            fuelUsed: res.fuelUsed,
+            deltaCount,
+          }
+        : null;
+
+      set((prev) => ({
+        lastServiceResult: res,
+        lastServiceElapsedMs: elapsedMs,
+        dirtyTables: data.dirtyTables ?? prev.dirtyTables,
+        serviceHistory: entry ? [entry, ...prev.serviceHistory].slice(0, 15) : prev.serviceHistory,
+        perfBadge: res
+          ? `${method} ${res.response.status} · ${elapsedMs} ms · ${res.fuelUsed} ops`
+          : `Service error (${elapsedMs} ms)`,
+      }));
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  resetSandboxDb: async () => {
+    await wasmClient.resetDb();
+    set({
+      dirtyTables: [],
+      previewResult: null,
+      toastMessage: 'Reset in-memory /DMO/ Sandbox DB back to initial seed data.',
+    });
+  },
+
+  openFioriPreview: async (serviceName, entityAlias) => {
+    let s = get();
+    const curSig = computeFilesSignature(s.files);
+    if (s.publishedProgramId === null || s.publishedFilesSignature !== curSig) {
+      const ok = await get().publishServices();
+      if (!ok) return;
+      s = get();
+    }
+    const srv =
+      (serviceName
+        ? s.publishedServices.find(
+            (x) =>
+              x.name.toUpperCase() === serviceName.toUpperCase() ||
+              x.displayName.toUpperCase() === serviceName.toUpperCase()
+          )
+        : undefined) || s.publishedServices[0];
+    if (!srv || srv.entities.length === 0) {
+      set({
+        activeOutputTab: 'services',
+        toastMessage: 'Publish a CDS Service Definition (SRVD) with at least one entity set to preview a Fiori App.',
+      });
+      return;
+    }
+    const ent =
+      (entityAlias
+        ? srv.entities.find((e) => e.alias.toLowerCase() === entityAlias.toLowerCase())
+        : undefined) || srv.entities[0];
+    set({
+      selectedODataService: srv.name,
+      fioriPreviewTarget: { serviceName: srv.name, entityAlias: ent.alias },
+      activeOutputTab: 'fiori',
+    });
+  },
+
+  setServiceRequestDraft: (patch) =>
+    set((s) => ({
+      serviceRequestKind: patch.kind ?? s.serviceRequestKind,
+      selectedODataService: patch.selectedODataService ?? s.selectedODataService,
+      selectedHttpHandler: patch.selectedHttpHandler ?? s.selectedHttpHandler,
+      serviceMethod: patch.method ?? s.serviceMethod,
+      servicePath: patch.path ?? s.servicePath,
+      serviceRoles: patch.roles ?? s.serviceRoles,
+      serviceBody: patch.body ?? s.serviceBody,
+    })),
 
   copyShareUrl: async () => {
     const s = get();

@@ -769,6 +769,20 @@
       "csrfProtection": false
     },
     {
+      "source": "^/sap/bc/adt/(.*)$",
+      "target": "/sap/bc/adt/$1",
+      "destination": "srv-mcp-abap-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
+      "source": "^/sap/public/bc/icf/logoff(.*)$",
+      "target": "/sap/public/bc/icf/logoff$1",
+      "destination": "srv-mcp-abap-api",
+      "authenticationType": "none",
+      "csrfProtection": false
+    },
+    {
       "source": "^/mcp/(.*)$",
       "target": "/mcp/$1",
       "destination": "srv-api",

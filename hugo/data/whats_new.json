@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T17:44:36.289Z",
+  "generatedAt": "2026-12-29T01:28:00.000Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,110 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3659",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3659,
+      "title": "Delegate /sap/bc/adt routes in approuter-rs for VS Code ADT",
+      "summary": "Configured the Rust edge AppRouter to delegate /sap/bc/adt and /sap/public/bc/icf/logoff requests to the Node ADT proxy so backend session cookies pass through cleanly.",
+      "category": "Fix",
+      "mergedAt": "2026-12-29T00:47:40Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3659"
+    },
+    {
+      "id": "tutorials-ims#3658",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3658,
+      "title": "Preserve SAP ADT session cookies in the AppRouter proxy",
+      "summary": "Added a transparent reverse-proxy middleware for /sap/bc/adt/* and /sap/public/bc/icf/logoff that preserves multi-value Set-Cookie and x-csrf-token headers required by ABAP Development Tools for VS Code.",
+      "category": "Fix",
+      "mergedAt": "2026-12-28T23:53:08Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3658"
+    },
+    {
+      "id": "tutorials-ims#3657",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3657,
+      "title": "Document the ABAP Cloud Playground CLI alongside /mcp/abap",
+      "summary": "Added installation and usage links for the standalone abap-cloud CLI release (v0.1.0) to the MCP Quickstart, API Docs, and developer skill guide.",
+      "category": "Docs",
+      "mergedAt": "2026-12-28T23:53:32Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3657"
+    },
+    {
+      "id": "tutorials-ims#3656",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3656,
+      "title": "Connect ABAP Development Tools for VS Code to the ABAP Cloud Playground",
+      "summary": "Exposed SAP ADT HTTP/XML emulator endpoints (/sap/bc/adt/*) through the portal AppRouter so developers can connect SAPSE.adt-vscode directly to the ABAP Cloud Playground for browsing, editing, F9 ClassRun, ABAP Unit, ATC checks, and SQL Notebook preview.",
+      "category": "Feature",
+      "mergedAt": "2026-12-28T23:12:29Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3656"
+    },
+    {
+      "id": "tutorials-ims#3655",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3655,
+      "title": "Fix UI5 Web Components theme variable scoping in ABAP Cloud Playground",
+      "summary": "Configured cssVariablesTarget on the ABAP Cloud Playground host so UI5 Web Component theme bundles render consistently across light and dark modes.",
+      "category": "Fix",
+      "mergedAt": "2026-12-28T20:54:33Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3655"
+    },
+    {
+      "id": "tutorials-ims#3654",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3654,
+      "title": "Add ICM/HTTP, OData V4 Service Binding, RAP100, and Fiori Elements Preview to ABAP Playground",
+      "summary": "Expanded the browser ABAP Cloud Playground with ICM/HTTP handler testing, OData V4 Service Binding and draft protocol support, RAP100 starter parity, persistent in-browser sandbox DB, and an interactive Fiori Elements List Report & Object Page preview.",
+      "category": "Feature",
+      "mergedAt": "2026-12-28T19:55:25Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3654"
+    },
+    {
+      "id": "tutorials-ims#3653",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3653,
+      "title": "Release 1.59.0 to production",
+      "summary": "Promoted Release 1.59.0 featuring the ABAP Cloud Playground Web IDE, runnable tutorial blocks, WASM ABAP Unit grader, and /mcp/abap MCP endpoint to production.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-28T17:47:42Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3653"
+    },
+    {
+      "id": "tutorials-ims#3652",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3652,
+      "title": "Prepare Release 1.59.0 and refresh What's New digest",
+      "summary": "Bumped platform release version to 1.59.0 and refreshed the public What's New weekly digest.",
+      "category": "Maintenance",
+      "mergedAt": "2026-12-28T17:46:42Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3652"
+    },
     {
       "id": "tutorials-ims#3651",
       "repo": "tutorials-ims",

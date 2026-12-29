@@ -180,7 +180,170 @@ export interface StarterTemplate {
   files: SourceFile[];
   defaultActiveFile?: string;
   runUnitOnLoad?: boolean;
+  publishOnLoad?: boolean;
+  openFioriOnLoad?: boolean;
 }
 
-export type OutputTabId = 'console' | 'debug' | 'preview' | 'unit' | 'problems' | 'disasm';
+export interface TableDelta {
+  table: string;
+  externalName?: string;
+  inserted: Array<Record<string, unknown>>;
+  updated: Array<Record<string, unknown>>;
+  deleted: Array<Record<string, unknown>>;
+}
+
+export interface UiHeaderInfo {
+  typeName?: string;
+  typeNamePlural?: string;
+  titleValue?: string;
+  descriptionValue?: string;
+  imageUrl?: string;
+}
+
+export interface UiFacetDef {
+  id: string;
+  facetType: string;
+  label?: string;
+  position: number;
+  targetElement?: string;
+}
+
+export interface UiActionAnnotation {
+  dataAction: string;
+  label: string;
+  position: number;
+}
+
+export interface ValueHelpDef {
+  entityName: string;
+  element: string;
+  useForValidation: boolean;
+}
+
+export interface LargeObjectDef {
+  mimeType?: string;
+  fileName?: string;
+  acceptableMimeTypes?: string[];
+}
+
+export interface UiFieldAnnotation {
+  fieldName: string;
+  fieldUpper: string;
+  label?: string;
+  lineItemPosition?: number;
+  lineItemImportance?: string;
+  identificationPosition?: number;
+  selectionFieldPosition?: number;
+  hidden?: boolean;
+  textElement?: string;
+  textArrangement?: string;
+  currencyCodeField?: string;
+  valueHelp?: ValueHelpDef;
+  largeObject?: LargeObjectDef;
+  defaultSearchElement?: boolean;
+  lineItemActions?: UiActionAnnotation[];
+  identificationActions?: UiActionAnnotation[];
+}
+
+export interface EntityUiMetadata {
+  entityName: string;
+  label?: string;
+  searchable?: boolean;
+  semanticKeys?: string[];
+  headerInfo?: UiHeaderInfo;
+  facets?: UiFacetDef[];
+  fields?: UiFieldAnnotation[];
+}
+
+export interface ServiceFieldInfo {
+  name: string;
+  displayName: string;
+  jsonName: string;
+  edmType: string;
+  isKey: boolean;
+  isReadonly: boolean;
+  isMandatory: boolean;
+}
+
+export interface ServiceActionInfo {
+  name: string;
+  isFactory: boolean;
+  hasInstanceFeatures: boolean;
+  params?: ServiceFieldInfo[];
+}
+
+export interface ServiceEntityInfo {
+  alias: string;
+  entityName: string;
+  keys: string[];
+  actions: string[];
+  hasBdef: boolean;
+  hasDcl: boolean;
+  withDraft?: boolean;
+  hasCreate?: boolean;
+  hasUpdate?: boolean;
+  hasDelete?: boolean;
+  readonlyFields?: string[];
+  mandatoryFields?: string[];
+  fields?: ServiceFieldInfo[];
+  actionDefs?: ServiceActionInfo[];
+  uiMetadata?: EntityUiMetadata;
+}
+
+export interface ODataServiceInfo {
+  name: string;
+  displayName: string;
+  label?: string;
+  basePath: string;
+  entities: ServiceEntityInfo[];
+}
+
+export interface HttpRequestData {
+  method: string;
+  path: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface HttpResponseData {
+  status: number;
+  reason: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface HttpInvokeResult {
+  ok: boolean;
+  response: HttpResponseData;
+  tableDeltas?: TableDelta[];
+  console: { entries: ConsoleEntry[] };
+  plainConsole: string;
+  sy: SyState;
+  fuelUsed: number;
+  runtimeError?: RuntimeError;
+}
+
+export interface ServiceHistoryEntry {
+  id: number;
+  timestamp: string;
+  kind: 'odata' | 'http';
+  target: string;
+  method: string;
+  path: string;
+  status: number;
+  elapsedMs: number;
+  fuelUsed: number;
+  deltaCount: number;
+}
+
+export type OutputTabId =
+  | 'console'
+  | 'services'
+  | 'fiori'
+  | 'debug'
+  | 'preview'
+  | 'unit'
+  | 'problems'
+  | 'disasm';
 export type DockPosition = 'right' | 'bottom';

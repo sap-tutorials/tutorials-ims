@@ -16,6 +16,7 @@ import { MCP_AUTH_PREFIXES } from '../../../approuter/lib/mcp-auth-challenge.js'
 import { MCP_MANIFEST_PATH } from '../../../approuter/lib/well-known-mcp-manifest.js';
 import { SECURITY_TXT_PATH } from '../../../approuter/lib/security-txt.js';
 import { BASE as MCP_OAUTH_BASE } from '../../../approuter/lib/mcp-consent.js';
+import { ABAP_ADT_DELEGATE_PREFIXES } from '../../../approuter/lib/abap-adt-proxy.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const TOML_PATH = path.join(ROOT, 'approuter', 'approuter-rs.toml');
@@ -88,6 +89,10 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
     expect(delegated).not.toContain('/img-cdn');
     for (const mcpPrefix of MCP_AUTH_PREFIXES) {
       expect(delegated).toContain(mcpPrefix);
+    }
+    // #3644: SAP ADT proxy preserves backend Set-Cookie (SAP_SESSIONID) for SAPSE.adt-vscode.
+    for (const adtPrefix of ABAP_ADT_DELEGATE_PREFIXES) {
+      expect(delegated).toContain(adtPrefix);
     }
   });
 
