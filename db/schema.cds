@@ -1414,3 +1414,27 @@ entity PublishTimings : cuid, managed {
   totalMs         : Integer;        // createdAt → commit response sent
   outcome         : String(16);     // 'committed' | 'aborted' | 'rejected'
 }
+
+// #3664 — Per-user persistent ABAP Cloud Playground workspace (shared across
+// VS Code ADT and /abap-playground/). Scalar metadata columns sit alongside the
+// gzipped AFF bundle BLOB so /me/ stats, Admin metrics, and nightly cleanup
+// queries never touch HANA LOB locators.
+@assert.unique.userUnique : [user]
+entity AbapPlaygroundWorkspaces : cuid, managed {
+  user                : Association to Users @mandatory;
+  revision            : Integer not null default 1;
+  starterId           : String(64) default 'default';
+  activeFile          : String(128) default 'zcl_demo_hello.clas.abap';
+  fileCount           : Integer not null default 0;
+  rawBytes            : Integer not null default 0;
+  compressedBytes     : Integer not null default 0;
+  objectSummaryJson   : LargeString;
+  lastClient          : String(32) default 'web-ide';
+  isCustomized        : Boolean not null default false;
+  lastAccessedAt      : Timestamp;
+  expiresAt           : Timestamp;
+  expiryWarningSentAt : Timestamp;
+  flushesToday        : Integer not null default 0;
+  flushDay            : Date;
+  bundleGzip          : LargeBinary;
+}

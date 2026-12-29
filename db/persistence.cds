@@ -135,3 +135,7 @@ annotate ims.NamingImportRuns with @cds.persistence.journal;
 annotate ims.HomepageLayoutWorkspaces with @cds.persistence.journal;
 annotate ims.HomepageLayoutRevisions with @cds.persistence.journal;
 annotate ims.HomepagePreviewLinks with @cds.persistence.journal;
+
+// #3664 — Per-user persistent ABAP Cloud Playground workspaces. Must be
+// journaled so HDI deploys as .hdbmigrationtable under db/src/.hdiconfig.
+annotate ims.AbapPlaygroundWorkspaces with @cds.persistence.journal;

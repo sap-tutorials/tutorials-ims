@@ -1,4 +1,7 @@
 // Metadata policy only: never retrieves, rotates, or revokes a credential.
+// Secrets such as CONTENT_API_KEY, REBUILD_API_KEY, and ABAP_WORKSPACE_API_KEY
+// are deliberately absent from CONFIGURATION_KEYS and EXTERNAL_KEYS so they
+// receive the default 30-day rotation policy and Credential Store presence checks.
 export const ROTATION_POLICY = Object.freeze({ maximumAgeDays: 30, targetRotationAgeDays: 21 });
 const DAY = 86_400_000;
 const CONFIGURATION_KEYS = new Set([

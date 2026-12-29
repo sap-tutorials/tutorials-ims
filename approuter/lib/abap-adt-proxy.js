@@ -13,8 +13,29 @@
 // redirects and multi-value `Set-Cookie` headers pass through verbatim.
 // (#3644)
 
+const crypto = require('node:crypto')
+
 const MAX_BODY_BYTES = 512 * 1024
 const UPSTREAM_TIMEOUT_MS = 30_000
+const IDENTITY_TIMEOUT_MS = 5_000
+
+const ABAP_ADT_REENTRANCE_PATH = '/sap/bc/adt/core/http/reentranceticket'
+
+const STRIPPED_INTERNAL_HEADERS = new Set([
+  'x-abap-user-id',
+  'x-abap-user-ts',
+  'x-abap-user-sig',
+  'x-abap-auth-ts',
+  'x-abap-auth-sig',
+])
+
+function isStrippedAbapHeader(lower) {
+  return (
+    STRIPPED_INTERNAL_HEADERS.has(lower) ||
+    lower.startsWith('x-abap-user-') ||
+    lower.startsWith('x-abap-auth-')
+  )
+}
 
 const HOP_BY_HOP_REQ = new Set([
   'host',
@@ -57,6 +78,13 @@ function isAbapAdtPath(rawUrl) {
   )
 }
 
+function isAbapAdtReentrancePath(rawUrl) {
+  if (typeof rawUrl !== 'string') return false
+  const qIdx = rawUrl.indexOf('?')
+  const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
+  return pathname === ABAP_ADT_REENTRANCE_PATH
+}
+
 function resolveAbapMcpBaseUrl(env = process.env) {
   try {
     const dests = JSON.parse(env.destinations || '[]')
@@ -64,6 +92,16 @@ function resolveAbapMcpBaseUrl(env = process.env) {
     if (match) return match.url.replace(/\/+$/, '')
   } catch { /* fall through */ }
   if (env.ABAP_MCP_URL) return env.ABAP_MCP_URL.replace(/\/+$/, '')
+  return null
+}
+
+function resolveCapSrvBaseUrl(env = process.env) {
+  try {
+    const dests = JSON.parse(env.destinations || '[]')
+    const match = dests.find((d) => d && d.name === 'srv-api' && typeof d.url === 'string')
+    if (match) return match.url.replace(/\/+$/, '')
+  } catch { /* fall through */ }
+  if (env.CAP_BASE_URL) return env.CAP_BASE_URL.replace(/\/+$/, '')
   return null
 }
 
@@ -95,86 +133,195 @@ function readRequestBody(req, maxBytes) {
   })
 }
 
+async function proxyAbapAdtRequest(req, res, {
+  baseUrl,
+  fetchImpl,
+  maxBodyBytes,
+  timeoutMs,
+  resolveExtraHeaders,
+}) {
+  const rawUrl = req.url || ''
+  const method = (req.method || 'GET').toUpperCase()
+  const hasBody = method !== 'GET' && method !== 'HEAD'
+
+  let bodyBuf
+  if (hasBody) {
+    try {
+      bodyBuf = await readRequestBody(req, maxBodyBytes)
+    } catch (err) {
+      if (!res.headersSent) {
+        const code = err && err.statusCode === 413 ? 413 : 400
+        res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end(code === 413 ? 'ADT request payload exceeds 512 KiB limit.' : 'Invalid request body.')
+      }
+      return
+    }
+  }
+
+  const reqHeaders = {}
+  for (const [key, val] of Object.entries(req.headers || {})) {
+    const lower = key.toLowerCase()
+    if (HOP_BY_HOP_REQ.has(lower) || isStrippedAbapHeader(lower) || val === undefined) continue
+    reqHeaders[lower] = Array.isArray(val) ? val.join(', ') : String(val)
+  }
+
+  if (typeof resolveExtraHeaders === 'function') {
+    const extra = await resolveExtraHeaders(req)
+    if (extra && typeof extra === 'object') {
+      for (const [key, val] of Object.entries(extra)) {
+        if (val !== undefined) reqHeaders[key.toLowerCase()] = String(val)
+      }
+    }
+  }
+
+  const targetUrl = `${baseUrl.replace(/\/+$/, '')}${rawUrl}`
+
+  try {
+    const upstream = await fetchImpl(targetUrl, {
+      method,
+      headers: reqHeaders,
+      body: hasBody && bodyBuf && bodyBuf.length > 0 ? bodyBuf : undefined,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+
+    const resHeaders = {}
+    upstream.headers.forEach((value, key) => {
+      if (HOP_BY_HOP_RES.has(key.toLowerCase())) return
+      resHeaders[key] = value
+    })
+
+    const setCookies =
+      typeof upstream.headers.getSetCookie === 'function'
+        ? upstream.headers.getSetCookie()
+        : []
+    if (setCookies.length > 0) {
+      resHeaders['set-cookie'] = setCookies
+    }
+
+    const payload = Buffer.from(await upstream.arrayBuffer())
+    resHeaders['content-length'] = String(payload.length)
+    res.writeHead(upstream.status, resHeaders)
+    res.end(payload)
+  } catch (err) {
+    console.error('[abap-adt-proxy]', method, rawUrl, err && err.message ? err.message : err)
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('ABAP Cloud Playground ADT backend unavailable.')
+    }
+  }
+}
+
 function createAbapAdtProxyHandler(options = {}) {
   const fetchImpl = options.fetch || globalThis.fetch
   const getBaseUrl = options.getBaseUrl || (() => resolveAbapMcpBaseUrl(process.env))
   const maxBodyBytes = options.maxBodyBytes || MAX_BODY_BYTES
   const timeoutMs = options.timeoutMs || UPSTREAM_TIMEOUT_MS
+  const excludeReentrance = Boolean(options.excludeReentrance)
 
   return async function abapAdtProxyHandler(req, res, next) {
     const rawUrl = req.url || ''
     if (!isAbapAdtPath(rawUrl)) return next()
+    if (excludeReentrance && isAbapAdtReentrancePath(rawUrl)) return next()
 
     const baseUrl = getBaseUrl()
     if (!baseUrl) return next()
 
-    const method = (req.method || 'GET').toUpperCase()
-    const hasBody = method !== 'GET' && method !== 'HEAD'
+    return proxyAbapAdtRequest(req, res, {
+      baseUrl,
+      fetchImpl,
+      maxBodyBytes,
+      timeoutMs,
+    })
+  }
+}
 
-    let bodyBuf
-    if (hasBody) {
-      try {
-        bodyBuf = await readRequestBody(req, maxBodyBytes)
-      } catch (err) {
-        if (!res.headersSent) {
-          const code = err && err.statusCode === 413 ? 413 : 400
-          res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' })
-          res.end(code === 413 ? 'ADT request payload exceeds 512 KiB limit.' : 'Invalid request body.')
-        }
-        return
-      }
-    }
+function createAbapAdtReentranceHandler(options = {}) {
+  const fetchImpl = options.fetch || globalThis.fetch
+  const getBaseUrl = options.getBaseUrl || (() => resolveAbapMcpBaseUrl(process.env))
+  const getCapBaseUrl = options.getCapBaseUrl || (() => resolveCapSrvBaseUrl(process.env))
+  const getApiKey =
+    typeof options.getApiKey === 'function'
+      ? options.getApiKey
+      : () => process.env.ABAP_WORKSPACE_API_KEY
+  const maxBodyBytes = options.maxBodyBytes || MAX_BODY_BYTES
+  const timeoutMs = options.timeoutMs || UPSTREAM_TIMEOUT_MS
+  const identityTimeoutMs = options.identityTimeoutMs || IDENTITY_TIMEOUT_MS
+  const now = typeof options.now === 'function' ? options.now : () => Date.now()
 
-    const reqHeaders = {}
-    for (const [key, val] of Object.entries(req.headers || {})) {
-      const lower = key.toLowerCase()
-      if (HOP_BY_HOP_REQ.has(lower) || val === undefined) continue
-      reqHeaders[lower] = Array.isArray(val) ? val.join(', ') : String(val)
-    }
+  async function resolveSignedIdentityHeaders(req) {
+    const accessToken = req.session?.user?.token?.accessToken
+    if (typeof accessToken !== 'string' || accessToken.length === 0) return null
 
-    const targetUrl = `${baseUrl}${rawUrl}`
+    const apiKey = getApiKey()
+    if (typeof apiKey !== 'string' || apiKey.length === 0) return null
 
+    const capBaseUrl = getCapBaseUrl()
+    if (typeof capBaseUrl !== 'string' || capBaseUrl.length === 0) return null
+
+    const identityUrl = `${capBaseUrl.replace(/\/+$/, '')}/api/getAbapWorkspaceIdentity()`
     try {
-      const upstream = await fetchImpl(targetUrl, {
-        method,
-        headers: reqHeaders,
-        body: hasBody && bodyBuf && bodyBuf.length > 0 ? bodyBuf : undefined,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
+      const idRes = await fetchImpl(identityUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(identityTimeoutMs),
       })
+      if (idRes.status !== 200) return null
 
-      const resHeaders = {}
-      upstream.headers.forEach((value, key) => {
-        if (HOP_BY_HOP_RES.has(key.toLowerCase())) return
-        resHeaders[key] = value
-      })
+      const data = await idRes.json()
+      if (!data || typeof data.dbUserId !== 'string' || data.enabled === false) return null
+      const dbUserId = data.dbUserId.trim()
+      if (!dbUserId) return null
 
-      const setCookies =
-        typeof upstream.headers.getSetCookie === 'function'
-          ? upstream.headers.getSetCookie()
-          : []
-      if (setCookies.length > 0) {
-        resHeaders['set-cookie'] = setCookies
+      const ts = String(Math.floor(now() / 1000))
+      const sig = crypto
+        .createHmac('sha256', apiKey)
+        .update(`${dbUserId}:${ts}`)
+        .digest('hex')
+
+      return {
+        'x-abap-user-id': dbUserId,
+        'x-abap-user-ts': ts,
+        'x-abap-user-sig': sig,
       }
-
-      const payload = Buffer.from(await upstream.arrayBuffer())
-      resHeaders['content-length'] = String(payload.length)
-      res.writeHead(upstream.status, resHeaders)
-      res.end(payload)
     } catch (err) {
-      console.error('[abap-adt-proxy]', method, rawUrl, err && err.message ? err.message : err)
-      if (!res.headersSent) {
-        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
-        res.end('ABAP Cloud Playground ADT backend unavailable.')
-      }
+      console.warn(
+        '[abap-adt-reentrance] identity resolution failed; falling back to ephemeral logon:',
+        err && err.message ? err.message : err,
+      )
+      return null
     }
+  }
+
+  return async function abapAdtReentranceHandler(req, res, next) {
+    const rawUrl = req.url || ''
+    if (!isAbapAdtReentrancePath(rawUrl)) return next()
+
+    const baseUrl = getBaseUrl()
+    if (!baseUrl) return next()
+
+    return proxyAbapAdtRequest(req, res, {
+      baseUrl,
+      fetchImpl,
+      maxBodyBytes,
+      timeoutMs,
+      resolveExtraHeaders: resolveSignedIdentityHeaders,
+    })
   }
 }
 
 module.exports = {
   createAbapAdtProxyHandler,
+  createAbapAdtReentranceHandler,
   isAbapAdtPath,
+  isAbapAdtReentrancePath,
   resolveAbapMcpBaseUrl,
+  resolveCapSrvBaseUrl,
   ABAP_ADT_DELEGATE_PREFIXES,
+  ABAP_ADT_REENTRANCE_PATH,
   MAX_BODY_BYTES,
+  IDENTITY_TIMEOUT_MS,
 }

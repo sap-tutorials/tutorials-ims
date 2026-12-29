@@ -1,0 +1,25 @@
+== version=1
+COLUMN TABLE com_sap_developers_ims_AbapPlaygroundWorkspaces (
+  ID NVARCHAR(36) NOT NULL,
+  createdAt TIMESTAMP,
+  createdBy NVARCHAR(255),
+  modifiedAt TIMESTAMP,
+  modifiedBy NVARCHAR(255),
+  user_ID NVARCHAR(36),
+  revision INTEGER NOT NULL DEFAULT 1,
+  starterId NVARCHAR(64) DEFAULT 'default',
+  activeFile NVARCHAR(128) DEFAULT 'zcl_demo_hello.clas.abap',
+  fileCount INTEGER NOT NULL DEFAULT 0,
+  rawBytes INTEGER NOT NULL DEFAULT 0,
+  compressedBytes INTEGER NOT NULL DEFAULT 0,
+  objectSummaryJson NCLOB,
+  lastClient NVARCHAR(32) DEFAULT 'web-ide',
+  isCustomized BOOLEAN NOT NULL DEFAULT FALSE,
+  lastAccessedAt TIMESTAMP,
+  expiresAt TIMESTAMP,
+  expiryWarningSentAt TIMESTAMP,
+  flushesToday INTEGER NOT NULL DEFAULT 0,
+  flushDay DATE,
+  bundleGzip BLOB,
+  PRIMARY KEY(ID)
+)

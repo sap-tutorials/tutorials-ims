@@ -25,7 +25,10 @@ const { gitHubOidcShimHandler } = require('./lib/github-oidc-shim')
 const { mcpManifestHandler } = require('./lib/well-known-mcp-manifest')
 const { mcpAuthChallengeHandler } = require('./lib/mcp-auth-challenge')
 const { mcpConsentHandler } = require('./lib/mcp-consent')
-const { createAbapAdtProxyHandler } = require('./lib/abap-adt-proxy')
+const {
+  createAbapAdtProxyHandler,
+  createAbapAdtReentranceHandler,
+} = require('./lib/abap-adt-proxy')
 const sapDefaultOAuth = require('./lib/sap-default-oauth')
 const { securityTxtHandler } = require('./lib/security-txt')
 const { sitemapIndexRedirectHandler } = require('./lib/sitemap-index-redirect')
@@ -531,7 +534,8 @@ function proxyHandler(req, res, next) {
   req.pipe(proxyReq)
 }
 
-const abapAdtProxyHandler = createAbapAdtProxyHandler()
+const abapAdtProxyHandler = createAbapAdtProxyHandler({ excludeReentrance: true })
+const abapAdtReentranceHandler = createAbapAdtReentranceHandler()
 
 const ar = approuter()
 ar.start({
@@ -556,6 +560,7 @@ ar.start({
           { path: '/', handler: proxyHandler }
         ],
         beforeRequestHandler: [
+          { path: '/', handler: abapAdtReentranceHandler },
           { path: '/', handler: sapDefaultOAuth.protectedHandler },
           { path: '/', handler: imgCdnHandler }
         ]

@@ -1,4 +1,6 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Button } from '@ui5/webcomponents-react/Button';
+import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { Toast } from '@ui5/webcomponents-react/Toast';
 import { WorkbenchHeader } from './components/WorkbenchHeader';
 import { ProjectExplorer } from './components/ProjectExplorer';
@@ -7,6 +9,22 @@ import { OutputDock } from './components/OutputDock';
 import { usePlaygroundStore } from './store/usePlaygroundStore';
 
 const IdeDialogs = lazy(() => import('./components/Dialogs'));
+
+const bannerStackStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  padding: '6px 14px',
+  background: 'var(--ide-surface-subtle)',
+  borderBottom: '1px solid var(--ide-border)',
+};
+
+const bannerRowStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 8,
+  flexWrap: 'wrap',
+};
 
 export default function App() {
   const bootstrap = usePlaygroundStore((s) => s.bootstrap);
@@ -18,6 +36,16 @@ export default function App() {
   const toastMessage = usePlaygroundStore((s) => s.toastMessage);
   const setToastMessage = usePlaygroundStore((s) => s.setToastMessage);
   const setCommandPaletteOpen = usePlaygroundStore((s) => s.setCommandPaletteOpen);
+  const cloudSyncStatus = usePlaygroundStore((s) => s.cloudSyncStatus);
+  const cloudConflict = usePlaygroundStore((s) => s.cloudConflict);
+  const cloudError = usePlaygroundStore((s) => s.cloudError);
+  const pendingLocalImport = usePlaygroundStore((s) => s.pendingLocalImport);
+  const reloadFromCloud = usePlaygroundStore((s) => s.reloadFromCloud);
+  const overwriteCloudWithLocal = usePlaygroundStore((s) => s.overwriteCloudWithLocal);
+  const importLocalDraftToCloud = usePlaygroundStore((s) => s.importLocalDraftToCloud);
+  const dismissLocalImport = usePlaygroundStore((s) => s.dismissLocalImport);
+  const saveShareToCloudSandbox = usePlaygroundStore((s) => s.saveShareToCloudSandbox);
+  const dismissCloudError = usePlaygroundStore((s) => s.dismissCloudError);
   const anyDialogOpen = usePlaygroundStore(
     (s) =>
       s.starterDialogOpen ||
@@ -71,10 +99,104 @@ export default function App() {
   }, [dragging, dockPosition]);
 
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const showConflictBanner = cloudSyncStatus === 'conflict' && cloudConflict !== null;
+  const showShareBanner = cloudSyncStatus === 'share-preview';
+  const showLocalImportBanner = pendingLocalImport !== null;
+  const showErrorBanner = Boolean(cloudError);
+  const hasCloudBanners =
+    showConflictBanner || showShareBanner || showLocalImportBanner || showErrorBanner;
 
   return (
     <div className="ide-shell">
       <WorkbenchHeader />
+
+      {hasCloudBanners && (
+        <div style={bannerStackStyle} role="region" aria-label="Cloud Sandbox Notifications">
+          {showConflictBanner && cloudConflict && (
+            <MessageStrip
+              design="Critical"
+              hideCloseButton
+              data-testid="cloud-conflict-banner"
+            >
+              <span style={bannerRowStyle}>
+                <span>
+                  Your sandbox was updated in {cloudConflict.lastClient} (rev{' '}
+                  {cloudConflict.currentRevision}).
+                </span>
+                <Button
+                  design="Emphasized"
+                  onClick={() => void reloadFromCloud()}
+                  data-testid="btn-cloud-reload"
+                >
+                  Reload Latest
+                </Button>
+                <Button
+                  design="Transparent"
+                  onClick={() => void overwriteCloudWithLocal()}
+                  data-testid="btn-cloud-overwrite"
+                >
+                  Overwrite with Local
+                </Button>
+              </span>
+            </MessageStrip>
+          )}
+
+          {showShareBanner && (
+            <MessageStrip
+              design="Information"
+              hideCloseButton
+              data-testid="cloud-share-preview-banner"
+            >
+              <span style={bannerRowStyle}>
+                <span>Viewing shared snippet — your cloud sandbox is untouched.</span>
+                <Button
+                  design="Emphasized"
+                  onClick={() => void saveShareToCloudSandbox()}
+                  data-testid="btn-cloud-save-share"
+                >
+                  Save to My Sandbox
+                </Button>
+              </span>
+            </MessageStrip>
+          )}
+
+          {showLocalImportBanner && (
+            <MessageStrip
+              design="Information"
+              onClose={dismissLocalImport}
+              data-testid="cloud-local-import-banner"
+            >
+              <span style={bannerRowStyle}>
+                <span>Found a local browser draft.</span>
+                <Button
+                  design="Emphasized"
+                  onClick={() => void importLocalDraftToCloud()}
+                  data-testid="btn-cloud-import-local"
+                >
+                  Import to Cloud Sandbox
+                </Button>
+                <Button
+                  design="Transparent"
+                  onClick={dismissLocalImport}
+                  data-testid="btn-cloud-dismiss-local"
+                >
+                  Dismiss
+                </Button>
+              </span>
+            </MessageStrip>
+          )}
+
+          {showErrorBanner && (
+            <MessageStrip
+              design="Critical"
+              onClose={dismissCloudError}
+              data-testid="cloud-error-banner"
+            >
+              {cloudError}
+            </MessageStrip>
+          )}
+        </div>
+      )}
 
       <div className="ide-workbench">
         {explorerOpen && <ProjectExplorer />}
