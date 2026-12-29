@@ -61,6 +61,9 @@ describe('2026-12-27 Security Audit — CDS & DB regression suite', () => {
       'search_taxonomy_tags',
       'get_my_memories',
       'optimize_sap_prompt',
+      'getAbapWorkspaceIdentity',
+      'getMyAbapWorkspaceStats',
+      'getMyAbapWorkspace',
     ]);
     const INTERNAL_ONLY = new Set([
       'completeStepFor',
