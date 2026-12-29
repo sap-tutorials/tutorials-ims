@@ -95,40 +95,40 @@ CLASS lhc_travel IMPLEMENTATION.
     READ ENTITIES OF ZI_RAP_Travel IN LOCAL MODE
       ENTITY Travel
       FIELDS ( OverallStatus ) WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_travels).
+      RESULT FINAL(travels).
 
     MODIFY ENTITIES OF ZI_RAP_Travel IN LOCAL MODE
       ENTITY Travel
       UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR t IN lt_travels WHERE ( OverallStatus IS INITIAL )
-                    ( %tky = t-%tky OverallStatus = 'O' ) ).
+      WITH VALUE #( FOR travel IN travels WHERE ( OverallStatus IS INITIAL )
+                    ( %tky = travel-%tky OverallStatus = 'O' ) ).
   ENDMETHOD.
 
   METHOD acceptTravel.
     MODIFY ENTITIES OF ZI_RAP_Travel IN LOCAL MODE
       ENTITY Travel
       UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR k IN keys ( %tky = k-%tky OverallStatus = 'A' ) ).
+      WITH VALUE #( FOR key IN keys ( %tky = key-%tky OverallStatus = 'A' ) ).
 
     READ ENTITIES OF ZI_RAP_Travel IN LOCAL MODE
       ENTITY Travel
       ALL FIELDS WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_updated).
+      RESULT FINAL(updated_travels).
 
-    result = VALUE #( FOR t IN lt_updated ( %tky = t-%tky %param = t ) ).
+    result = VALUE #( FOR travel IN updated_travels ( %tky = travel-%tky %param = travel ) ).
   ENDMETHOD.
 
   METHOD validateDates.
     READ ENTITIES OF ZI_RAP_Travel IN LOCAL MODE
       ENTITY Travel
       FIELDS ( BeginDate EndDate ) WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_travels).
+      RESULT FINAL(travels).
 
-    LOOP AT lt_travels INTO FINAL(ls_travel).
-      IF ls_travel-EndDate < ls_travel-BeginDate.
-        APPEND VALUE #( %tky = ls_travel-%tky ) TO failed-travel.
+    LOOP AT travels INTO FINAL(travel).
+      IF travel-EndDate < travel-BeginDate.
+        APPEND VALUE #( %tky = travel-%tky ) TO failed-travel.
         APPEND VALUE #(
-          %tky = ls_travel-%tky
+          %tky = travel-%tky
           %msg = new_message_with_text( text = \`EndDate must not precede BeginDate\` )
         ) TO reported-travel.
       ENDIF.
@@ -160,32 +160,32 @@ CLASS zcl_rap_eml_demo IMPLEMENTATION.
         CurrencyCode = 'EUR'
         Description  = \`SAP Devtoberfest RAP Live Demo\`
       ) )
-      MAPPED FINAL(ls_mapped).
+      MAPPED FINAL(mapped_entities).
 
-    FINAL(lv_id) = ls_mapped-travel[ 1 ]-TravelId.
+    FINAL(travel_id) = mapped_entities-travel[ 1 ]-TravelId.
 
     READ ENTITIES OF ZI_RAP_Travel
       ENTITY Travel FIELDS ( TravelId OverallStatus Description )
-      WITH VALUE #( ( TravelId = lv_id ) )
-      RESULT FINAL(lt_in_buffer).
-    out->write( data = lt_in_buffer name = '1. Transactional Buffer after CREATE + Determination' ).
+      WITH VALUE #( ( TravelId = travel_id ) )
+      RESULT FINAL(buffered_travels).
+    out->write( data = buffered_travels name = '1. Transactional Buffer after CREATE + Determination' ).
 
     " 2. Execute RAP Action 'acceptTravel' -> flips Status to 'A'
     MODIFY ENTITIES OF ZI_RAP_Travel
       ENTITY Travel
       EXECUTE acceptTravel
-      FROM VALUE #( ( TravelId = lv_id ) )
-      RESULT FINAL(lt_act_res).
-    out->write( |2. Action acceptTravel result status: { lt_act_res[ 1 ]-%param-OverallStatus }| ).
+      FROM VALUE #( ( TravelId = travel_id ) )
+      RESULT FINAL(action_results).
+    out->write( |2. Action acceptTravel result status: { action_results[ 1 ]-%param-OverallStatus }| ).
 
     " 3. Trigger RAP Save Sequence (runs validateDates -> persists to /dmo/travel!)
-    COMMIT ENTITIES RESPONSE OF ZI_RAP_Travel FAILED FINAL(ls_failed).
+    COMMIT ENTITIES RESPONSE OF ZI_RAP_Travel FAILED FINAL(failed_commit).
 
     SELECT FROM /dmo/travel
       FIELDS travel_id, customer_id, total_price, overall_status, description
-      WHERE travel_id = @lv_id
-      INTO TABLE @FINAL(lt_persisted).
-    out->write( data = lt_persisted name = '3. Persisted in /DMO/TRAVEL after COMMIT ENTITIES' ).
+      WHERE travel_id = @travel_id
+      INTO TABLE @FINAL(persisted_travels).
+    out->write( data = persisted_travels name = '3. Persisted in /DMO/TRAVEL after COMMIT ENTITIES' ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -231,15 +231,15 @@ ENDCLASS.
 
 CLASS zcl_travel_report IMPLEMENTATION.
   METHOD if_oo_adt_classrun~main.
-    FINAL(lv_currency) = 'EUR'.
+    FINAL(currency) = 'EUR'.
 
     SELECT FROM ZI_Accepted_Travel
       FIELDS TravelId, LastName, City, TotalPrice, Description
-      WHERE CurrencyCode = @lv_currency
+      WHERE CurrencyCode = @currency
       ORDER BY TotalPrice DESCENDING
-      INTO TABLE @FINAL(lt_eur_travels).
+      INTO TABLE @FINAL(eur_travels).
 
-    out->write( data = lt_eur_travels name = 'Accepted EUR Travels' ).
+    out->write( data = eur_travels name = 'Accepted EUR Travels' ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -273,9 +273,9 @@ CLASS zcl_flight_kpis IMPLEMENTATION.
       GROUP BY c~carrier_id, c~name
       HAVING COUNT( * ) >= 1
       ORDER BY total_fare DESCENDING
-      INTO TABLE @FINAL(lt_airline_kpis).
+      INTO TABLE @FINAL(airline_kpis).
 
-    out->write( data = lt_airline_kpis name = 'Airline Revenue KPIs (/DMO/FLIGHT)' ).
+    out->write( data = airline_kpis name = 'Airline Revenue KPIs (/DMO/FLIGHT)' ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -284,33 +284,33 @@ ENDCLASS.
   },
   {
     id: 'hybrid-itab-sql',
-    title: 'Hybrid ABAP SQL: Joining @lt_itab with Database Tables',
+    title: 'Hybrid ABAP SQL: Joining In-Memory Internal Tables with Database Tables',
     category: 'CDS & ABAP SQL',
     summary:
-      'Join an in-memory ABAP internal table (@lt_tiers) directly with /DMO/CARRIER using modern ABAP Cloud SQL.',
-    tags: ['ABAP SQL', '@lt_itab', 'Hybrid Join'],
+      'Join an in-memory ABAP internal table (@airline_tiers) directly with /DMO/CARRIER using modern ABAP Cloud SQL.',
+    tags: ['ABAP SQL', '@itab', 'Hybrid Join'],
     files: [
       {
         name: 'hybrid_itab_sql.abap',
-        content: `TYPES: BEGIN OF ty_alliance,
+        content: `TYPES: BEGIN OF alliance,
          carr TYPE c LENGTH 3,
          tier TYPE string,
-       END OF ty_alliance.
-TYPES ty_alliances TYPE STANDARD TABLE OF ty_alliance WITH EMPTY KEY.
+       END OF alliance.
+TYPES alliances TYPE STANDARD TABLE OF alliance WITH EMPTY KEY.
 
-FINAL(lt_tiers) = VALUE ty_alliances(
+FINAL(airline_tiers) = VALUE alliances(
   ( carr = 'LH' tier = \`Star Alliance Senator\` )
   ( carr = 'SQ' tier = \`KrisFlyer Solitaire\` )
   ( carr = 'BA' tier = \`Oneworld Emerald\` )
 ).
 
-SELECT FROM @lt_tiers AS t
+SELECT FROM @airline_tiers AS t
   INNER JOIN /dmo/carrier AS c ON t~carr = c~carrier_id
   FIELDS c~carrier_id, c~name AS airline, c~currency_code, t~tier
   ORDER BY c~carrier_id ASCENDING
-  INTO TABLE @FINAL(lt_partner_carriers).
+  INTO TABLE @FINAL(partner_carriers).
 
-out->write( data = lt_partner_carriers name = 'In-Memory @lt_tiers Joined with /DMO/CARRIER' ).
+out->write( data = partner_carriers name = 'In-Memory @airline_tiers Joined with /DMO/CARRIER' ).
 `,
       },
     ],
@@ -332,33 +332,33 @@ ENDCLASS.
 
 CLASS zcl_functional_abap IMPLEMENTATION.
   METHOD if_oo_adt_classrun~main.
-    TYPES: BEGIN OF ty_booking,
+    TYPES: BEGIN OF booking,
              carrier TYPE c LENGTH 3,
              seats   TYPE i,
              amount  TYPE p LENGTH 10 DECIMALS 2,
-           END OF ty_booking.
-    TYPES ty_bookings TYPE STANDARD TABLE OF ty_booking WITH EMPTY KEY.
+           END OF booking.
+    TYPES bookings TYPE STANDARD TABLE OF booking WITH EMPTY KEY.
 
-    FINAL(lt_all) = VALUE ty_bookings(
+    FINAL(all_bookings) = VALUE bookings(
       ( carrier = 'LH' seats = 2  amount = '920.00' )
       ( carrier = 'AA' seats = 1  amount = '410.50' )
       ( carrier = 'LH' seats = 4  amount = '1840.00' )
       ( carrier = 'SQ' seats = 2  amount = '2450.75' )
     ).
 
-    FINAL(lt_premium) = VALUE ty_bookings(
-      FOR b IN lt_all WHERE ( amount >= 900 )
-      ( carrier = b-carrier seats = b-seats amount = b-amount )
+    FINAL(premium_bookings) = VALUE bookings(
+      FOR entry IN all_bookings WHERE ( amount >= 900 )
+      ( carrier = entry-carrier seats = entry-seats amount = entry-amount )
     ).
 
-    FINAL(lv_total) = REDUCE i(
+    FINAL(total_revenue) = REDUCE i(
       INIT sum = 0
-      FOR row IN lt_premium
+      FOR row IN premium_bookings
       NEXT sum = sum + row-amount
     ).
 
-    out->write( data = lt_premium name = 'Premium Bookings (>= 900)' ).
-    out->write( |Rounded Premium Revenue: { lv_total } EUR| ).
+    out->write( data = premium_bookings name = 'Premium Bookings (>= 900)' ).
+    out->write( |Rounded Premium Revenue: { total_revenue } EUR| ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -375,25 +375,25 @@ ENDCLASS.
     files: [
       {
         name: 'scratchpad.abap',
-        content: `* Scratchpad Mode: try hovering 'lt_flights' or typing 'out->' or 'sy-'!
-FINAL(lv_release) = 2026.
-FINAL(lv_msg)     = |Hello ABAP Cloud { lv_release } — SAP Fiori Horizon Web IDE!|.
-out->write( lv_msg ).
+        content: `* Scratchpad Mode: try hovering 'flights' or typing 'out->' or 'sy-'!
+FINAL(release_year) = 2026.
+FINAL(message)      = |Hello ABAP Cloud { release_year } — SAP Fiori Horizon Web IDE!|.
+out->write( message ).
 
-TYPES: BEGIN OF ty_flight,
+TYPES: BEGIN OF flight,
          carrid TYPE c LENGTH 3,
          connid TYPE n LENGTH 4,
          price  TYPE p LENGTH 8 DECIMALS 2,
-       END OF ty_flight.
-TYPES ty_flights TYPE STANDARD TABLE OF ty_flight WITH EMPTY KEY.
+       END OF flight.
+TYPES flights_table TYPE STANDARD TABLE OF flight WITH EMPTY KEY.
 
-FINAL(lt_flights) = VALUE ty_flights(
+FINAL(flights) = VALUE flights_table(
   ( carrid = 'LH' connid = 400 price = '849.50' )
   ( carrid = 'SQ' connid = 26  price = '1290.00' )
   ( carrid = 'UA' connid = 901 price = '675.25' )
 ).
 
-out->write( data = lt_flights name = 'Sample Flights' ).
+out->write( data = flights name = 'Sample Flights' ).
 `,
       },
     ],
@@ -411,15 +411,15 @@ out->write( data = lt_flights name = 'Sample Flights' ).
         name: 'zcl_tax_calculator.clas.abap',
         content: `CLASS lcl_tax DEFINITION.
   PUBLIC SECTION.
-    TYPES ty_money TYPE p LENGTH 8 DECIMALS 2.
+    TYPES money TYPE p LENGTH 8 DECIMALS 2.
     CLASS-METHODS gross
-      IMPORTING net TYPE ty_money
-      RETURNING VALUE(rv_gross) TYPE ty_money.
+      IMPORTING net           TYPE money
+      RETURNING VALUE(result) TYPE money.
 ENDCLASS.
 
 CLASS lcl_tax IMPLEMENTATION.
   METHOD gross.
-    rv_gross = net * '1.19'.
+    result = net * '1.19'.
   ENDMETHOD.
 ENDCLASS.
 
@@ -467,78 +467,78 @@ out->write( |Sample gross(19.95) = { lcl_tax=>gross( '19.95' ) }| ).
     INTERFACES if_oo_adt_classrun.
 
     " 1. Polymorphic Structure (2611 / 2027): order-independent + structural elasticity
-    TYPES ty_priced TYPE ANY STRUCTURE CONTAINING
+    TYPES priced_item TYPE ANY STRUCTURE CONTAINING
       net_amount TYPE i
       tax_amount TYPE i.
 
     CLASS-METHODS total_gross
-      IMPORTING is_item TYPE ty_priced
-      RETURNING VALUE(rv_gross) TYPE i.
+      IMPORTING item          TYPE priced_item
+      RETURNING VALUE(result) TYPE i.
 ENDCLASS.
 
 CLASS zcl_abap_2611_showcase IMPLEMENTATION.
   METHOD total_gross.
-    rv_gross = is_item-net_amount + is_item-tax_amount.
+    result = item-net_amount + item-tax_amount.
   ENDMETHOD.
 
   METHOD if_oo_adt_classrun~main.
     " 2. Typed Literals (2611) & Native Boolean TYPE b + First-Class Boolean Expressions (2702)
-    FINAL(lv_title)   = string\`ABAP 2611 / 2702 Live in WebAssembly\`.
-    FINAL(lv_cutoff)  = d\`20271231\`.
-    FINAL(lv_dep)     = t\`1253\`.
-    DATA  lv_enabled  TYPE b VALUE true.
-    FINAL(lv_is_2027) = lv_enabled AND lv_cutoff >= d\`20270101\`.
+    FINAL(title)          = string\`ABAP 2611 / 2702 Live in WebAssembly\`.
+    FINAL(cutoff_date)    = d\`20271231\`.
+    FINAL(departure_time) = t\`1253\`.
+    DATA  is_enabled      TYPE b VALUE true.
+    FINAL(is_2027)        = is_enabled AND cutoff_date >= d\`20270101\`.
 
-    out->write( |{ lv_title } \\| Cutoff={ lv_cutoff } { lv_dep } \\| Valid={ lv_is_2027 }| ).
+    out->write( |{ title } \\| Cutoff={ cutoff_date } { departure_time } \\| Valid={ is_2027 }| ).
 
     " 3. Polymorphic Structure call preserving extra components + IS COMPATIBLE WITH
-    TYPES: BEGIN OF ty_invoice,
+    TYPES: BEGIN OF invoice_record,
              invoice_id TYPE string,
              tax_amount TYPE i,
              currency   TYPE c LENGTH 3,
              net_amount TYPE i,
-           END OF ty_invoice.
+           END OF invoice_record.
 
-    FINAL(ls_inv) = VALUE ty_invoice(
+    FINAL(invoice) = VALUE invoice_record(
       invoice_id = \`INV-2027-01\`
       net_amount = 800
       tax_amount = 152
       currency   = 'EUR' ).
 
-    out->write( |Polymorphic Gross={ total_gross( ls_inv ) } Compatible={ ls_inv IS COMPATIBLE WITH ty_priced }| ).
+    out->write( |Polymorphic Gross={ total_gross( invoice ) } Compatible={ invoice IS COMPATIBLE WITH priced_item }| ).
 
     " 4. Recursive & Circular Structure References (2611 / 2702)
-    TYPES: BEGIN OF ty_node,
+    TYPES: BEGIN OF list_node,
              val  TYPE i,
-             next TYPE REF TO ty_node,
-           END OF ty_node.
+             next TYPE REF TO list_node,
+           END OF list_node.
 
-    DATA(lr_head) = NEW ty_node( val = 10 next = NEW ty_node( val = 20 next = NEW ty_node( val = 30 ) ) ).
-    out->write( |Linked List: { lr_head->val } -> { lr_head->next->val } -> { lr_head->next->next->val }| ).
+    DATA(head_node) = NEW list_node( val = 10 next = NEW list_node( val = 20 next = NEW list_node( val = 30 ) ) ).
+    out->write( |Linked List: { head_node->val } -> { head_node->next->val } -> { head_node->next->next->val }| ).
 
     " 5. DELETE DUPLICATES Without Sorting + Kernel CSV API (CL_CSV_WRITER) + CamelCase CALL TRANSFORMATION
-    TYPES: BEGIN OF ty_tag,
+    TYPES: BEGIN OF airport_tag,
              code  TYPE c LENGTH 3,
              label TYPE string,
-           END OF ty_tag.
-    DATA lt_tags TYPE STANDARD TABLE OF ty_tag WITH KEY code.
-    lt_tags = VALUE #(
+           END OF airport_tag.
+    DATA tags TYPE STANDARD TABLE OF airport_tag WITH KEY code.
+    tags = VALUE #(
       ( code = 'SQ' label = \`Singapore, Changi\` )
       ( code = 'LH' label = \`Frankfurt "Hub"\` )
       ( code = 'SQ' label = \`Duplicate Unsorted\` )
     ).
-    DELETE DUPLICATES FROM lt_tags COMPARING code.
+    DELETE DUPLICATES FROM tags COMPARING code.
 
-    FINAL(lo_csv) = cl_csv_writer=>new( separator = ',' header = abap_true ).
-    lo_csv->write_table( lt_tags ).
-    out->write( data = lo_csv->get_csv( ) name = 'CL_CSV_WRITER Output (Unsorted Deduped)' ).
+    FINAL(csv_writer) = cl_csv_writer=>new( separator = ',' header = abap_true ).
+    csv_writer->write_table( tags ).
+    out->write( data = csv_writer->get_csv( ) name = 'CL_CSV_WRITER Output (Unsorted Deduped)' ).
 
-    DATA lv_json TYPE string.
+    DATA json_output TYPE string.
     CALL TRANSFORMATION id
       OPTIONS name_handling = \`lower_camel_case\`
-      SOURCE invoice_data = ls_inv
-      RESULT JSON lv_json.
-    out->write( data = lv_json name = 'CALL TRANSFORMATION id (lower_camel_case)' ).
+      SOURCE invoice_data = invoice
+      RESULT JSON json_output.
+    out->write( data = json_output name = 'CALL TRANSFORMATION id (lower_camel_case)' ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -566,8 +566,8 @@ ENDCLASS.
 
 CLASS zcl_sql_analytics IMPLEMENTATION.
   METHOD if_oo_adt_classrun~main.
-    DATA lr_carriers TYPE RANGE OF /dmo/carrier_id.
-    lr_carriers = VALUE #(
+    DATA carrier_filter TYPE RANGE OF /dmo/carrier_id.
+    carrier_filter = VALUE #(
       ( sign = 'I' option = 'EQ' low = 'LH' )
       ( sign = 'I' option = 'EQ' low = 'SQ' )
       ( sign = 'I' option = 'EQ' low = 'UA' )
@@ -583,7 +583,7 @@ CLASS zcl_sql_analytics IMPLEMENTATION.
                  source_currency    = currency_code,
                  target_currency    = 'EUR',
                  exchange_rate_date = flight_date ) AS price_eur
-        WHERE carrier_id IN @lr_carriers
+        WHERE carrier_id IN @carrier_filter
     )
     SELECT FROM +converted
       FIELDS carrier_id,
@@ -592,17 +592,17 @@ CLASS zcl_sql_analytics IMPLEMENTATION.
              ROW_NUMBER( ) OVER( PARTITION BY carrier_id ORDER BY price_eur DESCENDING ) AS rank_in_airline,
              SUM( price_eur ) OVER( PARTITION BY carrier_id ) AS airline_eur_total
       ORDER BY carrier_id ASCENDING, rank_in_airline ASCENDING
-      INTO TABLE @FINAL(lt_analytics).
+      INTO TABLE @FINAL(analytics).
 
-    out->write( data = lt_analytics name = 'CTE + Window Functions + FX Conversion (EUR)' ).
+    out->write( data = analytics name = 'CTE + Window Functions + FX Conversion (EUR)' ).
 
-    FINAL(lv_uuid) = cl_system_uuid=>create_uuid_c36_static( ).
-    FINAL(lv_json) = /ui2/cl_json=>serialize(
-      data        = lt_analytics[ 1 ]
+    FINAL(run_uuid) = cl_system_uuid=>create_uuid_c36_static( ).
+    FINAL(top_row_json) = /ui2/cl_json=>serialize(
+      data        = analytics[ 1 ]
       pretty_name = /ui2/cl_json=>pretty_mode-camel_case ).
 
-    out->write( |Run UUID: { lv_uuid }| ).
-    out->write( |Top Row JSON: { lv_json }| ).
+    out->write( |Run UUID: { run_uuid }| ).
+    out->write( |Top Row JSON: { top_row_json }| ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -748,14 +748,14 @@ CLASS lhc_travel IMPLEMENTATION.
     MODIFY ENTITIES OF ZI_RAP_Travel_CD IN LOCAL MODE
       ENTITY Travel
       UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR k IN keys ( %tky = k-%tky OverallStatus = 'O' ) ).
+      WITH VALUE #( FOR key IN keys ( %tky = key-%tky OverallStatus = 'O' ) ).
   ENDMETHOD.
 
   METHOD setBookingStatus.
     MODIFY ENTITIES OF ZI_RAP_Travel_CD IN LOCAL MODE
       ENTITY Booking
       UPDATE FIELDS ( BookingStatus )
-      WITH VALUE #( FOR k IN keys ( %tky = k-%tky BookingStatus = 'N' ) ).
+      WITH VALUE #( FOR key IN keys ( %tky = key-%tky BookingStatus = 'N' ) ).
   ENDMETHOD.
 
   METHOD validateDates.
@@ -763,11 +763,11 @@ CLASS lhc_travel IMPLEMENTATION.
       ENTITY Travel
       FIELDS ( BeginDate EndDate )
       WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_travels).
+      RESULT FINAL(travels).
 
-    LOOP AT lt_travels INTO FINAL(ls_trv).
-      IF ls_trv-EndDate < ls_trv-BeginDate.
-        APPEND VALUE #( %tky = ls_trv-%tky %fail = \`END_BEFORE_BEGIN\` ) TO failed-travel.
+    LOOP AT travels INTO FINAL(travel).
+      IF travel-EndDate < travel-BeginDate.
+        APPEND VALUE #( %tky = travel-%tky %fail = \`END_BEFORE_BEGIN\` ) TO failed-travel.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -784,8 +784,8 @@ ENDCLASS.
 CLASS zcl_run_comp_draft IMPLEMENTATION.
   METHOD if_oo_adt_classrun~main.
     " 1. Create Parent Travel + 2 Child Bookings via CREATE BY \\_Booking (%cid_ref)
-    DATA lt_cba TYPE TABLE FOR CREATE ZI_RAP_Travel_CD\\_Booking.
-    lt_cba = VALUE #( (
+    DATA bookings_to_create TYPE TABLE FOR CREATE ZI_RAP_Travel_CD\\_Booking.
+    bookings_to_create = VALUE #( (
       %cid_ref = 'NEW_TRV'
       %target  = VALUE #(
         ( %cid = 'B1' BookingDate = '20270501' CustomerId = '000001' CarrierId = 'LH' ConnectionId = '0400' FlightDate = '20270601' FlightPrice = '640.00' CurrencyCode = 'EUR' )
@@ -797,50 +797,50 @@ CLASS zcl_run_comp_draft IMPLEMENTATION.
       ENTITY Travel
         CREATE FIELDS ( AgencyId CustomerId BeginDate EndDate TotalPrice CurrencyCode Description )
         WITH VALUE #( ( %cid = 'NEW_TRV' AgencyId = '070001' CustomerId = '000001' BeginDate = '20270601' EndDate = '20270610' TotalPrice = '1620.00' CurrencyCode = 'EUR' Description = \`Multi-Leg Composed Trip\` ) )
-        CREATE BY \\_Booking FROM lt_cba
-      MAPPED FINAL(ls_mapped).
+        CREATE BY \\_Booking FROM bookings_to_create
+      MAPPED FINAL(mapped_entities).
 
-    FINAL(lv_tid) = ls_mapped-travel[ 1 ]-TravelId.
+    FINAL(travel_id) = mapped_entities-travel[ 1 ]-TravelId.
     COMMIT ENTITIES.
 
     " 2. Read child Bookings via Association + LINK table
-    DATA lt_links TYPE TABLE FOR READ LINK ZI_RAP_Travel_CD\\_Booking.
+    DATA booking_links TYPE TABLE FOR READ LINK ZI_RAP_Travel_CD\\_Booking.
     READ ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel BY \\_Booking
-      ALL FIELDS WITH VALUE #( ( TravelId = lv_tid ) )
-      RESULT FINAL(lt_bookings)
-      LINK lt_links.
+      ALL FIELDS WITH VALUE #( ( TravelId = travel_id ) )
+      RESULT FINAL(bookings)
+      LINK booking_links.
 
-    out->write( data = lt_bookings name = |Bookings Created via Composition (Links={ lines( lt_links ) })| ).
+    out->write( data = bookings name = |Bookings Created via Composition (Links={ lines( booking_links ) })| ).
 
     " 3. Managed Draft Lifecycle: Edit -> Modify Draft -> Prepare -> Activate -> Commit!
     MODIFY ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel
-      EXECUTE Edit FROM VALUE #( ( TravelId = lv_tid ) )
-      MAPPED FINAL(ls_edit_map).
+      EXECUTE Edit FROM VALUE #( ( TravelId = travel_id ) )
+      MAPPED FINAL(edit_mapped).
 
-    FINAL(ls_draft_tky) = ls_edit_map-travel[ 1 ]-%tky.
+    FINAL(draft_key) = edit_mapped-travel[ 1 ]-%tky.
     MODIFY ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel
       UPDATE FIELDS ( Description )
-      WITH VALUE #( ( %tky = ls_draft_tky Description = \`Activated from Managed Draft!\` ) ).
+      WITH VALUE #( ( %tky = draft_key Description = \`Activated from Managed Draft!\` ) ).
 
     MODIFY ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel
-      EXECUTE Prepare FROM VALUE #( ( %tky = ls_draft_tky ) )
-      FAILED FINAL(ls_prep_fail).
+      EXECUTE Prepare FROM VALUE #( ( %tky = draft_key ) )
+      FAILED FINAL(prepare_failed).
 
     MODIFY ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel
-      EXECUTE Activate FROM VALUE #( ( %tky = ls_draft_tky ) )
-      FAILED FINAL(ls_act_fail).
+      EXECUTE Activate FROM VALUE #( ( %tky = draft_key ) )
+      FAILED FINAL(activate_failed).
     COMMIT ENTITIES.
 
     READ ENTITIES OF ZI_RAP_Travel_CD
       ENTITY Travel
-      ALL FIELDS WITH VALUE #( ( TravelId = lv_tid ) )
-      RESULT FINAL(lt_final).
-    out->write( data = lt_final name = 'Final Active Travel After Draft Activation' ).
+      ALL FIELDS WITH VALUE #( ( TravelId = travel_id ) )
+      RESULT FINAL(active_travels).
+    out->write( data = active_travels name = 'Final Active Travel After Draft Activation' ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -1266,6 +1266,8 @@ CLASS lhc_travel IMPLEMENTATION.
     ENDIF.
 
     LOOP AT travels INTO DATA(travel).
+      APPEND VALUE #( %tky        = travel-%tky
+                      %state_area = 'VALIDATE_CUSTOMER' ) TO reported-travel.
       IF travel-CustomerID IS INITIAL.
         APPEND VALUE #( %tky = travel-%tky ) TO failed-travel.
         APPEND VALUE #( %tky = travel-%tky
@@ -1293,6 +1295,8 @@ CLASS lhc_travel IMPLEMENTATION.
       RESULT DATA(travels).
 
     LOOP AT travels INTO DATA(travel).
+      APPEND VALUE #( %tky        = travel-%tky
+                      %state_area = 'VALIDATE_DATES' ) TO reported-travel.
       IF travel-BeginDate IS INITIAL.
         APPEND VALUE #( %tky = travel-%tky ) TO failed-travel.
         APPEND VALUE #( %tky = travel-%tky
@@ -1428,6 +1432,8 @@ CLASS lhc_travel IMPLEMENTATION.
                                        THEN if_abap_behv=>fc-o-disabled ELSE if_abap_behv=>fc-o-enabled )
       %features-%delete      = COND #( WHEN travel-OverallStatus = travel_status-open
                                        THEN if_abap_behv=>fc-o-enabled ELSE if_abap_behv=>fc-o-disabled )
+      %action-Edit           = COND #( WHEN travel-OverallStatus = travel_status-accepted
+                                       THEN if_abap_behv=>fc-o-disabled ELSE if_abap_behv=>fc-o-enabled )
       %action-acceptTravel   = COND #( WHEN travel-OverallStatus = travel_status-accepted
                                        THEN if_abap_behv=>fc-o-disabled ELSE if_abap_behv=>fc-o-enabled )
       %action-rejectTravel   = COND #( WHEN travel-OverallStatus = travel_status-rejected
@@ -1564,9 +1570,203 @@ CLASS zrap100_tc_travel_eml IMPLEMENTATION.
     COMMIT ENTITIES RESPONSES FAILED DATA(commit_failed) REPORTED DATA(commit_reported).
     cl_abap_unit_assert=>assert_initial( msg = 'commit_failed' act = commit_failed ).
 
-    SELECT * FROM ZRAP100_R_TRAVELTP INTO TABLE @DATA(lt_travel).
-    cl_abap_unit_assert=>assert_equals( msg = 'overall status' exp = 'A' act = lt_travel[ 1 ]-OverallStatus ).
-    cl_abap_unit_assert=>assert_equals( msg = 'discounted booking_fee' exp = '16' act = lt_travel[ 1 ]-BookingFee ).
+    SELECT * FROM ZRAP100_R_TRAVELTP INTO TABLE @DATA(persisted_travels).
+    cl_abap_unit_assert=>assert_equals( msg = 'overall status' exp = 'A' act = persisted_travels[ 1 ]-OverallStatus ).
+    cl_abap_unit_assert=>assert_equals( msg = 'discounted booking_fee' exp = '16' act = persisted_travels[ 1 ]-BookingFee ).
+  ENDMETHOD.
+ENDCLASS.
+`,
+      },
+      {
+        name: 'zrap100_cl_eml.clas.abap',
+        content: `CLASS zrap100_cl_eml DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+  PRIVATE SECTION.
+    CONSTANTS:
+      is_draft  TYPE if_abap_behv=>t_xflag VALUE if_abap_behv=>mk-on,
+      is_active TYPE if_abap_behv=>t_xflag VALUE if_abap_behv=>mk-off.
+
+    CLASS-DATA:
+      travel_id      TYPE /dmo/travel_id,
+      instance_state TYPE if_abap_behv=>t_xflag,
+      console_output TYPE REF TO if_oo_adt_classrun_out.
+
+    METHODS:
+      read_travel,
+      update_travel,
+      create_travel,
+      delete_travel,
+      activate_travel_draft,
+      discard_travel_draft.
+ENDCLASS.
+
+CLASS zrap100_cl_eml IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    " Exercise 9: External EML Playground
+    " READ: 1 | UPDATE: 2 | CREATE: 3 | DELETE: 4 | ACTIVATE draft: 5 | DISCARD draft: 6
+    console_output = out.
+    DATA(execute) = 1.
+
+    IF execute = 1.
+      travel_id      = '00000001'.
+      instance_state = is_active.
+      read_travel( ).
+    ENDIF.
+
+    IF execute = 2.
+      travel_id      = '00000002'.
+      instance_state = is_active.
+      update_travel( ).
+    ENDIF.
+
+    IF execute = 3.
+      instance_state = is_active.
+      create_travel( ).
+    ENDIF.
+
+    IF execute = 4.
+      travel_id      = '00000007'.
+      instance_state = is_active.
+      delete_travel( ).
+    ENDIF.
+
+    IF execute = 5.
+      travel_id      = '00000007'.
+      activate_travel_draft( ).
+    ENDIF.
+
+    IF execute = 6.
+      travel_id      = '00000007'.
+      discard_travel_draft( ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD read_travel.
+    DATA travels TYPE TABLE FOR READ IMPORT ZRAP100_R_TRAVELTP.
+    travels = VALUE #( ( TravelID = travel_id %is_draft = instance_state ) ).
+
+    READ ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        ALL FIELDS
+        WITH travels
+      RESULT DATA(travels_read)
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    console_output->write( |Exercise 9.2: READ Travel BO instance ({ travel_id })| ).
+    console_output->write( travels_read ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed read = { failed-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD update_travel.
+    MODIFY ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        UPDATE FIELDS ( Description )
+        WITH VALUE #( ( %is_draft   = instance_state
+                        TravelID    = travel_id
+                        Description = |Vacation { cl_abap_context_info=>get_system_time( ) }| ) )
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    COMMIT ENTITIES
+      RESPONSE OF ZRAP100_R_TRAVELTP
+      FAILED DATA(failed_commit)
+      REPORTED DATA(reported_commit).
+
+    console_output->write( |Exercise 9.3: UPDATE TravelID = { travel_id }| ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed update = { failed-travel[ 1 ]-%fail-cause }| ).
+    ELSEIF failed_commit IS NOT INITIAL.
+      console_output->write( |- Cause for failed commit = { failed_commit-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD create_travel.
+    MODIFY ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        CREATE FIELDS ( CustomerID AgencyID BeginDate EndDate Description )
+        WITH VALUE #( ( %cid        = 'create_travel'
+                        %is_draft   = instance_state
+                        CustomerID  = '15'
+                        AgencyID    = '070042'
+                        BeginDate   = cl_abap_context_info=>get_system_date( )
+                        EndDate     = cl_abap_context_info=>get_system_date( ) + 10
+                        Description = |ABAP DevDays { cl_abap_context_info=>get_system_time( ) }| ) )
+      MAPPED DATA(mapped)
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    COMMIT ENTITIES
+      RESPONSE OF ZRAP100_R_TRAVELTP
+      FAILED DATA(failed_commit)
+      REPORTED DATA(reported_commit).
+
+    console_output->write( |Exercise 9.4: CREATE new Travel BO instance| ).
+    console_output->write( mapped-travel ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed create = { failed-travel[ 1 ]-%fail-cause }| ).
+    ELSEIF failed_commit IS NOT INITIAL.
+      console_output->write( |- Cause for failed commit = { failed_commit-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD delete_travel.
+    MODIFY ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        DELETE FROM VALUE #( ( TravelID = travel_id %is_draft = instance_state ) )
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    COMMIT ENTITIES
+      RESPONSE OF ZRAP100_R_TRAVELTP
+      FAILED DATA(failed_commit)
+      REPORTED DATA(reported_commit).
+
+    console_output->write( |Exercise 9.5: DELETE TravelID = { travel_id }| ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed delete = { failed-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD activate_travel_draft.
+    MODIFY ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        EXECUTE Activate FROM VALUE #( ( %cid = 'activate_draft_travel' %key-TravelID = travel_id ) )
+      MAPPED DATA(mapped)
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    COMMIT ENTITIES
+      RESPONSE OF ZRAP100_R_TRAVELTP
+      FAILED DATA(failed_commit)
+      REPORTED DATA(reported_commit).
+
+    console_output->write( |Exercise 9.6: ACTIVATE draft TravelID = { travel_id }| ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed activate = { failed-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD discard_travel_draft.
+    MODIFY ENTITIES OF ZRAP100_R_TRAVELTP
+      ENTITY Travel
+        EXECUTE Discard FROM VALUE #( ( %key-TravelID = travel_id ) )
+      MAPPED DATA(mapped)
+      FAILED DATA(failed)
+      REPORTED DATA(reported).
+
+    COMMIT ENTITIES
+      RESPONSE OF ZRAP100_R_TRAVELTP
+      FAILED DATA(failed_commit)
+      REPORTED DATA(reported_commit).
+
+    console_output->write( |Exercise 9.7: DISCARD draft TravelID = { travel_id }| ).
+    IF failed IS NOT INITIAL.
+      console_output->write( |- Cause for failed discard = { failed-travel[ 1 ]-%fail-cause }| ).
+    ENDIF.
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -1663,24 +1863,24 @@ CLASS lhc_travel IMPLEMENTATION.
   METHOD setInitialStatus.
     READ ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel FIELDS ( OverallStatus ) WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_travels).
+      RESULT FINAL(travels).
 
     MODIFY ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR t IN lt_travels WHERE ( OverallStatus IS INITIAL )
-                    ( %tky = t-%tky OverallStatus = 'O' ) ).
+      WITH VALUE #( FOR travel IN travels WHERE ( OverallStatus IS INITIAL )
+                    ( %tky = travel-%tky OverallStatus = 'O' ) ).
   ENDMETHOD.
 
   METHOD validateDates.
     READ ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel FIELDS ( BeginDate EndDate ) WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_travels).
+      RESULT FINAL(travels).
 
-    LOOP AT lt_travels INTO FINAL(ls_trv).
-      IF ls_trv-EndDate < ls_trv-BeginDate.
-        APPEND VALUE #( %tky = ls_trv-%tky ) TO failed-travel.
+    LOOP AT travels INTO FINAL(travel).
+      IF travel-EndDate < travel-BeginDate.
+        APPEND VALUE #( %tky = travel-%tky ) TO failed-travel.
         APPEND VALUE #(
-          %tky = ls_trv-%tky
+          %tky = travel-%tky
           %msg = new_message_with_text( text = \`EndDate must not precede BeginDate\` )
         ) TO reported-travel.
       ENDIF.
@@ -1690,23 +1890,23 @@ CLASS lhc_travel IMPLEMENTATION.
   METHOD acceptTravel.
     MODIFY ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR k IN keys ( %tky = k-%tky OverallStatus = 'A' ) ).
+      WITH VALUE #( FOR key IN keys ( %tky = key-%tky OverallStatus = 'A' ) ).
 
     READ ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel ALL FIELDS WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_updated).
-    result = VALUE #( FOR t IN lt_updated ( %tky = t-%tky %param = t ) ).
+      RESULT FINAL(updated_travels).
+    result = VALUE #( FOR travel IN updated_travels ( %tky = travel-%tky %param = travel ) ).
   ENDMETHOD.
 
   METHOD rejectTravel.
     MODIFY ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel UPDATE FIELDS ( OverallStatus )
-      WITH VALUE #( FOR k IN keys ( %tky = k-%tky OverallStatus = 'X' ) ).
+      WITH VALUE #( FOR key IN keys ( %tky = key-%tky OverallStatus = 'X' ) ).
 
     READ ENTITIES OF ZI_RAP_Travel_O4 IN LOCAL MODE
       ENTITY Travel ALL FIELDS WITH CORRESPONDING #( keys )
-      RESULT FINAL(lt_updated).
-    result = VALUE #( FOR t IN lt_updated ( %tky = t-%tky %param = t ) ).
+      RESULT FINAL(updated_travels).
+    result = VALUE #( FOR travel IN updated_travels ( %tky = travel-%tky %param = travel ) ).
   ENDMETHOD.
 ENDCLASS.
 `,
@@ -1752,33 +1952,33 @@ ENDCLASS.
 
 CLASS zcl_flight_http_api IMPLEMENTATION.
   METHOD if_http_service_extension~handle_request.
-    FINAL(lv_method)  = request->get_method( ).
-    FINAL(lv_path)    = request->get_uri_path( ).
-    FINAL(lv_carrier) = to_upper( request->get_form_field( \`carrier\` ) ).
+    FINAL(http_method) = request->get_method( ).
+    FINAL(uri_path)    = request->get_uri_path( ).
+    FINAL(carrier_id)  = to_upper( request->get_form_field( \`carrier\` ) ).
 
     response->set_header_field( i_name = \`Content-Type\` i_value = \`application/json\` ).
 
-    IF lv_method = \`GET\`.
-      IF lv_carrier IS NOT INITIAL.
+    IF http_method = \`GET\`.
+      IF carrier_id IS NOT INITIAL.
         SELECT FROM /dmo/flight
           FIELDS carrier_id, connection_id, flight_date, price, currency_code, seats_occupied, seats_max
-          WHERE carrier_id = @lv_carrier
+          WHERE carrier_id = @carrier_id
           ORDER BY flight_date ASCENDING
-          INTO TABLE @FINAL(lt_filtered).
+          INTO TABLE @FINAL(filtered_flights).
         response->set_status( i_code = 200 i_reason = \`OK\` ).
-        response->set_text( /ui2/cl_json=>serialize( data = lt_filtered pretty_name = /ui2/cl_json=>pretty_mode-camel_case ) ).
+        response->set_text( /ui2/cl_json=>serialize( data = filtered_flights pretty_name = /ui2/cl_json=>pretty_mode-camel_case ) ).
       ELSE.
         SELECT FROM /dmo/flight
           FIELDS carrier_id, connection_id, flight_date, price, currency_code
           ORDER BY price ASCENDING
-          INTO TABLE @FINAL(lt_all)
+          INTO TABLE @FINAL(all_flights)
           UP TO 10 ROWS.
         response->set_status( i_code = 200 i_reason = \`OK\` ).
-        response->set_text( /ui2/cl_json=>serialize( data = lt_all pretty_name = /ui2/cl_json=>pretty_mode-camel_case ) ).
+        response->set_text( /ui2/cl_json=>serialize( data = all_flights pretty_name = /ui2/cl_json=>pretty_mode-camel_case ) ).
       ENDIF.
     ELSE.
       response->set_status( i_code = 405 i_reason = \`Method Not Allowed\` ).
-      response->set_text( |\\{"error":"Unsupported method { lv_method } on { lv_path }"\\}| ).
+      response->set_text( |\\{"error":"Unsupported method { http_method } on { uri_path }"\\}| ).
     ENDIF.
   ENDMETHOD.
 ENDCLASS.
@@ -1798,10 +1998,10 @@ ENDCLASS.
         name: 'legacy_migration.abap',
         content: `* Hover the red underlines or click Quick Fix in the Problems tab!
 REPORT z_legacy_report.
-DATA lv_total TYPE i VALUE 10.
-ADD 32 TO lv_total.
-MOVE lv_total TO DATA(lv_final).
-WRITE lv_final.
+DATA total TYPE i VALUE 10.
+ADD 32 TO total.
+MOVE total TO DATA(final_total).
+WRITE final_total.
 `,
       },
     ],
@@ -1876,7 +2076,7 @@ export function buildNewArtifactFile(kind: ArtifactKind, rawName: string): Sourc
     case 'scratchpad':
       return {
         name: `${low}.abap`,
-        content: `FINAL(lv_greeting) = |Hello from ${low}!|.\nout->write( lv_greeting ).\n`,
+        content: `FINAL(greeting) = |Hello from ${low}!|.\nout->write( greeting ).\n`,
       };
   }
 }

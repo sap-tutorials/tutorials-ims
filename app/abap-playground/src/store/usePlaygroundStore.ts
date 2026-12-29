@@ -13,9 +13,25 @@ import type {
 } from '../types/playground';
 import { STARTER_TEMPLATES, buildNewArtifactFile, type ArtifactKind } from '../data/starters';
 import { wasmClient } from '../lib/wasm-client';
-import { loadWorkspaceDraft, saveWorkspaceDraft } from '../lib/workspace-storage';
+import { loadWorkspaceDraft, saveWorkspaceDraft, type SavedWorkspaceRecord } from '../lib/workspace-storage';
+import {
+  fetchCloudWorkspace,
+  saveCloudWorkspace,
+  type CloudConflictInfo,
+  type CloudQuotaInfo,
+} from '../lib/cloud-workspace';
 import { decodeWorkspaceFromHash, encodeWorkspaceToHash } from '../lib/share-url';
 import { buildAbapGitZipBytes } from '../lib/abapgit-zip';
+
+export type CloudAuthState = 'unknown' | 'anonymous' | 'authenticated';
+export type CloudSyncStatus =
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'conflict'
+  | 'error'
+  | 'share-preview'
+  | 'disabled';
 
 export interface PlaygroundState {
   starterId: string;
@@ -71,8 +87,24 @@ export interface PlaygroundState {
   serviceHistory: ServiceHistoryEntry[];
   fioriPreviewTarget: { serviceName: string; entityAlias: string } | null;
 
+  // Authenticated CAP Cloud Workspace Sync
+  cloudAuth: CloudAuthState;
+  cloudSyncStatus: CloudSyncStatus;
+  cloudRevision: number | null;
+  cloudQuota: CloudQuotaInfo | null;
+  cloudConflict: CloudConflictInfo | null;
+  cloudError: string | null;
+  pendingLocalImport: SavedWorkspaceRecord | null;
+  cloudDebounceMs: number;
+
   // Actions
   bootstrap: () => Promise<void>;
+  reloadFromCloud: () => Promise<void>;
+  overwriteCloudWithLocal: () => Promise<void>;
+  importLocalDraftToCloud: () => Promise<void>;
+  dismissLocalImport: () => void;
+  saveShareToCloudSandbox: () => Promise<void>;
+  dismissCloudError: () => void;
   loadStarter: (id: string) => Promise<void>;
   resetCurrentStarter: () => Promise<void>;
   selectFile: (name: string) => void;
@@ -189,10 +221,180 @@ function parseRolesInput(raw: string): string[] {
 
 let nextServiceHistoryId = 1;
 
+type StoreSetter = (
+  partial: Partial<PlaygroundState> | ((s: PlaygroundState) => Partial<PlaygroundState>)
+) => void;
+
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleDraftSave(get: () => PlaygroundState): void {
+let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSyncedSignature = '';
+let cloudSaveInFlight = false;
+
+export function clearPendingWorkspaceTimers(): void {
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  if (cloudSaveTimer) {
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = null;
+  }
+  lastSyncedSignature = '';
+  cloudSaveInFlight = false;
+}
+
+function matchesStarterTemplate(starterId: string, files: SourceFile[]): boolean {
+  const sig = computeFilesSignature(files);
+  const byId = STARTER_TEMPLATES.find((t) => t.id === starterId);
+  if (byId && computeFilesSignature(byId.files) === sig) {
+    return true;
+  }
+  return STARTER_TEMPLATES.some((t) => computeFilesSignature(t.files) === sig);
+}
+
+function canAutoSyncCloud(s: PlaygroundState): boolean {
+  return (
+    s.cloudAuth === 'authenticated' &&
+    s.cloudSyncStatus !== 'conflict' &&
+    s.cloudSyncStatus !== 'share-preview' &&
+    s.cloudSyncStatus !== 'disabled'
+  );
+}
+
+async function performCloudSave(
+  get: () => PlaygroundState,
+  set: StoreSetter,
+  expectedRevision: number
+): Promise<boolean> {
+  if (cloudSaveInFlight) return false;
+  cloudSaveInFlight = true;
+  let succeeded = false;
+  try {
+    const cur = get();
+    const filesSnapshot = cur.files.map((f) => ({ ...f }));
+    const sig = computeFilesSignature(filesSnapshot);
+    set({ cloudSyncStatus: 'syncing' });
+
+    const res = await saveCloudWorkspace({
+      files: filesSnapshot,
+      expectedRevision,
+      starterId: cur.starterId,
+      activeFile: cur.activeFile,
+    });
+
+    if (!res.authenticated) {
+      set({
+        cloudAuth: 'anonymous',
+        cloudSyncStatus: 'idle',
+        cloudRevision: null,
+        cloudQuota: null,
+        cloudConflict: null,
+        cloudError: null,
+      });
+      return false;
+    }
+
+    if (res.conflict) {
+      if (cloudSaveTimer) {
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = null;
+      }
+      set({
+        cloudSyncStatus: 'conflict',
+        cloudConflict: {
+          currentRevision: res.currentRevision ?? res.revision,
+          lastClient: res.lastClient || 'another session',
+        },
+        cloudError: null,
+      });
+      return false;
+    }
+
+    if (
+      !res.ok ||
+      res.ephemeralFallback ||
+      res.errorCode === 'quota_exceeded' ||
+      res.errorCode === 'daily_flush_limit'
+    ) {
+      const fallbackMessage =
+        res.message ||
+        (res.errorCode === 'quota_exceeded'
+          ? 'Cloud sandbox quota exceeded — changes are still saved locally in your browser.'
+          : res.errorCode === 'daily_flush_limit'
+          ? 'Daily cloud sync limit reached — changes are still saved locally in your browser.'
+          : res.ephemeralFallback
+          ? 'Cloud storage temporarily unavailable — changes are still saved locally in your browser.'
+          : 'Could not sync to cloud sandbox — changes are still saved locally in your browser.');
+      set((prev) => ({
+        cloudSyncStatus: 'error',
+        cloudError: fallbackMessage,
+        cloudQuota: prev.cloudQuota
+          ? {
+              ...prev.cloudQuota,
+              fileCount: res.fileCount,
+              rawBytes: res.rawBytes,
+              ...(res.expiresAt ? { expiresAt: res.expiresAt } : {}),
+            }
+          : prev.cloudQuota,
+      }));
+      return false;
+    }
+
+    lastSyncedSignature = sig;
+    set((prev) => ({
+      cloudSyncStatus: 'synced',
+      cloudRevision: res.revision,
+      cloudConflict: null,
+      cloudError: null,
+      cloudQuota: {
+        fileCount: res.fileCount,
+        maxFiles: prev.cloudQuota?.maxFiles ?? 20,
+        rawBytes: res.rawBytes,
+        maxRawBytes: prev.cloudQuota?.maxRawBytes ?? 262144,
+        ...(res.expiresAt
+          ? { expiresAt: res.expiresAt }
+          : prev.cloudQuota?.expiresAt
+          ? { expiresAt: prev.cloudQuota.expiresAt }
+          : {}),
+      },
+    }));
+    succeeded = true;
+    return true;
+  } finally {
+    cloudSaveInFlight = false;
+    if (succeeded) {
+      const after = get();
+      if (canAutoSyncCloud(after) && computeFilesSignature(after.files) !== lastSyncedSignature) {
+        scheduleCloudSave(get, set);
+      }
+    }
+  }
+}
+
+function scheduleCloudSave(get: () => PlaygroundState, set: StoreSetter): void {
+  const s = get();
+  if (!canAutoSyncCloud(s)) return;
+  if (cloudSaveTimer) {
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = null;
+  }
+  if (computeFilesSignature(s.files) === lastSyncedSignature) {
+    return;
+  }
+  const delay = s.cloudDebounceMs > 0 ? s.cloudDebounceMs : 4000;
+  cloudSaveTimer = setTimeout(() => {
+    cloudSaveTimer = null;
+    const cur = get();
+    if (!canAutoSyncCloud(cur)) return;
+    if (computeFilesSignature(cur.files) === lastSyncedSignature) return;
+    void performCloudSave(get, set, cur.cloudRevision ?? 0);
+  }, delay);
+}
+
+function scheduleDraftSave(get: () => PlaygroundState, set: StoreSetter): void {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
     const s = get();
     void saveWorkspaceDraft({
       id: 'current',
@@ -203,6 +405,8 @@ function scheduleDraftSave(get: () => PlaygroundState): void {
       updatedAt: Date.now(),
     });
   }, 450);
+
+  scheduleCloudSave(get, set);
 }
 
 export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
@@ -254,7 +458,18 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   serviceHistory: [],
   fioriPreviewTarget: null,
 
+  cloudAuth: 'unknown',
+  cloudSyncStatus: 'idle',
+  cloudRevision: null,
+  cloudQuota: null,
+  cloudConflict: null,
+  cloudError: null,
+  pendingLocalImport: null,
+  cloudDebounceMs: 4000,
+
   bootstrap: async () => {
+    clearPendingWorkspaceTimers();
+
     // 1. Check URL `#ws=...` permalink first!
     if (typeof window !== 'undefined' && window.location.hash.includes('ws=')) {
       const shared = await decodeWorkspaceFromHash(window.location.hash);
@@ -266,14 +481,133 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
           files: shared.files,
           openTabs: shared.files.map((f) => f.name),
           activeFile: active,
+          modeBadge: computeModeLabel(active),
           toastMessage: 'Loaded shared workspace from URL permalink.',
         });
+
+        const cloud = await fetchCloudWorkspace();
+        if (cloud.authenticated) {
+          if (cloud.enabled) {
+            set({
+              cloudAuth: 'authenticated',
+              cloudSyncStatus: 'share-preview',
+              cloudRevision: cloud.exists ? cloud.revision : 0,
+              cloudQuota: cloud.quota,
+              cloudDebounceMs: cloud.debounceMs,
+              cloudConflict: null,
+              cloudError: null,
+              pendingLocalImport: null,
+            });
+          } else {
+            set({
+              cloudAuth: 'authenticated',
+              cloudSyncStatus: 'disabled',
+              cloudRevision: null,
+              cloudQuota: null,
+              cloudConflict: null,
+              cloudError: null,
+              pendingLocalImport: null,
+            });
+          }
+        } else {
+          set({
+            cloudAuth: 'anonymous',
+            cloudSyncStatus: 'idle',
+            cloudRevision: null,
+            cloudQuota: null,
+            cloudConflict: null,
+            cloudError: null,
+            pendingLocalImport: null,
+          });
+        }
+
         await get().runConsole();
         return;
       }
     }
 
-    // 2. Restore auto-saved IndexedDB workspace if present
+    // 2. Probe authenticated CAP Cloud Sandbox
+    const cloud = await fetchCloudWorkspace();
+    if (cloud.authenticated) {
+      if (!cloud.enabled) {
+        set({
+          cloudAuth: 'authenticated',
+          cloudSyncStatus: 'disabled',
+          cloudRevision: null,
+          cloudQuota: null,
+          cloudConflict: null,
+          cloudError: null,
+          pendingLocalImport: null,
+        });
+      } else if (cloud.exists && cloud.files.length > 0) {
+        const starterTpl = cloud.starterId
+          ? STARTER_TEMPLATES.find((t) => t.id === cloud.starterId)
+          : undefined;
+        const active =
+          cloud.activeFile && cloud.files.some((f) => f.name === cloud.activeFile)
+            ? cloud.activeFile
+            : cloud.files[0].name;
+        const title = starterTpl?.title || 'Cloud Sandbox';
+        lastSyncedSignature = computeFilesSignature(cloud.files);
+        set({
+          starterId: cloud.starterId || 'cloud',
+          workspaceTitle: title,
+          files: cloud.files,
+          openTabs: cloud.files.map((f) => f.name),
+          activeFile: active,
+          modeBadge: computeModeLabel(active),
+          cloudAuth: 'authenticated',
+          cloudSyncStatus: 'synced',
+          cloudRevision: cloud.revision,
+          cloudQuota: cloud.quota,
+          cloudDebounceMs: cloud.debounceMs,
+          cloudConflict: null,
+          cloudError: null,
+          pendingLocalImport: null,
+        });
+        void saveWorkspaceDraft({
+          id: 'current',
+          starterId: cloud.starterId || 'cloud',
+          title,
+          activeFile: active,
+          files: cloud.files,
+          updatedAt: Date.now(),
+        });
+        await get().runConsole();
+        return;
+      } else {
+        const localDraft = await loadWorkspaceDraft('current');
+        const hasCustomLocalDraft =
+          Boolean(localDraft) &&
+          localDraft!.files.length > 0 &&
+          !matchesStarterTemplate(localDraft!.starterId, localDraft!.files);
+        lastSyncedSignature = computeFilesSignature(get().files);
+        set({
+          cloudAuth: 'authenticated',
+          cloudSyncStatus: 'idle',
+          cloudRevision: 0,
+          cloudQuota: cloud.quota,
+          cloudDebounceMs: cloud.debounceMs,
+          cloudConflict: null,
+          cloudError: null,
+          pendingLocalImport: hasCustomLocalDraft ? localDraft : null,
+        });
+        await get().runConsole();
+        return;
+      }
+    } else {
+      set({
+        cloudAuth: 'anonymous',
+        cloudSyncStatus: 'idle',
+        cloudRevision: null,
+        cloudQuota: null,
+        cloudConflict: null,
+        cloudError: null,
+        pendingLocalImport: null,
+      });
+    }
+
+    // 3. Anonymous or disabled: restore auto-saved IndexedDB workspace if present
     const saved = await loadWorkspaceDraft('current');
     if (saved && saved.files.length > 0) {
       set({
@@ -287,6 +621,151 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
 
     await get().runConsole();
   },
+
+  reloadFromCloud: async () => {
+    if (cloudSaveTimer) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    const cloud = await fetchCloudWorkspace();
+    if (!cloud.authenticated) {
+      set({
+        cloudAuth: 'anonymous',
+        cloudSyncStatus: 'idle',
+        cloudRevision: null,
+        cloudQuota: null,
+        cloudConflict: null,
+        cloudError: null,
+      });
+      return;
+    }
+    if (!cloud.enabled) {
+      set({
+        cloudSyncStatus: 'disabled',
+        cloudConflict: null,
+        cloudError: null,
+      });
+      return;
+    }
+    if (cloud.exists && cloud.files.length > 0) {
+      const starterTpl = cloud.starterId
+        ? STARTER_TEMPLATES.find((t) => t.id === cloud.starterId)
+        : undefined;
+      const active =
+        cloud.activeFile && cloud.files.some((f) => f.name === cloud.activeFile)
+          ? cloud.activeFile
+          : cloud.files[0].name;
+      const title = starterTpl?.title || 'Cloud Sandbox';
+      if (typeof window !== 'undefined' && window.location.hash.includes('ws=')) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      lastSyncedSignature = computeFilesSignature(cloud.files);
+      set({
+        starterId: cloud.starterId || 'cloud',
+        workspaceTitle: title,
+        files: cloud.files,
+        openTabs: cloud.files.map((f) => f.name),
+        activeFile: active,
+        modeBadge: computeModeLabel(active),
+        cloudAuth: 'authenticated',
+        cloudSyncStatus: 'synced',
+        cloudRevision: cloud.revision,
+        cloudQuota: cloud.quota,
+        cloudDebounceMs: cloud.debounceMs,
+        cloudConflict: null,
+        cloudError: null,
+        pendingLocalImport: null,
+        toastMessage: 'Reloaded latest workspace from Cloud Sandbox.',
+      });
+      void saveWorkspaceDraft({
+        id: 'current',
+        starterId: cloud.starterId || 'cloud',
+        title,
+        activeFile: active,
+        files: cloud.files,
+        updatedAt: Date.now(),
+      });
+      await get().runConsole();
+    } else {
+      set({
+        cloudSyncStatus: 'idle',
+        cloudRevision: 0,
+        cloudQuota: cloud.quota,
+        cloudConflict: null,
+        cloudError: null,
+      });
+    }
+  },
+
+  overwriteCloudWithLocal: async () => {
+    if (cloudSaveTimer) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    const s = get();
+    if (s.cloudAuth !== 'authenticated' || s.cloudSyncStatus === 'disabled') return;
+    const expectedRevision = s.cloudConflict?.currentRevision ?? s.cloudRevision ?? 0;
+    const ok = await performCloudSave(get, set, expectedRevision);
+    if (ok) {
+      set({ toastMessage: 'Overwrote Cloud Sandbox with local edits.' });
+    }
+  },
+
+  importLocalDraftToCloud: async () => {
+    const draft = get().pendingLocalImport;
+    if (!draft || draft.files.length === 0) return;
+    if (cloudSaveTimer) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    const active =
+      draft.activeFile && draft.files.some((f) => f.name === draft.activeFile)
+        ? draft.activeFile
+        : draft.files[0].name;
+    set({
+      starterId: draft.starterId,
+      workspaceTitle: draft.title,
+      files: draft.files,
+      openTabs: draft.files.map((f) => f.name),
+      activeFile: active,
+      modeBadge: computeModeLabel(active),
+      pendingLocalImport: null,
+    });
+    const ok = await performCloudSave(get, set, get().cloudRevision ?? 0);
+    if (ok) {
+      set({ toastMessage: 'Imported local draft to Cloud Sandbox.' });
+    }
+    await get().runConsole();
+  },
+
+  dismissLocalImport: () => set({ pendingLocalImport: null }),
+
+  saveShareToCloudSandbox: async () => {
+    if (cloudSaveTimer) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    const s = get();
+    if (s.cloudAuth !== 'authenticated' || s.cloudSyncStatus === 'disabled') return;
+    if (typeof window !== 'undefined' && window.location.hash.includes('ws=')) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    const ok = await performCloudSave(get, set, s.cloudRevision ?? 0);
+    if (ok) {
+      set({ toastMessage: 'Saved shared snippet to your Cloud Sandbox.' });
+    }
+  },
+
+  dismissCloudError: () =>
+    set((s) => ({
+      cloudError: null,
+      cloudSyncStatus:
+        s.cloudSyncStatus === 'error'
+          ? computeFilesSignature(s.files) === lastSyncedSignature
+            ? 'synced'
+            : 'idle'
+          : s.cloudSyncStatus,
+    })),
 
   loadStarter: async (id: string) => {
     const tpl = STARTER_TEMPLATES.find((t) => t.id === id);
@@ -320,7 +799,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       serviceHistory: [],
       fioriPreviewTarget: null,
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
     if (tpl.openFioriOnLoad) {
       // Seed custom table via F9 data generator if present, publish OData V4 service, and open Fiori Preview!
       const hasClassrun = files.some(
@@ -358,7 +837,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       openTabs,
       modeBadge: computeModeLabel(name, s.execution?.mode),
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   closeTab: (name: string) => {
@@ -374,7 +853,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     set((s) => ({
       files: s.files.map((f) => (f.name === name ? { ...f, content } : f)),
     }));
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   createArtifact: (kind: ArtifactKind, rawName: string) => {
@@ -391,7 +870,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       newArtifactDialogOpen: false,
       toastMessage: `Created ${file.name}`,
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   deleteFile: (name: string) => {
@@ -405,7 +884,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const tabs = nextTabs.length > 0 ? nextTabs : [nextFiles[0].name];
     const nextActive = tabs.includes(s.activeFile) ? s.activeFile : tabs[0];
     set({ files: nextFiles, openTabs: tabs, activeFile: nextActive });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   importFiles: (incoming: SourceFile[]) => {
@@ -424,7 +903,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       activeFile: active,
       toastMessage: `Imported ${incoming.length} file(s) into workspace.`,
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   runCheck: async () => {
@@ -447,7 +926,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
     set({ busyAction: 'run', debugTrace: null });
     try {
-      const { elapsedMs, data } = await wasmClient.run(s.files, false);
+      const { elapsedMs, data } = await wasmClient.run(s.files, false, 150_000, s.activeFile);
       const diags = data.diagnostics || [];
       set({
         diagnostics: diags,
@@ -542,7 +1021,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       modeBadge: 'Strict ADT Class',
       toastMessage: `Expanded Scratchpad into ${newName}`,
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   toggleBreakpoint: (fileName: string, line: number) => {
@@ -563,7 +1042,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const s = get();
     set({ busyAction: 'debug' });
     try {
-      const { elapsedMs, data } = await wasmClient.debug(s.files);
+      const { elapsedMs, data } = await wasmClient.debug(s.files, 1_500, 150_000, s.activeFile);
       const steps = data.trace?.steps || [];
       if (!data.trace || steps.length === 0) {
         set({

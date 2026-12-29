@@ -516,6 +516,29 @@ service AdminService {
     action clearValue() returns SemaphoreConfig;
   }
 
+  // ABAP Cloud Playground persistent workspace limits & lifecycle config (#3664).
+  // Synthesized @cds.persistence.skip viewer over `abap.workspace.*` ImsConfig
+  // rows, mirroring SemaphoreConfig. setValue validates bounds and clamps against
+  // abap-cloud-rs hard limits; resetToDefault removes the override row.
+  @readonly
+  @cds.persistence.skip
+  @Capabilities: { InsertRestrictions: { Insertable: false }, UpdateRestrictions: { Updatable: false }, DeleteRestrictions: { Deletable: false } }
+  entity AbapWorkspaceConfig {
+    key ![key]     : String(80);   // ImsConfig key, e.g. 'abap.workspace.ttlDays'
+    label          : String(80);
+    valueType      : String(10);   // 'bool' | 'int'
+    description    : String(500);
+    minValue       : Integer;
+    maxValue       : Integer;
+    effectiveValue : String(100);  // DB value if set, else the default
+    rawDbValue     : String(100);  // null when the row is absent (→ default)
+    defaultValue   : String(100);
+    isDefault      : Boolean;      // true when no ImsConfig row is present
+  } actions {
+    action setValue(value : String) returns AbapWorkspaceConfig;
+    action resetToDefault() returns AbapWorkspaceConfig;
+  }
+
   @odata.singleton
   @requires: 'Admin'
   entity ChatSettings as projection on ims.ChatSettings actions {

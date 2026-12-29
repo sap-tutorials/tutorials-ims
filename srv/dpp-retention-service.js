@@ -157,6 +157,20 @@ export const ILM_OBJECTS = {
     cascade: 'delete',
     dataSubjectField: 'user_ID',
   },
+  AbapPlaygroundWorkspaces: {
+    entityName: 'com.sap.developers.ims.AbapPlaygroundWorkspaces',
+    description: 'User persistent ABAP Cloud Playground workspaces',
+    referenceDates: [
+      { referenceDateName: 'lastAccessedAt', referenceDateDescription: 'Last Accessed At' },
+      { referenceDateName: 'modifiedAt', referenceDateDescription: 'Modified At' },
+      { referenceDateName: 'createdAt', referenceDateDescription: 'Created At' },
+    ],
+    defaultRefDate: 'lastAccessedAt',
+    cascade: 'delete',
+    dataSubjectField: 'user_ID',
+    // HANA-safe scalar columns only — never select bundleGzip BLOB via CDS QL
+    selectColumns: ['ID', 'user_ID', 'lastAccessedAt', 'modifiedAt', 'createdAt'],
+  },
 };
 
 const I18N_BUNDLE = [
@@ -376,16 +390,20 @@ export default class DppRetentionService extends cds.ApplicationService {
   async _selectEntityRowsForSubject(iLMObjectName, dataSubjectId, columns = ['*']) {
     const meta = ILM_OBJECTS[iLMObjectName];
     if (!meta) return [];
+    const effectiveColumns =
+      columns.length === 1 && columns[0] === '*' && Array.isArray(meta.selectColumns)
+        ? meta.selectColumns
+        : columns;
     const user = await this._findUser(dataSubjectId);
     const filter = await this._resolveEntityFilter(iLMObjectName, dataSubjectId, user);
     if (!filter || !filter.values?.length) return [];
 
     if (iLMObjectName === 'AuthorAiRequests' && filter.userIdFallback) {
       const byAuthor = await SELECT.from(meta.entityName)
-        .columns(columns)
+        .columns(effectiveColumns)
         .where({ authorId: { in: filter.values } });
       const byUser = await SELECT.from(meta.entityName)
-        .columns(columns)
+        .columns(effectiveColumns)
         .where({ user_ID: filter.userIdFallback });
       const seen = new Set();
       const merged = [];
@@ -400,7 +418,7 @@ export default class DppRetentionService extends cds.ApplicationService {
     }
 
     return SELECT.from(meta.entityName)
-      .columns(columns)
+      .columns(effectiveColumns)
       .where({ [filter.column]: { in: filter.values } });
   }
 
@@ -719,7 +737,9 @@ export default class DppRetentionService extends cds.ApplicationService {
     const meta = ILM_OBJECTS[iLMObjectName];
     const cutoff = this._extractLatestCutoff(referenceDates) ?? new Date().toISOString();
 
-    const allRows = await SELECT.from(meta.entityName);
+    const allRows = Array.isArray(meta.selectColumns)
+      ? await SELECT.from(meta.entityName).columns(meta.selectColumns)
+      : await SELECT.from(meta.entityName);
     const bySubject = new Map();
     for (const row of allRows) {
       const subjectId = row[meta.dataSubjectField] ?? row.user_ID;

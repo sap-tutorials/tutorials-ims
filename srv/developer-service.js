@@ -38,6 +38,14 @@ import {
   deleteDeveloperMemoryRecord,
   undoDeveloperMemoryChange,
 } from './lib/memory/memory-reconciler.js';
+import { getAbapWorkspaceConfig } from './lib/abap-workspace-config.js';
+import {
+  getWorkspaceStats as getAbapWorkspaceStats,
+  getWorkspace as getAbapWorkspace,
+  saveWorkspace as saveAbapWorkspace,
+  keepAliveWorkspace as keepAliveAbapWorkspace,
+  resetWorkspace as resetAbapWorkspace,
+} from './lib/abap-workspace-store.js';
 
 // Per-user rate limit for resetTutorialProgress — same window as the
 // IP-based feedback limiter below (5/hr) but keyed by sapId via a shared
@@ -421,6 +429,9 @@ export default class DeveloperService extends cds.ApplicationService {
       'search_taxonomy_tags',
       'get_my_memories',
       'optimize_sap_prompt',
+      'getAbapWorkspaceIdentity',
+      'getMyAbapWorkspaceStats',
+      'getMyAbapWorkspace',
     ]);
     this.before('*', req => {
       if (req.user?.tokenSource === 'pat' && !PAT_READ_ALLOWED_OPERATIONS.has(req.event)) {
@@ -1776,6 +1787,116 @@ export default class DeveloperService extends cds.ApplicationService {
         dbUserId = dbUser?.ID ?? null;
       }
       return executeOptimizeSapPrompt(req, { rateLimitKey: actingSapId, dbUserId });
+    });
+
+    // ── ABAP Cloud Playground persistent workspace handlers (issue #3664) ────
+
+    this.on('getAbapWorkspaceIdentity', async (req) => {
+      const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
+      if (!dbUser) return req.reject(401, 'Unauthenticated');
+      const cfg = await getAbapWorkspaceConfig();
+      return {
+        dbUserId: dbUser.ID,
+        enabled: cfg.enabled,
+      };
+    });
+
+    this.on('getMyAbapWorkspaceStats', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      return getAbapWorkspaceStats(dbUser?.ID ?? null);
+    });
+
+    this.on('getMyAbapWorkspace', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      const ws = await getAbapWorkspace(dbUser?.ID ?? null);
+      return {
+        enabled: ws.enabled,
+        exists: ws.exists,
+        revision: ws.revision,
+        starterId: ws.starterId,
+        activeFile: ws.activeFile,
+        isCustomized: ws.isCustomized,
+        lastClient: ws.lastClient,
+        expiresAt: ws.expiresAt,
+        fileCount: ws.fileCount,
+        maxFiles: ws.maxFiles,
+        rawBytes: ws.rawBytes,
+        maxRawBytes: ws.maxRawBytes,
+        debounceMs: ws.debounceMs,
+        filesJson: JSON.stringify(ws.files || []),
+      };
+    });
+
+    this.on('saveMyAbapWorkspace', async (req) => {
+      const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
+      if (!dbUser) return req.reject(401, 'Unauthenticated');
+
+      let files;
+      try {
+        files = JSON.parse(String(req.data?.filesJson ?? ''));
+      } catch {
+        return {
+          ok: false,
+          revision: 0,
+          fileCount: 0,
+          rawBytes: 0,
+          compressedBytes: 0,
+          isCustomized: false,
+          expiresAt: null,
+          conflict: false,
+          currentRevision: null,
+          lastClient: null,
+          ephemeralFallback: false,
+          errorCode: 'invalid_files',
+          message: 'filesJson must be valid JSON.',
+        };
+      }
+
+      const res = await saveAbapWorkspace(dbUser.ID, {
+        files,
+        expectedRevision: req.data?.expectedRevision,
+        client: 'web-ide',
+        starterId: req.data?.starterId,
+        activeFile: req.data?.activeFile,
+      });
+
+      return {
+        ok: res.ok,
+        revision: res.revision,
+        fileCount: res.fileCount,
+        rawBytes: res.rawBytes,
+        compressedBytes: res.compressedBytes,
+        isCustomized: res.isCustomized,
+        expiresAt: res.expiresAt,
+        conflict: res.conflict,
+        currentRevision: res.currentRevision,
+        lastClient: res.lastClient,
+        ephemeralFallback: res.ephemeralFallback,
+        errorCode: res.errorCode,
+        message: res.message,
+      };
+    });
+
+    this.on('keepAliveMyAbapWorkspace', async (req) => {
+      const dbUser = await resolveDbUserScoped(req, ['ID']);
+      if (!dbUser) {
+        return { ok: false, expiresAt: null, expiryWarningSentAt: null };
+      }
+      return keepAliveAbapWorkspace(dbUser.ID);
+    });
+
+    this.on('resetMyAbapWorkspace', async (req) => {
+      const dbUser = await getOrProvisionDbUser(req, { sapId: resolveUserSapId(req.user) }, ['ID']);
+      if (!dbUser) return req.reject(401, 'Unauthenticated');
+      const res = await resetAbapWorkspace(dbUser.ID, { notifyAdt: true });
+      return {
+        ok: res.ok,
+        revision: res.revision,
+        fileCount: res.fileCount,
+        rawBytes: res.rawBytes,
+        expiresAt: res.expiresAt,
+        filesJson: res.filesJson,
+      };
     });
 
     await super.init();

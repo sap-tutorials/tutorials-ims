@@ -86,6 +86,14 @@ import { FEATURE_FLAGS } from './lib/feature-flags/registry.js'; // #2060 bound 
 // #2477 — semaphore.sync.* tuning-key panel. Shared descriptor is the single
 // source of truth for keys/defaults/valueTypes (also read by the sync job).
 import { SEMAPHORE_CONFIG_KEYS, SEMAPHORE_CONFIG_KEY_SET } from './lib/semaphore-sync/config-keys.js';
+// #3664 — abap.workspace.* limits & lifecycle tuning panel.
+import {
+  ABAP_WORKSPACE_CONFIG_KEYS,
+  ABAP_WORKSPACE_CONFIG_KEY_SET,
+  getDefaultAbapWorkspaceConfigValue,
+  validateAbapWorkspaceConfigValue,
+  invalidateAbapWorkspaceConfigCache,
+} from './lib/abap-workspace-config.js';
 import { resetFeaturedCache } from './lib/featured-resolve.js';
 import { revokeAdminGrant as revokeAdminGrantRow } from './lib/admin-grant.js';
 import { reconcileEntityForUsers, findUnhealthyEntities } from './lib/completion-reconcile.js';
@@ -670,6 +678,78 @@ export default class AdminService extends cds.ApplicationService {
 
     this.on('setValue', 'SemaphoreConfig', (req) => writeSemaphoreValue(req, req.data?.value ?? ''));
     this.on('clearValue', 'SemaphoreConfig', (req) => writeSemaphoreValue(req, null));
+
+    // ---- AbapWorkspaceConfig (#3664): synthesized viewer + validated setter -
+    const resolveAbapWorkspaceConfigRows = async () => {
+      const { ImsConfig } = cds.entities('com.sap.developers.ims');
+      const byKey = Object.create(null);
+      try {
+        const rows = await SELECT.from(ImsConfig)
+          .columns('key', 'value')
+          .where({ key: { in: ABAP_WORKSPACE_CONFIG_KEYS.map((k) => k.key) } });
+        for (const r of rows || []) byKey[r.key] = r.value == null ? null : String(r.value);
+      } catch (e) {
+        cds.log('admin').warn(`AbapWorkspaceConfig ImsConfig read failed, using defaults: ${e.message}`);
+      }
+      return ABAP_WORKSPACE_CONFIG_KEYS.map((d) => {
+        const raw = Object.prototype.hasOwnProperty.call(byKey, d.key) ? byKey[d.key] : null;
+        const def = getDefaultAbapWorkspaceConfigValue(d.key);
+        return {
+          key: d.key,
+          label: d.label,
+          valueType: d.valueType,
+          description: d.description,
+          minValue: d.min ?? null,
+          maxValue: d.max ?? null,
+          rawDbValue: raw,
+          effectiveValue: raw !== null ? raw : def,
+          defaultValue: def,
+          isDefault: raw === null,
+        };
+      });
+    };
+
+    this.on('READ', 'AbapWorkspaceConfig', async (req) => {
+      const rows = await resolveAbapWorkspaceConfigRows();
+      const keyEq = keyFromReq(req);
+      if (keyEq != null) {
+        return rows.find((r) => r.key === keyEq) ?? null;
+      }
+      if (req.query?.SELECT?.count) rows.$count = rows.length;
+      return rows;
+    });
+
+    const writeAbapWorkspaceConfigValue = async (req, rawValue) => {
+      const key = keyFromReq(req);
+      if (!key || !ABAP_WORKSPACE_CONFIG_KEY_SET.has(key)) {
+        return req.reject(400, `Unknown ABAP workspace config key: ${key}`);
+      }
+      const { ImsConfig } = cds.entities('com.sap.developers.ims');
+      if (rawValue === null) {
+        await DELETE.from(ImsConfig).where({ key });
+      } else {
+        const validation = validateAbapWorkspaceConfigValue(key, rawValue);
+        if (!validation.ok) {
+          return req.reject(400, validation.error);
+        }
+        const existing = await SELECT.one.from(ImsConfig).where({ key });
+        if (existing) {
+          await UPDATE(ImsConfig, existing.ID).set({ value: validation.normalized });
+        } else {
+          await INSERT.into(ImsConfig).entries({
+            ID: cds.utils.uuid(),
+            key,
+            value: validation.normalized,
+          });
+        }
+      }
+      invalidateAbapWorkspaceConfigCache();
+      const all = await resolveAbapWorkspaceConfigRows();
+      return all.find((r) => r.key === key) ?? null;
+    };
+
+    this.on('setValue', 'AbapWorkspaceConfig', (req) => writeAbapWorkspaceConfigValue(req, req.data?.value ?? ''));
+    this.on('resetToDefault', 'AbapWorkspaceConfig', (req) => writeAbapWorkspaceConfigValue(req, null));
 
     // Virtual severityCrit element (drives @UI.LineItem Criticality coloring).
     // Information=3 (Neutral), Success=5 (Positive), Warning=2 (Critical), Error=1 (Negative)

@@ -6085,6 +6085,158 @@
       },
       "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_EXTERNAL_RELEVANCESEEDEXEMPLARS"
     },
+    "com.sap.developers.ims.AbapPlaygroundWorkspaces": {
+      "kind": "entity",
+      "@assert.unique.userUnique": [
+        {
+          "=": "user"
+        }
+      ],
+      "@cds.persistence.journal": true,
+      "elements": {
+        "ID": {
+          "key": true,
+          "type": "cds.String",
+          "length": 36,
+          "@cds.persistence.name": "ID"
+        },
+        "createdAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "CREATEDAT"
+        },
+        "createdBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "CREATEDBY"
+        },
+        "modifiedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "MODIFIEDAT"
+        },
+        "modifiedBy": {
+          "type": "cds.String",
+          "length": 255,
+          "@cds.persistence.name": "MODIFIEDBY"
+        },
+        "user_ID": {
+          "type": "cds.String",
+          "length": 36,
+          "@odata.foreignKey4": "user",
+          "@cds.persistence.name": "USER_ID"
+        },
+        "revision": {
+          "type": "cds.Integer",
+          "notNull": true,
+          "default": {
+            "val": 1
+          },
+          "@cds.persistence.name": "REVISION"
+        },
+        "starterId": {
+          "type": "cds.String",
+          "length": 64,
+          "default": {
+            "val": "default"
+          },
+          "@cds.persistence.name": "STARTERID"
+        },
+        "activeFile": {
+          "type": "cds.String",
+          "length": 128,
+          "default": {
+            "val": "zcl_demo_hello.clas.abap"
+          },
+          "@cds.persistence.name": "ACTIVEFILE"
+        },
+        "fileCount": {
+          "type": "cds.Integer",
+          "notNull": true,
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "FILECOUNT"
+        },
+        "rawBytes": {
+          "type": "cds.Integer",
+          "notNull": true,
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "RAWBYTES"
+        },
+        "compressedBytes": {
+          "type": "cds.Integer",
+          "notNull": true,
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "COMPRESSEDBYTES"
+        },
+        "objectSummaryJson": {
+          "type": "cds.LargeString",
+          "@cds.persistence.name": "OBJECTSUMMARYJSON"
+        },
+        "lastClient": {
+          "type": "cds.String",
+          "length": 32,
+          "default": {
+            "val": "web-ide"
+          },
+          "@cds.persistence.name": "LASTCLIENT"
+        },
+        "isCustomized": {
+          "type": "cds.Boolean",
+          "notNull": true,
+          "default": {
+            "val": false
+          },
+          "@cds.persistence.name": "ISCUSTOMIZED"
+        },
+        "lastAccessedAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "LASTACCESSEDAT"
+        },
+        "expiresAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "EXPIRESAT"
+        },
+        "expiryWarningSentAt": {
+          "type": "cds.Timestamp",
+          "@cds.persistence.name": "EXPIRYWARNINGSENTAT"
+        },
+        "flushesToday": {
+          "type": "cds.Integer",
+          "notNull": true,
+          "default": {
+            "val": 0
+          },
+          "@cds.persistence.name": "FLUSHESTODAY"
+        },
+        "flushDay": {
+          "type": "cds.Date",
+          "@cds.persistence.name": "FLUSHDAY"
+        },
+        "bundleGzip": {
+          "type": "cds.LargeBinary",
+          "@cds.persistence.name": "BUNDLEGZIP"
+        }
+      },
+      "$tableConstraints": {
+        "unique": {
+          "userUnique": {
+            "paths": [
+              {
+                "ref": [
+                  "user_ID"
+                ]
+              }
+            ],
+            "parentTable": "com.sap.developers.ims.AbapPlaygroundWorkspaces"
+          }
+        }
+      },
+      "@cds.persistence.name": "COM_SAP_DEVELOPERS_IMS_ABAPPLAYGROUNDWORKSPACES"
+    },
     "com.sap.developers.ims.KttLessons": {
       "kind": "entity",
       "doc": "Catalog of KTT lessons — metadata only, so a KTT_LESSON completion\nrow in TaskRecords can join to its title/kind in MyCompletions.\nProgress lives in TaskRecords, not here. Seeded from hugo/data/ktt_lessons.json.",

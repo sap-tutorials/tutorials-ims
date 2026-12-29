@@ -783,6 +783,12 @@
       "csrfProtection": false
     },
     {
+      "source": "^/sap/public/bc/icf/virtualhost(\\?.*)?$",
+      "target": "/sap/public/bc/icf/virtualhost$1",
+      "destination": "srv-mcp-abap-api",
+      "authenticationType": "none"
+    },
+    {
       "source": "^/mcp/(.*)$",
       "target": "/mcp/$1",
       "destination": "srv-api",

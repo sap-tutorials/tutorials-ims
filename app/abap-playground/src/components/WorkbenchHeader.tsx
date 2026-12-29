@@ -22,7 +22,51 @@ import '@ui5/webcomponents-icons/dist/question-mark.js';
 import '@ui5/webcomponents-icons/dist/border.js';
 import '@ui5/webcomponents-icons/dist/connected.js';
 import { useHorizonTheme } from '../lib/theme';
-import { usePlaygroundStore } from '../store/usePlaygroundStore';
+import type { CloudQuotaInfo } from '../lib/cloud-workspace';
+import { usePlaygroundStore, type CloudSyncStatus } from '../store/usePlaygroundStore';
+
+function formatCloudBadge(
+  status: CloudSyncStatus,
+  quota: CloudQuotaInfo | null
+): {
+  label: string;
+  design: 'Positive' | 'Information' | 'Critical' | 'Negative' | 'Neutral';
+} {
+  const statusText =
+    status === 'synced'
+      ? 'Cloud Synced'
+      : status === 'syncing'
+      ? 'Syncing…'
+      : status === 'conflict'
+      ? 'Sync Conflict'
+      : status === 'error'
+      ? 'Sync Paused'
+      : status === 'share-preview'
+      ? 'Share Preview'
+      : 'Cloud Ready';
+
+  const design =
+    status === 'synced'
+      ? 'Positive'
+      : status === 'syncing' || status === 'share-preview'
+      ? 'Information'
+      : status === 'conflict'
+      ? 'Critical'
+      : status === 'error'
+      ? 'Negative'
+      : 'Neutral';
+
+  if (!quota) {
+    return { label: statusText, design };
+  }
+
+  const usedKb = Math.round(quota.rawBytes / 1024);
+  const maxKb = Math.max(1, Math.round(quota.maxRawBytes / 1024));
+  return {
+    label: `${statusText} · ${quota.fileCount}/${quota.maxFiles} files · ${usedKb}/${maxKb} KB`,
+    design,
+  };
+}
 
 export function WorkbenchHeader() {
   const { themeMode, isDark, cycleThemeMode } = useHorizonTheme();
@@ -35,6 +79,9 @@ export function WorkbenchHeader() {
   const busyAction = usePlaygroundStore((s) => s.busyAction);
   const dockPosition = usePlaygroundStore((s) => s.dockPosition);
   const setDockPosition = usePlaygroundStore((s) => s.setDockPosition);
+  const cloudAuth = usePlaygroundStore((s) => s.cloudAuth);
+  const cloudSyncStatus = usePlaygroundStore((s) => s.cloudSyncStatus);
+  const cloudQuota = usePlaygroundStore((s) => s.cloudQuota);
 
   const runConsole = usePlaygroundStore((s) => s.runConsole);
   const publishServices = usePlaygroundStore((s) => s.publishServices);
@@ -179,6 +226,25 @@ export function WorkbenchHeader() {
         </div>
 
         <div className="ide-action-group">
+          {cloudAuth === 'authenticated' && cloudSyncStatus !== 'disabled' && (() => {
+            const badge = formatCloudBadge(cloudSyncStatus, cloudQuota);
+            return (
+              <a
+                href="/me/#abap-sandbox"
+                title="Manage your persistent ABAP Cloud Sandbox in My Profile"
+                data-testid="cloud-sync-badge"
+                style={{
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                <Tag design={badge.design} hideStateIcon>
+                  {badge.label}
+                </Tag>
+              </a>
+            );
+          })()}
           <Tag design="Information" hideStateIcon data-testid="mode-tag">
             {modeBadge}
           </Tag>

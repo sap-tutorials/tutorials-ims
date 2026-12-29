@@ -4,6 +4,7 @@ import AllCompletions from './AllCompletions.vue'
 import LearningPreferences from './LearningPreferences.vue'
 import CommunityProfile from './CommunityProfile.vue'
 import JouleMemory from './JouleMemory.vue'
+import AbapSandbox from './AbapSandbox.vue'
 
 // IMPORTANT: do NOT import "@ui5/webcomponents/*" or "@ui5/webcomponents-fiori/*"
 // from this entry. Every UI5 component these islands use is registered in
@@ -13,7 +14,7 @@ import JouleMemory from './JouleMemory.vue'
 // Components used across /me islands (all registered in ui5-bootstrap.ts + ui5-core/ui5-me):
 //   Title, Select, Option, MessageStrip, Button, Label, Text, Timeline,
 //   TimelineItem, Panel, Avatar, Input, IllustratedMessage, Switch,
-//   SegmentedButton, SegmentedButtonItem, Dialog, Toast.
+//   SegmentedButton, SegmentedButtonItem, Dialog, Toast, ProgressIndicator.
 
 if (document.getElementById('me-recent-activity'))
   createApp(RecentActivity).mount('#me-recent-activity')
@@ -29,3 +30,6 @@ if (document.getElementById('me-community-profile'))
 
 if (document.getElementById('me-joule-memory'))
   createApp(JouleMemory).mount('#me-joule-memory')
+
+if (document.getElementById('me-abap-sandbox'))
+  createApp(AbapSandbox).mount('#me-abap-sandbox')

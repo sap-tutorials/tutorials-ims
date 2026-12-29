@@ -1,0 +1,33 @@
+<html>
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=UTF-8">
+</head>
+<body style="font-family: '72', Arial, Helvetica, sans-serif; color: #1d2d3e; line-height: 1.5;">
+<p>Hi ${userName},</p>
+
+<p>Your persistent <strong>ABAP Cloud Playground</strong> sandbox on SAP Developers has been inactive and is scheduled for automatic deletion in <strong>${daysRemaining} day(s)</strong>, on <strong>${deletionDateUtc}</strong>.</p>
+
+<div style="margin: 1rem 0; padding: 0.75rem 1rem; background: #f5f9ff; border-left: 3px solid #0070f2;">
+  <strong>Workspace summary:</strong><br/>
+  Files: <strong>${fileCount}</strong> &middot; Uncompressed size: <strong>${rawSizeFormatted}</strong><br/>
+  Scheduled deletion: <strong>${deletionDateUtc}</strong>
+</div>
+
+<p><strong>You have two ways to preserve your work:</strong></p>
+<ol>
+  <li style="margin-bottom: 0.5rem;">
+    <strong>Keep sandbox active:</strong> Open <a href="${playgroundUrl}" style="color: #0070f2;">ABAP Cloud Playground</a>, connect from VS Code ADT, or click <strong>Keep Sandbox Active</strong> on <a href="${sandboxUrl}" style="color: #0070f2;">your ABAP Sandbox settings page</a>. Any of these actions immediately resets the ${ttlDays}-day inactivity clock.
+  </li>
+  <li>
+    <strong>Download a permanent backup:</strong> Click <strong>Download abapGit .zip</strong> on <a href="${sandboxUrl}" style="color: #0070f2;">your ABAP Sandbox settings page</a> to export all your ABAP source files locally.
+  </li>
+</ol>
+
+<p style="font-size: 0.9em; color: #555;">
+  If you no longer need these files, no action is required &mdash; your workspace will be removed automatically after ${deletionDateUtc}, and you can start fresh with the default starter objects anytime.
+</p>
+
+<p>Happy coding,<br/>
+SAP Developers Tutorials Team</p>
+</body>
+</html>

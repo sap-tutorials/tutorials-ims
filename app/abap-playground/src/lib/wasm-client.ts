@@ -99,10 +99,10 @@ export interface HandleServiceResponse {
 
 export const wasmClient = {
   check: (files: SourceFile[]) => call<CheckResponse>('check', { files }),
-  run: (files: SourceFile[], runUnitTests = false, maxFuel = 150_000) =>
-    call<RunResponse>('run', { files, runUnitTests, maxFuel }),
-  debug: (files: SourceFile[], maxTraceSteps = 1_500, maxFuel = 150_000) =>
-    call<DebugResponse>('debug', { files, maxTraceSteps, maxFuel }),
+  run: (files: SourceFile[], runUnitTests = false, maxFuel = 150_000, activeFile?: string) =>
+    call<RunResponse>('run', { files, runUnitTests, maxFuel, activeFile }),
+  debug: (files: SourceFile[], maxTraceSteps = 1_500, maxFuel = 150_000, activeFile?: string) =>
+    call<DebugResponse>('debug', { files, maxTraceSteps, maxFuel, activeFile }),
   preview: (files: SourceFile[], entityName?: string | null, maxRows = 100) =>
     call<PreviewResponse>('preview', { files, entityName: entityName || undefined, maxRows }),
   highlight: (fileName: string, content: string) =>

@@ -11,8 +11,8 @@ describe(':::playground container directive', () => {
       '```',
       '',
       '```abap [zcl_demo.abap]',
-      'SELECT FROM ZI_Carrier FIELDS Id, Name INTO TABLE @FINAL(lt_rows).',
-      'out->write( lt_rows ).',
+      'SELECT FROM ZI_Carrier FIELDS Id, Name INTO TABLE @FINAL(rows).',
+      'out->write( rows ).',
       '```',
       ':::',
     ].join('\n');

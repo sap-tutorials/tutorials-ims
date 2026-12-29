@@ -623,4 +623,91 @@ service DeveloperService {
     };
     developerMemoriesApplied : Integer;
   };
+
+  // #3664 — Per-user persistent ABAP Cloud Playground workspaces (shared across
+  // VS Code ADT and /abap-playground/). All handlers resolve canonical Users.ID
+  // via resolve-db-user.js (never req.user.id).
+  @(requires: 'authenticated-user')
+  function getAbapWorkspaceIdentity() returns {
+    dbUserId : String;
+    enabled  : Boolean;
+  };
+
+  @(requires: 'authenticated-user')
+  function getMyAbapWorkspaceStats() returns {
+    enabled                 : Boolean;
+    ![exists]               : Boolean;
+    revision                : Integer;
+    fileCount               : Integer;
+    maxFiles                : Integer;
+    rawBytes                : Integer;
+    maxRawBytes             : Integer;
+    compressedBytes         : Integer;
+    isCustomized            : Boolean;
+    lastClient              : String;
+    lastAccessedAt          : Timestamp;
+    expiresAt               : Timestamp;
+    expiryWarningSentAt     : Timestamp;
+    warningDaysBeforeDelete : Integer;
+    ttlDays                 : Integer;
+    inWarningWindow         : Boolean;
+    objectsJson             : LargeString;
+  };
+
+  @(requires: 'authenticated-user')
+  function getMyAbapWorkspace() returns {
+    enabled      : Boolean;
+    ![exists]    : Boolean;
+    revision     : Integer;
+    starterId    : String;
+    activeFile   : String;
+    isCustomized : Boolean;
+    lastClient   : String;
+    expiresAt    : Timestamp;
+    fileCount    : Integer;
+    maxFiles     : Integer;
+    rawBytes     : Integer;
+    maxRawBytes  : Integer;
+    debounceMs   : Integer;
+    filesJson    : LargeString;
+  };
+
+  @(requires: 'authenticated-user')
+  action saveMyAbapWorkspace(
+    filesJson        : LargeString,
+    expectedRevision : Integer,
+    starterId        : String,
+    activeFile       : String
+  ) returns {
+    ok                : Boolean;
+    revision          : Integer;
+    fileCount         : Integer;
+    rawBytes          : Integer;
+    compressedBytes   : Integer;
+    isCustomized      : Boolean;
+    expiresAt         : Timestamp;
+    conflict          : Boolean;
+    currentRevision   : Integer;
+    lastClient        : String;
+    ephemeralFallback : Boolean;
+    errorCode         : String;
+    message           : String;
+  };
+
+  @(requires: 'authenticated-user')
+  action keepAliveMyAbapWorkspace() returns {
+    ok                  : Boolean;
+    expiresAt           : Timestamp;
+    expiryWarningSentAt : Timestamp;
+  };
+
+  @(requires: 'authenticated-user')
+  action resetMyAbapWorkspace() returns {
+    ok        : Boolean;
+    revision  : Integer;
+    fileCount : Integer;
+    rawBytes  : Integer;
+    expiresAt : Timestamp;
+    filesJson : LargeString;
+  };
 }
