@@ -6,12 +6,12 @@ const require=createRequire(import.meta.url);
 const config=JSON.parse(readFileSync(new URL('../../approuter/xs-app.json',import.meta.url),'utf8'));
 const routeFor=path=>config.routes.find(route=>new RegExp(route.source).test(path));
 describe('SAP-default privileged entry points',()=>{
-  it.each(['/admin-ui/','/admin/VerifiedPrincipals','/author/Tags','/tutorials-qa/example','/content/media-qa/image-source?url=example'])('pins %s while retaining authentication and scope checks',path=>{
+  it.each(['/admin-ui','/admin-ui/','/admin/VerifiedPrincipals','/author/Tags','/tutorials-qa/example','/content/media-qa/image-source?url=example'])('pins %s while retaining authentication and scope checks',path=>{
     const route=routeFor(path);
     expect(route.authenticationType).toBe('xsuaa');
     expect(route.identityProvider).toBe('sap.default');
     expect(route.dynamicIdentityProvider).toBe(false);
-    if(path!=='/admin-ui/')expect(route.scope).toBeTruthy();
+    if(path!=='/admin-ui'&&path!=='/admin-ui/')expect(route.scope).toBeTruthy();
   });
   it('keeps provider selection available for end-user login and prerelease',()=>{
     expect(routeFor('/login').dynamicIdentityProvider).toBe(true);

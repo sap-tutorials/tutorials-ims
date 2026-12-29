@@ -89,8 +89,22 @@
       "scope": "$XSAPPNAME.Tutorial.PreRelease"
     },
     {
+      "source": "^/scanner-ui(\\?.*)?$",
+      "target": "/scanner-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.MobileApp"
+    },
+    {
       "source": "^/scanner-ui/(.*)$",
       "target": "/scanner-ui/$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.MobileApp"
+    },
+    {
+      "source": "^/scanner-vue(\\?.*)?$",
+      "target": "/scanner-vue$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
       "scope": "$XSAPPNAME.MobileApp"
@@ -110,11 +124,27 @@
       "scope": "$XSAPPNAME.MobileApp"
     },
     {
+      "source": "^/display-app(\\?.*)?$",
+      "target": "/display-app$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.DisplayApp"
+    },
+    {
       "source": "^/display-app/(.*)$",
       "target": "/display-app/$1",
       "localDir": "static",
       "authenticationType": "xsuaa",
       "scope": "$XSAPPNAME.DisplayApp"
+    },
+    {
+      "source": "^/drawings-ui(\\?.*)?$",
+      "target": "/drawings-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Admin"
     },
     {
       "source": "^/drawings-ui/(.*)$",
@@ -124,6 +154,12 @@
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Admin"
+    },
+    {
+      "source": "^/analytics-ui(\\?.*)?$",
+      "target": "/analytics-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa"
     },
     {
       "source": "^/analytics-ui/(.*)$",
@@ -189,6 +225,15 @@
       "scope": "$XSAPPNAME.Admin"
     },
     {
+      "source": "^/homepage-editor-ui(\\?.*)?$",
+      "target": "/homepage-editor-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Admin"
+    },
+    {
       "source": "^/homepage-editor-ui/(.*)$",
       "target": "/homepage-editor-ui/$1",
       "localDir": "static",
@@ -204,12 +249,29 @@
       "authenticationType": "none"
     },
     {
+      "source": "^/admin-ui(\\?.*)?$",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "target": "/admin-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa"
+    },
+    {
       "source": "^/admin-ui/(.*)$",
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
       "target": "/admin-ui/$1",
       "localDir": "static",
       "authenticationType": "xsuaa"
+    },
+    {
+      "source": "^/data-inspector-ui(\\?.*)?$",
+      "target": "/data-inspector-ui$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Admin"
     },
     {
       "source": "^/data-inspector-ui/(.*)$",
@@ -944,6 +1006,16 @@
       "scope": "$XSAPPNAME.Tutorial.PreRelease"
     },
     {
+      "source": "^/qa(\\?.*)?$",
+      "target": "/qa$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "identityProvider": "sap.default",
+      "dynamicIdentityProvider": false,
+      "scope": "$XSAPPNAME.Tutorial.Author",
+      "cacheControl": "private, no-store"
+    },
+    {
       "source": "^/qa/(.*)$",
       "target": "/qa/$1",
       "localDir": "static",
@@ -951,6 +1023,14 @@
       "identityProvider": "sap.default",
       "dynamicIdentityProvider": false,
       "scope": "$XSAPPNAME.Tutorial.Author",
+      "cacheControl": "private, no-store"
+    },
+    {
+      "source": "^/prerelease(\\?.*)?$",
+      "target": "/prerelease$1",
+      "localDir": "static",
+      "authenticationType": "xsuaa",
+      "scope": "$XSAPPNAME.Tutorial.PreRelease",
       "cacheControl": "private, no-store"
     },
     {
