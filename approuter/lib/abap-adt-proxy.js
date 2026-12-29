@@ -287,7 +287,10 @@ function createAbapAdtReentranceHandler(options = {}) {
   const getApiKey =
     typeof options.getApiKey === 'function'
       ? options.getApiKey
-      : () => process.env.ABAP_WORKSPACE_API_KEY
+      : async () => {
+          const { resolveSecret } = require('./credstore-secret')
+          return resolveSecret('ABAP_WORKSPACE_API_KEY', { logTag: '[abap-adt-reentrance]' })
+        }
   const maxBodyBytes = options.maxBodyBytes || MAX_BODY_BYTES
   const timeoutMs = options.timeoutMs || UPSTREAM_TIMEOUT_MS
   const identityTimeoutMs = options.identityTimeoutMs || IDENTITY_TIMEOUT_MS
@@ -297,7 +300,7 @@ function createAbapAdtReentranceHandler(options = {}) {
     const accessToken = req.session?.user?.token?.accessToken
     if (typeof accessToken !== 'string' || accessToken.length === 0) return null
 
-    const apiKey = getApiKey()
+    const apiKey = await getApiKey()
     if (typeof apiKey !== 'string' || apiKey.length === 0) return null
 
     const capBaseUrl = getCapBaseUrl()

@@ -81,6 +81,7 @@
       "sap.tutorials.admin.feedback": "./components/feedback",
       "sap.tutorials.admin.secrets": "./components/secrets",
       "sap.tutorials.admin.semaphoreConfig": "./components/semaphoreConfig",
+      "sap.tutorials.admin.abapWorkspaceConfig": "./components/abapWorkspaceConfig",
       "sap.tutorials.admin.quarantineEvents": "./components/quarantine-events",
       "sap.tutorials.admin.uiEvents": "./components/uiEvents",
       "sap.tutorials.admin.search": "./components/search",
@@ -308,6 +309,12 @@
       },
       "semaphoreConfigComponent": {
         "name": "sap.tutorials.admin.semaphoreConfig",
+        "settings": {},
+        "componentData": {},
+        "lazy": true
+      },
+      "abapWorkspaceConfigComponent": {
+        "name": "sap.tutorials.admin.abapWorkspaceConfig",
         "settings": {},
         "componentData": {},
         "lazy": true
@@ -796,6 +803,16 @@
             {
               "name": "semaphoreConfigTarget",
               "prefix": "sm"
+            }
+          ]
+        },
+        {
+          "name": "abapWorkspaceConfig",
+          "pattern": "abapWorkspaceConfig",
+          "target": [
+            {
+              "name": "abapWorkspaceConfigTarget",
+              "prefix": "aw"
             }
           ]
         },
@@ -1315,6 +1332,13 @@
           "id": "semaphoreConfigTarget",
           "viewLevel": 1,
           "prefix": "sm"
+        },
+        "abapWorkspaceConfigTarget": {
+          "type": "Component",
+          "usage": "abapWorkspaceConfigComponent",
+          "id": "abapWorkspaceConfigTarget",
+          "viewLevel": 1,
+          "prefix": "aw"
         },
         "quarantineEventsTarget": {
           "type": "Component",

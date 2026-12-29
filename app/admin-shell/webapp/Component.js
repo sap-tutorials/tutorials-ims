@@ -11,7 +11,7 @@ sap.ui.define([
     },
 
     init: function () {
-      this._oShellViewModel = new JSONModel({ sideExpanded: true, headerTitle: "Admin Console", showBackButton: false });
+      this._oShellViewModel = new JSONModel({ sideExpanded: true, headerTitle: "Admin Console", showBackButton: false, hasAccess: true });
       this._initMockShellContainer();
       this._installAuthInterceptor();
 

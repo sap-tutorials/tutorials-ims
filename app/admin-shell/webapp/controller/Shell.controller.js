@@ -70,6 +70,7 @@ sap.ui.define([
     channelTopicMap: "channelTopicMap",
     channelSubmissions: "channelSubmissions",
     semaphoreConfig: "semaphoreConfig",
+    abapWorkspaceConfig: "abapWorkspaceConfig",
     health: "health",
     quarantineEvents: "quarantineEvents",
     sageReleases: "sageReleases"
@@ -138,6 +139,7 @@ sap.ui.define([
     channelTopicMap: "Channel Topic Map",
     channelSubmissions: "Channel Submissions",
     semaphoreConfig: "Semaphore Config",
+    abapWorkspaceConfig: "ABAP Sandbox Config",
     quarantineEvents: "Quarantined Tutorials",
     sageReleases: "SAGE Releases"
   };
@@ -154,6 +156,7 @@ sap.ui.define([
       this.getView().setModel(oViewModel, "viewModel");
 
       oComponent.getRouter().attachRouteMatched(this._onRouteMatched, this);
+      this._attachNavRoleSync(oComponent);
       this._attachHashChangeDetection();
       this._loadUserProfile();
       this._loadVersion();
@@ -352,6 +355,7 @@ sap.ui.define([
 
     _onGlobalKeydown: function (e) {
       // Ctrl+K / Cmd+K opens the page search from anywhere in the shell.
+      if (this._sResolvedRole === "anonymous") return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         this._openPageSearch(this.byId("pageSearchBtn"));
@@ -538,7 +542,25 @@ sap.ui.define([
       oViewModel.setProperty("/envState", mState[env.id] || "Warning");
     },
 
+    // Re-apply role filtering if navigation.json finishes loading after /auth/user
+    // has already resolved — prevents the async JSON load from repopulating
+    // unfiltered admin links for non-admins or author-only accounts.
+    _attachNavRoleSync: function (oComponent) {
+      var oNavModel = oComponent.getModel("nav");
+      if (!oNavModel) return;
+      oNavModel.attachRequestCompleted(function () {
+        if (!this._sResolvedRole) return;
+        if (this._sResolvedRole === "anonymous") {
+          oNavModel.setProperty("/groups", []);
+          return;
+        }
+        this._publishRoleGlobals(this._sResolvedRole);
+        this._filterNavigationByRole(this._sResolvedRole);
+      }.bind(this));
+    },
+
     _applyRole: function (role) {
+      this._sResolvedRole = role;
       var oI18n = this.getView().getModel("i18n").getResourceBundle();
       var oViewModel = this.getView().getModel("viewModel");
       oViewModel.setProperty("/consoleTitle", oI18n.getText("consoleTitle." + role));
@@ -553,13 +575,21 @@ sap.ui.define([
       this._publishRoleGlobals(role);
 
       if (role === "anonymous") {
-        // NoAccess route — added in Task 13. Until then, navigate may no-op silently.
+        // Hide admin shell chrome and clear nav links so non-admins see a clean
+        // friendly error screen without broken sidebar links or admin actions.
+        oViewModel.setProperty("/hasAccess", false);
+        oViewModel.setProperty("/sideExpanded", false);
+        var oNavModel = this.getOwnerComponent().getModel("nav");
+        if (oNavModel) {
+          oNavModel.setProperty("/groups", []);
+        }
         var oRouter = this.getOwnerComponent().getRouter();
         if (oRouter.getRoute("noAccess")) {
-          oRouter.navTo("noAccess");
+          oRouter.navTo("noAccess", {}, true);
         }
         return;
       }
+      oViewModel.setProperty("/hasAccess", true);
       this._filterNavigationByRole(role);
     },
 
@@ -674,6 +704,13 @@ sap.ui.define([
 
     _onRouteMatched: function (oEvent) {
       var sRouteName = oEvent.getParameter("name");
+      if (this._sResolvedRole === "anonymous" && sRouteName !== "noAccess") {
+        var oRouter = this.getOwnerComponent().getRouter();
+        if (oRouter.getRoute("noAccess")) {
+          oRouter.navTo("noAccess", {}, true);
+        }
+        return;
+      }
       var oNavModel = this.getOwnerComponent().getModel("nav");
 
       var sNavKey = sRouteName;

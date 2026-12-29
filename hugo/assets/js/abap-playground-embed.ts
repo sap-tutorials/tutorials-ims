@@ -35,11 +35,11 @@ let loadedWasm: WasmApi | null = null;
 function loadAbapWasm(): Promise<WasmApi> {
   if (!wasmPromise) {
     wasmPromise = (async () => {
-      const wasmJsUrl = '/vendor/abap-wasm/abap_cloud_wasm.js';
+      const wasmJsUrl = new URL('/vendor/abap-wasm/abap_cloud_wasm.js', window.location.origin).href;
       const wasmBinUrl = '/vendor/abap-wasm/abap_cloud_wasm_bg.wasm';
-      // Dynamic import bypasses esbuild bundling so WASM stays 100% lazy!
-      const dynImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
-      const mod = await dynImport(wasmJsUrl);
+      // Runtime URL prevents esbuild from bundling the WASM glue (stays 100% lazy)
+      // while avoiding dynamic Function-constructor evaluation blocked by strict CSP (`script-src 'self' 'wasm-unsafe-eval'`).
+      const mod: any = await import(/* @vite-ignore */ wasmJsUrl);
       await mod.default(wasmBinUrl);
       loadedWasm = mod as WasmApi;
       return loadedWasm;

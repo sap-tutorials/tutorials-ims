@@ -343,7 +343,15 @@ const appServers = Object.entries(APP_MOUNTS).map(([prefix, dir]) => ({
 function adminAppsHandler(req, res, next) {
   if (!isLocal) return next()
   for (const { prefix, serve } of appServers) {
-    if (req.url === prefix || req.url.startsWith(prefix + '/')) {
+    if (req.url === prefix || req.url.startsWith(prefix + '?')) {
+      // Redirect bare mount path to trailing slash so relative UI5 resource roots
+      // ("./") resolve under /admin-ui/ rather than /. Matches production serve-static.
+      const query = req.url.slice(prefix.length)
+      res.writeHead(301, { Location: prefix + '/' + query })
+      res.end()
+      return
+    }
+    if (req.url.startsWith(prefix + '/')) {
       const originalUrl = req.url
       req.url = req.url.slice(prefix.length) || '/'
       serve(req, res, () => { req.url = originalUrl; next() })
