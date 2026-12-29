@@ -20,6 +20,7 @@
           id="sideNavToggleBtn"
           icon="sap-icon://menu2"
           type="Transparent"
+          visible="{viewModel>/hasAccess}"
           press=".onToggleSideNav" />
         <Title text="{viewModel>/consoleTitle}" level="H5">
           <layoutData>
@@ -44,6 +45,7 @@
           icon="sap-icon://search"
           type="Transparent"
           tooltip="{i18n>pageSearch.tooltip}"
+          visible="{viewModel>/hasAccess}"
           press=".onOpenPageSearch" />
         <SegmentedButton
           id="themeSwitch"
@@ -61,6 +63,7 @@
           icon="sap-icon://da"
           type="Transparent"
           tooltip="Joule"
+          visible="{viewModel>/hasAccess}"
           press=".onJoulePress" />
         <Button
           id="helpBtn"
@@ -73,6 +76,7 @@
           icon="sap-icon://bell"
           type="Transparent"
           tooltip="Notifications"
+          visible="{viewModel>/hasAccess}"
           press=".onNotificationsPress" />
         <ToolbarSeparator />
         <Avatar
@@ -87,7 +91,7 @@
     </tnt:header>
 
     <tnt:sideContent>
-      <tnt:SideNavigation id="sideNav" selectedKey="{nav>/selectedNavKey}" itemSelect=".onNavItemSelect">
+      <tnt:SideNavigation id="sideNav" selectedKey="{nav>/selectedNavKey}" visible="{viewModel>/hasAccess}" itemSelect=".onNavItemSelect">
         <tnt:NavigationList items="{nav>/groups}">
           <tnt:NavigationListItem
               text="{nav>title}"
