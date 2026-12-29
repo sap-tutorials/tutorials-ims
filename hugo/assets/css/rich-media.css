@@ -255,18 +255,113 @@ table.sticky thead th { position: sticky; top: 0; background: var(--sapBackgroun
   color: var(--sapTextColor, #1d2d3e);
   font-weight: 600;
 }
+.tut-abap-pg__editor-wrap {
+  position: relative;
+  background: var(--tut-pg-editor-bg, var(--sapField_Background, #ffffff));
+  overflow: hidden;
+  /* Morning Horizon (Light) ABAP / CDS semantic token palette — WCAG AA */
+  --tut-pg-tok-keyword: #0057d2;
+  --tut-pg-tok-type: #00707a;
+  --tut-pg-tok-definition: #795e26;
+  --tut-pg-tok-function: #795e26;
+  --tut-pg-tok-variable: #1d2d3e;
+  --tut-pg-tok-variable-special: #8b1d8b;
+  --tut-pg-tok-string: #a31515;
+  --tut-pg-tok-number: #098658;
+  --tut-pg-tok-comment: #2b7a2b;
+  --tut-pg-tok-annotation: #b25000;
+  --tut-pg-tok-enum: #0064d9;
+  --tut-pg-tok-operator: #32363a;
+  --tut-pg-selection: rgba(0, 112, 242, 0.2);
+}
+[data-theme="dark"] .tut-abap-pg__editor-wrap,
+html.dark .tut-abap-pg__editor-wrap {
+  background: var(--tut-pg-editor-bg, #12171c);
+  /* Evening Horizon (Dark) ABAP / CDS semantic token palette */
+  --tut-pg-tok-keyword: #4db1ff;
+  --tut-pg-tok-type: #4ec9b0;
+  --tut-pg-tok-definition: #dcdcaa;
+  --tut-pg-tok-function: #dcdcaa;
+  --tut-pg-tok-variable: #eaecee;
+  --tut-pg-tok-variable-special: #d68fd6;
+  --tut-pg-tok-string: #ce9178;
+  --tut-pg-tok-number: #b5cea8;
+  --tut-pg-tok-comment: #6a9955;
+  --tut-pg-tok-annotation: #ffb938;
+  --tut-pg-tok-enum: #4fc1ff;
+  --tut-pg-tok-operator: #d4d4d4;
+  --tut-pg-selection: rgba(77, 177, 255, 0.28);
+}
+.tut-abap-pg__highlight,
 .tut-abap-pg__editor {
   display: block;
   width: 100%;
   box-sizing: border-box;
   border: none;
+  margin: 0;
   padding: 0.75rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.8125rem;
   line-height: 1.5;
-  background: var(--sapField_Background, #ffffff);
-  color: var(--sapTextColor, #1d2d3e);
+  letter-spacing: 0;
+  tab-size: 2;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tut-abap-pg__highlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--tut-pg-tok-variable);
+}
+.tut-abap-pg__highlight code {
+  display: block;
+  font: inherit;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  border: none;
+}
+.tut-abap-pg__highlight .tok-keyword { color: var(--tut-pg-tok-keyword); }
+.tut-abap-pg__highlight .tok-type { color: var(--tut-pg-tok-type); }
+.tut-abap-pg__highlight .tok-definition { color: var(--tut-pg-tok-definition); }
+.tut-abap-pg__highlight .tok-function { color: var(--tut-pg-tok-function); }
+.tut-abap-pg__highlight .tok-variable { color: var(--tut-pg-tok-variable); }
+.tut-abap-pg__highlight .tok-variable_special { color: var(--tut-pg-tok-variable-special); }
+.tut-abap-pg__highlight .tok-string { color: var(--tut-pg-tok-string); }
+.tut-abap-pg__highlight .tok-number { color: var(--tut-pg-tok-number); }
+.tut-abap-pg__highlight .tok-comment,
+.tut-abap-pg__highlight .tok-doc_comment { color: var(--tut-pg-tok-comment); font-style: italic; }
+.tut-abap-pg__highlight .tok-annotation { color: var(--tut-pg-tok-annotation); }
+.tut-abap-pg__highlight .tok-enum { color: var(--tut-pg-tok-enum); }
+.tut-abap-pg__highlight .tok-operator { color: var(--tut-pg-tok-operator); }
+.tut-abap-pg__editor {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--sapTextColor, #1d2d3e);
+  overflow: auto;
   resize: vertical;
+  outline: none;
+}
+[data-theme="dark"] .tut-abap-pg__editor,
+html.dark .tut-abap-pg__editor {
+  caret-color: #eaecee;
+}
+.tut-abap-pg__editor::selection {
+  background: var(--tut-pg-selection);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.tut-abap-pg__editor:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sapContent_FocusColor, #0070f2);
 }
 .tut-abap-pg__output {
   border-top: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
