@@ -1,10 +1,20 @@
 import type { SourceFile } from '../types/playground';
 
+export const MAX_SAFE_SHARE_URL_LEN = 8000;
+
 interface SharedPayloadV1 {
   v: 1;
   title?: string;
   active?: string;
   files: SourceFile[];
+}
+
+export interface ShareUrlGuardResult {
+  hash: string;
+  fullUrl: string;
+  length: number;
+  exceedsSafeLimit: boolean;
+  warning?: string;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -44,6 +54,27 @@ export async function encodeWorkspaceToHash(
   }
 
   return `ws=u.${bytesToBase64Url(rawBytes)}`;
+}
+
+export async function encodeWorkspaceToShareUrl(
+  files: SourceFile[],
+  activeFile?: string,
+  title?: string,
+  baseUrl = ''
+): Promise<ShareUrlGuardResult> {
+  const hash = await encodeWorkspaceToHash(files, activeFile, title);
+  const fullUrl = `${baseUrl}#${hash}`;
+  const length = fullUrl.length;
+  const exceedsSafeLimit = length > MAX_SAFE_SHARE_URL_LEN;
+  return {
+    hash,
+    fullUrl,
+    length,
+    exceedsSafeLimit,
+    warning: exceedsSafeLimit
+      ? `Share URL is ${length.toLocaleString()} chars (exceeds safe ${MAX_SAFE_SHARE_URL_LEN.toLocaleString()}-char limit). Some browsers/chats may truncate it — consider exporting as abapGit .zip instead.`
+      : undefined,
+  };
 }
 
 export async function decodeWorkspaceFromHash(

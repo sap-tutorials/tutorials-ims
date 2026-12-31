@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorState, RangeSet, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
@@ -30,12 +30,18 @@ import {
   startCompletion,
   type CompletionContext,
 } from '@codemirror/autocomplete';
-import { bracketMatching } from '@codemirror/language';
+import {
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  foldService,
+} from '@codemirror/language';
 import { linter, lintGutter, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
-import { searchKeymap } from '@codemirror/search';
+import { searchKeymap, selectNextOccurrence } from '@codemirror/search';
+import { computeAbapCdsFoldRange } from '../lib/ide-helpers';
 import { wasmClient } from '../lib/wasm-client';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
-import type { SignatureHelp } from '../types/playground';
+import type { CloudDiagnostic, SignatureHelp } from '../types/playground';
 
 const setHighlightEffect = StateEffect.define<DecorationSet>();
 const setBreakpointsEffect = StateEffect.define<RangeSet<GutterMarker>>();
@@ -118,6 +124,20 @@ const signatureTooltipField = StateField.define<Tooltip | null>({
     return val;
   },
   provide: (f) => showTooltip.from(f),
+});
+
+const abapCdsFoldExt = foldService.of((state, lineStart) => {
+  const lineObj = state.doc.lineAt(lineStart);
+  const lines: string[] = [];
+  for (let i = 1; i <= state.doc.lines; i++) {
+    lines.push(state.doc.line(i).text);
+  }
+  const range = computeAbapCdsFoldRange(lines, lineObj.number - 1);
+  if (!range) return null;
+  const fromLineObj = state.doc.line(range.fromLine + 1);
+  const toLineObj = state.doc.line(range.toLine + 1);
+  if (toLineObj.to <= fromLineObj.to) return null;
+  return { from: fromLineObj.to, to: toLineObj.to };
 });
 
 function escapeHtml(s: string): string {
@@ -207,10 +227,17 @@ export function CodeMirrorPane() {
   const suppressSyncRef = useRef(false);
   const highlightSeqRef = useRef(0);
   const sigHelpSeqRef = useRef(0);
+  const symbolsSeqRef = useRef(0);
+
+  const [cursorLine, setCursorLine] = useState(1);
+  const [cursorOffset, setCursorOffset] = useState(0);
+  const [symbolMenuOpen, setSymbolMenuOpen] = useState(false);
 
   const files = usePlaygroundStore((s) => s.files);
   const openTabs = usePlaygroundStore((s) => s.openTabs);
   const activeFile = usePlaygroundStore((s) => s.activeFile);
+  const activeFileSymbols = usePlaygroundStore((s) => s.activeFileSymbols);
+  const diagnostics = usePlaygroundStore((s) => s.diagnostics);
   const breakpoints = usePlaygroundStore((s) => s.breakpoints);
   const debugTrace = usePlaygroundStore((s) => s.debugTrace);
   const debugStepIdx = usePlaygroundStore((s) => s.debugStepIdx);
@@ -219,6 +246,9 @@ export function CodeMirrorPane() {
   const selectFile = usePlaygroundStore((s) => s.selectFile);
   const closeTab = usePlaygroundStore((s) => s.closeTab);
   const importFiles = usePlaygroundStore((s) => s.importFiles);
+  const importZipArchive = usePlaygroundStore((s) => s.importZipArchive);
+  const jumpToLocation = usePlaygroundStore((s) => s.jumpToLocation);
+  const setActiveFileSymbols = usePlaygroundStore((s) => s.setActiveFileSymbols);
   const clearPendingCursorTarget = usePlaygroundStore((s) => s.clearPendingCursorTarget);
 
   const refreshHighlight = async (view: EditorView, fileName: string) => {
@@ -236,6 +266,18 @@ export function CodeMirrorPane() {
       view.dispatch({ effects: setHighlightEffect.of(Decoration.set(ranges, true)) });
     } catch {
       // Ignore cancelled highlight pass
+    }
+  };
+
+  const refreshSymbols = async (fileName: string, content: string) => {
+    const seq = ++symbolsSeqRef.current;
+    const st = usePlaygroundStore.getState();
+    try {
+      const { data } = await wasmClient.documentSymbols(st.files, fileName, content);
+      if (seq !== symbolsSeqRef.current) return;
+      setActiveFileSymbols(data.symbols || []);
+    } catch {
+      // Ignore cancelled symbols pass
     }
   };
 
@@ -294,6 +336,35 @@ export function CodeMirrorPane() {
     } catch {
       st.setToastMessage('Find References is unavailable in the current WASM bundle.');
     }
+  };
+
+  const findQuickFixAtCursor = (
+    fileName: string,
+    line: number,
+    offset: number,
+    diags: CloudDiagnostic[]
+  ): CloudDiagnostic | null => {
+    const withFix = diags.filter((d) => d.loc.file === fileName && Boolean(d.quickFix));
+    const exact = withFix.find(
+      (d) => offset >= d.loc.startUtf16 && offset <= Math.max(d.loc.endUtf16, d.loc.startUtf16 + 1)
+    );
+    if (exact) return exact;
+    return withFix.find((d) => d.loc.line === line) || null;
+  };
+
+  const applyDiagnosticQuickFix = (diag: CloudDiagnostic) => {
+    const view = viewRef.current;
+    const qf = diag.quickFix;
+    if (!view || !qf) return;
+    const len = view.state.doc.length;
+    view.dispatch({
+      changes: {
+        from: Math.max(0, Math.min(len, qf.startUtf16)),
+        to: Math.max(0, Math.min(len, qf.endUtf16)),
+        insert: qf.replacement,
+      },
+    });
+    view.focus();
   };
 
   // Mount CodeMirror 6 once
@@ -428,9 +499,15 @@ export function CodeMirrorPane() {
       state: EditorState.create({
         doc: initialDoc,
         extensions: [
+          EditorState.allowMultipleSelections.of(true),
           breakpointField,
           bpGutter,
           lineNumbers(),
+          foldGutter({
+            openText: '▾',
+            closedText: '▸',
+          }),
+          abapCdsFoldExt,
           highlightActiveLineGutter(),
           highlightActiveLine(),
           history(),
@@ -462,6 +539,39 @@ export function CodeMirrorPane() {
             defaultKeymap: true,
           }),
           keymap.of([
+            {
+              key: 'Mod-d',
+              run: selectNextOccurrence,
+              preventDefault: true,
+            },
+            {
+              key: 'Mod-Shift-f',
+              run: () => {
+                usePlaygroundStore.getState().setWorkspaceSearchOpen(true);
+                return true;
+              },
+            },
+            {
+              key: 'Mod-.',
+              run: (v) => {
+                const st = usePlaygroundStore.getState();
+                const pos = v.state.selection.main.head;
+                const ln = v.state.doc.lineAt(pos).number;
+                const diag = findQuickFixAtCursor(st.activeFile, ln, pos, st.diagnostics);
+                if (diag?.quickFix) {
+                  const len = v.state.doc.length;
+                  v.dispatch({
+                    changes: {
+                      from: Math.max(0, Math.min(len, diag.quickFix.startUtf16)),
+                      to: Math.max(0, Math.min(len, diag.quickFix.endUtf16)),
+                      insert: diag.quickFix.replacement,
+                    },
+                  });
+                  return true;
+                }
+                return false;
+              },
+            },
             {
               key: 'F12',
               run: (v) => {
@@ -560,6 +670,7 @@ export function CodeMirrorPane() {
                 return true;
               },
             },
+            ...foldKeymap,
             ...closeBracketsKeymap,
             ...completionKeymap,
             ...defaultKeymap,
@@ -573,6 +684,7 @@ export function CodeMirrorPane() {
               const txt = u.state.doc.toString();
               st.updateFileContent(st.activeFile, txt);
               void refreshHighlight(u.view, st.activeFile);
+              void refreshSymbols(st.activeFile, txt);
 
               const head = u.state.selection.main.head;
               const two = u.state.sliceDoc(Math.max(0, head - 2), head);
@@ -580,6 +692,12 @@ export function CodeMirrorPane() {
               if (two === '->' || two === '=>' || /[A-Za-z0-9_>]-$/.test(three)) {
                 setTimeout(() => startCompletion(u.view), 10);
               }
+            }
+            if (u.selectionSet || u.docChanged) {
+              const head = u.state.selection.main.head;
+              const ln = u.state.doc.lineAt(head).number;
+              setCursorLine(ln);
+              setCursorOffset(head);
             }
             if ((u.docChanged || u.selectionSet) && !suppressSyncRef.current) {
               void refreshSignatureHelp(u.view);
@@ -592,6 +710,7 @@ export function CodeMirrorPane() {
 
     viewRef.current = view;
     void refreshHighlight(view, initialState.activeFile);
+    void refreshSymbols(initialState.activeFile, initialDoc);
 
     return () => {
       view.destroy();
@@ -622,10 +741,14 @@ export function CodeMirrorPane() {
         selection: { anchor: targetPos },
         effects: EditorView.scrollIntoView(targetPos, { y: 'center' }),
       });
+      setCursorLine(lineNo);
+      setCursorOffset(targetPos);
       view.focus();
       clearPendingCursorTarget();
     }
+    setSymbolMenuOpen(false);
     void refreshHighlight(view, activeFile);
+    void refreshSymbols(activeFile, activeContent);
   }, [activeFile, activeContent, pendingCursorTarget, clearPendingCursorTarget]);
 
   // Sync breakpoint dots & active debugger line into CodeMirror
@@ -656,16 +779,39 @@ export function CodeMirrorPane() {
     view.dispatch({ effects });
   }, [activeFile, activeContent, breakpoints, debugTrace, debugStepIdx]);
 
-  // Drag-and-drop file import onto editor pane
+  // Compute current breadcrumb symbol based on cursor line
+  const activeSymbol = useMemo(() => {
+    let best = null;
+    for (const sym of activeFileSymbols) {
+      if (sym.line <= cursorLine) best = sym;
+      else break;
+    }
+    return best;
+  }, [activeFileSymbols, cursorLine]);
+
+  // Compute active Quick Fix at cursor
+  const cursorQuickFixDiag = useMemo(
+    () => findQuickFixAtCursor(activeFile, cursorLine, cursorOffset, diagnostics),
+    [activeFile, cursorLine, cursorOffset, diagnostics]
+  );
+
+  // Drag-and-drop file import (supports abapGit `.zip` + all 13 AFF file types!)
   const onDropFiles = async (e: React.DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
     e.preventDefault();
     const dropped = [];
     for (const file of Array.from(e.dataTransfer.files)) {
-      const content = await file.text();
-      dropped.push({ name: file.name, content });
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await importZipArchive(bytes, file.name);
+      } else {
+        const content = await file.text();
+        dropped.push({ name: file.name, content });
+      }
     }
-    importFiles(dropped);
+    if (dropped.length > 0) {
+      importFiles(dropped);
+    }
   };
 
   return (
@@ -680,9 +826,16 @@ export function CodeMirrorPane() {
           <div
             key={tabName}
             role="tab"
+            tabIndex={0}
             aria-selected={tabName === activeFile}
             className={`ide-file-tab ${tabName === activeFile ? 'active' : ''}`}
             onClick={() => selectFile(tabName)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                selectFile(tabName);
+              }
+            }}
             data-testid={`editor-tab-${tabName}`}
           >
             <span>{tabName}</span>
@@ -701,6 +854,77 @@ export function CodeMirrorPane() {
             )}
           </div>
         ))}
+      </div>
+
+      {/* Compact Breadcrumb Bar + Floating Quick-Fix Lightbulb */}
+      <div className="ide-breadcrumbs" data-testid="editor-breadcrumbs">
+        <div className="ide-breadcrumb-trail">
+          <span className="ide-bc-crumb">$TMP</span>
+          <span className="ide-bc-sep" aria-hidden="true">
+            ›
+          </span>
+          <span className="ide-bc-crumb ide-bc-file">{activeFile}</span>
+          {activeSymbol && (
+            <>
+              <span className="ide-bc-sep" aria-hidden="true">
+                ›
+              </span>
+              {activeSymbol.containerName && (
+                <>
+                  <span className="ide-bc-crumb">{activeSymbol.containerName}</span>
+                  <span className="ide-bc-sep" aria-hidden="true">
+                    ›
+                  </span>
+                </>
+              )}
+              <button
+                type="button"
+                className="ide-bc-symbol-btn"
+                onClick={() => setSymbolMenuOpen((v) => !v)}
+                aria-expanded={symbolMenuOpen}
+                data-testid="breadcrumb-symbol-btn"
+              >
+                {activeSymbol.name} ▾
+              </button>
+            </>
+          )}
+          <span className="ide-bc-line">Ln {cursorLine}</span>
+        </div>
+
+        {cursorQuickFixDiag?.quickFix && (
+          <button
+            type="button"
+            className="ide-quickfix-bulb"
+            title="Apply Quick Fix (Ctrl/Cmd + .)"
+            onClick={() => applyDiagnosticQuickFix(cursorQuickFixDiag)}
+            data-testid="editor-quickfix-bulb"
+          >
+            💡 Quick Fix: {cursorQuickFixDiag.quickFix.title}
+          </button>
+        )}
+
+        {symbolMenuOpen && activeFileSymbols.length > 0 && (
+          <div className="ide-bc-dropdown" role="menu">
+            {activeFileSymbols.map((sym, idx) => (
+              <button
+                key={`${sym.name}:${sym.line}:${idx}`}
+                type="button"
+                role="menuitem"
+                className="ide-bc-dropdown-item"
+                onClick={() => {
+                  setSymbolMenuOpen(false);
+                  jumpToLocation(activeFile, sym.line, sym.column);
+                }}
+              >
+                <span className="ide-tree-badge">{sym.kind.slice(0, 3).toUpperCase()}</span>
+                <span>{sym.containerName ? `${sym.containerName} → ${sym.name}` : sym.name}</span>
+                <span style={{ marginLeft: 'auto', color: 'var(--ide-muted)', fontSize: 11 }}>
+                  :{sym.line}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div ref={hostRef} className="ide-cm-host" data-testid="codemirror-host" />

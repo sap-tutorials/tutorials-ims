@@ -188,7 +188,7 @@ Repeat the block for `/mcp/homepage` and `/mcp/graph` as needed.
 
 ## ABAP Cloud Playground CLI (`abap-cloud`)
 
-If you want ABAP Cloud Clean Core linting, formatting, ABAP Unit testing, CDS SQL compilation, or local MCP hosting directly from your terminal or CI pipeline, download the prebuilt pure-Rust **`abap-cloud`** binary from [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases/tag/abap-cloud-cli/v0.1.0) (`abap-cloud-linux-x64-musl`, `abap-cloud-darwin-arm64`, `abap-cloud-win32-x64.exe`, plus `SHA256SUMS.txt`).
+If you want ABAP Cloud Clean Core linting, formatting, ABAP Unit testing, CDS SQL compilation, or local MCP hosting directly from your terminal or CI pipeline, download the prebuilt pure-Rust **`abap-cloud`** binary from [`sap-tutorials/abap-cloud-rs` releases](https://github.com/sap-tutorials/abap-cloud-rs/releases/tag/abap-cloud-cli/v0.4.0) (`abap-cloud-linux-x64-musl`, `abap-cloud-darwin-arm64`, `abap-cloud-win32-x64.exe`, plus `SHA256SUMS.txt`).
 
 By default `abap-cloud` runs the embedded pure-Rust engine locally (instant startup, offline, zero rate limits, automatic per-file static linting on repositories > 20 files), or pass `--remote` to execute against `<base>/mcp/abap` or a local MCP server:
 

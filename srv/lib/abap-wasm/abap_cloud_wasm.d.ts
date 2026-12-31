@@ -1,6 +1,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function applyQuickFixesJson(req_json: string): string;
+
 export function checkWorkspaceJson(req_json: string): string;
 
 export function compileDeltaSqlJson(req_json: string): string;
@@ -35,8 +37,14 @@ export function hoverAtJson(req_json: string): string;
 
 export function invokeScriptJson(req_json: string): string;
 
+export function listObjectTypesJson(): string;
+
 export function previewEntityJson(req_json: string): string;
 
 export function runWorkspaceJson(req_json: string): string;
 
+export function scaffoldObjectJson(req_json: string): string;
+
 export function signatureHelpAtJson(req_json: string): string;
+
+export function validateObjectCreationJson(req_json: string): string;
