@@ -19,6 +19,10 @@ export function disposeProgramJson(req_json: string): string;
 
 export function expandScratchpadJson(req_json: string): string;
 
+export function findDefinitionAtJson(req_json: string): string;
+
+export function findReferencesAtJson(req_json: string): string;
+
 export function formatSourceJson(req_json: string): string;
 
 export function handleHttpJson(req_json: string): string;
@@ -34,3 +38,5 @@ export function invokeScriptJson(req_json: string): string;
 export function previewEntityJson(req_json: string): string;
 
 export function runWorkspaceJson(req_json: string): string;
+
+export function signatureHelpAtJson(req_json: string): string;

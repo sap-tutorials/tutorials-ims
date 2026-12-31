@@ -1,4 +1,7 @@
-import init, {
+import init, * as wasmPkg from '../wasm-pkg/abap_cloud_wasm.js';
+import wasmUrl from '../wasm-pkg/abap_cloud_wasm_bg.wasm?url';
+
+const {
   checkWorkspaceJson,
   runWorkspaceJson,
   debugWorkspaceJson,
@@ -13,8 +16,14 @@ import init, {
   handleHttpJson,
   handleOdataJson,
   disposeProgramJson,
-} from '../wasm-pkg/abap_cloud_wasm.js';
-import wasmUrl from '../wasm-pkg/abap_cloud_wasm_bg.wasm?url';
+} = wasmPkg;
+
+type WasmJsonFn = (reqJson: string) => string;
+
+function getOptionalWasmFn(name: string): WasmJsonFn | null {
+  const candidate = (wasmPkg as unknown as Record<string, unknown>)[name];
+  return typeof candidate === 'function' ? (candidate as WasmJsonFn) : null;
+}
 
 let initPromise: Promise<unknown> | null = null;
 /**
@@ -90,6 +99,21 @@ self.onmessage = async (ev: MessageEvent<{ id: number; action: string; payload: 
       case 'hover':
         rawJson = hoverAtJson(JSON.stringify(obj));
         break;
+      case 'findDefinition': {
+        const fn = getOptionalWasmFn('findDefinitionAtJson');
+        rawJson = fn ? fn(JSON.stringify(obj)) : JSON.stringify({ definition: null });
+        break;
+      }
+      case 'findReferences': {
+        const fn = getOptionalWasmFn('findReferencesAtJson');
+        rawJson = fn ? fn(JSON.stringify(obj)) : JSON.stringify({ references: [] });
+        break;
+      }
+      case 'signatureHelp': {
+        const fn = getOptionalWasmFn('signatureHelpAtJson');
+        rawJson = fn ? fn(JSON.stringify(obj)) : JSON.stringify({ signatureHelp: null });
+        break;
+      }
       case 'expand':
         rawJson = expandScratchpadJson(JSON.stringify(obj));
         break;

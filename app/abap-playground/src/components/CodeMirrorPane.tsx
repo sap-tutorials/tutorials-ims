@@ -12,6 +12,8 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   drawSelection,
+  showTooltip,
+  type Tooltip,
 } from '@codemirror/view';
 import {
   defaultKeymap,
@@ -33,10 +35,12 @@ import { linter, lintGutter, type Diagnostic as CmDiagnostic } from '@codemirror
 import { searchKeymap } from '@codemirror/search';
 import { wasmClient } from '../lib/wasm-client';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
+import type { SignatureHelp } from '../types/playground';
 
 const setHighlightEffect = StateEffect.define<DecorationSet>();
 const setBreakpointsEffect = StateEffect.define<RangeSet<GutterMarker>>();
 const setDebugLineEffect = StateEffect.define<number | null>();
+const setSignatureTooltipEffect = StateEffect.define<Tooltip | null>();
 
 const markCache = new Map<string, Decoration>();
 function markForKind(kind: string): Decoration {
@@ -102,8 +106,99 @@ const debugActiveLineField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+const signatureTooltipField = StateField.define<Tooltip | null>({
+  create: () => null,
+  update(val, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setSignatureTooltipEffect)) return e.value;
+    }
+    if (val && tr.docChanged) {
+      return { ...val, pos: tr.changes.mapPos(val.pos) };
+    }
+    return val;
+  },
+  provide: (f) => showTooltip.from(f),
+});
+
 function escapeHtml(s: string): string {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function posToLineCol(view: EditorView, pos: number): { line: number; column: number } {
+  const clamped = Math.max(0, Math.min(view.state.doc.length, pos));
+  const ln = view.state.doc.lineAt(clamped);
+  return { line: ln.number, column: clamped - ln.from + 1 };
+}
+
+function hasUnclosedCallParen(view: EditorView, pos: number): boolean {
+  const start = Math.max(0, pos - 2000);
+  const slice = view.state.sliceDoc(start, pos);
+  let depth = 0;
+  for (let i = slice.length - 1; i >= 0; i--) {
+    const ch = slice[i];
+    if (ch === ')') depth++;
+    else if (ch === '(') {
+      if (depth === 0) return true;
+      depth--;
+    } else if (ch === '.' && depth === 0) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function buildSignatureHelpTooltip(pos: number, sig: SignatureHelp): Tooltip {
+  return {
+    pos,
+    above: true,
+    strictSide: true,
+    create() {
+      const dom = document.createElement('div');
+      dom.className = 'abap-sig-card';
+
+      const nonRet = sig.parameters
+        .map((p, idx) => ({ p, idx }))
+        .filter(({ p }) => p.kind !== 'RETURNING');
+      const retEntry = sig.parameters
+        .map((p, idx) => ({ p, idx }))
+        .find(({ p }) => p.kind === 'RETURNING');
+
+      let html = `<div class="abap-sig-sig">`;
+      if (nonRet.length === 0) {
+        html += `<span class="abap-sig-name">${escapeHtml(sig.label)}</span>`;
+      } else {
+        const prefix = sig.label.includes('(')
+          ? sig.label.slice(0, sig.label.indexOf('('))
+          : sig.callableName;
+        html += `<span class="abap-sig-name">${escapeHtml(prefix)}</span>( `;
+        let lastKind = '';
+        nonRet.forEach(({ p, idx }, i) => {
+          if (p.kind !== lastKind) {
+            if (i > 0) html += ' ';
+            html += `<span class="abap-sig-kind">${escapeHtml(p.kind)}</span> `;
+            lastKind = p.kind;
+          } else {
+            html += ', ';
+          }
+          const activeCls = idx === sig.activeParameter ? ' abap-sig-param-active' : '';
+          const optTxt = p.optional ? ' OPTIONAL' : '';
+          html += `<span class="abap-sig-param${activeCls}">${escapeHtml(p.name)} TYPE ${escapeHtml(p.typeName)}${optTxt}</span>`;
+        });
+        html += ' )';
+        if (retEntry) {
+          const retCls = retEntry.idx === sig.activeParameter ? ' abap-sig-param-active' : '';
+          html += ` <span class="abap-sig-ret${retCls}">-&gt; ${escapeHtml(retEntry.p.typeName)}</span>`;
+        }
+      }
+      html += `</div>`;
+
+      if (sig.documentation) {
+        html += `<div class="abap-sig-doc">${escapeHtml(sig.documentation)}</div>`;
+      }
+      dom.innerHTML = html;
+      return { dom };
+    },
+  };
 }
 
 export function CodeMirrorPane() {
@@ -111,6 +206,7 @@ export function CodeMirrorPane() {
   const viewRef = useRef<EditorView | null>(null);
   const suppressSyncRef = useRef(false);
   const highlightSeqRef = useRef(0);
+  const sigHelpSeqRef = useRef(0);
 
   const files = usePlaygroundStore((s) => s.files);
   const openTabs = usePlaygroundStore((s) => s.openTabs);
@@ -118,10 +214,12 @@ export function CodeMirrorPane() {
   const breakpoints = usePlaygroundStore((s) => s.breakpoints);
   const debugTrace = usePlaygroundStore((s) => s.debugTrace);
   const debugStepIdx = usePlaygroundStore((s) => s.debugStepIdx);
+  const pendingCursorTarget = usePlaygroundStore((s) => s.pendingCursorTarget);
 
   const selectFile = usePlaygroundStore((s) => s.selectFile);
   const closeTab = usePlaygroundStore((s) => s.closeTab);
   const importFiles = usePlaygroundStore((s) => s.importFiles);
+  const clearPendingCursorTarget = usePlaygroundStore((s) => s.clearPendingCursorTarget);
 
   const refreshHighlight = async (view: EditorView, fileName: string) => {
     const seq = ++highlightSeqRef.current;
@@ -138,6 +236,63 @@ export function CodeMirrorPane() {
       view.dispatch({ effects: setHighlightEffect.of(Decoration.set(ranges, true)) });
     } catch {
       // Ignore cancelled highlight pass
+    }
+  };
+
+  const refreshSignatureHelp = async (view: EditorView, explicit = false) => {
+    const pos = view.state.selection.main.head;
+    if (!explicit && !hasUnclosedCallParen(view, pos)) {
+      if (view.state.field(signatureTooltipField) !== null) {
+        view.dispatch({ effects: setSignatureTooltipEffect.of(null) });
+      }
+      return;
+    }
+    const seq = ++sigHelpSeqRef.current;
+    try {
+      const st = usePlaygroundStore.getState();
+      const { line, column } = posToLineCol(view, pos);
+      const { data } = await wasmClient.signatureHelp(st.files, st.activeFile, line, column);
+      if (seq !== sigHelpSeqRef.current) return;
+      const sig = data?.signatureHelp ?? null;
+      const curPos = view.state.selection.main.head;
+      view.dispatch({
+        effects: setSignatureTooltipEffect.of(sig ? buildSignatureHelpTooltip(curPos, sig) : null),
+      });
+    } catch {
+      // Ignore cancelled signature-help pass
+    }
+  };
+
+  const triggerGoToDefinition = async (view: EditorView, posOverride?: number) => {
+    const pos = posOverride ?? view.state.selection.main.head;
+    const { line, column } = posToLineCol(view, pos);
+    const st = usePlaygroundStore.getState();
+    try {
+      const { data } = await wasmClient.findDefinition(st.files, st.activeFile, line, column);
+      const def = data?.definition;
+      if (def) {
+        st.jumpToLocation(def.file, def.line, def.column);
+      } else {
+        st.setToastMessage('No definition found at cursor.');
+      }
+    } catch {
+      st.setToastMessage('Go-to-Definition is unavailable in the current WASM bundle.');
+    }
+  };
+
+  const triggerFindReferences = async (view: EditorView) => {
+    const pos = view.state.selection.main.head;
+    const { line, column } = posToLineCol(view, pos);
+    const st = usePlaygroundStore.getState();
+    try {
+      const { data } = await wasmClient.findReferences(st.files, st.activeFile, line, column);
+      const refs = data?.references ?? [];
+      st.setReferences(refs, refs[0]?.symbol ?? null);
+      if (refs.length === 0) {
+        st.setToastMessage('No references found at cursor.');
+      }
+    } catch {
+      st.setToastMessage('Find References is unavailable in the current WASM bundle.');
     }
   };
 
@@ -285,14 +440,66 @@ export function CodeMirrorPane() {
           lintGutter(),
           semanticHighlightField,
           debugActiveLineField,
+          signatureTooltipField,
           linterExt,
           hoverExt,
+          EditorView.domEventHandlers({
+            mousedown(event, v) {
+              if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+                const pos = v.posAtCoords({ x: event.clientX, y: event.clientY });
+                if (pos !== null) {
+                  event.preventDefault();
+                  void triggerGoToDefinition(v, pos);
+                  return true;
+                }
+              }
+              return false;
+            },
+          }),
           autocompletion({
             override: [completionSource],
             activateOnTyping: true,
             defaultKeymap: true,
           }),
           keymap.of([
+            {
+              key: 'F12',
+              run: (v) => {
+                void triggerGoToDefinition(v);
+                return true;
+              },
+            },
+            {
+              key: 'F3',
+              run: (v) => {
+                void triggerGoToDefinition(v);
+                return true;
+              },
+            },
+            {
+              key: 'Shift-F12',
+              run: (v) => {
+                void triggerFindReferences(v);
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Shift-Space',
+              run: (v) => {
+                void refreshSignatureHelp(v, true);
+                return true;
+              },
+            },
+            {
+              key: 'Escape',
+              run: (v) => {
+                if (v.state.field(signatureTooltipField) !== null) {
+                  v.dispatch({ effects: setSignatureTooltipEffect.of(null) });
+                  return true;
+                }
+                return false;
+              },
+            },
             {
               key: 'F9',
               run: () => {
@@ -374,6 +581,9 @@ export function CodeMirrorPane() {
                 setTimeout(() => startCompletion(u.view), 10);
               }
             }
+            if ((u.docChanged || u.selectionSet) && !suppressSyncRef.current) {
+              void refreshSignatureHelp(u.view);
+            }
           }),
         ],
       }),
@@ -389,7 +599,7 @@ export function CodeMirrorPane() {
     };
   }, []);
 
-  // Sync external file switches / Pretty Printer updates into CodeMirror
+  // Sync external file switches / Pretty Printer updates / Go-to-Definition jumps into CodeMirror
   const activeContent = files.find((f) => f.name === activeFile)?.content ?? '';
   useEffect(() => {
     const view = viewRef.current;
@@ -398,11 +608,25 @@ export function CodeMirrorPane() {
       suppressSyncRef.current = true;
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: activeContent },
+        effects: setSignatureTooltipEffect.of(null),
       });
       suppressSyncRef.current = false;
     }
+    if (pendingCursorTarget && pendingCursorTarget.file === activeFile) {
+      const doc = view.state.doc;
+      const lineNo = Math.max(1, Math.min(doc.lines, pendingCursorTarget.line));
+      const lineObj = doc.line(lineNo);
+      const colOff = Math.max(0, Math.min(lineObj.length, pendingCursorTarget.column - 1));
+      const targetPos = lineObj.from + colOff;
+      view.dispatch({
+        selection: { anchor: targetPos },
+        effects: EditorView.scrollIntoView(targetPos, { y: 'center' }),
+      });
+      view.focus();
+      clearPendingCursorTarget();
+    }
     void refreshHighlight(view, activeFile);
-  }, [activeFile, activeContent]);
+  }, [activeFile, activeContent, pendingCursorTarget, clearPendingCursorTarget]);
 
   // Sync breakpoint dots & active debugger line into CodeMirror
   useEffect(() => {

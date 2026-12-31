@@ -3,12 +3,15 @@ import type {
   CompletionResponse,
   DataPreviewResult,
   DebugSessionTrace,
+  DefinitionLocation,
   ExecutionResult,
   HighlightSpan,
   HoverInfo,
   HttpInvokeResult,
   HttpRequestData,
   ODataServiceInfo,
+  ReferenceLocation,
+  SignatureHelp,
   SourceFile,
   TableDelta,
 } from '../types/playground';
@@ -111,6 +114,27 @@ export const wasmClient = {
     call<CompletionResponse>('complete', { files, activeFile, utf16Offset }),
   hover: (files: SourceFile[], activeFile: string, utf16Offset: number) =>
     call<{ hover: HoverInfo | null }>('hover', { files, activeFile, utf16Offset }),
+  findDefinition: (files: SourceFile[], fileName: string, line: number, column: number) =>
+    call<{ definition: DefinitionLocation | null }>('findDefinition', {
+      files,
+      activeFile: fileName,
+      line,
+      column,
+    }),
+  findReferences: (files: SourceFile[], fileName: string, line: number, column: number) =>
+    call<{ references: ReferenceLocation[] }>('findReferences', {
+      files,
+      activeFile: fileName,
+      line,
+      column,
+    }),
+  signatureHelp: (files: SourceFile[], fileName: string, line: number, column: number) =>
+    call<{ signatureHelp: SignatureHelp | null }>('signatureHelp', {
+      files,
+      activeFile: fileName,
+      line,
+      column,
+    }),
   expand: (snippet: string, className = 'zcl_playground_demo') =>
     call<{ className: string; source: string }>('expand', { snippet, className }),
   disasm: (files: SourceFile[]) =>

@@ -8,6 +8,7 @@ import type {
   HttpInvokeResult,
   ODataServiceInfo,
   OutputTabId,
+  ReferenceLocation,
   ServiceHistoryEntry,
   SourceFile,
 } from '../types/playground';
@@ -63,6 +64,11 @@ export interface PlaygroundState {
   previewResult: DataPreviewResult | null;
   previewError: string | null;
   disassembly: string;
+
+  // Navigation: Go-to-Definition (F12/F3) & Where-Used (Shift+F12)
+  references: ReferenceLocation[];
+  referencesSymbol: string | null;
+  pendingCursorTarget: { file: string; line: number; column: number; nonce: number } | null;
 
   // Debugger (`/h`)
   breakpoints: Record<string, number[]>;
@@ -159,7 +165,10 @@ export interface PlaygroundState {
   copyShareUrl: () => Promise<void>;
   exportAbapGitZip: () => void;
 
-  // UI Setters
+  // UI Setters & Navigation
+  setReferences: (refs: ReferenceLocation[], symbol?: string | null) => void;
+  jumpToLocation: (file: string, line: number, column: number) => void;
+  clearPendingCursorTarget: () => void;
   setExplorerOpen: (v: boolean) => void;
   setDockPosition: (pos: DockPosition) => void;
   setActiveOutputTab: (tab: OutputTabId) => void;
@@ -220,6 +229,7 @@ function parseRolesInput(raw: string): string[] {
 }
 
 let nextServiceHistoryId = 1;
+let nextCursorJumpNonce = 1;
 
 type StoreSetter = (
   partial: Partial<PlaygroundState> | ((s: PlaygroundState) => Partial<PlaygroundState>)
@@ -436,6 +446,10 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   previewResult: null,
   previewError: null,
   disassembly: '',
+
+  references: [],
+  referencesSymbol: null,
+  pendingCursorTarget: null,
 
   breakpoints: {},
   debugTrace: null,
@@ -788,6 +802,9 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       activeFile: active,
       modeBadge: computeModeLabel(active),
       debugTrace: null,
+      references: [],
+      referencesSymbol: null,
+      pendingCursorTarget: null,
       starterDialogOpen: false,
       dirtyTables: [],
       publishedProgramId: null,
@@ -1440,6 +1457,41 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     URL.revokeObjectURL(url);
     set({ toastMessage: 'Downloaded abapGit-compatible .zip archive!' });
   },
+
+  setReferences: (references, symbol = null) =>
+    set({
+      references,
+      referencesSymbol: symbol ?? references[0]?.symbol ?? null,
+      activeOutputTab: 'references',
+    }),
+
+  jumpToLocation: (file, line, column) => {
+    const s = get();
+    const matched = s.files.find((f) => f.name.toLowerCase() === file.toLowerCase());
+    if (!matched) {
+      set({
+        toastMessage: `External object ${file} is not an editable workspace tab (use Data Preview F8 for /DMO/* tables).`,
+      });
+      return;
+    }
+    const openTabs = s.openTabs.includes(matched.name)
+      ? s.openTabs
+      : [...s.openTabs, matched.name];
+    set({
+      activeFile: matched.name,
+      openTabs,
+      modeBadge: computeModeLabel(matched.name, s.execution?.mode),
+      pendingCursorTarget: {
+        file: matched.name,
+        line: Math.max(1, line),
+        column: Math.max(1, column),
+        nonce: nextCursorJumpNonce++,
+      },
+    });
+    scheduleDraftSave(get);
+  },
+
+  clearPendingCursorTarget: () => set({ pendingCursorTarget: null }),
 
   setExplorerOpen: (explorerOpen) => set({ explorerOpen }),
   setDockPosition: (dockPosition) => set({ dockPosition }),
