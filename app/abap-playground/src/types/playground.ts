@@ -165,6 +165,43 @@ export interface HoverInfo {
   fields?: Array<[string, string]>;
 }
 
+export interface DefinitionLocation {
+  file: string;
+  symbol: string;
+  kind: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  detail?: string;
+}
+
+export interface ReferenceLocation {
+  file: string;
+  symbol: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  linePreview: string;
+  isDefinition: boolean;
+}
+
+export interface SignatureParamInfo {
+  name: string;
+  kind: string;
+  typeName: string;
+  optional: boolean;
+}
+
+export interface SignatureHelp {
+  label: string;
+  callableName: string;
+  activeParameter: number;
+  parameters: SignatureParamInfo[];
+  documentation?: string;
+}
+
 export type StarterCategory =
   | 'Full-Stack RAP'
   | 'CDS & ABAP SQL'
@@ -345,5 +382,6 @@ export type OutputTabId =
   | 'preview'
   | 'unit'
   | 'problems'
+  | 'references'
   | 'disasm';
 export type DockPosition = 'right' | 'bottom';

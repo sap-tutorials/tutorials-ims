@@ -271,6 +271,9 @@ export function ShortcutsDialog() {
   const rows = [
     ['F9', 'Compile & Run ABAP Cloud Console'],
     ['F8', 'ADT Data Preview (or Continue when paused in Debugger)'],
+    ['F12 / F3 / Ctrl+Click', 'Go to Definition (Cross-File ABAP & CDS Navigation)'],
+    ['Shift + F12', 'Find All References / Where-Used'],
+    ['Ctrl / Cmd + Shift + Space', 'Show Call Signature Help'],
     ['Shift + F1', 'ABAP & CDS Pretty Printer (Uppercase Keywords & Indent)'],
     ['Ctrl / Cmd + Space', 'Trigger Context-Aware Code Completion'],
     ['Ctrl / Cmd + K', 'Open Command Palette'],

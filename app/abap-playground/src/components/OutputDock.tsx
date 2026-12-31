@@ -91,9 +91,12 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
   const publishedProgramId = usePlaygroundStore((s) => s.publishedProgramId);
   const publishedServices = usePlaygroundStore((s) => s.publishedServices);
   const publishedHttpHandlers = usePlaygroundStore((s) => s.publishedHttpHandlers);
+  const references = usePlaygroundStore((s) => s.references);
+  const referencesSymbol = usePlaygroundStore((s) => s.referencesSymbol);
 
   const files = usePlaygroundStore((s) => s.files);
   const selectFile = usePlaygroundStore((s) => s.selectFile);
+  const jumpToLocation = usePlaygroundStore((s) => s.jumpToLocation);
   const updateFileContent = usePlaygroundStore((s) => s.updateFileContent);
   const runDataPreview = usePlaygroundStore((s) => s.runDataPreview);
   const runDisassembly = usePlaygroundStore((s) => s.runDisassembly);
@@ -109,6 +112,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
 
   const unitCount = execution?.unitTests?.length ?? 0;
   const probCount = diagnostics.length;
+  const refCount = references.length;
   const liveSvcCount = publishedServices.length + publishedHttpHandlers.length;
 
   const tabs: Array<{ id: OutputTabId; label: string }> = [
@@ -130,6 +134,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
     { id: 'preview', label: 'Data Preview (F8)' },
     { id: 'unit', label: unitCount > 0 ? `ABAP Unit (${unitCount})` : 'ABAP Unit' },
     { id: 'problems', label: probCount > 0 ? `Problems (${probCount})` : 'Problems' },
+    { id: 'references', label: refCount > 0 ? `References (${refCount})` : 'References' },
     { id: 'disasm', label: 'Bytecode' },
   ];
 
@@ -598,7 +603,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                 >
                   <div
                     style={{ cursor: 'pointer' }}
-                    onClick={() => selectFile(d.loc.file)}
+                    onClick={() => jumpToLocation(d.loc.file, d.loc.line, d.loc.column)}
                   >
                     <div style={{ fontWeight: 700, fontSize: 12 }}>
                       {d.loc.file}:{d.loc.line}:{d.loc.column} [{d.code}]
@@ -626,7 +631,47 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
           </>
         )}
 
-        {/* 6. Bytecode Disassembly */}
+        {/* 6. Where-Used References (Shift+F12) */}
+        {activeOutputTab === 'references' && (
+          <>
+            {references.length === 0 ? (
+              <div style={{ color: 'var(--ide-muted)', lineHeight: 1.55 }}>
+                Place your cursor on any ABAP class, interface, method, attribute, variable, or CDS
+                entity and press <b>Shift + F12</b> to list all workspace references. Press{' '}
+                <b>F12</b>, <b>F3</b>, or <b>Ctrl/Cmd + Click</b> to jump straight to its definition.
+              </div>
+            ) : (
+              <div>
+                <div className="horizon-section-caption">
+                  Where-Used{referencesSymbol ? `: ${referencesSymbol}` : ''} ({references.length}{' '}
+                  {references.length === 1 ? 'reference' : 'references'})
+                </div>
+                {references.map((r, idx) => (
+                  <div
+                    key={`${r.file}:${r.line}:${r.column}:${idx}`}
+                    className="abap-ref-row"
+                    onClick={() => jumpToLocation(r.file, r.line, r.column)}
+                    data-testid={`reference-row-${idx}`}
+                  >
+                    <div className="abap-ref-header">
+                      <span className="abap-ref-loc">
+                        {r.file}:{r.line}:{r.column}
+                      </span>
+                      {r.isDefinition && (
+                        <Tag design="Information" hideStateIcon>
+                          Definition
+                        </Tag>
+                      )}
+                    </div>
+                    <div className="abap-ref-preview">{r.linePreview}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* 7. Bytecode Disassembly */}
         {activeOutputTab === 'disasm' && <pre className="horizon-console-pre">{disassembly}</pre>}
       </div>
     </section>
