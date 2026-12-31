@@ -1,6 +1,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function applyQuickFixesJson(req_json: string): string;
+
 export function checkWorkspaceJson(req_json: string): string;
 
 export function compileDeltaSqlJson(req_json: string): string;
@@ -19,6 +21,10 @@ export function disposeProgramJson(req_json: string): string;
 
 export function expandScratchpadJson(req_json: string): string;
 
+export function findDefinitionAtJson(req_json: string): string;
+
+export function findReferencesAtJson(req_json: string): string;
+
 export function formatSourceJson(req_json: string): string;
 
 export function handleHttpJson(req_json: string): string;
@@ -31,14 +37,23 @@ export function hoverAtJson(req_json: string): string;
 
 export function invokeScriptJson(req_json: string): string;
 
+export function listObjectTypesJson(): string;
+
 export function previewEntityJson(req_json: string): string;
 
 export function runWorkspaceJson(req_json: string): string;
+
+export function scaffoldObjectJson(req_json: string): string;
+
+export function signatureHelpAtJson(req_json: string): string;
+
+export function validateObjectCreationJson(req_json: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly applyQuickFixesJson: (a: number, b: number) => [number, number];
     readonly checkWorkspaceJson: (a: number, b: number) => [number, number];
     readonly compileDeltaSqlJson: (a: number, b: number) => [number, number];
     readonly compileScriptWorkspaceJson: (a: number, b: number) => [number, number];
@@ -48,14 +63,20 @@ export interface InitOutput {
     readonly disassembleWorkspaceJson: (a: number, b: number) => [number, number];
     readonly disposeProgramJson: (a: number, b: number) => [number, number];
     readonly expandScratchpadJson: (a: number, b: number) => [number, number];
+    readonly findDefinitionAtJson: (a: number, b: number) => [number, number];
+    readonly findReferencesAtJson: (a: number, b: number) => [number, number];
     readonly formatSourceJson: (a: number, b: number) => [number, number];
     readonly handleHttpJson: (a: number, b: number) => [number, number];
     readonly handleOdataJson: (a: number, b: number) => [number, number];
     readonly highlightSourceJson: (a: number, b: number) => [number, number];
     readonly hoverAtJson: (a: number, b: number) => [number, number];
     readonly invokeScriptJson: (a: number, b: number) => [number, number];
+    readonly listObjectTypesJson: () => [number, number];
     readonly previewEntityJson: (a: number, b: number) => [number, number];
     readonly runWorkspaceJson: (a: number, b: number) => [number, number];
+    readonly scaffoldObjectJson: (a: number, b: number) => [number, number];
+    readonly signatureHelpAtJson: (a: number, b: number) => [number, number];
+    readonly validateObjectCreationJson: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

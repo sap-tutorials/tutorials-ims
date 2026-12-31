@@ -30,6 +30,8 @@ modules:
       # Native SAP-default author checks apply independently of registry mode.
       # Enable grant enforcement only after reviewed enrollment/PAT migration.
       PROVIDER_PRINCIPAL_MODE: legacy
+      # #3530 Track 1C: zero-Hugo preview rendering via tutorials-publisher-rs (fail-open to local Hugo).
+      RUST_PREVIEW_URL: https://tutorial-system-prod-tutorials-publisher-rs.cfapps.eu10-005.hana.ondemand.com
 
 resources:
   - name: tutorials-xsuaa

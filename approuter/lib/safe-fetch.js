@@ -14,6 +14,102 @@
 //
 // #888, #895
 
+let _nativeCache // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => require('@sap-tutorials/cap-native')
+
+function getNativeSafeFetch() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null
+  if (_nativeCache !== undefined) return _nativeCache
+  try {
+    const mod = _nativeLoader()
+    _nativeCache = mod && (
+      typeof mod.isPrivateIpAddress === 'function'
+      || typeof mod.safeFetchUrl === 'function'
+    ) ? mod : null
+  } catch {
+    _nativeCache = null
+  }
+  return _nativeCache
+}
+
+function _setNativeSafeFetchLoaderForTest(loader = null) {
+  _nativeCache = undefined
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => require('@sap-tutorials/cap-native')
+}
+
+function _isNativeSafeFetchActiveForTest() {
+  return getNativeSafeFetch() !== null
+}
+
+let _customLookup = null
+function _setLookupForTests(fn) {
+  _customLookup = typeof fn === 'function' ? fn : null
+}
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+function normalizeHeadersForNative(rawHeaders) {
+  if (!rawHeaders) return undefined
+  if (typeof Headers !== 'undefined' && rawHeaders instanceof Headers) {
+    return Object.fromEntries(rawHeaders.entries())
+  }
+  if (Array.isArray(rawHeaders)) {
+    return Object.fromEntries(rawHeaders.map(([k, v]) => [String(k), String(v)]))
+  }
+  if (typeof rawHeaders === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(rawHeaders)) {
+      if (v !== undefined && v !== null) out[k] = String(v)
+    }
+    return out
+  }
+  return undefined
+}
+
+function isNativeSerializableBody(body) {
+  return (
+    body === undefined
+    || body === null
+    || typeof body === 'string'
+    || Buffer.isBuffer(body)
+    || body instanceof Uint8Array
+  )
+}
+
+function wrapNativeFetchResponse(res) {
+  const status = Number(res.status) || 200
+  const body = NULL_BODY_STATUSES.has(status) ? null : (res.body ?? null)
+  const response = new Response(body, {
+    status,
+    statusText: res.statusText || '',
+    headers: res.headers || undefined,
+  })
+  if (res.url && !response.url) {
+    try {
+      Object.defineProperty(response, 'url', { value: res.url, configurable: true })
+    } catch { /* non-configurable in some runtimes */ }
+  }
+  return response
+}
+
+function mapNativeSafeFetchError(err) {
+  if (err && (err.code === 'SSRF_BLOCKED' || err.code === 'TOO_MANY_REDIRECTS' || err.code === 'FETCH_TIMEOUT')) {
+    return err
+  }
+  const msg = String(err?.message || err || 'native safeFetch failed')
+  const wrapped = err instanceof Error ? err : new Error(msg)
+  if (/too many redirect|exceeded.*redirect|max.*redirect/i.test(msg)) {
+    wrapped.code = 'TOO_MANY_REDIRECTS'
+  } else if (/timeout|timed out/i.test(msg)) {
+    wrapped.code = 'FETCH_TIMEOUT'
+  } else if (/ssrf|private|protocol|allowlist|blocked|invalid url|dns|host|loopback|link-local|unspecified/i.test(msg)) {
+    wrapped.code = 'SSRF_BLOCKED'
+  }
+  return wrapped
+}
+
 const PRIVATE_V4_CIDRS = [
   // RFC1918
   { base: [10, 0, 0, 0], mask: 8 },
@@ -71,6 +167,15 @@ function isLiteralPrivateAddress(host) {
   if (!host) return false
   // Strip surrounding brackets for IPv6 literals: [::1]
   const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  const native = getNativeSafeFetch()
+  if (native && typeof native.isPrivateIpAddress === 'function') {
+    try {
+      const res = native.isPrivateIpAddress(bare)
+      if (typeof res === 'boolean') return res
+    } catch {
+      // Fall back to JS classifier
+    }
+  }
   if (bare.includes(':')) return isIpv6Private(bare)
   if (/^[0-9.]+$/.test(bare)) return isIpv4Private(bare)
   return false
@@ -92,12 +197,24 @@ async function resolveAndCheckHost(hostname) {
   const { promises: dns } = require('dns')
   let addresses
   try {
-    addresses = await dns.lookup(hostname, { all: true })
+    addresses = _customLookup ? await _customLookup(hostname) : await dns.lookup(hostname, { all: true })
   } catch (err) {
     return { ok: false, reason: `dns-lookup-failed: ${err.code || err.message}` }
   }
+  const native = getNativeSafeFetch()
+  const hasNativeIpCheck = Boolean(native && typeof native.isPrivateIpAddress === 'function')
   for (const { address, family } of addresses) {
-    const priv = family === 6 ? isIpv6Private(address) : isIpv4Private(address)
+    let priv
+    if (hasNativeIpCheck) {
+      try {
+        const res = native.isPrivateIpAddress(address)
+        priv = typeof res === 'boolean' ? res : (family === 6 ? isIpv6Private(address) : isIpv4Private(address))
+      } catch {
+        priv = family === 6 ? isIpv6Private(address) : isIpv4Private(address)
+      }
+    } else {
+      priv = family === 6 ? isIpv6Private(address) : isIpv4Private(address)
+    }
     if (priv) return { ok: false, reason: `resolves to private ${address}` }
   }
   return { ok: true }
@@ -122,6 +239,16 @@ async function resolveAndCheckHost(hostname) {
  *                              Throws Error with .code = 'SSRF_BLOCKED' | 'FETCH_TIMEOUT'
  *                              | 'TOO_MANY_REDIRECTS'.
  */
+const INITIAL_GLOBAL_FETCH = typeof globalThis.fetch === 'function' ? globalThis.fetch : null
+
+function isGlobalFetchStubbed() {
+  const cur = globalThis.fetch
+  if (typeof cur !== 'function') return false
+  if (INITIAL_GLOBAL_FETCH && cur !== INITIAL_GLOBAL_FETCH) return true
+  if (cur.mock || cur._isMockFunction) return true
+  return false
+}
+
 async function safeFetch(url, opts = {}) {
   const {
     allowedHosts,
@@ -129,7 +256,35 @@ async function safeFetch(url, opts = {}) {
     timeoutMs = 10000,
     maxRedirects = 3,
     fetchInit = {},
+    fetchImpl,
   } = opts
+
+  const native = getNativeSafeFetch()
+  if (
+    native
+    && typeof native.safeFetchUrl === 'function'
+    && !fetchImpl
+    && !_customLookup
+    && !isGlobalFetchStubbed()
+    && isNativeSerializableBody(fetchInit.body)
+  ) {
+    try {
+      const nativeRes = await native.safeFetchUrl(url, {
+        method: fetchInit.method,
+        headers: normalizeHeadersForNative(fetchInit.headers),
+        body: fetchInit.body ?? undefined,
+        allowedHosts: allowedHosts ? [...allowedHosts] : undefined,
+        allowedProtocols,
+        timeoutMs,
+        maxRedirects,
+      })
+      return wrapNativeFetchResponse(nativeRes)
+    } catch (err) {
+      throw mapNativeSafeFetchError(err)
+    }
+  }
+
+  const doFetch = fetchImpl || ((u, init) => fetch(u, init))
 
   let current = url
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -157,7 +312,7 @@ async function safeFetch(url, opts = {}) {
       err.code = 'SSRF_BLOCKED'
       throw err
     }
-    const res = await fetch(current, {
+    const res = await doFetch(current, {
       ...fetchInit,
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -189,4 +344,7 @@ module.exports = {
   // exposed for unit tests only:
   _isIpv4Private: isIpv4Private,
   _isIpv6Private: isIpv6Private,
+  _setLookupForTests,
+  _setNativeSafeFetchLoaderForTest,
+  _isNativeSafeFetchActiveForTest,
 }

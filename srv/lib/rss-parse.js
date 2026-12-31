@@ -7,6 +7,42 @@
 // the item-level and channel-level <language> element, needed by #1033's
 // English-only filter. Existing callers can ignore the new field.
 
+import { createRequire } from 'node:module';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+    || process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+  );
+}
+
+function getNativeRssParser() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.parseRssXml === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeRssParserLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeRssParserActiveForTest() {
+  return getNativeRssParser() !== null;
+}
+
 /**
  * Parse RSS <item> blocks from an XML string.
  *
@@ -22,6 +58,61 @@
  * }>}
  */
 export function parseRss(xml, { log } = {}) {
+  const native = getNativeRssParser();
+  if (native) {
+    try {
+      const raw = native.parseRssXml(xml);
+      const rawItems = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
+      if (rawItems) {
+        if (Array.isArray(raw?.warnings) && log?.warn) {
+          for (const w of raw.warnings) log.warn(w);
+        }
+        let warnedPubDates = false;
+        const mapped = [];
+        for (const it of rawItems) {
+          const title = typeof it?.title === 'string' ? it.title.trim() : '';
+          const link = typeof it?.link === 'string' ? it.link.trim() : '';
+          if (!title || !link) continue;
+          let publishedAt = it.publishedAt ?? null;
+          if (!publishedAt && it.pubDate) {
+            const parsed = new Date(it.pubDate);
+            if (!isNaN(parsed.getTime())) {
+              publishedAt = parsed.toISOString();
+            } else if (log?.warn) {
+              log.warn(`rss-parse: unparseable pubDate "${it.pubDate}"`);
+              warnedPubDates = true;
+            }
+          }
+          mapped.push({
+            title,
+            link,
+            publishedAt,
+            description: it.description || null,
+            author: it.author || null,
+            language: it.language ? String(it.language).trim().toLowerCase() : null,
+            guid: it.guid || null,
+            categories: Array.isArray(it.categories) ? it.categories : [],
+          });
+        }
+        // Native parseRssXml omits raw unparseable <pubDate> strings; emit parity
+        // warning logs when an item has publishedAt===null and raw XML carried a
+        // non-empty unparseable <pubDate>.
+        if (!warnedPubDates && log?.warn && mapped.some((it) => it.publishedAt === null)) {
+          const pubDateRe = /<pubDate>([\s\S]*?)<\/pubDate>/gi;
+          let dm;
+          while ((dm = pubDateRe.exec(xml)) !== null) {
+            const rawDate = dm[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+            if (rawDate && isNaN(new Date(rawDate).getTime())) {
+              log.warn(`rss-parse: unparseable pubDate "${rawDate}"`);
+            }
+          }
+        }
+        return mapped;
+      }
+    } catch {
+      // Fall back seamlessly to JS RSS parser
+    }
+  }
   // Channel-level <language> — used as fallback when items omit their own.
   // <language> lives directly under <channel>; grab the first occurrence
   // OUTSIDE of any <item> block.

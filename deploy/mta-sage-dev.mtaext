@@ -25,3 +25,5 @@ modules:
       cds_requires_xsuaa_kind: xsuaa
       # SAGE authors need a verified SAP-default binding and active approval.
       PROVIDER_PRINCIPAL_MODE: capture
+      # #3530 Track 1C: zero-Hugo preview rendering via tutorials-publisher-rs (fail-open to local Hugo).
+      RUST_PREVIEW_URL: https://tutorial-system-dev-tutorials-publisher-rs.cfapps.eu10-005.hana.ondemand.com

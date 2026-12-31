@@ -12,6 +12,7 @@
 import cds from '@sap/cds';
 import { gunzipSync } from 'node:zlib';
 import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
 import * as cheerio from 'cheerio';
 import * as metrics from '@tutorials/core/metrics.js';
 import { isFlagEnabled } from '@tutorials/core/feature-flags/db-flags.js';
@@ -31,6 +32,40 @@ import { renderDirectivesAsText } from '../../scripts/parsers/directives.js';
 
 const NS = 'com.sap.developers.ims';
 const LOG = cds.log('mcp-slicer');
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+    || process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+  );
+}
+
+function getNativeStepSlicer() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.sliceTutorialSteps === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeStepSlicerLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeStepSlicerActiveForTest() {
+  return getNativeStepSlicer() !== null;
+}
 
 // Step-slice cache, backed by the shared `caching` service (cds-caching plugin,
 // issue #1180 — replaces the former hand-rolled lru-cache). TTL 30 min; the
@@ -79,6 +114,58 @@ async function toBuffer(data) {
 
 function stripHtml(html) {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Parse gzipped tutorial HTML BLOB into a step Map (`stepNumber -> { html, text, title }`).
+ * Uses native `@sap-tutorials/cap-native` `sliceTutorialSteps(gzBuf)` directly on the
+ * compressed BLOB when available (skipping `gunzipSync` + `cheerio.load`), with seamless
+ * fallback to `gunzipSync` + Cheerio.
+ */
+export function parseHtmlStepsFromGzip(gzBuf, slug = '') {
+  const native = getNativeStepSlicer();
+  if (native) {
+    try {
+      const raw = native.sliceTutorialSteps(gzBuf);
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.steps) ? raw.steps : null);
+      if (list) {
+        const steps = new Map();
+        for (const s of list) {
+          const stepNumber = Number(s?.stepNumber);
+          if (!Number.isFinite(stepNumber)) continue;
+          const stepHtml = typeof s.html === 'string' ? s.html : '';
+          const text = typeof s.text === 'string' ? s.text : stripHtml(stepHtml);
+          const rawTitle = typeof s.title === 'string' ? s.title : (typeof s.stepTitle === 'string' ? s.stepTitle : '');
+          steps.set(stepNumber, { html: stepHtml, text, title: rawTitle.trim() });
+        }
+        return steps;
+      }
+    } catch {
+      // Fall back seamlessly to gunzipSync + Cheerio
+    }
+  }
+
+  let html;
+  try {
+    html = gunzipSync(gzBuf).toString('utf8');
+  } catch (err) {
+    if (slug) LOG.warn(`slicer: gunzip failed for ${slug}`, err.message);
+    metrics.counter('mcp.slice[outcome=error]');
+    return null;
+  }
+
+  const $ = cheerio.load(html);
+  const steps = new Map();
+  const sections = $('section.step[data-step-number]');
+  sections.each((_, el) => {
+    const $el = $(el);
+    const stepNumber = parseInt($el.attr('data-step-number'), 10);
+    if (!Number.isFinite(stepNumber)) return;
+    const title = $el.find('h2.step-title').first().text().trim();
+    const stepHtml = $.html($el);
+    steps.set(stepNumber, { html: stepHtml, text: stripHtml(stepHtml), title });
+  });
+  return steps;
 }
 
 async function getActiveVersion() {
@@ -131,26 +218,8 @@ async function loadAndParse(slug, user) {
   }
 
   const buffer = await toBuffer(blobRow.content);
-  let html;
-  try {
-    html = gunzipSync(buffer).toString('utf8');
-  } catch (err) {
-    LOG.warn(`slicer: gunzip failed for ${slug}`, err.message);
-    metrics.counter('mcp.slice[outcome=error]');
-    return null;
-  }
-
-  const $ = cheerio.load(html);
-  const steps = new Map();
-  const sections = $('section.step[data-step-number]');
-  sections.each((_, el) => {
-    const $el = $(el);
-    const stepNumber = parseInt($el.attr('data-step-number'), 10);
-    if (!Number.isFinite(stepNumber)) return;
-    const title = $el.find('h2.step-title').first().text().trim();
-    const stepHtml = $.html($el);
-    steps.set(stepNumber, { html: stepHtml, text: stripHtml(stepHtml), title });
-  });
+  const steps = parseHtmlStepsFromGzip(buffer, slug);
+  if (!steps) return null;
 
   if (steps.size === 0) {
     LOG.warn(`slicer: no <section class="step"> found for ${slug}; content may be malformed`);

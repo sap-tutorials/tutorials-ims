@@ -79,6 +79,12 @@ modules:
       HUGO_SKIP_CHECKSUM: "false"
       HUGO_SKIP_DOWNLOAD: "false"
       CREDSTORE_NAMESPACE: tutorials-principals
+      # #3530 Track 1C: zero-Hugo preview delegation to tutorials-publisher-rs.
+      # Enabled per environment in deploy/mta-sage-{dev,prod}.mtaext.
+      # Instant kill-switch (zero redeploy): set RUST_PREVIEW_URL="" (or
+      # `cf set-env tutorials-srv-sage RUST_PREVIEW_URL "" && cf restart tutorials-srv-sage`)
+      # to revert immediately to local Hugo preview rendering.
+      RUST_PREVIEW_URL: ""
     provides:
       - name: srv-sage-api
         properties:

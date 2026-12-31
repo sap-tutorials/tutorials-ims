@@ -17,6 +17,7 @@ import { publishChallengeAnswers } from './lib/publish-challenge-answers.js';
 import { publishContributors } from './publish/publish-contributors.js';
 import { publishValidationRules } from './publish/publish-validation-rules.js';
 import { computeOrphans, enforceCap, formatStepSummary } from './lib/purge-orphans.js';
+import { preparePublishArtifacts } from './lib/rust-batch-cli.js';
 import { discoverPageFiles, discoverAuthorPages, discoverAdvocatePages } from '../srv/lib/page-key-map.js';
 
 export type { Channel };
@@ -190,7 +191,8 @@ export function computeDiff(
 
 export function buildPayload(
   slugs: string[],
-  tutorials: Map<string, string>
+  tutorials: Map<string, string>,
+  precomputedGzip?: Map<string, string>,
 ): Record<string, string> {
   const payload: Record<string, string> = {};
   for (const slug of slugs) {
@@ -203,6 +205,11 @@ export function buildPayload(
       throw new Error(
         `buildPayload: non-canonical (mixed-case) slug "${slug}" — slugs must be lowercase before publish (issue #2714)`
       );
+    }
+    const cached = precomputedGzip?.get(slug);
+    if (cached) {
+      payload[slug] = cached;
+      continue;
     }
     const filePath = tutorials.get(slug);
     if (!filePath) continue;
@@ -1486,7 +1493,17 @@ async function main() {
   }
 
   log('Computing local hashes...');
-  const localHashes = computeLocalHashes(tutorials);
+  const preparedArtifacts = preparePublishArtifacts({
+    publicDir: opts.hugoDir,
+    tutorials,
+    includePages: !isScoped,
+    inlineGzip: true,
+    scopedSlugs: isScoped ? [...tutorials.keys()] : undefined,
+  });
+  const localHashes = preparedArtifacts.hashes;
+  if (preparedArtifacts.engine === 'rust') {
+    log(`[rust-batch-cli] hashed & gzipped ${localHashes.size} file(s) in parallel`);
+  }
 
   // --- decide what to publish ---
   let mode: PublishMode = 'delta';
@@ -1674,7 +1691,7 @@ async function main() {
   // --- begin / append / commit ---
   log('Building payload + extracting metadata...');
   const startTime = Date.now();
-  const payload    = buildPayload(targetSlugs, tutorials);
+  const payload    = buildPayload(targetSlugs, tutorials, preparedArtifacts.gzipPayloads);
   const hugoContentDir = join(opts.hugoDir, '..', 'content', 'tutorials');
   // Tutorials-only extractions: metadata, bodyText, branchSpecs, and source
   // markdown all key off Tutorials.slug (or files that only exist for

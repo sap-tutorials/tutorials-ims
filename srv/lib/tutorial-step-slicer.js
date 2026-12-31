@@ -8,3 +8,6 @@ export const sliceAllSteps = mod.sliceAllSteps;
 export const invalidateSlug = mod.invalidateSlug;
 export const _resetConnection = mod._resetConnection;
 export const filterVariants = mod.filterVariants;
+export const parseHtmlStepsFromGzip = mod.parseHtmlStepsFromGzip;
+export const _setNativeStepSlicerLoaderForTest = mod._setNativeStepSlicerLoaderForTest;
+export const _isNativeStepSlicerActiveForTest = mod._isNativeStepSlicerActiveForTest;

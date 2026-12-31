@@ -4,6 +4,26 @@
  * @param {string} req_json
  * @returns {string}
  */
+function applyQuickFixesJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.applyQuickFixesJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.applyQuickFixesJson = applyQuickFixesJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
 function checkWorkspaceJson(req_json) {
     let deferred2_0;
     let deferred2_1;
@@ -184,6 +204,46 @@ exports.expandScratchpadJson = expandScratchpadJson;
  * @param {string} req_json
  * @returns {string}
  */
+function findDefinitionAtJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.findDefinitionAtJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.findDefinitionAtJson = findDefinitionAtJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function findReferencesAtJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.findReferencesAtJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.findReferencesAtJson = findReferencesAtJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
 function formatSourceJson(req_json) {
     let deferred2_0;
     let deferred2_1;
@@ -301,6 +361,23 @@ function invokeScriptJson(req_json) {
 exports.invokeScriptJson = invokeScriptJson;
 
 /**
+ * @returns {string}
+ */
+function listObjectTypesJson() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.listObjectTypesJson();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+exports.listObjectTypesJson = listObjectTypesJson;
+
+/**
  * @param {string} req_json
  * @returns {string}
  */
@@ -339,6 +416,66 @@ function runWorkspaceJson(req_json) {
     }
 }
 exports.runWorkspaceJson = runWorkspaceJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function scaffoldObjectJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.scaffoldObjectJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.scaffoldObjectJson = scaffoldObjectJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function signatureHelpAtJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.signatureHelpAtJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.signatureHelpAtJson = signatureHelpAtJson;
+
+/**
+ * @param {string} req_json
+ * @returns {string}
+ */
+function validateObjectCreationJson(req_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(req_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.validateObjectCreationJson(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+exports.validateObjectCreationJson = validateObjectCreationJson;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,

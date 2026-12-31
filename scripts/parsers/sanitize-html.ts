@@ -13,8 +13,55 @@
 import sanitizeHtml from 'sanitize-html'
 import MarkdownIt from 'markdown-it'
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 
 const MARKDOWN = new MarkdownIt({ html: true })
+
+// Optional @sap-tutorials/cap-native HTML5 sanitizer acceleration.
+// Indirect specifier keeps esbuild's prebuild:parsers-bundle from attempting
+// to inline platform-specific .node binaries.
+const _require = createRequire(import.meta.url)
+const NATIVE_MODULE_SPECIFIER = '@sap-tutorials/cap-native'
+interface NativeHtmlSanitizer {
+  sanitizeTutorialHtml: (
+    input: string,
+    options?: { allowedIframeHostnames?: string[]; allowDataUrls?: boolean },
+  ) => string
+}
+let _nativeCache: NativeHtmlSanitizer | null | undefined
+let _nativeLoader: () => unknown = () => _require(NATIVE_MODULE_SPECIFIER)
+
+function isNativeBypassed(): boolean {
+  return (
+    process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+    || process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+  )
+}
+
+function getNativeHtmlSanitizer(): NativeHtmlSanitizer | null {
+  if (isNativeBypassed()) return null
+  if (_nativeCache !== undefined) return _nativeCache
+  try {
+    const mod = _nativeLoader() as Partial<NativeHtmlSanitizer> | null | undefined
+    _nativeCache = mod && typeof mod.sanitizeTutorialHtml === 'function'
+      ? (mod as NativeHtmlSanitizer)
+      : null
+  } catch {
+    _nativeCache = null
+  }
+  return _nativeCache
+}
+
+export function _setNativeHtmlSanitizerLoaderForTest(loader: (() => unknown) | null = null): void {
+  _nativeCache = undefined
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require(NATIVE_MODULE_SPECIFIER)
+}
+
+export function _isNativeHtmlSanitizerActiveForTest(): boolean {
+  return getNativeHtmlSanitizer() !== null
+}
 
 // Standard semantic / structural HTML safe to render in tutorial content.
 // Derived from a 2026-05-31 scan of the live 1397-tutorial catalog.
@@ -336,7 +383,8 @@ const SANITIZE_OPTS_ALLOW_DATA: sanitizeHtml.IOptions = buildSanitizeOpts({ allo
 const TAG_LIKE_RE = /<\/?[a-zA-Z]/
 
 export function stripDangerousHtml(content: string, options: StripDangerousHtmlOptions = {}): string {
-  const opts = options.allowDataUrls ? SANITIZE_OPTS_ALLOW_DATA : SANITIZE_OPTS
+  const allowDataUrls = Boolean(options.allowDataUrls)
+  const opts = allowDataUrls ? SANITIZE_OPTS_ALLOW_DATA : SANITIZE_OPTS
   const lines = content.split('\n')
   // Backticks inside raw HTML blocks are NOT Markdown code spans/fences, and
   // malformed fence openers (e.g. backtick fences whose info string contains
@@ -353,7 +401,7 @@ export function stripDangerousHtml(content: string, options: StripDangerousHtmlO
   const result: string[] = []
   let fragment: string[] = []
   const flush = () => {
-    if (fragment.length) result.push(sanitizeLine(fragment.join('\n'), opts))
+    if (fragment.length) result.push(sanitizeLine(fragment.join('\n'), opts, true, allowDataUrls))
     fragment = []
   }
 
@@ -361,7 +409,7 @@ export function stripDangerousHtml(content: string, options: StripDangerousHtmlO
     const htmlEnd = htmlBlocks.get(index)
     if (htmlEnd !== undefined) {
       flush()
-      result.push(sanitizeLine(lines.slice(index, htmlEnd).join('\n'), opts, false))
+      result.push(sanitizeLine(lines.slice(index, htmlEnd).join('\n'), opts, false, allowDataUrls))
       index = htmlEnd - 1
       continue
     }
@@ -403,7 +451,12 @@ function htmlTagRanges(content: string): Array<[number, number]> {
   return ranges
 }
 
-function sanitizeLine(line: string, opts: sanitizeHtml.IOptions, preserveCodeSpans = true): string {
+function sanitizeLine(
+  line: string,
+  opts: sanitizeHtml.IOptions,
+  preserveCodeSpans = true,
+  allowDataUrls = false,
+): string {
   if (!TAG_LIKE_RE.test(line)) return line
   // Caller-supplied placeholder text must never be replaced with protected
   // code/shortcodes after HTML sanitization (especially inside attributes).
@@ -439,7 +492,33 @@ function sanitizeLine(line: string, opts: sanitizeHtml.IOptions, preserveCodeSpa
     return ` ${autolinkToken}${autolinks.length - 1} `
   })
   if (!TAG_LIKE_RE.test(stashed)) return line
-  let sanitized = sanitizeHtml(escapePseudoTags(stashed), opts)
+  const escaped = escapePseudoTags(stashed)
+  let sanitized: string | undefined
+  // Delegate to native sanitizeTutorialHtml unless:
+  //   1. We are inside a CommonMark raw HTML block (preserveCodeSpans=false) that
+  //      contains literal backticks (which must NOT shield `<script>` tags), OR
+  //   2. An `<iframe>` tag carries an author-supplied `data-src` attribute
+  //      (ensuring `sanitize-html`'s transformTags overwrites `data-src` cleanly
+  //      instead of emitting duplicate `data-src` attributes).
+  const hasIframeDataSrc = /<iframe\b[^>]*\bdata-src\s*=/i.test(escaped)
+  const native = (!hasIframeDataSrc && (preserveCodeSpans || !escaped.includes('`')))
+    ? getNativeHtmlSanitizer()
+    : null
+  if (native) {
+    try {
+      const res = native.sanitizeTutorialHtml(escaped, {
+        allowedIframeHostnames: [...ALLOWED_IFRAME_HOSTNAMES],
+        allowDataUrls,
+        lazyEmbedIframes: true,
+      })
+      if (typeof res === 'string') sanitized = res
+    } catch {
+      // Fall back seamlessly to sanitize-html on native failure
+    }
+  }
+  if (sanitized === undefined) {
+    sanitized = sanitizeHtml(escaped, opts)
+  }
   // Restore autolinks. Goldmark will render `<https://...>` as a link.
   sanitized = sanitized.replace(new RegExp(` ${autolinkToken}(\\d+) `, 'g'), (_match, idx: string) => {
     return `<${autolinks[Number(idx)]}>`

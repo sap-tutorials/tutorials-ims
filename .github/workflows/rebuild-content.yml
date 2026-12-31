@@ -63,19 +63,19 @@ on:
         default: '50'
         type: string
       use-rust-publisher:
-        description: '[#3528] Route session-publish calls (begin/append/render-*/commit/abort) to the standalone tutorials-publisher-rs binary (PUBLISHER_URL_DEV / PUBLISHER_URL_PROD) with TPB1 binary framing. Default false (instant zero-redeploy kill-switch).'
+        description: '[#3528] Route session-publish calls (begin/append/render-*/commit/abort) to the standalone tutorials-publisher-rs binary (PUBLISHER_URL_DEV / PUBLISHER_URL_PROD) with TPB1 binary framing. Default true for dev/prod (QA stays on srv-qa; set false as instant zero-redeploy kill-switch).'
         required: false
-        default: false
+        default: true
         type: boolean
       use-rust-cli:
-        description: '[#3529/#3534] Use prebuilt static Rust CLIs (tutorials-lint-cli and tutorials-highlight-cds from sap-tutorials/tutorials-rs Releases) with automatic fail-open fallback to Node scripts. Default false.'
+        description: '[#3529/#3534] Use prebuilt static Rust CLIs (tutorials-lint-cli, tutorials-highlight-cds, and tutorials-batch-cli from sap-tutorials/tutorials-rs Releases) with automatic fail-open fallback to Node scripts. Default true (set false as instant kill-switch).'
         required: false
-        default: false
+        default: true
         type: boolean
       use-rust-webhook:
-        description: '[#3529] Attempt zero-Hugo server-side single/multi-slug publish via tutorials-publisher-rs (POST /content/webhook/tutorial-updated) before running Hugo. Automatic fail-open fallback to the standard rebuild job on any ineligible input or error. Default false.'
+        description: '[#3529] Attempt zero-Hugo server-side single/multi-slug publish via tutorials-publisher-rs (POST /content/webhook/tutorial-updated) before running Hugo whenever source-repo + slug(s) are supplied. Strictly fail-open (handled=false falls back to the standard Hugo rebuild job; skipped automatically when source-repo or slug(s) are omitted). Default true (set false as instant kill-switch).'
         required: false
-        default: false
+        default: true
         type: boolean
       source-repo:
         description: '[#3529] Optional owner/repo (e.g. sap-tutorials/abap-core-development) for manual use-rust-webhook dispatches. Automatically populated on repository_dispatch.'
@@ -148,14 +148,18 @@ concurrency:
 
 jobs:
   # [#3529] Track 1B zero-Hugo server-side fast-path.
-  # Opt-in via workflow_dispatch input `use-rust-webhook: true` OR repository
-  # variable `USE_RUST_WEBHOOK_FASTPATH == 'true'` for `repository_dispatch`.
+  # Enabled by default on eligible workflow_dispatch runs (when source-repo +
+  # slug/slugs are supplied; pass -f use-rust-webhook=false as instant kill-switch)
+  # OR via repository variable `USE_RUST_WEBHOOK_FASTPATH == 'true'` for `repository_dispatch`.
   # Strictly fail-open: any ineligible event (full rebuild, deletions, snippets,
   # QA target, missing repo, HTTP error) sets handled=false so the standard Hugo
   # `rebuild` job runs normally with zero disruption.
   rust-webhook:
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.use-rust-webhook == true)
+      (github.event_name == 'workflow_dispatch'
+        && inputs.use-rust-webhook == true
+        && inputs.source-repo != ''
+        && (inputs.slug != '' || inputs.slugs != ''))
       || (github.event_name == 'repository_dispatch' && vars.USE_RUST_WEBHOOK_FASTPATH == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -1067,10 +1071,11 @@ jobs:
       - name: Guard - verb pages have shelf content
         run: npm run check-verb-shelves
 
-      # [#3529/#3534] Optional download of prebuilt static Rust build CLIs
-      # (tutorials-lint-cli + tutorials-highlight-cds) from sap-tutorials/tutorials-rs
-      # GitHub Releases with SHA-256 verification. Fail-open: if download or checksum
-      # fails, downstream steps fall back cleanly to the Node scripts.
+      # [#3529/#3534] Download prebuilt static Rust build CLIs
+      # (tutorials-lint-cli, tutorials-highlight-cds, and optional tutorials-batch-cli)
+      # from sap-tutorials/tutorials-rs GitHub Releases with SHA-256 verification.
+      # Fail-open: if download or checksum fails, downstream steps fall back cleanly
+      # to the Node scripts.
       - name: Install Rust build CLIs (optional fast-path)
         if: ${{ inputs.use-rust-cli == true }}
         continue-on-error: true
@@ -1089,6 +1094,18 @@ jobs:
             grep -E ' (tutorials-lint-cli|tutorials-highlight-cds)-linux-x64-musl$' SHA256SUMS.txt | sha256sum -c -
             chmod +x tutorials-lint-cli-linux-x64-musl tutorials-highlight-cds-linux-x64-musl
           )
+          # Best-effort download of tutorials-batch-cli when present in the release.
+          if grep -qE ' tutorials-batch-cli-linux-x64-musl$' /tmp/tutorials-rs-bin/SHA256SUMS.txt; then
+            if gh release download --repo sap-tutorials/tutorials-rs \
+              --pattern 'tutorials-batch-cli-linux-x64-musl' \
+              --dir /tmp/tutorials-rs-bin; then
+              (
+                cd /tmp/tutorials-rs-bin
+                grep -E ' tutorials-batch-cli-linux-x64-musl$' SHA256SUMS.txt | sha256sum -c -
+                chmod +x tutorials-batch-cli-linux-x64-musl
+              ) || rm -f /tmp/tutorials-rs-bin/tutorials-batch-cli-linux-x64-musl
+            fi
+          fi
           echo "Installed verified Rust CLIs into /tmp/tutorials-rs-bin"
 
       # Author-side smell detector. Runs against raw tutorial markdown in
@@ -1454,12 +1471,15 @@ jobs:
         env:
           PUBLISH_CONCURRENCY: ${{ inputs.publish-concurrency || '4' }}
           PUBLISH_BATCH_SIZE: ${{ inputs.publish-batch-size || '25' }}
-          # #3528 — Opt-in Rust publisher routing (instant zero-redeploy kill-switch).
-          # Enable per-run via workflow_dispatch input `use-rust-publisher: true` OR
-          # repo-wide for dev/prod via repository variable `USE_RUST_PUBLISHER == 'true'`
-          # (mirrors `USE_RUST_WEBHOOK_FASTPATH`; QA stays on srv-qa).
-          USE_RUST_PUBLISHER: ${{ (inputs.use-rust-publisher == true || (vars.USE_RUST_PUBLISHER == 'true' && steps.env.outputs.target != 'qa')) && 'true' || 'false' }}
+          # #3528 — Rust publisher routing (default ON for dev/prod workflow_dispatch;
+          # instant zero-redeploy kill-switch via `-f use-rust-publisher=false`).
+          # Always disabled on QA (srv-qa) and fail-open when PUBLISHER_URL_{DEV,PROD}
+          # is unset. repository_dispatch opts in via repo var `USE_RUST_PUBLISHER == 'true'`.
+          USE_RUST_PUBLISHER: ${{ (inputs.use-rust-publisher == true || vars.USE_RUST_PUBLISHER == 'true') && steps.env.outputs.target != 'qa' && ((steps.env.outputs.target == 'dev' && secrets.PUBLISHER_URL_DEV != '') || (steps.env.outputs.target == 'prod' && secrets.PUBLISHER_URL_PROD != '')) && 'true' || 'false' }}
           PUBLISHER_URL: ${{ steps.env.outputs.target == 'dev' && secrets.PUBLISHER_URL_DEV || (steps.env.outputs.target == 'prod' && secrets.PUBLISHER_URL_PROD || '') }}
+          # Optional parallel Rust SHA-256 + deterministic gzip batch CLI (strictly fail-open to JS).
+          USE_RUST_BATCH_CLI: ${{ inputs.use-rust-cli == true && 'true' || 'false' }}
+          TUTORIALS_BATCH_CLI_BIN: /tmp/tutorials-rs-bin/tutorials-batch-cli-linux-x64-musl
           CONTENT_API_KEY: ${{ secrets.CONTENT_API_KEY }}
           PUBLISH_MONITOR_URL: ${{ steps.env.outputs.target == 'dev' && secrets.CAP_SRV_URL_DEV || ((steps.env.outputs.target == 'prod' || steps.env.outputs.target == 'qa') && secrets.CAP_SRV_URL_PROD || '') }}
           PUBLISH_MONITOR_KEY: ${{ secrets.CONTENT_API_KEY }}

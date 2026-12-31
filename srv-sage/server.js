@@ -37,6 +37,7 @@ import express from 'express';
 import { createSemaphore } from './preview-semaphore.js';
 import { renderPreview, errorHtml } from './preview-renderer.js';
 import { previewIasAuthMiddleware } from './preview-auth-mw.js';
+import { resolveSecret } from './lib/secret-resolver.js';
 
 const require = createRequire(import.meta.url);
 const attachmentStore = require('./lib/attachment-store.cjs');
@@ -97,6 +98,118 @@ process.on('uncaughtException', (err) => {
 
 const previewSemaphore = createSemaphore(Number(process.env.PREVIEW_MAX_CONCURRENT ?? 4));
 const PREVIEW_QUEUE_TIMEOUT_MS = Number(process.env.PREVIEW_QUEUE_TIMEOUT_MS ?? 10_000);
+const RUST_PREVIEW_TIMEOUT_MS = Number(process.env.RUST_PREVIEW_TIMEOUT_MS ?? 15_000);
+
+/**
+ * Factory for the POST /preview/render Express handler (exported for unit tests).
+ * When RUST_PREVIEW_URL is configured, delegates zero-Hugo preview rendering to
+ * tutorials-publisher-rs (`POST ${rustPreviewUrl}/content/preview/render`) and
+ * fails open seamlessly to local Hugo `renderPreview` on any timeout, network
+ * error, or non-2xx response (#3530 Track 1C).
+ */
+export function createPreviewRenderHandler({
+  renderPreviewFn = renderPreview,
+  resolveSecretFn = resolveSecret,
+  fetchFn = globalThis.fetch,
+  semaphore = previewSemaphore,
+  queueTimeoutMs = PREVIEW_QUEUE_TIMEOUT_MS,
+  rustTimeoutMs = RUST_PREVIEW_TIMEOUT_MS,
+  getRustPreviewUrl = () => process.env.RUST_PREVIEW_URL || '',
+} = {}) {
+  return async (req, res) => {
+    const t0 = Date.now();
+    let slot;
+    try {
+      slot = await semaphore.acquire(queueTimeoutMs);
+    } catch {
+      res.status(503).json({ error: 'busy' });
+      return;
+    }
+    try {
+      const markdown = req.body?.markdown;
+      if (typeof markdown !== 'string') {
+        res.status(400).json({ error: 'expected JSON body { markdown: string, rulesVr?: string }' });
+        return;
+      }
+      // [#655] Optional companion rules.vr content. Empty string treated
+      // as omitted. Non-string with field present is a hard 400.
+      const rulesVr = req.body?.rulesVr;
+      if (rulesVr !== undefined && typeof rulesVr !== 'string') {
+        res.status(400).json({ error: 'rulesVr must be a string when provided' });
+        return;
+      }
+
+      // #3530 Track 1C: delegate zero-Hugo preview rendering to tutorials-publisher-rs
+      // when RUST_PREVIEW_URL is configured. Fail open to local Hugo on any error.
+      const rustPreviewUrl = String(getRustPreviewUrl() || '').trim().replace(/\/+$/, '');
+      if (rustPreviewUrl) {
+        try {
+          const apiKey = await resolveSecretFn('CONTENT_API_KEY', { logTag: '[srv-sage][preview]' });
+          const upstream = await fetchFn(`${rustPreviewUrl}/content/preview/render`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+            },
+            body: JSON.stringify(rulesVr !== undefined ? { markdown, rulesVr } : { markdown }),
+            signal: AbortSignal.timeout(rustTimeoutMs),
+          });
+          if (!upstream.ok) {
+            throw new Error(`tutorials-publisher-rs preview returned HTTP ${upstream.status}`);
+          }
+          const html = await upstream.text();
+          const durationMs = Date.now() - t0;
+          console.log(JSON.stringify({
+            event: 'preview.render',
+            engine: 'tutorials-renderer-rs',
+            status: 'ok',
+            ms: durationMs,
+            bytes: Buffer.byteLength(html, 'utf8'),
+            channel: 'sage',
+            hasRulesVr: typeof rulesVr === 'string' && rulesVr.length > 0,
+            totalMs: durationMs,
+          }));
+          res.set('Content-Type', 'text/html; charset=utf-8')
+            .set('X-Render-Engine', 'tutorials-renderer-rs')
+            .status(200)
+            .send(html);
+          return;
+        } catch (rustErr) {
+          console.warn(JSON.stringify({
+            event: 'preview.render',
+            engine: 'tutorials-renderer-rs',
+            status: 'fallback_to_hugo',
+            channel: 'sage',
+            ms: Date.now() - t0,
+            error: rustErr?.message ?? String(rustErr),
+          }));
+        }
+      }
+
+      const { html, status, durationMs, bytes } = await renderPreviewFn(markdown, rulesVr);
+      console.log(JSON.stringify({
+        event: 'preview.render',
+        engine: 'hugo',
+        status,
+        ms: durationMs,
+        bytes,
+        channel: 'sage',
+        hasRulesVr: typeof rulesVr === 'string' && rulesVr.length > 0,
+        totalMs: Date.now() - t0,
+      }));
+      res.set('Content-Type', 'text/html; charset=utf-8')
+        .set('X-Render-Engine', 'hugo')
+        .status(200)
+        .send(html);
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'preview.render', status: 'server_error', channel: 'sage', ms: Date.now() - t0, error: err.message }));
+      res.set('Content-Type', 'text/html; charset=utf-8').status(200)
+        .send(errorHtml('Preview server error', err.message));
+    } finally {
+      slot.release();
+    }
+  };
+}
 
 cds.on('bootstrap', (app) => {
   cds.middlewares.add(principalPolicyMiddleware, { after: 'auth' });
@@ -238,47 +351,7 @@ cds.on('bootstrap', (app) => {
     // without a pre-preview commit). Base64 adds ~33% overhead — a 50 MB
     // request body corresponds to ~37 MB of raw image bytes.
     express.json({ limit: '50mb' }),
-    async (req, res) => {
-      const t0 = Date.now();
-      let slot;
-      try {
-        slot = await previewSemaphore.acquire(PREVIEW_QUEUE_TIMEOUT_MS);
-      } catch {
-        res.status(503).json({ error: 'busy' });
-        return;
-      }
-      try {
-        const markdown = req.body?.markdown;
-        if (typeof markdown !== 'string') {
-          res.status(400).json({ error: 'expected JSON body { markdown: string, rulesVr?: string }' });
-          return;
-        }
-        // [#655] Optional companion rules.vr content. Empty string treated
-        // as omitted. Non-string with field present is a hard 400.
-        const rulesVr = req.body?.rulesVr;
-        if (rulesVr !== undefined && typeof rulesVr !== 'string') {
-          res.status(400).json({ error: 'rulesVr must be a string when provided' });
-          return;
-        }
-        const { html, status, durationMs, bytes } = await renderPreview(markdown, rulesVr);
-        console.log(JSON.stringify({
-          event: 'preview.render',
-          status,
-          ms: durationMs,
-          bytes,
-          channel: 'sage',
-          hasRulesVr: typeof rulesVr === 'string' && rulesVr.length > 0,
-          totalMs: Date.now() - t0,
-        }));
-        res.set('Content-Type', 'text/html; charset=utf-8').status(200).send(html);
-      } catch (err) {
-        console.error(JSON.stringify({ event: 'preview.render', status: 'server_error', channel: 'sage', ms: Date.now() - t0, error: err.message }));
-        res.set('Content-Type', 'text/html; charset=utf-8').status(200)
-          .send(errorHtml('Preview server error', err.message));
-      } finally {
-        slot.release();
-      }
-    }
+    createPreviewRenderHandler(),
   );
 });
 

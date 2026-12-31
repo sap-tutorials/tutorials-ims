@@ -435,6 +435,87 @@ body,
   border-top: 1px solid var(--ide-border);
 }
 
+.abap-sig-card {
+  padding: 7px 11px;
+  max-width: 560px;
+  font-size: 12px;
+}
+
+.abap-sig-sig {
+  font-family: var(--ide-mono);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.abap-sig-name {
+  font-weight: 700;
+  color: var(--ide-text);
+}
+
+.abap-sig-kind {
+  font-weight: 600;
+  color: var(--ide-muted);
+}
+
+.abap-sig-param {
+  color: var(--ide-text);
+}
+
+.abap-sig-param-active {
+  font-weight: 700;
+  color: var(--ide-brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.abap-sig-ret {
+  color: var(--tok-type);
+}
+
+.abap-sig-doc {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ide-muted);
+}
+
+.abap-ref-row {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  margin-bottom: 6px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.abap-ref-row:hover {
+  border-color: var(--ide-brand);
+  background: var(--ide-active-line);
+}
+
+.abap-ref-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.abap-ref-loc {
+  font-family: var(--ide-mono);
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ide-brand);
+}
+
+.abap-ref-preview {
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  color: var(--ide-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* ─── Output Dock Tables & Cards ──────────────────────────────────────────── */
 
 .ide-output-tabs {
@@ -876,4 +957,560 @@ table.fiori-lr-table tbody tr.fiori-row-selected {
 
 .fiori-empty-state {
   padding: 12px 4px;
+}
+
+/* ─── Semantic Explorer Tree Buttons & Outline ────────────────────────────── */
+
+.ide-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 8px;
+  border-left: 3px solid transparent;
+}
+
+.ide-tree-row:hover {
+  background: var(--ide-active-line);
+}
+
+.ide-tree-row.active {
+  background: var(--ide-active-line);
+  border-left-color: var(--ide-brand);
+}
+
+.ide-tree-row.active .ide-tree-label {
+  font-weight: 600;
+}
+
+.ide-tree-item-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 14px;
+  border: none;
+  background: transparent;
+  color: var(--ide-text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ide-tree-item-btn:focus-visible,
+.ide-splitter:focus-visible,
+.starter-card:focus-visible,
+.ide-bc-symbol-btn:focus-visible,
+.ide-quickfix-bulb:focus-visible {
+  outline: 2px solid var(--ide-brand);
+  outline-offset: -2px;
+}
+
+.ide-tree-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ide-brand);
+  width: 15px;
+  text-align: center;
+}
+
+.ide-tree-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-outline-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ide-outline-item {
+  width: 100%;
+  font-size: 12px;
+  padding: 4px 12px 4px 16px;
+}
+
+.ide-outline-item:hover {
+  background: var(--ide-active-line);
+}
+
+.ide-sym-badge {
+  font-size: 9.5px;
+  min-width: 28px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* ─── Starter Card Semantic Button Reset ──────────────────────────────────── */
+
+button.starter-card {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  color: var(--ide-text);
+}
+
+/* ─── Editor Breadcrumbs, Fold Gutter & Quick-Fix Lightbulb ───────────────── */
+
+.ide-breadcrumbs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 11.5px;
+  background: var(--ide-surface);
+  border-bottom: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+  min-height: 28px;
+  flex-wrap: wrap;
+}
+
+.ide-breadcrumb-trail {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ide-bc-file {
+  color: var(--ide-text);
+  font-weight: 600;
+}
+
+.ide-bc-sep {
+  opacity: 0.55;
+}
+
+.ide-bc-line {
+  font-family: var(--ide-mono);
+  font-size: 11px;
+  margin-left: 6px;
+  opacity: 0.8;
+}
+
+.ide-bc-symbol-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ide-brand);
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.ide-bc-symbol-btn:hover {
+  background: var(--ide-active-line);
+  border-color: var(--ide-border);
+}
+
+.ide-bc-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 12px;
+  z-index: 50;
+  min-width: 240px;
+  max-width: 420px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--ide-surface);
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ide-bc-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ide-bc-dropdown-item:hover {
+  background: var(--ide-active-line);
+}
+
+.ide-quickfix-bulb {
+  border: 1px solid var(--ide-brand);
+  background: var(--ide-active-line);
+  color: var(--ide-brand);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ide-quickfix-bulb:hover {
+  background: var(--ide-brand);
+  color: #ffffff;
+}
+
+.ide-cm-host .cm-foldGutter {
+  width: 14px;
+  font-size: 11px;
+  user-select: none;
+}
+
+.ide-cm-host .cm-foldGutter span {
+  cursor: pointer;
+  padding: 0 2px;
+  color: var(--ide-gutter-fg);
+}
+
+.ide-cm-host .cm-foldGutter span:hover {
+  color: var(--ide-brand);
+}
+
+/* ─── Workspace-Wide Find & Replace Dialog ────────────────────────────────── */
+
+.ws-search-group {
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  background: var(--ide-surface-subtle);
+  overflow: hidden;
+}
+
+.ws-search-file-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+}
+
+.ws-search-match-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--ide-border);
+}
+
+.ws-search-match-row:last-child {
+  border-bottom: none;
+}
+
+.ws-search-match-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  padding: 3px 4px;
+}
+
+.ws-search-match-btn:hover {
+  background: var(--ide-active-line);
+  border-radius: 4px;
+}
+
+.ws-search-line-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── Fiori `sap-messages` Popover ────────────────────────────────────────── */
+
+.fiori-sap-messages-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fiori-sap-messages-popover {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fiori-sap-message-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--ide-border);
+}
+
+.fiori-sap-message-item:last-child {
+  border-bottom: none;
+}
+
+/* ─── Services Runtime Context, Headers Editor & `$metadata` Tree ─────────── */
+
+.services-context-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 8px 12px;
+}
+
+.services-headers-editor {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+}
+
+.metadata-explorer {
+  margin-top: 6px;
+}
+
+.meta-tree-node {
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.meta-tree-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border: none;
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.meta-tree-children {
+  padding: 4px 10px;
+  background: var(--ide-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.meta-tree-leaf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--ide-border);
+}
+
+.meta-tree-leaf:last-child {
+  border-bottom: none;
+}
+
+.services-history-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ─── Debugger Conditional Breakpoints, Watch, `sy` Strip & Unit Diff ─────── */
+
+.debug-subcard {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  margin-bottom: 12px;
+}
+
+.debug-bp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.debug-bp-row:last-child {
+  margin-bottom: 0;
+}
+
+.debug-bp-loc-btn {
+  border: none;
+  background: transparent;
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 2px 4px;
+}
+
+.debug-sy-strip {
+  display: flex;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+  margin-bottom: 12px;
+}
+
+.debug-event-card {
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.unit-class-group {
+  border: 1px solid var(--ide-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: var(--ide-surface);
+}
+
+.unit-class-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--ide-mono);
+  font-size: 12.5px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--ide-border);
+}
+
+.unit-method-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.unit-diff-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.unit-diff-box {
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  overflow: hidden;
+}
+
+.unit-diff-expected {
+  border-left: 3px solid #16a34a;
+}
+
+.unit-diff-actual {
+  border-left: 3px solid #dc2626;
+}
+
+.unit-diff-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+}
+
+.unit-diff-pre {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--ide-editor-bg);
+}
+
+/* ─── Responsive Layout Rules ─────────────────────────────────────────────── */
+
+@media (max-width: 1024px) {
+  .ide-explorer {
+    width: 215px;
+    min-width: 175px;
+  }
+
+  .ide-center-split {
+    flex-direction: column;
+  }
+
+  .ide-splitter {
+    border-left: none;
+    border-right: none;
+    border-top: 1px solid var(--ide-border);
+    border-bottom: 1px solid var(--ide-border);
+    cursor: row-resize;
+  }
+}
+
+@media (max-width: 720px) {
+  .ide-workbench {
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .ide-explorer {
+    width: 100%;
+    max-width: none;
+    max-height: 210px;
+    border-right: none;
+    border-bottom: 1px solid var(--ide-border);
+  }
+
+  .ide-action-bar {
+    padding: 6px 8px;
+  }
+
+  .unit-diff-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ide-statusbar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 4px 8px;
+  }
 }

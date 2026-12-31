@@ -73,12 +73,20 @@ export interface UnitMethodResult {
   loc?: SourceLoc;
 }
 
+export interface RapRaisedEvent {
+  entity: string;
+  event: string;
+  payloads: Array<Record<string, unknown> | unknown>;
+  committed: boolean;
+}
+
 export interface ExecutionResult {
   mode: 'scratchpad' | 'adtClass';
   console: { entries: ConsoleEntry[] };
   sy: SyState;
   unitTests: UnitMethodResult[];
   fuelUsed: number;
+  rapEvents?: RapRaisedEvent[];
   runtimeError?: RuntimeError;
 }
 
@@ -115,6 +123,9 @@ export interface RapBufferEntitySnapshot {
   deletedCount: number;
   columns: string[];
   rows: Array<[string, string[]]>;
+  lockedKeys?: string[];
+  pendingEvents?: RapRaisedEvent[];
+  committedEvents?: RapRaisedEvent[];
 }
 
 export interface DebugStepSnapshot {
@@ -126,6 +137,7 @@ export interface DebugStepSnapshot {
   sy: SyState;
   variables: Array<[string, DebugValueView]>;
   rapBuffer?: RapBufferEntitySnapshot[];
+  rapEvents?: RapRaisedEvent[];
   consoleEntryCount: number;
 }
 
@@ -163,6 +175,43 @@ export interface HoverInfo {
   category: string;
   documentation?: string;
   fields?: Array<[string, string]>;
+}
+
+export interface DefinitionLocation {
+  file: string;
+  symbol: string;
+  kind: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  detail?: string;
+}
+
+export interface ReferenceLocation {
+  file: string;
+  symbol: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  linePreview: string;
+  isDefinition: boolean;
+}
+
+export interface SignatureParamInfo {
+  name: string;
+  kind: string;
+  typeName: string;
+  optional: boolean;
+}
+
+export interface SignatureHelp {
+  label: string;
+  callableName: string;
+  activeParameter: number;
+  parameters: SignatureParamInfo[];
+  documentation?: string;
 }
 
 export type StarterCategory =
@@ -238,6 +287,7 @@ export interface UiFieldAnnotation {
   textElement?: string;
   textArrangement?: string;
   currencyCodeField?: string;
+  unitOfMeasureField?: string;
   valueHelp?: ValueHelpDef;
   largeObject?: LargeObjectDef;
   defaultSearchElement?: boolean;
@@ -268,8 +318,22 @@ export interface ServiceFieldInfo {
 export interface ServiceActionInfo {
   name: string;
   isFactory: boolean;
+  isStatic?: boolean;
   hasInstanceFeatures: boolean;
   params?: ServiceFieldInfo[];
+}
+
+export interface ServiceFunctionInfo {
+  name: string;
+  isStatic?: boolean;
+  params?: ServiceFieldInfo[];
+  returnType?: string;
+}
+
+export interface ServiceNavigationInfo {
+  name: string;
+  targetType: string;
+  isCollection: boolean;
 }
 
 export interface ServiceEntityInfo {
@@ -287,6 +351,8 @@ export interface ServiceEntityInfo {
   mandatoryFields?: string[];
   fields?: ServiceFieldInfo[];
   actionDefs?: ServiceActionInfo[];
+  functions?: ServiceFunctionInfo[];
+  navigationProperties?: ServiceNavigationInfo[];
   uiMetadata?: EntityUiMetadata;
 }
 
@@ -313,10 +379,55 @@ export interface HttpResponseData {
   body: string;
 }
 
+export interface RuntimeContextInput {
+  uname?: string;
+  datum?: string;
+  uzeit?: string;
+  timezone?: string;
+  langu?: string;
+  roles?: string[];
+}
+
+export interface SapMessageItem {
+  code?: string;
+  message: string;
+  target?: string;
+  numericSeverity: 1 | 2 | 3 | 4;
+  transition?: boolean;
+}
+
+export interface DocumentSymbol {
+  name: string;
+  kind:
+    | 'class'
+    | 'interface'
+    | 'method'
+    | 'type'
+    | 'view'
+    | 'table'
+    | 'behavior'
+    | 'action'
+    | 'function'
+    | 'determination'
+    | 'validation'
+    | 'event'
+    | 'service'
+    | 'role'
+    | 'field'
+    | 'constant'
+    | 'message';
+  line: number;
+  column: number;
+  endLine?: number;
+  detail?: string;
+  containerName?: string;
+}
+
 export interface HttpInvokeResult {
   ok: boolean;
   response: HttpResponseData;
   tableDeltas?: TableDelta[];
+  rapEvents?: RapRaisedEvent[];
   console: { entries: ConsoleEntry[] };
   plainConsole: string;
   sy: SyState;
@@ -335,6 +446,12 @@ export interface ServiceHistoryEntry {
   elapsedMs: number;
   fuelUsed: number;
   deltaCount: number;
+  headers?: Record<string, string>;
+  body?: string;
+  roles?: string;
+  user?: string;
+  date?: string;
+  timezone?: string;
 }
 
 export type OutputTabId =
@@ -345,5 +462,6 @@ export type OutputTabId =
   | 'preview'
   | 'unit'
   | 'problems'
+  | 'references'
   | 'disasm';
 export type DockPosition = 'right' | 'bottom';

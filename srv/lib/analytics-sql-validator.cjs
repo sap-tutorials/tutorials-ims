@@ -12,7 +12,10 @@ function getNativeSqlValidator() {
   if (_nativeCache !== undefined) return _nativeCache
   try {
     const mod = _nativeLoader()
-    _nativeCache = mod && typeof mod.validateSelectSql === 'function' ? mod : null
+    _nativeCache = mod && (
+      typeof mod.validateAndRewriteSelectSql === 'function'
+      || typeof mod.validateSelectSql === 'function'
+    ) ? mod : null
   } catch {
     _nativeCache = null
   }
@@ -51,6 +54,31 @@ function mapNativeSqlRejection(reason) {
   }
   if (/SQL input is empty|contains no statements/i.test(msg)) {
     return new Error('SQL is empty or missing')
+  }
+  if (/not in the (?:allowed|analytics) functions?|disallowed function|function '[^']+' is not allowed/i.test(msg)) {
+    const m = msg.match(/function\s+'([^']+)'/i)
+    const fnName = m ? m[1] : ''
+    return new Error(
+      fnName
+        ? `Function '${fnName}' is not in the analytics function allowlist`
+        : `Function is not in the analytics function allowlist: ${msg}`
+    )
+  }
+  if (/blocked register|reserved.*register|special register|session-context/i.test(msg)) {
+    const m = msg.match(/(?:register|identifier)\s+'([^']+)'/i)
+    const idName = m ? m[1] : ''
+    return new Error(
+      idName
+        ? `Identifier '${idName}' is a reserved session-context name and not allowed as a bare column reference`
+        : `Reserved session-context identifier is not allowed: ${msg}`
+    )
+  }
+  if (/column\s+'([^']+)'\s+is not in the allowed columns list for table '([^']+)'/i.test(msg)) {
+    const m = msg.match(/column\s+'([^']+)'\s+is not in the allowed columns list for table '([^']+)'/i)
+    return new Error(`Column '${m[1]}' is not exposed on table '${m[2]}' in AnalyticsService`)
+  }
+  if (/column\s+'[^']+'\s+is not (?:allowed|exposed)|SELECT \* is not allowed/i.test(msg)) {
+    return new Error(msg)
   }
   // [#MED-07] Fail closed on any native sqlparser rejection so dialect discrepancies
   // between sqlparser and node-sql-parser cannot bypass table or syntax checks.
@@ -104,6 +132,7 @@ const DENIED_BARE_IDENTIFIERS = new Set([
   'CURRENT_UPDATE_STATEMENT_SEQUENCE',
   'SYSUUID',
 ])
+const BLOCKED_REGISTERS = DENIED_BARE_IDENTIFIERS
 
 function stripSqlQuotes(sql) {
   let out = ''
@@ -199,25 +228,71 @@ function validateSelect(sql, allowedTableNames, opts = {}) {
     throw new Error('Only SELECT statements are allowed')
   }
 
-  // Fast native Rust sqlparser AST pre-check (#3523): rejects DDL/DML, stacked
-  // multi-statement queries, blocked system schemas, data-modifying CTEs,
-  // SELECT ... INTO, FOR UPDATE/SHARE, and non-allowlisted tables in microseconds
-  // before node-sql-parser runs. The full node-sql-parser walk below ALWAYS still
-  // executes on passing queries to enforce ALLOWED_FUNCTIONS (e.g. os_command()),
-  // DENIED_BARE_IDENTIFIERS, selectedColumns extraction, and canonical sqlify().
+  // Native Rust sqlparser fast path:
+  //   1. cap-native >= 0.2.0 (`validateAndRewriteSelectSql`): full single-pass
+  //      validation + canonical rewrite (tables, columns, functions, blocked
+  //      registers, limits), returning `canonicalSql` directly and skipping the
+  //      redundant `node-sql-parser` second parse.
+  //   2. cap-native 0.1.x (`validateSelectSql`): AST pre-check before the
+  //      node-sql-parser walk below.
+  const disallowedMap = normalizeColumnMap(opts?.disallowedColumnsByTable)
+  const allowedMap = normalizeColumnMap(opts?.allowedColumnsByTable || opts?.allowedColumns)
   const native = getNativeSqlValidator()
   if (native) {
     const allowedTables = allowedTableNames && typeof allowedTableNames[Symbol.iterator] === 'function'
       ? [...allowedTableNames]
       : undefined
-    const nativeRes = native.validateSelectSql(sql, {
-      allowedTables,
-      maxLimit: 0,
-      allowSubqueries: true,
-    })
-    if (!nativeRes.valid) {
-      const mapped = mapNativeSqlRejection(nativeRes.reason)
-      if (mapped) throw mapped
+    if (typeof native.validateAndRewriteSelectSql === 'function') {
+      const disallowedColumns = disallowedMap
+        ? Object.fromEntries([...disallowedMap.entries()].map(([t, cols]) => [t, [...cols]]))
+        : undefined
+      // Only enforce per-table allowedColumns in Rust for tables that have excluded
+      // columns (disallowedMap) — or all entries when no disallowedMap was passed —
+      // so unrestricted tables continue to permit `SELECT *` and `COUNT(*)`.
+      let allowedColumns
+      if (allowedMap) {
+        const entries = disallowedMap
+          ? [...allowedMap.entries()].filter(([t]) => disallowedMap.has(t))
+          : [...allowedMap.entries()]
+        if (entries.length > 0) {
+          allowedColumns = Object.fromEntries(entries.map(([t, cols]) => [t, [...cols]]))
+        }
+      }
+      // Exclude scalar functions explicitly permitted in ALLOWED_FUNCTIONS (e.g.
+      // CURRENT_DATE, CURRENT_TIMESTAMP) from blockedRegisters so sqlparser's
+      // register guard doesn't shadow allowed functions while keeping SYSTEM_USER /
+      // CURRENT_USER / SESSION_USER / SYSUUID blocked.
+      const effectiveBlockedRegisters = [...BLOCKED_REGISTERS].filter((r) => !ALLOWED_FUNCTIONS.has(r))
+      const nativeRes = native.validateAndRewriteSelectSql(sql, {
+        allowedTables,
+        allowedColumns,
+        disallowedColumns,
+        allowedFunctions: [...ALLOWED_FUNCTIONS],
+        blockedRegisters: effectiveBlockedRegisters,
+        maxLimit: opts?.maxLimit ?? 0,
+        defaultLimit: opts?.defaultLimit,
+        allowSubqueries: true,
+      })
+      if (!nativeRes.valid) {
+        const mapped = mapNativeSqlRejection(nativeRes.reason)
+        if (mapped) throw mapped
+      }
+      if (typeof nativeRes.canonicalSql === 'string' && nativeRes.canonicalSql.length > 0) {
+        const selectedColumns = Array.isArray(nativeRes.selectedColumns)
+          ? nativeRes.selectedColumns
+          : []
+        return { sql: nativeRes.canonicalSql, selectedColumns }
+      }
+    } else if (typeof native.validateSelectSql === 'function') {
+      const nativeRes = native.validateSelectSql(sql, {
+        allowedTables,
+        maxLimit: 0,
+        allowSubqueries: true,
+      })
+      if (!nativeRes.valid) {
+        const mapped = mapNativeSqlRejection(nativeRes.reason)
+        if (mapped) throw mapped
+      }
     }
   }
 
@@ -253,8 +328,6 @@ function validateSelect(sql, allowedTableNames, opts = {}) {
   // #3615: Enforce per-table column-projection guards (rejecting unprojected
   // sensitive columns and SELECT * / alias.* on tables whose projection omits
   // base columns).
-  const disallowedMap = normalizeColumnMap(opts?.disallowedColumnsByTable)
-  const allowedMap = normalizeColumnMap(opts?.allowedColumnsByTable)
   if (disallowedMap) {
     validateColumnProjections(ast, disallowedMap, allowedMap, new Set(), [], new Map())
   }

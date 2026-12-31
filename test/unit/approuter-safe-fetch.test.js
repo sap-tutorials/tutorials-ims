@@ -54,7 +54,7 @@ describe('#888 safe-fetch — private IP classifiers', () => {
 
   it('isLiteralPrivateAddress handles bracketed IPv6', () => {
     expect(isLiteralPrivateAddress('[::1]')).toBe(true)
-    expect(isLiteralPrivateAddress('[2001:db8::1]')).toBe(false)
+    expect(isLiteralPrivateAddress('[2606:4700:4700::1111]')).toBe(false)
     expect(isLiteralPrivateAddress('127.0.0.1')).toBe(true)
     expect(isLiteralPrivateAddress('example.com')).toBe(false)  // hostname → resolve
   })
