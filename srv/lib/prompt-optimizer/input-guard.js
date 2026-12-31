@@ -3,8 +3,36 @@
 // Applies identically to both the raw prompt AND all free-text fields inside
 // the optional 4-step Joule Studio Wizard specification.
 
+import { createRequire } from 'node:module';
 import { MAX_PROMPT_LENGTH } from './constants.js';
 import { sanitizeMemoryText } from '../memory/memory-guardrails.js';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function getNativeSecretRedactor() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.redactSecrets === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeSecretRedactorLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeSecretRedactorActiveForTest() {
+  return getNativeSecretRedactor() !== null;
+}
 
 export const MAX_JOULE_WIZARD_JSON_LENGTH = 12000;
 const MAX_WIZARD_SHORT_FIELD = 240;
@@ -91,6 +119,32 @@ export function redactSecretsFromText(rawText) {
   if (typeof rawText !== 'string' || !rawText) {
     return { text: '', redactions: [] };
   }
+
+  // Fast single-pass native Rust secret redactor (cap-native >= 0.2.0):
+  // replaces per-line sanitizeMemoryText + 10 JS regex passes with one N-API call.
+  const native = getNativeSecretRedactor();
+  if (native) {
+    try {
+      const res = native.redactSecrets(rawText, {
+        checkHighEntropy: true,
+        checkPaymentCards: true,
+        preserveIndentation: true,
+      });
+      const candidateText = res?.text ?? res?.redacted ?? res?.sanitized;
+      if (typeof candidateText === 'string') {
+        const rawRedactions = Array.isArray(res.redactions) ? res.redactions : [];
+        const redactions = rawRedactions.map((r) => ({
+          id: r.id ?? r.ruleId ?? 'secret',
+          label: r.label ?? r.id ?? r.ruleId ?? 'Secret',
+          count: Number.isFinite(r.count) ? r.count : 1,
+        }));
+        return { text: candidateText.trim(), redactions };
+      }
+    } catch {
+      // Fall back cleanly to JS per-line sanitization + regex redaction
+    }
+  }
+
   const normalizedLines = rawText
     .replace(/\r\n/g, '\n')
     .split('\n')
