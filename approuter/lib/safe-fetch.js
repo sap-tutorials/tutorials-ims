@@ -239,6 +239,16 @@ async function resolveAndCheckHost(hostname) {
  *                              Throws Error with .code = 'SSRF_BLOCKED' | 'FETCH_TIMEOUT'
  *                              | 'TOO_MANY_REDIRECTS'.
  */
+const INITIAL_GLOBAL_FETCH = typeof globalThis.fetch === 'function' ? globalThis.fetch : null
+
+function isGlobalFetchStubbed() {
+  const cur = globalThis.fetch
+  if (typeof cur !== 'function') return false
+  if (INITIAL_GLOBAL_FETCH && cur !== INITIAL_GLOBAL_FETCH) return true
+  if (cur.mock || cur._isMockFunction) return true
+  return false
+}
+
 async function safeFetch(url, opts = {}) {
   const {
     allowedHosts,
@@ -255,6 +265,7 @@ async function safeFetch(url, opts = {}) {
     && typeof native.safeFetchUrl === 'function'
     && !fetchImpl
     && !_customLookup
+    && !isGlobalFetchStubbed()
     && isNativeSerializableBody(fetchInit.body)
   ) {
     try {

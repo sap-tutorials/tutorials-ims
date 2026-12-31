@@ -127,6 +127,11 @@ const ANY_TAG_RE = /<\/?[a-zA-Z][^>]*>/g;
 export function sanitizeComment(s) {
   if (!s) return null;
   const raw = String(s);
+  // Plain text without any angle brackets cannot contain HTML tags; skip the HTML5
+  // parser so control-free whitespace (including \r, \n, \t) is preserved verbatim.
+  if (!raw.includes('<') && !raw.includes('>')) {
+    return raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, 2000);
+  }
   const native = getNativeCommentSanitizer();
   if (native) {
     try {

@@ -67,6 +67,7 @@ export function parseRss(xml, { log } = {}) {
         if (Array.isArray(raw?.warnings) && log?.warn) {
           for (const w of raw.warnings) log.warn(w);
         }
+        let warnedPubDates = false;
         const mapped = [];
         for (const it of rawItems) {
           const title = typeof it?.title === 'string' ? it.title.trim() : '';
@@ -79,6 +80,7 @@ export function parseRss(xml, { log } = {}) {
               publishedAt = parsed.toISOString();
             } else if (log?.warn) {
               log.warn(`rss-parse: unparseable pubDate "${it.pubDate}"`);
+              warnedPubDates = true;
             }
           }
           mapped.push({
@@ -91,6 +93,19 @@ export function parseRss(xml, { log } = {}) {
             guid: it.guid || null,
             categories: Array.isArray(it.categories) ? it.categories : [],
           });
+        }
+        // Native parseRssXml omits raw unparseable <pubDate> strings; emit parity
+        // warning logs when an item has publishedAt===null and raw XML carried a
+        // non-empty unparseable <pubDate>.
+        if (!warnedPubDates && log?.warn && mapped.some((it) => it.publishedAt === null)) {
+          const pubDateRe = /<pubDate>([\s\S]*?)<\/pubDate>/gi;
+          let dm;
+          while ((dm = pubDateRe.exec(xml)) !== null) {
+            const rawDate = dm[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+            if (rawDate && isNaN(new Date(rawDate).getTime())) {
+              log.warn(`rss-parse: unparseable pubDate "${rawDate}"`);
+            }
+          }
         }
         return mapped;
       }

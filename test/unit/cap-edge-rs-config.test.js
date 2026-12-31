@@ -100,7 +100,7 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
   it('package.json and srv-qa/package.json declare @sap-tutorials/cap-edge-rs@^0.1.2 and start:edge while keeping start=cds-serve', () => {
     for (const rel of ['package.json', 'srv-qa/package.json']) {
       const pkg = JSON.parse(readText(rel));
-      expect(pkg.dependencies?.['@sap-tutorials/cap-edge-rs']).toMatch(/^\^0\.1\.[2-9]/);
+      expect(pkg.dependencies?.['@sap-tutorials/cap-edge-rs']).toMatch(/^\^0\.(?:1\.(?:[2-9]|\d{2,})|[2-9]\.\d+)/);
       expect(pkg.scripts?.start).toBe('cds-serve');
       expect(pkg.scripts?.['start:edge']).toContain('sap-cap-edge-rs --config cap-edge.toml -- npx cds-serve');
       expect(pkg.scripts?.['start:edge']).toContain('chmodSync');

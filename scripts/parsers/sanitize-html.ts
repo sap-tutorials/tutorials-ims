@@ -494,12 +494,22 @@ function sanitizeLine(
   if (!TAG_LIKE_RE.test(stashed)) return line
   const escaped = escapePseudoTags(stashed)
   let sanitized: string | undefined
-  const native = getNativeHtmlSanitizer()
+  // Delegate to native sanitizeTutorialHtml unless:
+  //   1. We are inside a CommonMark raw HTML block (preserveCodeSpans=false) that
+  //      contains literal backticks (which must NOT shield `<script>` tags), OR
+  //   2. An `<iframe>` tag carries an author-supplied `data-src` attribute
+  //      (ensuring `sanitize-html`'s transformTags overwrites `data-src` cleanly
+  //      instead of emitting duplicate `data-src` attributes).
+  const hasIframeDataSrc = /<iframe\b[^>]*\bdata-src\s*=/i.test(escaped)
+  const native = (!hasIframeDataSrc && (preserveCodeSpans || !escaped.includes('`')))
+    ? getNativeHtmlSanitizer()
+    : null
   if (native) {
     try {
       const res = native.sanitizeTutorialHtml(escaped, {
         allowedIframeHostnames: [...ALLOWED_IFRAME_HOSTNAMES],
         allowDataUrls,
+        lazyEmbedIframes: true,
       })
       if (typeof res === 'string') sanitized = res
     } catch {

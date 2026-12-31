@@ -266,15 +266,17 @@ describe('AdminService.JobControls', () => {
   });
 
   it('listJobs.nextRunsIso is [] for a monthly cron whose next firing is >24h away', async () => {
-    // Pick a day-of-month so far in the future that no firing lands in (now, now+24h].
-    // First of next year @ 00:00 UTC is always >24h out from any test run.
+    // Pick a day-of-month ~6 months in the future so no firing lands in (now, now+24h]
+    // on any calendar day (including Dec 31, when Jan 1 00:00 UTC is <24h away).
     const jobName = nextJobName();
-    registerWithSchedule(jobName, '0 0 1 1 *'); // 00:00 on 1 Jan
+    const farMonth = ((new Date().getUTCMonth() + 6) % 12) + 1;
+    const farMonthStr = String(farMonth).padStart(2, '0');
+    registerWithSchedule(jobName, `0 0 15 ${farMonth} *`);
     const rows = await callListJobs();
     const row = rows.find(r => r.jobName === jobName);
     expect(row.nextRunsIso).toEqual([]);
     // But nextRunIso must still be populated via the fallback.
-    expect(row.nextRunIso).toMatch(/^\d{4}-01-01T00:00:00\.\d{3}Z$/);
+    expect(row.nextRunIso).toMatch(new RegExp(`^\\d{4}-${farMonthStr}-15T00:00:00\\.\\d{3}Z$`));
   });
 
   it('listJobs.nextRunsIso has exactly 50 entries for a per-minute schedule (cap, not 1440)', async () => {

@@ -208,7 +208,10 @@ export function guardPublicSparql({
   const cap = Math.min(Math.max(1, Number(maxLimit) || MAX_PUBLIC_SPARQL_LIMIT), MAX_PUBLIC_SPARQL_LIMIT);
 
   const mapNativeSparqlRejection = (nativeRes) => {
-    const reason = String(nativeRes?.reason || '');
+    const reason = String(nativeRes?.reason || '').replace(
+      /outside the allowed graphs scope/i,
+      "outside this workspace's allowed scope"
+    );
     if (typeof nativeRes?.errorCode === 'string' && nativeRes.errorCode.startsWith('SPARQL_')) {
       return new SparqlGuardError(reason || nativeRes.errorCode, nativeRes.errorCode);
     }
@@ -249,7 +252,8 @@ export function guardPublicSparql({
       );
     }
     if (/\bFROM\b.*graph|\bFROM\b.*scope/i.test(reason)) {
-      return new SparqlGuardError(reason, 'SPARQL_FROM_OUT_OF_SCOPE');
+      const normalized = reason.replace(/outside the allowed graphs scope/i, "outside this workspace's allowed scope");
+      return new SparqlGuardError(normalized, 'SPARQL_FROM_OUT_OF_SCOPE');
     }
     if (/wildcard.*GRAPH|GRAPH\s+\?/i.test(reason)) {
       return new SparqlGuardError(
@@ -258,7 +262,8 @@ export function guardPublicSparql({
       );
     }
     if (/named graph|GRAPH.*scope|graph.*not allowed/i.test(reason)) {
-      return new SparqlGuardError(reason, 'SPARQL_GRAPH_OUT_OF_SCOPE');
+      const normalized = reason.replace(/outside the allowed graphs scope/i, "outside this workspace's allowed scope");
+      return new SparqlGuardError(normalized, 'SPARQL_GRAPH_OUT_OF_SCOPE');
     }
     return new SparqlGuardError(
       `SPARQL syntax error: ${reason || 'Invalid SPARQL query'}`,
@@ -267,10 +272,12 @@ export function guardPublicSparql({
   };
 
   // Native Rust spargebra fast path:
-  //   1. cap-native >= 0.2.0 (`validateAndRewriteReadonlySparql`): single-pass
+  //   1. cap-native >= 0.1.9 (`validateAndRewriteReadonlySparql`): single-pass
   //      validation + FROM injection + LIMIT clamping, returning `rewrittenSparql`
-  //      directly and skipping the redundant `sparqljs` second parse.
-  //   2. cap-native 0.1.x (`validateReadonlySparql`): fast AST pre-filter before
+  //      directly and skipping the redundant `sparqljs` second parse (queries with
+  //      nested SELECT subqueries still run sparqljs to guarantee inner-SELECT LIMIT
+  //      injection parity).
+  //   2. cap-native 0.1.8 (`validateReadonlySparql`): fast AST pre-filter before
   //      sparqljs AST walking + FROM rewriting.
   const native = getNativeSparqlGuard();
   if (native) {
@@ -291,12 +298,13 @@ export function guardPublicSparql({
       if (!nativeRes.valid) {
         throw mapNativeSparqlRejection(nativeRes);
       }
-      if (typeof nativeRes.rewrittenSparql === 'string' && nativeRes.rewrittenSparql.length > 0) {
+      const hasNestedSelect = /\bSELECT\b[\s\S]*\bSELECT\b/i.test(query);
+      if (!hasNestedSelect && typeof nativeRes.rewrittenSparql === 'string' && nativeRes.rewrittenSparql.length > 0) {
         const queryType = nativeRes.queryKind || nativeRes.queryType || 'SELECT';
         const originalLimit = nativeRes.originalLimit !== undefined ? nativeRes.originalLimit : null;
         const limitApplied = queryType === 'ASK'
           ? null
-          : (nativeRes.limitApplied !== undefined ? nativeRes.limitApplied : cap);
+          : (nativeRes.appliedLimit ?? nativeRes.limitApplied ?? cap);
         return {
           safeQuery: nativeRes.rewrittenSparql,
           queryType,
