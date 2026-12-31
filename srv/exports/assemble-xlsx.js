@@ -1,4 +1,8 @@
 import ExcelJS from 'exceljs';
+import {
+  buildAnalyticsXlsx,
+  _isNativeXlsxBuilderActiveForTest,
+} from '../lib/native-export-builders.js';
 
 import * as tasks from './tasks.js';
 import * as taskRecords from './task-records.js';
@@ -17,6 +21,23 @@ const SHEETS = [
 ];
 
 export async function assembleXlsx(db, outStream, opts = {}) {
+  if (_isNativeXlsxBuilderActiveForTest()) {
+    const sheets = [];
+    for (const [name, mod] of SHEETS) {
+      const rows = [];
+      for await (const row of mod.rows(db, opts)) {
+        rows.push(row);
+      }
+      sheets.push({ name, headers: mod.legacyHeader, rows });
+    }
+    const xlsxBuf = await buildAnalyticsXlsx(sheets);
+    await new Promise((resolve, reject) => {
+      outStream.once('error', reject);
+      outStream.end(xlsxBuf, resolve);
+    });
+    return;
+  }
+
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: outStream, useStyles: false });
   for (const [name, mod] of SHEETS) {
     const ws = wb.addWorksheet(name);

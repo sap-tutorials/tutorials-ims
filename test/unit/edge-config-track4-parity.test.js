@@ -1,14 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IN_SCOPE_PAGES } from '../../packages/core/page-key-map.js';
+import { IN_SCOPE_PAGES, mimeTypeForPageKey } from '../../packages/core/page-key-map.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 
-function parseKeyMap(tomlText) {
-  const mapSection = tomlText.split('[blob_routes.key_map]')[1]?.split(/\n\[/)[0] || '';
+function parseTomlQuotedSection(tomlText, header) {
+  const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tomlText.match(new RegExp(`^\\[${escaped}\\]\\r?\\n([\\s\\S]*?)(?=\\r?\\n\\[|(?![\\s\\S]))`, 'm'));
+  const section = match ? match[1] : '';
   const parsed = new Map();
-  for (const line of mapSection.split(/\r?\n/)) {
+  for (const line of section.split(/\r?\n/)) {
     const m = line.trim().match(/^"([^"]+)"\s*=\s*"([^"]+)"$/);
     if (m) parsed.set(m[1], m[2]);
   }
@@ -16,21 +18,23 @@ function parseKeyMap(tomlText) {
 }
 
 describe('Track 4 edge & img-cdn config parity (#3533)', () => {
-  it('keeps live srv/cap-edge.toml /content/pages/ key_map in sync with HTML IN_SCOPE_PAGES and passes XML/text feeds through to CAP', () => {
+  it('keeps live srv/cap-edge.toml /content/pages/ key_map and mime_map in sync with ALL IN_SCOPE_PAGES (HTML + XML/text feeds)', () => {
     const raw = fs.readFileSync(path.join(ROOT, 'srv/cap-edge.toml'), 'utf-8');
     expect(raw).toContain('path_prefix = "/content/pages/"');
     expect(raw).toContain('passthrough_on_miss = true');
 
-    const parsedEntries = parseKeyMap(raw);
-    const htmlPages = IN_SCOPE_PAGES.filter((p) => p.mimeType === 'text/html');
+    const parsedKeyMap = parseTomlQuotedSection(raw, 'blob_routes.key_map');
+    const parsedMimeMap = parseTomlQuotedSection(raw, 'blob_routes.mime_map');
     const nonHtmlPages = IN_SCOPE_PAGES.filter((p) => p.mimeType !== 'text/html');
 
-    expect(parsedEntries.size).toBe(htmlPages.length);
-    for (const p of htmlPages) {
-      expect(parsedEntries.get(p.route)).toBe(p.key);
+    expect(parsedKeyMap.size).toBe(IN_SCOPE_PAGES.length);
+    for (const p of IN_SCOPE_PAGES) {
+      expect(parsedKeyMap.get(p.route)).toBe(p.key);
     }
+
+    expect(parsedMimeMap.size).toBe(nonHtmlPages.length);
     for (const p of nonHtmlPages) {
-      expect(parsedEntries.has(p.route)).toBe(false);
+      expect(parsedMimeMap.get(p.key)).toBe(`${mimeTypeForPageKey(p.key)}; charset=utf-8`);
     }
   });
 

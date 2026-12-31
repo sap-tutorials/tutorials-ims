@@ -18,6 +18,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { load as parseYaml } from 'js-yaml';
 import { DEFAULT_CONFIG as RATE_LIMIT_DEFAULTS } from '../../srv/lib/runtime-config/rate-limit-settings.js';
+import { DEFAULT_CONFIG as INPUT_VAL_DEFAULTS } from '../../srv/lib/runtime-config/input-validation-settings.js';
+import { FULL_MOUNTS } from '../../srv/lib/input-validation/register.js';
+import { BASELINE_GQL_MAX_DEPTH, BASELINE_GQL_MAX_COMPLEXITY } from '../../srv/lib/graphql-guard.js';
+import { IN_SCOPE_PAGES, mimeTypeForPageKey } from '../../packages/core/page-key-map.js';
 import * as coherence from '../../packages/content/content-cache-coherence.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -81,6 +85,11 @@ function parseSimpleToml(raw) {
       }
       continue;
     }
+    const qkv = line.match(/^"((?:\\.|[^"\\])*)"\s*=\s*(.+)$/);
+    if (qkv) {
+      current[JSON.parse(`"${qkv[1]}"`)] = parseValue(qkv[2]);
+      continue;
+    }
     const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
     if (kv) current[kv[1]] = parseValue(kv[2]);
   }
@@ -138,16 +147,46 @@ describe('@sap-tutorials/cap-edge-rs configuration (#3523 PR 3/3)', () => {
     expect(topicsRoute.passthrough_on_miss).toBe(true);
 
     // Off-heap [[proxy_cache]] rules: public read-only routes only; /api/alerts MUST be exact=true
-    // so authenticated /api/alerts/me never matches.
+    // so authenticated /api/alerts/me never matches, and /build/catalog MUST NOT be cached because
+    // buildCatalogHandler varies on x-api-key (ROLE_GATED tutorials).
     expect(cfg.proxy_cache_max_bytes).toBe(67108864);
     const pcByPrefix = new Map((cfg.proxy_cache || []).map((r) => [r.path_prefix, r]));
     expect(pcByPrefix.get('/content/nav')?.exact).toBe(true);
     expect(pcByPrefix.get('/api/ChatConfig')?.exact).toBe(true);
     expect(pcByPrefix.get('/api/alerts')?.exact).toBe(true);
     expect(pcByPrefix.has('/api/alerts/me')).toBe(false);
+    expect(pcByPrefix.has('/build/catalog')).toBe(false);
+    expect(pcByPrefix.get('/.well-known/tutorial-provenance/jwks.json')?.exact).toBe(true);
+    expect(pcByPrefix.get('/build/tags')?.exact).toBe(true);
+    expect(pcByPrefix.get('/build/tag-labels')?.exact).toBe(true);
+    expect(pcByPrefix.get('/build/channels')?.exact).toBe(true);
+    expect(pcByPrefix.get('/build/topics-tree')?.exact).toBe(true);
+    expect(pcByPrefix.get('/build/homepage-shelves')?.exact).toBe(true);
+    expect(pcByPrefix.get('/graphql/schema.graphql')?.exact).toBe(true);
     expect(pcByPrefix.get('/graph/explore-data')?.exact).toBe(true);
     expect(pcByPrefix.get('/content/image-source')?.exact).toBe(true);
     expect(pcByPrefix.get('/content/image-source')?.compress).toBe(false);
+
+    // /content/pages/ mime_map covers every non-HTML SEO/LLM feed matching mimeTypeForPageKey()
+    for (const page of IN_SCOPE_PAGES.filter((p) => p.mimeType !== 'text/html')) {
+      expect(pagesRoute.key_map?.[page.route]).toBe(page.key);
+      expect(pagesRoute.mime_map?.[page.key]).toBe(`${mimeTypeForPageKey(page.key)}; charset=utf-8`);
+    }
+
+    // [json_waf] and [graphql_guard] pre-V8 ceilings match input-validation & graphql-guard defaults
+    expect(cfg.json_waf?.enabled).toBe(true);
+    expect(cfg.json_waf?.path_prefixes).toEqual(FULL_MOUNTS.map((m) => m.prefix));
+    expect(cfg.json_waf?.max_body_bytes).toBe(INPUT_VAL_DEFAULTS.maxBodyBytes);
+    expect(cfg.json_waf?.max_depth).toBe(INPUT_VAL_DEFAULTS.maxJsonDepth);
+    expect(cfg.json_waf?.max_keys).toBe(INPUT_VAL_DEFAULTS.maxJsonKeys);
+    expect(cfg.json_waf?.max_array_len).toBe(INPUT_VAL_DEFAULTS.maxArrayLen);
+
+    expect(cfg.graphql_guard?.enabled).toBe(true);
+    expect(cfg.graphql_guard?.public_paths).toEqual(['/graphql/public']);
+    expect(cfg.graphql_guard?.auth_paths).toEqual(['/graphql']);
+    expect(cfg.graphql_guard?.max_depth).toBe(BASELINE_GQL_MAX_DEPTH);
+    expect(cfg.graphql_guard?.max_complexity).toBe(BASELINE_GQL_MAX_COMPLEXITY);
+    expect(cfg.graphql_guard?.block_introspection_on_public).toBe(false);
     expect(route.path_prefix).toBe('/content/tutorials/');
     expect(route.table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTCURRENT');
     expect(route.fallback_table).toBe('COM_SAP_DEVELOPERS_IMS_CONTENTFILES');

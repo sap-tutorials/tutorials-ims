@@ -14,9 +14,15 @@ import { load as parseYaml } from 'js-yaml';
 import { ALLOWED_HOSTS } from '../../../approuter/lib/redirect-allowlist.js';
 import { MCP_AUTH_PREFIXES } from '../../../approuter/lib/mcp-auth-challenge.js';
 import { MCP_MANIFEST_PATH } from '../../../approuter/lib/well-known-mcp-manifest.js';
-import { SECURITY_TXT_PATH } from '../../../approuter/lib/security-txt.js';
+import { SECURITY_TXT, SECURITY_TXT_PATH } from '../../../approuter/lib/security-txt.js';
+import { NAVIGATOR_PATH } from '../../../approuter/lib/search-redirect.js';
+import { CANONICAL_SITEMAP } from '../../../approuter/lib/sitemap-index-redirect.js';
 import { BASE as MCP_OAUTH_BASE } from '../../../approuter/lib/mcp-consent.js';
-import { ABAP_ADT_DELEGATE_PREFIXES } from '../../../approuter/lib/abap-adt-proxy.js';
+import {
+  ABAP_ADT_REENTRANCE_PATH,
+  ABAP_ADT_VIRTUALHOST_PATH,
+  MAX_BODY_BYTES as ABAP_ADT_MAX_BODY_BYTES,
+} from '../../../approuter/lib/abap-adt-proxy.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const TOML_PATH = path.join(ROOT, 'approuter', 'approuter-rs.toml');
@@ -38,9 +44,31 @@ function extractTomlStringArray(toml, key) {
   return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
+function extractTomlSection(toml, header) {
+  const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^\\[${escaped}\\]\\r?\\n([\\s\\S]*?)(?=\\r?\\n\\[|(?![\\s\\S]))`, 'm');
+  const match = toml.match(re);
+  if (!match) return null;
+  const obj = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const kv = trimmed.match(/^([A-Za-z0-9_]+)\s*=\s*(.+)$/);
+    if (!kv) continue;
+    const [, k, raw] = kv;
+    if (raw.startsWith('"') && raw.endsWith('"')) obj[k] = JSON.parse(raw);
+    else if (raw === 'true' || raw === 'false') obj[k] = raw === 'true';
+    else if (/^\d+$/.test(raw)) obj[k] = Number(raw);
+    else if (raw.startsWith('[') && raw.endsWith(']')) {
+      obj[k] = [...raw.slice(1, -1).matchAll(/"((?:\\.|[^"\\])*)"/g)].map((x) => JSON.parse(`"${x[1]}"`));
+    } else obj[k] = raw;
+  }
+  return obj;
+}
+
 function extractTomlTableBlocks(toml, header) {
   const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`\\[\\[${escaped}\\]\\]([\\s\\S]*?)(?=\\n\\[|$)`, 'g');
+  const re = new RegExp(`^\\[\\[${escaped}\\]\\]\\r?\\n([\\s\\S]*?)(?=\\r?\\n\\[|(?![\\s\\S]))`, 'gm');
   const blocks = [];
   for (const m of toml.matchAll(re)) {
     const obj = {};
@@ -50,10 +78,12 @@ function extractTomlTableBlocks(toml, header) {
       const kv = trimmed.match(/^([A-Za-z0-9_]+)\s*=\s*(.+)$/);
       if (!kv) continue;
       const [, k, raw] = kv;
-      if (raw.startsWith('"') && raw.endsWith('"')) obj[k] = raw.slice(1, -1);
+      if (raw.startsWith('"') && raw.endsWith('"')) obj[k] = JSON.parse(raw);
       else if (raw === 'true' || raw === 'false') obj[k] = raw === 'true';
       else if (/^\d+$/.test(raw)) obj[k] = Number(raw);
-      else obj[k] = raw;
+      else if (raw.startsWith('[') && raw.endsWith(']')) {
+        obj[k] = [...raw.slice(1, -1).matchAll(/"((?:\\.|[^"\\])*)"/g)].map((x) => JSON.parse(`"${x[1]}"`));
+      } else obj[k] = raw;
     }
     blocks.push(obj);
   }
@@ -71,16 +101,13 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
     expect(rootPkg.scripts?.['start:approuter']).toContain('APPROUTER_RS_BYPASS=true');
   });
 
-  it('approuter-rs.toml delegates every custom server.js middleware path to Node', () => {
+  it('approuter-rs.toml delegates auth-sensitive custom server.js middleware paths to Node and serves stateless/ADT routes natively in Rust', () => {
     const toml = fs.readFileSync(TOML_PATH, 'utf8');
     const delegated = extractTomlStringArray(toml, 'delegate_prefixes');
 
-    // Every non-auth insertMiddleware handler in approuter/server.js, anchored to exported constants:
+    // Auth-sensitive & MCP/private-media custom handlers remain delegated to Node:
     expect(delegated).toContain('/.well-known/mcp*');
     expect(MCP_MANIFEST_PATH.startsWith('/.well-known/mcp')).toBe(true);
-    expect(delegated).toContain(SECURITY_TXT_PATH);
-    expect(delegated).toContain('/sitemap_*');
-    expect(delegated).toContain('/search');
     expect(delegated).toContain(MCP_OAUTH_BASE);
     // Phase 2b (#3533): public /img-cdn runs in Rust sap-img-cdn with /content/media-access auth;
     // private-channel media routes always remain delegated to Node for XSUAA role checks.
@@ -90,10 +117,56 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
     for (const mcpPrefix of MCP_AUTH_PREFIXES) {
       expect(delegated).toContain(mcpPrefix);
     }
-    // #3644: SAP ADT proxy preserves backend Set-Cookie (SAP_SESSIONID) for SAPSE.adt-vscode.
-    for (const adtPrefix of ABAP_ADT_DELEGATE_PREFIXES) {
-      expect(delegated).toContain(adtPrefix);
-    }
+    // Session reentrance MUST stay delegated to Node; general ADT & stateless routes run in Rust.
+    expect(delegated).toContain(ABAP_ADT_REENTRANCE_PATH);
+    expect(delegated).not.toContain('/sap/bc/adt');
+    expect(delegated).not.toContain('/sap/public/bc/icf/logoff');
+    expect(delegated).not.toContain(ABAP_ADT_VIRTUALHOST_PATH);
+    expect(delegated).not.toContain(SECURITY_TXT_PATH);
+    expect(delegated).not.toContain('/sitemap_*');
+    expect(delegated).not.toContain('/search');
+  });
+
+  it('configures [[passthrough_proxies]] for SAP ADT matching approuter/lib/abap-adt-proxy.js', () => {
+    const toml = fs.readFileSync(TOML_PATH, 'utf8');
+    const proxies = extractTomlTableBlocks(toml, 'passthrough_proxies');
+    expect(proxies).toHaveLength(1);
+    expect(proxies[0]).toEqual({
+      path_prefixes: ['/sap/bc/adt', '/sap/public/bc/icf/logoff'],
+      exclude_paths: [ABAP_ADT_REENTRANCE_PATH],
+      destination: 'srv-mcp-abap-api',
+      preserve_set_cookie: true,
+      strip_header_prefixes: ['x-abap-user-', 'x-abap-auth-'],
+      max_body_bytes: ABAP_ADT_MAX_BODY_BYTES,
+      timeout_secs: 30,
+      hmac_secret_env: 'ABAP_WORKSPACE_API_KEY',
+      virtualhost_path: ABAP_ADT_VIRTUALHOST_PATH,
+    });
+  });
+
+  it('configures [stateless_routes] matching search-redirect.js, sitemap-index-redirect.js, and security-txt.js', () => {
+    const toml = fs.readFileSync(TOML_PATH, 'utf8');
+
+    expect(extractTomlSection(toml, 'stateless_routes.search_redirect')).toEqual({
+      enabled: true,
+      path: '/search',
+      target: NAVIGATOR_PATH,
+      status_code: 301,
+    });
+
+    expect(extractTomlSection(toml, 'stateless_routes.sitemap_index_redirect')).toEqual({
+      enabled: true,
+      prefix: '/sitemap_',
+      target: CANONICAL_SITEMAP,
+      status_code: 301,
+    });
+
+    expect(extractTomlSection(toml, 'stateless_routes.security_txt')).toEqual({
+      enabled: true,
+      path: SECURITY_TXT_PATH,
+      body: SECURITY_TXT,
+      cache_control: 'public, max-age=3600',
+    });
   });
 
   it('allowed_redirect_origins mirrors approuter/lib/redirect-allowlist.js ALLOWED_HOSTS', () => {

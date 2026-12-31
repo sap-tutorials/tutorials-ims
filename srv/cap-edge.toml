@@ -54,12 +54,11 @@ bypass_status_values = ["INACTIVE"]
 [blob_routes.response_headers]
 Link = "</tutorials/{key}.md>; rel=\"alternate\"; type=\"text/markdown\""
 
-# Public content-pages HTML BLOB fast-path (#3533, @sap-tutorials/cap-edge-rs >= 0.1.3).
-# Fixed allow-list mirrors HTML routes in packages/core/page-key-map.js (guarded by
-# test/unit/edge-config-track4-parity.test.js). Non-HTML SEO feeds (/sitemap.xml,
-# /index.xml, /llms.txt, /llms-full.txt) intentionally pass through to CAP because
-# ContentCurrent.MIMETYPE defaults to 'text/html' and CAP's pageServeHandler sets the
-# authoritative application/xml / text/plain Content-Type from mimeTypeForPageKey().
+# Public content-pages HTML + SEO/LLM feed BLOB fast-path (#3533, @sap-tutorials/cap-edge-rs >= 0.1.10).
+# Fixed allow-list mirrors ALL IN_SCOPE_PAGES in packages/core/page-key-map.js (guarded by
+# test/unit/edge-config-track4-parity.test.js). Non-HTML SEO/LLM feeds (/sitemap.xml,
+# /index.xml, /llms.txt, /llms-full.txt) use [blob_routes.mime_map] to emit their
+# authoritative application/xml / text/plain Content-Type matching mimeTypeForPageKey().
 # Unmapped paths and HANA misses pass through to CAP so baked page-fallback snapshots
 # (X-Content-Source: fallback) and styled 404s stay intact.
 [[blob_routes]]
@@ -91,6 +90,16 @@ passthrough_on_miss = true
 "/learn/" = "page-learn"
 "/model/" = "page-model"
 "/operate/" = "page-operate"
+"/sitemap.xml" = "page-sitemap.xml"
+"/index.xml" = "page-index.xml"
+"/llms.txt" = "page-llms.txt"
+"/llms-full.txt" = "page-llms-full.txt"
+
+[blob_routes.mime_map]
+"page-sitemap.xml" = "application/xml; charset=utf-8"
+"page-index.xml" = "application/xml; charset=utf-8"
+"page-llms.txt" = "text/plain; charset=utf-8"
+"page-llms-full.txt" = "text/plain; charset=utf-8"
 
 # Public concept detail HTML BLOB fast-path (key_prefix = "concept-", @sap-tutorials/cap-edge-rs >= 0.1.7).
 # `.html` suffix and HANA misses (mixed-case bookmarks / 404s) pass through to CAP for exact 301s.
@@ -170,6 +179,51 @@ bypass_when_authenticated = false
 path_prefix = "/build/concepts"
 exact = true
 ttl_secs = 60
+bypass_when_authenticated = false
+
+# High-volume anonymous public auxiliary feeds (verified non-personalized in srv/server.js).
+# NOTE: /build/catalog is intentionally NOT cached here because buildCatalogHandler varies its
+# response on `x-api-key` (including ROLE_GATED tutorials for authenticated CI builds).
+[[proxy_cache]]
+path_prefix = "/.well-known/tutorial-provenance/jwks.json"
+exact = true
+ttl_secs = 300
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/build/tags"
+exact = true
+ttl_secs = 60
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/build/tag-labels"
+exact = true
+ttl_secs = 300
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/build/channels"
+exact = true
+ttl_secs = 60
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/build/topics-tree"
+exact = true
+ttl_secs = 60
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/build/homepage-shelves"
+exact = true
+ttl_secs = 60
+bypass_when_authenticated = false
+
+[[proxy_cache]]
+path_prefix = "/graphql/schema.graphql"
+exact = true
+ttl_secs = 300
 bypass_when_authenticated = false
 
 [[proxy_cache]]
@@ -273,3 +327,29 @@ tutorials_table = "COM_SAP_DEVELOPERS_IMS_TUTORIALS"
 repo_catalog_table = "COM_SAP_DEVELOPERS_IMS_REPOCATALOG"
 cache_ttl_secs = 30
 cache_max_entries = 16384
+
+# Pre-V8 streaming JSON-shape WAF (@sap-tutorials/cap-edge-rs >= 0.1.10).
+# Mirrors FULL_MOUNTS in srv/lib/input-validation/register.js and DEFAULT_CONFIG ceilings
+# in srv/lib/runtime-config/input-validation-settings.js so oversized or deeply-nested
+# payloads on anonymous JSON-RPC / agentic write endpoints are rejected with 413/400
+# before V8 allocates a JS object.
+[json_waf]
+enabled = true
+path_prefixes = ["/mcp", "/mcp-pat", "/mcp-auth", "/mcp-admin", "/a2a", "/chat/stream"]
+max_body_bytes = 1048576
+max_depth = 32
+max_keys = 10000
+max_array_len = 50000
+
+# Pre-V8 pure-Rust GraphQL depth, complexity, and introspection guard
+# (@sap-tutorials/cap-edge-rs >= 0.1.10). Mirrors BASELINE_GQL_MAX_DEPTH (15) and
+# BASELINE_GQL_MAX_COMPLEXITY (1000) in srv/lib/graphql-guard.js.
+# Keep block_introspection_on_public = false in base config so DEV tooling keeps working.
+[graphql_guard]
+enabled = true
+public_paths = ["/graphql/public"]
+auth_paths = ["/graphql"]
+max_body_bytes = 131072
+max_depth = 15
+max_complexity = 1000
+block_introspection_on_public = false

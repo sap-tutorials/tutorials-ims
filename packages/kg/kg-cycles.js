@@ -4,6 +4,42 @@
 //
 // Caller MUST filter edges to predicate==='requires' before passing.
 
+import { createRequire } from 'node:module';
+
+const _require = createRequire(import.meta.url);
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = () => _require('@sap-tutorials/cap-native');
+
+function isNativeBypassed() {
+  return (
+    process.env.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+    || process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true'
+  );
+}
+
+function getNativeGraphCycles() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader();
+    _nativeCache = mod && typeof mod.findGraphCycles === 'function' ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeGraphCyclesLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeGraphCyclesActiveForTest() {
+  return getNativeGraphCycles() !== null;
+}
+
 /**
  * Detect cycles in a :requires edge graph.
  *
@@ -22,6 +58,31 @@
 export function findCycles(edges) {
   if (!edges || edges.length === 0) {
     return { cycles: [], weakestEdges: [] };
+  }
+
+  const native = getNativeGraphCycles();
+  if (native) {
+    try {
+      const res = native.findGraphCycles(edges);
+      if (res && Array.isArray(res.cycles) && Array.isArray(res.weakestEdges)) {
+        const edgeById = new Map(edges.map((e) => [e.id, e]));
+        const cycles = res.cycles.map((cycle) =>
+          Array.isArray(cycle)
+            ? cycle.map((item) => {
+                if (typeof item === 'string') return edgeById.get(item) ?? { id: item };
+                if (item && typeof item === 'object' && item.id !== undefined) {
+                  return edgeById.get(item.id) ?? item;
+                }
+                return item;
+              })
+            : []
+        );
+        const weakestEdges = [...new Set(res.weakestEdges.map(String))].sort();
+        return { cycles, weakestEdges };
+      }
+    } catch {
+      // Fall back seamlessly to JS DFS
+    }
   }
 
   // Sort edges by id up front so DFS adjacency iteration is deterministic

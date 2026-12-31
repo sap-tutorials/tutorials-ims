@@ -12,6 +12,107 @@ const { namedNode, literal, blankNode, quad } = DataFactory;
 const RDF_TYPE = `${NS.RDF}type`;
 const XSD_STRING = `${NS.XSD}string`;
 
+// Optional Node-only @sap-tutorials/cap-native acceleration.
+// Guarded by `typeof process !== 'undefined'` with zero static `node:*` imports
+// so browser Web Workers and Vite/Rollup bundles stay 100% isomorphic.
+const NATIVE_MODULE_SPECIFIER = '@sap-tutorials/cap-native';
+let _nativeCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeLoader = null;
+
+function isNativeBypassed() {
+  return (
+    typeof process !== 'undefined'
+    && (process.env?.CAP_NATIVE_COMPUTE_BYPASS === 'true'
+      || process.env?.CAP_NATIVE_GUARDRAILS_BYPASS === 'true')
+  );
+}
+
+function defaultNativeLoader() {
+  if (typeof process === 'undefined' || !process.versions?.node) return null;
+  if (typeof process.getBuiltinModule === 'function') {
+    const nodeModule = process.getBuiltinModule('node:module');
+    if (nodeModule && typeof nodeModule.createRequire === 'function') {
+      return nodeModule.createRequire(import.meta.url)(NATIVE_MODULE_SPECIFIER);
+    }
+  }
+  return null;
+}
+
+function getNativeRdfConverter() {
+  if (isNativeBypassed()) return null;
+  if (_nativeCache !== undefined) return _nativeCache;
+  try {
+    const mod = _nativeLoader ? _nativeLoader() : defaultNativeLoader();
+    _nativeCache = mod && (
+      typeof mod.convertRdfFormat === 'function'
+      || typeof mod.parseRdfQuads === 'function'
+    ) ? mod : null;
+  } catch {
+    _nativeCache = null;
+  }
+  return _nativeCache;
+}
+
+export function _setNativeRdfConverterLoaderForTest(loader = null) {
+  _nativeCache = undefined;
+  _nativeLoader = typeof loader === 'function' ? loader : null;
+}
+
+export function _isNativeRdfConverterActiveForTest() {
+  return getNativeRdfConverter() !== null;
+}
+
+function nativeTermToN3(term, fallbackType) {
+  if (term && typeof term === 'object') {
+    const tt = term.termType || term.type || fallbackType;
+    const val = String(term.value ?? '');
+    if (tt === 'BlankNode' || tt === 'blank') return blankNode(val.replace(/^_:/, ''));
+    if (tt === 'Literal' || tt === 'literal') {
+      if (term.language) return literal(val, term.language);
+      const dt = typeof term.datatype === 'string' ? term.datatype : term.datatype?.value;
+      if (dt) return literal(val, namedNode(dt));
+      return literal(val);
+    }
+    return namedNode(val);
+  }
+  const s = String(term ?? '');
+  if (fallbackType === 'BlankNode' || fallbackType === 'blank' || s.startsWith('_:')) {
+    return blankNode(s.replace(/^_:/, ''));
+  }
+  if (fallbackType === 'Literal' || fallbackType === 'literal') {
+    return literal(s);
+  }
+  return namedNode(s);
+}
+
+function nativeQuadsToResult(raw) {
+  const quadList = Array.isArray(raw) ? raw : (Array.isArray(raw?.quads) ? raw.quads : null);
+  if (!quadList) return null;
+  const store = new Store();
+  for (const q of quadList) {
+    if (!q || typeof q !== 'object') continue;
+    const s = nativeTermToN3(q.subject, q.subjectType);
+    const p = nativeTermToN3(q.predicate, 'NamedNode');
+    let o;
+    if (q.object && typeof q.object === 'object') {
+      o = nativeTermToN3(q.object, q.objectType);
+    } else if (q.objectType === 'Literal' || q.objectType === 'literal' || q.language || q.datatype) {
+      const val = String(q.object ?? '');
+      if (q.language) o = literal(val, q.language);
+      else if (q.datatype) o = literal(val, namedNode(typeof q.datatype === 'string' ? q.datatype : q.datatype.value));
+      else o = literal(val);
+    } else {
+      o = nativeTermToN3(q.object, q.objectType);
+    }
+    store.addQuad(quad(s, p, o));
+  }
+  const prefixes = { ...DEFAULT_PREFIXES, ...(raw && !Array.isArray(raw) && raw.prefixes ? raw.prefixes : {}) };
+  const headerComments = raw && !Array.isArray(raw) && Array.isArray(raw.headerComments)
+    ? raw.headerComments
+    : [];
+  return { store, prefixes, headerComments };
+}
+
 /**
  * Normalize format alias strings to canonical keys: 'ttl' | 'nt' | 'jsonld' | 'owl'.
  */
@@ -374,6 +475,16 @@ export function parseRdfXmlToStore(xmlSource) {
  */
 export function parseRdfFormat(input, format) {
   const fmt = normalizeFormat(format);
+  const native = getNativeRdfConverter();
+  if (native && typeof native.parseRdfQuads === 'function') {
+    try {
+      const inputStr = typeof input === 'string' ? input : JSON.stringify(input);
+      const res = nativeQuadsToResult(native.parseRdfQuads(inputStr, fmt));
+      if (res) return res;
+    } catch {
+      // Fall back seamlessly to isomorphic JS parser
+    }
+  }
   if (fmt === 'ttl') {
     const res = parseTurtleToModel(input);
     if (res.parseError) throw new SyntaxError(res.parseError.message);
@@ -412,10 +523,22 @@ export function serializeRdfFormat(store, format, { prefixes = DEFAULT_PREFIXES,
  * Convert directly between any two supported RDF formats (`.ttl`, `.nt`, `.jsonld`, `.owl`).
  */
 export function convertRdfFormat(input, fromFormat, toFormat, opts = {}) {
-  const parsed = parseRdfFormat(input, fromFormat);
+  const fromFmt = normalizeFormat(fromFormat);
+  const toFmt = normalizeFormat(toFormat);
+  const native = getNativeRdfConverter();
+  if (native && typeof native.convertRdfFormat === 'function' && !opts?.headerComments?.length) {
+    try {
+      const inputStr = typeof input === 'string' ? input : JSON.stringify(input);
+      const out = native.convertRdfFormat(inputStr, fromFmt, toFmt, opts.prefixes ?? DEFAULT_PREFIXES);
+      if (typeof out === 'string') return out;
+    } catch {
+      // Fall back seamlessly to isomorphic JS conversion
+    }
+  }
+  const parsed = parseRdfFormat(input, fromFmt);
   const mergedPrefixes = opts.prefixes || parsed.prefixes || DEFAULT_PREFIXES;
   const headerComments = opts.headerComments || parsed.headerComments || [];
-  return serializeRdfFormat(parsed.store, toFormat, {
+  return serializeRdfFormat(parsed.store, toFmt, {
     prefixes: mergedPrefixes,
     headerComments,
   });
