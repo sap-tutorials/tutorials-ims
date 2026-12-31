@@ -114,6 +114,11 @@ self.onmessage = async (ev: MessageEvent<{ id: number; action: string; payload: 
         rawJson = fn ? fn(JSON.stringify(obj)) : JSON.stringify({ signatureHelp: null });
         break;
       }
+      case 'documentSymbols': {
+        const fn = getOptionalWasmFn('documentSymbolsJson');
+        rawJson = fn ? fn(JSON.stringify(obj)) : JSON.stringify({ symbols: null });
+        break;
+      }
       case 'expand':
         rawJson = expandScratchpadJson(JSON.stringify(obj));
         break;

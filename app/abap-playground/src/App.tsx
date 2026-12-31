@@ -36,6 +36,7 @@ export default function App() {
   const toastMessage = usePlaygroundStore((s) => s.toastMessage);
   const setToastMessage = usePlaygroundStore((s) => s.setToastMessage);
   const setCommandPaletteOpen = usePlaygroundStore((s) => s.setCommandPaletteOpen);
+  const setWorkspaceSearchOpen = usePlaygroundStore((s) => s.setWorkspaceSearchOpen);
   const cloudSyncStatus = usePlaygroundStore((s) => s.cloudSyncStatus);
   const cloudConflict = usePlaygroundStore((s) => s.cloudConflict);
   const cloudError = usePlaygroundStore((s) => s.cloudError);
@@ -51,7 +52,8 @@ export default function App() {
       s.starterDialogOpen ||
       s.newArtifactDialogOpen ||
       s.commandPaletteOpen ||
-      s.shortcutsDialogOpen
+      s.shortcutsDialogOpen ||
+      s.workspaceSearchOpen
   );
 
   const [outputRatio, setOutputRatio] = useState(0.46);
@@ -62,17 +64,20 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
-  // Global `Ctrl+K` / `Cmd+K` Command Palette shortcut
+  // Global `Ctrl+K` / `Cmd+K` Command Palette & `Ctrl+Shift+F` Workspace Find & Replace
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setWorkspaceSearchOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setCommandPaletteOpen]);
+  }, [setCommandPaletteOpen, setWorkspaceSearchOpen]);
 
   // Drag-resizable splitter between Editor & Output Dock
   useEffect(() => {
@@ -97,6 +102,29 @@ export default function App() {
       window.removeEventListener('mouseup', onUp);
     };
   }, [dragging, dockPosition]);
+
+  const onSplitterKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = 0.04;
+    if (
+      (dockPosition === 'bottom' && e.key === 'ArrowUp') ||
+      (dockPosition === 'right' && e.key === 'ArrowLeft')
+    ) {
+      e.preventDefault();
+      setOutputRatio((r) => Math.min(0.72, +(r + step).toFixed(2)));
+    } else if (
+      (dockPosition === 'bottom' && e.key === 'ArrowDown') ||
+      (dockPosition === 'right' && e.key === 'ArrowRight')
+    ) {
+      e.preventDefault();
+      setOutputRatio((r) => Math.max(0.22, +(r - step).toFixed(2)));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setOutputRatio(0.46);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setOutputRatio(0.66);
+    }
+  };
 
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const showConflictBanner = cloudSyncStatus === 'conflict' && cloudConflict !== null;
@@ -210,11 +238,17 @@ export default function App() {
           <div
             className={`ide-splitter ${dragging ? 'dragging' : ''}`}
             role="separator"
+            tabIndex={0}
             aria-label="Resize Editor and Output Panes"
+            aria-orientation={dockPosition === 'bottom' ? 'horizontal' : 'vertical'}
+            aria-valuemin={22}
+            aria-valuemax={72}
+            aria-valuenow={Math.round(outputRatio * 100)}
             onMouseDown={(e) => {
               e.preventDefault();
               setDragging(true);
             }}
+            onKeyDown={onSplitterKeyDown}
           />
 
           <OutputDock style={{ flex: outputRatio / (1 - outputRatio) }} />

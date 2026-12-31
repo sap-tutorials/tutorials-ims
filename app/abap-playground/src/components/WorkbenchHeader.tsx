@@ -21,6 +21,8 @@ import '@ui5/webcomponents-icons/dist/command-line-interfaces.js';
 import '@ui5/webcomponents-icons/dist/question-mark.js';
 import '@ui5/webcomponents-icons/dist/border.js';
 import '@ui5/webcomponents-icons/dist/connected.js';
+import '@ui5/webcomponents-icons/dist/search.js';
+import { AFF_FILE_ACCEPT } from '../lib/abapgit-zip';
 import { useHorizonTheme } from '../lib/theme';
 import type { CloudQuotaInfo } from '../lib/cloud-workspace';
 import { usePlaygroundStore, type CloudSyncStatus } from '../store/usePlaygroundStore';
@@ -93,11 +95,13 @@ export function WorkbenchHeader() {
   const copyShareUrl = usePlaygroundStore((s) => s.copyShareUrl);
   const exportAbapGitZip = usePlaygroundStore((s) => s.exportAbapGitZip);
   const importFiles = usePlaygroundStore((s) => s.importFiles);
+  const importZipArchive = usePlaygroundStore((s) => s.importZipArchive);
   const resetCurrentStarter = usePlaygroundStore((s) => s.resetCurrentStarter);
 
   const setStarterDialogOpen = usePlaygroundStore((s) => s.setStarterDialogOpen);
   const setCommandPaletteOpen = usePlaygroundStore((s) => s.setCommandPaletteOpen);
   const setShortcutsDialogOpen = usePlaygroundStore((s) => s.setShortcutsDialogOpen);
+  const setWorkspaceSearchOpen = usePlaygroundStore((s) => s.setWorkspaceSearchOpen);
 
   const themeLabel =
     themeMode === 'auto'
@@ -111,10 +115,17 @@ export function WorkbenchHeader() {
     if (!list || list.length === 0) return;
     const loaded = [];
     for (const file of Array.from(list)) {
-      const content = await file.text();
-      loaded.push({ name: file.name, content });
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await importZipArchive(bytes, file.name);
+      } else {
+        const content = await file.text();
+        loaded.push({ name: file.name, content });
+      }
     }
-    importFiles(loaded);
+    if (loaded.length > 0) {
+      importFiles(loaded);
+    }
     e.target.value = '';
   };
 
@@ -134,6 +145,12 @@ export function WorkbenchHeader() {
           />
         }
       >
+        <ShellBarItem
+          icon="search"
+          text="Find & Replace in Workspace (Ctrl+Shift+F)"
+          onClick={() => setWorkspaceSearchOpen(true)}
+          data-testid="shell-workspace-search"
+        />
         <ShellBarItem
           icon="command-line-interfaces"
           text="Command Palette (Ctrl+K)"
@@ -282,9 +299,10 @@ export function WorkbenchHeader() {
             design="Transparent"
             icon="upload"
             onClick={() => fileInputRef.current?.click()}
-            tooltip="Import .abap / .asddls / .asbdef source files"
+            tooltip="Import abapGit .zip or AFF source files (.abap, .ddls, .bdef, .dtel.json, .doma.json, .stru.abap, .msag.json, .srvb.json)"
+            data-testid="btn-import-files"
           >
-            Import
+            Import (.zip/AFF)
           </Button>
           <Button
             design="Transparent"
@@ -304,9 +322,10 @@ export function WorkbenchHeader() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".abap,.asddls,.ddls,.asbdef,.bdef,.asdcls,.asddlx,.assrvd"
+            accept={AFF_FILE_ACCEPT}
             style={{ display: 'none' }}
             onChange={(e) => void onImportSelected(e)}
+            data-testid="input-import-files"
           />
         </div>
       </div>

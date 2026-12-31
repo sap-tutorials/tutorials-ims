@@ -35,18 +35,54 @@ const ABAPGIT_XML = `<?xml version="1.0" encoding="utf-8"?>
 </abapGit>
 `;
 
-function normalizeAbapGitFilename(name: string): string {
+/**
+ * File picker `accept` list covering all 13 ABAP File Format (AFF) object types
+ * (CLAS, INTF, DDLS, BDEF, DDLX, DCLS, SRVD, SRVB, TABL, STRU, DTEL, DOMA, MSAG) plus abapGit `.zip`.
+ */
+export const AFF_FILE_ACCEPT = [
+  '.abap',
+  '.asddls',
+  '.ddls',
+  '.acds',
+  '.asbdef',
+  '.bdef',
+  '.asdcls',
+  '.dcls',
+  '.dcl',
+  '.asddlx',
+  '.asddlxs',
+  '.ddlx',
+  '.assrvd',
+  '.srvdsrv',
+  '.srvd',
+  '.astabl',
+  '.tabl',
+  '.asstru',
+  '.stru',
+  '.json',
+  '.xml',
+  '.zip',
+].join(',');
+
+const SUPPORTED_AFF_MARKERS = [
+  '.clas.',
+  '.intf.',
+  '.tabl.',
+  '.stru.',
+  '.dtel.',
+  '.doma.',
+  '.msag.',
+  '.srvb.',
+  '.ddls.',
+  '.bdef.',
+  '.dcls.',
+  '.ddlx.',
+  '.srvd.',
+];
+
+export function normalizeAbapGitFilename(name: string): string {
   const lower = name.trim().toLowerCase();
-  if (
-    lower.includes('.clas.') ||
-    lower.includes('.intf.') ||
-    lower.includes('.tabl.') ||
-    lower.includes('.ddls.') ||
-    lower.includes('.bdef.') ||
-    lower.includes('.dcls.') ||
-    lower.includes('.ddlx.') ||
-    lower.includes('.srvd.')
-  ) {
+  if (SUPPORTED_AFF_MARKERS.some((m) => lower.includes(m))) {
     return lower;
   }
   if (lower.endsWith('.asddls')) return lower.replace(/\.asddls$/, '.ddls.asddls');
@@ -55,11 +91,57 @@ function normalizeAbapGitFilename(name: string): string {
   if (lower.endsWith('.assrvd')) return lower.replace(/\.assrvd$/, '.srvd.srvdsrv');
   if (lower.endsWith('.asdcls')) return lower.replace(/\.asdcls$/, '.dcls.asdcls');
   if (lower.endsWith('.asddlxs')) return lower.replace(/\.asddlxs$/, '.ddlx.asddlxs');
+  if (lower.endsWith('.asddlx')) return lower.replace(/\.asddlx$/, '.ddlx.asddlx');
+  if (lower.endsWith('.astabl')) return lower.replace(/\.astabl$/, '.tabl.abap');
+  if (lower.endsWith('.asstru')) return lower.replace(/\.asstru$/, '.stru.abap');
+  if (lower.endsWith('.dtel')) return `${lower}.json`;
+  if (lower.endsWith('.doma')) return `${lower}.json`;
+  if (lower.endsWith('.msag')) return `${lower}.json`;
+  if (lower.endsWith('.srvb')) return `${lower}.json`;
   if (lower.endsWith('.abap')) {
     const stem = lower.replace(/\.abap$/, '');
     return `${stem}.prog.abap`;
   }
   return lower;
+}
+
+export function isImportableAffFilename(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  if (!low || low.endsWith('/')) return false;
+  if (low === '.abapgit.xml' || low.endsWith('/.abapgit.xml')) return false;
+  if (low.startsWith('__macosx/') || low.includes('/__macosx/')) return false;
+  const base = low.split('/').pop() || low;
+  if (base.startsWith('.')) return false;
+  if (
+    SUPPORTED_AFF_MARKERS.some((m) => base.includes(m)) ||
+    base.endsWith('.abap') ||
+    base.endsWith('.asddls') ||
+    base.endsWith('.ddls') ||
+    base.endsWith('.acds') ||
+    base.endsWith('.asbdef') ||
+    base.endsWith('.bdef') ||
+    base.endsWith('.asdcls') ||
+    base.endsWith('.dcls') ||
+    base.endsWith('.dcl') ||
+    base.endsWith('.asddlx') ||
+    base.endsWith('.asddlxs') ||
+    base.endsWith('.ddlx') ||
+    base.endsWith('.assrvd') ||
+    base.endsWith('.srvdsrv') ||
+    base.endsWith('.srvd') ||
+    base.endsWith('.astabl') ||
+    base.endsWith('.tabl') ||
+    base.endsWith('.asstru') ||
+    base.endsWith('.stru')
+  ) {
+    // Skip auxiliary abapGit XML metadata files for CLAS/INTF when main .abap exists,
+    // while keeping AFF JSON definitions (.dtel.json, .doma.json, .msag.json, .srvb.json, etc.)
+    if (base.endsWith('.clas.xml') || base.endsWith('.intf.xml') || base.endsWith('.prog.xml')) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -150,4 +232,128 @@ export function buildAbapGitZipBytes(files: SourceFile[]): Uint8Array {
   view.setUint16(centralOffset + 20, 0, true);
 
   return out;
+}
+
+async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error(
+      'This browser/runtime does not support DecompressionStream("deflate-raw") for compressed ZIP entries.'
+    );
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  void writer.write(compressed as unknown as BufferSource);
+  void writer.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+
+function stripZipEntryPrefix(rawPath: string): string {
+  const clean = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  // Extract base filename while flattening abapGit folder hierarchies (`src/...`, `repo-main/src/...`)
+  const parts = clean.split('/').filter(Boolean);
+  return parts[parts.length - 1] || clean;
+}
+
+/**
+ * Pure-JS abapGit / PKZIP importer reading Stored (method 0) and Deflate (method 8)
+ * entries using standard `DecompressionStream('deflate-raw')` with zero external dependencies.
+ */
+export async function importAbapGitZip(bytes: Uint8Array): Promise<SourceFile[]> {
+  if (bytes.byteLength < 22) {
+    throw new Error('Invalid ZIP archive: file is too short.');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const dec = new TextDecoder('utf-8');
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the tail
+  let eocdOffset = -1;
+  const minEocd = Math.max(0, bytes.byteLength - 65557);
+  for (let i = bytes.byteLength - 22; i >= minEocd; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+
+  interface ZipEntryMeta {
+    rawName: string;
+    method: number;
+    compressedSize: number;
+    uncompressedSize: number;
+    localHeaderOffset: number;
+  }
+
+  const metas: ZipEntryMeta[] = [];
+
+  if (eocdOffset >= 0) {
+    const entryCount = view.getUint16(eocdOffset + 10, true);
+    let cdOffset = view.getUint32(eocdOffset + 16, true);
+    for (let idx = 0; idx < entryCount; idx++) {
+      if (cdOffset + 46 > bytes.byteLength) break;
+      if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+      const method = view.getUint16(cdOffset + 10, true);
+      const compressedSize = view.getUint32(cdOffset + 20, true);
+      const uncompressedSize = view.getUint32(cdOffset + 24, true);
+      const nameLen = view.getUint16(cdOffset + 28, true);
+      const extraLen = view.getUint16(cdOffset + 30, true);
+      const commentLen = view.getUint16(cdOffset + 32, true);
+      const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+      const rawName = dec.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+      metas.push({ rawName, method, compressedSize, uncompressedSize, localHeaderOffset });
+      cdOffset += 46 + nameLen + extraLen + commentLen;
+    }
+  } else {
+    // Fallback: sequential Local File Header scan (for minimal/streamed zips without EOCD)
+    let off = 0;
+    while (off + 30 <= bytes.byteLength && view.getUint32(off, true) === 0x04034b50) {
+      const method = view.getUint16(off + 8, true);
+      const compressedSize = view.getUint32(off + 18, true);
+      const uncompressedSize = view.getUint32(off + 22, true);
+      const nameLen = view.getUint16(off + 26, true);
+      const extraLen = view.getUint16(off + 28, true);
+      const rawName = dec.decode(bytes.subarray(off + 30, off + 30 + nameLen));
+      metas.push({ rawName, method, compressedSize, uncompressedSize, localHeaderOffset: off });
+      off += 30 + nameLen + extraLen + compressedSize;
+    }
+  }
+
+  if (metas.length === 0) {
+    throw new Error('ZIP archive contains no readable PKZIP entries.');
+  }
+
+  const imported: SourceFile[] = [];
+  const seenNames = new Set<string>();
+
+  for (const m of metas) {
+    if (!isImportableAffFilename(m.rawName)) continue;
+    const lh = m.localHeaderOffset;
+    if (lh + 30 > bytes.byteLength || view.getUint32(lh, true) !== 0x04034b50) {
+      continue;
+    }
+    const lhNameLen = view.getUint16(lh + 26, true);
+    const lhExtraLen = view.getUint16(lh + 28, true);
+    const dataStart = lh + 30 + lhNameLen + lhExtraLen;
+    const dataEnd = dataStart + m.compressedSize;
+    if (dataEnd > bytes.byteLength) continue;
+
+    const rawSlice = bytes.subarray(dataStart, dataEnd);
+    let plainBytes: Uint8Array;
+    if (m.method === 0) {
+      plainBytes = rawSlice;
+    } else if (m.method === 8) {
+      plainBytes = await inflateRaw(rawSlice);
+    } else {
+      continue; // Skip unsupported exotic ZIP compression methods gracefully
+    }
+
+    const fileName = stripZipEntryPrefix(m.rawName);
+    if (!fileName || seenNames.has(fileName.toLowerCase())) continue;
+    seenNames.add(fileName.toLowerCase());
+    imported.push({
+      name: fileName,
+      content: dec.decode(plainBytes),
+    });
+  }
+
+  return imported;
 }

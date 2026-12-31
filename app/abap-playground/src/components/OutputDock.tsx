@@ -1,9 +1,12 @@
+import { useMemo, useState } from 'react';
 import { Button } from '@ui5/webcomponents-react/Button';
+import { Input } from '@ui5/webcomponents-react/Input';
 import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { Option } from '@ui5/webcomponents-react/Option';
 import { Select } from '@ui5/webcomponents-react/Select';
 import { Tag } from '@ui5/webcomponents-react/Tag';
-import type { DebugValueView, OutputTabId } from '../types/playground';
+import type { DebugValueView, OutputTabId, RapRaisedEvent } from '../types/playground';
+import { resolveDebugPath } from '../lib/ide-helpers';
 import { usePlaygroundStore } from '../store/usePlaygroundStore';
 import { ServicesPanel } from './ServicesPanel';
 import { FioriPreview } from './FioriPreview';
@@ -86,6 +89,9 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
   const previewResult = usePlaygroundStore((s) => s.previewResult);
   const previewError = usePlaygroundStore((s) => s.previewError);
   const disassembly = usePlaygroundStore((s) => s.disassembly);
+  const breakpoints = usePlaygroundStore((s) => s.breakpoints);
+  const breakpointConditions = usePlaygroundStore((s) => s.breakpointConditions);
+  const watchExpressions = usePlaygroundStore((s) => s.watchExpressions);
   const debugTrace = usePlaygroundStore((s) => s.debugTrace);
   const debugStepIdx = usePlaygroundStore((s) => s.debugStepIdx);
   const publishedProgramId = usePlaygroundStore((s) => s.publishedProgramId);
@@ -93,15 +99,21 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
   const publishedHttpHandlers = usePlaygroundStore((s) => s.publishedHttpHandlers);
   const references = usePlaygroundStore((s) => s.references);
   const referencesSymbol = usePlaygroundStore((s) => s.referencesSymbol);
+  const busyAction = usePlaygroundStore((s) => s.busyAction);
 
   const files = usePlaygroundStore((s) => s.files);
   const selectFile = usePlaygroundStore((s) => s.selectFile);
   const jumpToLocation = usePlaygroundStore((s) => s.jumpToLocation);
   const updateFileContent = usePlaygroundStore((s) => s.updateFileContent);
   const runDataPreview = usePlaygroundStore((s) => s.runDataPreview);
+  const runUnitTests = usePlaygroundStore((s) => s.runUnitTests);
   const runDisassembly = usePlaygroundStore((s) => s.runDisassembly);
   const publishServices = usePlaygroundStore((s) => s.publishServices);
   const openFioriPreview = usePlaygroundStore((s) => s.openFioriPreview);
+  const toggleBreakpoint = usePlaygroundStore((s) => s.toggleBreakpoint);
+  const setBreakpointCondition = usePlaygroundStore((s) => s.setBreakpointCondition);
+  const addWatchExpression = usePlaygroundStore((s) => s.addWatchExpression);
+  const removeWatchExpression = usePlaygroundStore((s) => s.removeWatchExpression);
   const startDebug = usePlaygroundStore((s) => s.startDebug);
   const debugStepBack = usePlaygroundStore((s) => s.debugStepBack);
   const debugStepInto = usePlaygroundStore((s) => s.debugStepInto);
@@ -109,6 +121,32 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
   const debugStepOut = usePlaygroundStore((s) => s.debugStepOut);
   const debugContinue = usePlaygroundStore((s) => s.debugContinue);
   const debugStop = usePlaygroundStore((s) => s.debugStop);
+
+  const [newWatchExpr, setNewWatchExpr] = useState('');
+
+  const flatBreakpoints = useMemo(() => {
+    const out: Array<{ file: string; line: number; condition: string }> = [];
+    for (const [file, lines] of Object.entries(breakpoints)) {
+      for (const line of lines) {
+        out.push({
+          file,
+          line,
+          condition: breakpointConditions[`${file}:${line}`] ?? '',
+        });
+      }
+    }
+    return out;
+  }, [breakpoints, breakpointConditions]);
+
+  const unitByClass = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof execution>['unitTests']>();
+    for (const u of execution?.unitTests ?? []) {
+      const list = map.get(u.className) ?? [];
+      list.push(u);
+      map.set(u.className, list);
+    }
+    return [...map.entries()];
+  }, [execution]);
 
   const unitCount = execution?.unitTests?.length ?? 0;
   const probCount = diagnostics.length;
@@ -179,10 +217,19 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
     setActiveOutputTab(id);
   };
 
-  const applyQuickFixInStore = (fileName: string, startUtf16: number, endUtf16: number, replacement: string) => {
+  const applyQuickFixInStore = (
+    fileName: string,
+    startUtf16: number,
+    endUtf16: number,
+    replacement: string
+  ) => {
     const f = files.find((x) => x.name === fileName);
     if (!f) return;
-    const next = (f.content.slice(0, startUtf16) + replacement + f.content.slice(endUtf16)).replace(/^\n+/, '');
+    const next = (
+      f.content.slice(0, startUtf16) +
+      replacement +
+      f.content.slice(endUtf16)
+    ).replace(/^\n+/, '');
     updateFileContent(fileName, next);
     selectFile(fileName);
   };
@@ -215,11 +262,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
             }}
           >
             {availableEntities.map((ent) => (
-              <Option
-                key={ent}
-                data-entity={ent}
-                selected={ent === selectedPreviewEntity}
-              >
+              <Option key={ent} data-entity={ent} selected={ent === selectedPreviewEntity}>
                 {ent}
               </Option>
             ))}
@@ -240,8 +283,9 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
             {execution?.runtimeError && (
               <div style={{ marginBottom: 12 }}>
                 <MessageStrip design="Negative" hideCloseButton>
-                  <b>{execution.runtimeError.exceptionClass}</b> ({execution.runtimeError.loc.file}:
-                  {execution.runtimeError.loc.line}) — {execution.runtimeError.message}
+                  <b>{execution.runtimeError.exceptionClass}</b> (
+                  {execution.runtimeError.loc.file}:{execution.runtimeError.loc.line}) —{' '}
+                  {execution.runtimeError.message}
                 </MessageStrip>
               </div>
             )}
@@ -251,7 +295,8 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
               </div>
             ) : execution.console.entries.length === 0 && !execution.runtimeError ? (
               <div style={{ color: 'var(--ide-muted)' }}>
-                Execution completed cleanly with no console output (<code>sy-subrc = {execution.sy.subrc}</code>).
+                Execution completed cleanly with no console output (
+                <code>sy-subrc = {execution.sy.subrc}</code>).
               </div>
             ) : (
               execution.console.entries.map((entry, idx) => (
@@ -301,12 +346,55 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
         {/* 2. Interactive Time-Travel Debugger (/h) */}
         {activeOutputTab === 'debug' && (
           <>
+            {/* Conditional Breakpoints Manager (always visible when breakpoints exist) */}
+            {flatBreakpoints.length > 0 && (
+              <div className="debug-subcard" data-testid="debug-breakpoints-panel">
+                <div className="horizon-section-caption">
+                  Conditional Breakpoints ({flatBreakpoints.length})
+                </div>
+                {flatBreakpoints.map((bp) => (
+                  <div key={`${bp.file}:${bp.line}`} className="debug-bp-row">
+                    <button
+                      type="button"
+                      className="debug-bp-loc-btn"
+                      onClick={() => jumpToLocation(bp.file, bp.line, 1)}
+                    >
+                      <span className="cm-bp-dot">●</span> {bp.file}:{bp.line}
+                    </button>
+                    <Input
+                      placeholder="Condition (e.g. lv_i > 3 or ls_row-price >= 500)"
+                      value={bp.condition}
+                      onInput={(e) => setBreakpointCondition(bp.file, bp.line, e.target.value)}
+                      style={{ flex: 1, fontFamily: 'var(--ide-mono)' }}
+                      data-testid={`bp-cond-${bp.file}-${bp.line}`}
+                    />
+                    <button
+                      type="button"
+                      className="ide-file-tab-close"
+                      title="Remove breakpoint"
+                      aria-label={`Remove breakpoint ${bp.file}:${bp.line}`}
+                      onClick={() => toggleBreakpoint(bp.file, bp.line)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {!debugTrace ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  alignItems: 'flex-start',
+                }}
+              >
                 <div style={{ color: 'var(--ide-muted)', lineHeight: 1.55 }}>
-                  Click the left editor gutter next to any line number to toggle a red <b>●</b> breakpoint
-                  (even across multiple tabs like <code>zbp_i_rap_travel.clas.abap</code>), or launch the
-                  deterministic Time-Travel Debugger directly.
+                  Click the left editor gutter next to any line number to toggle a red <b>●</b>{' '}
+                  breakpoint (optionally attach a condition like <code>lv_i &gt; 3</code>), or
+                  launch the deterministic Time-Travel Debugger directly.
                 </div>
                 <Button design="Emphasized" onClick={() => void startDebug()}>
                   Start Debugger (/h)
@@ -316,6 +404,13 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
               (() => {
                 const step = debugTrace.steps[debugStepIdx];
                 const total = debugTrace.steps.length;
+                const allEvents: RapRaisedEvent[] = [
+                  ...(step.rapEvents ?? []),
+                  ...(step.rapBuffer ?? []).flatMap((eb) => [
+                    ...(eb.pendingEvents ?? []),
+                    ...(eb.committedEvents ?? []),
+                  ]),
+                ];
                 return (
                   <div>
                     <div
@@ -373,20 +468,8 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                       </Button>
                     </div>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 14,
-                        flexWrap: 'wrap',
-                        fontFamily: 'var(--ide-mono)',
-                        fontSize: 12,
-                        padding: '6px 10px',
-                        borderRadius: 6,
-                        background: 'var(--ide-surface-subtle)',
-                        border: '1px solid var(--ide-border)',
-                        marginBottom: 12,
-                      }}
-                    >
+                    {/* Expanded `sy` Strip */}
+                    <div className="debug-sy-strip" data-testid="debug-sy-strip">
                       <span>
                         <b>sy-subrc:</b> {step.sy.subrc}
                       </span>
@@ -400,23 +483,115 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                         <b>sy-dbcnt:</b> {step.sy.dbcnt}
                       </span>
                       <span>
+                        <b>sy-uname:</b> {step.sy.uname}
+                      </span>
+                      <span>
+                        <b>sy-datum:</b> {step.sy.datum}
+                      </span>
+                      <span>
+                        <b>sy-uzeit:</b> {step.sy.uzeit}
+                      </span>
+                      <span>
+                        <b>sy-langu:</b> {step.sy.langu}
+                      </span>
+                      <span>
                         <b>At:</b> {step.loc.file}:{step.loc.line}
                       </span>
+                    </div>
+
+                    {/* Watch Expressions Panel */}
+                    <div className="debug-subcard" data-testid="debug-watch-panel">
+                      <div className="horizon-section-caption">
+                        Watch Expressions ({watchExpressions.length})
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                        <Input
+                          placeholder="Add watch path (e.g. ls_row-price, lt_flights[1]-carrid, sy-subrc)…"
+                          value={newWatchExpr}
+                          onInput={(e) => setNewWatchExpr(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && newWatchExpr.trim()) {
+                              addWatchExpression(newWatchExpr);
+                              setNewWatchExpr('');
+                            }
+                          }}
+                          style={{ flex: 1, fontFamily: 'var(--ide-mono)' }}
+                          data-testid="debug-watch-input"
+                        />
+                        <Button
+                          design="Default"
+                          onClick={() => {
+                            if (!newWatchExpr.trim()) return;
+                            addWatchExpression(newWatchExpr);
+                            setNewWatchExpr('');
+                          }}
+                          data-testid="debug-watch-add"
+                        >
+                          Add Watch
+                        </Button>
+                      </div>
+                      {watchExpressions.length > 0 && (
+                        <table className="horizon-data-table" style={{ marginBottom: 0 }}>
+                          <thead>
+                            <tr>
+                              <th>Expression</th>
+                              <th>Type</th>
+                              <th>Value</th>
+                              <th style={{ width: 36 }} />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {watchExpressions.map((expr) => {
+                              const res = resolveDebugPath(step.variables, step.sy, expr);
+                              return (
+                                <tr key={expr}>
+                                  <td>
+                                    <b>{expr}</b>
+                                  </td>
+                                  <td style={{ color: 'var(--tok-type)' }}>
+                                    {res.typeLabel ?? '—'}
+                                  </td>
+                                  <td
+                                    style={{
+                                      color: res.found ? undefined : 'var(--ide-muted)',
+                                    }}
+                                  >
+                                    {res.value}
+                                  </td>
+                                  <td>
+                                    <button
+                                      type="button"
+                                      className="ide-file-tab-close"
+                                      aria-label={`Remove watch ${expr}`}
+                                      onClick={() => removeWatchExpression(expr)}
+                                    >
+                                      ×
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
                     </div>
 
                     <div className="horizon-section-caption">Call Stack ({step.stack.length})</div>
                     <div style={{ marginBottom: 12 }}>
                       {step.stack.map((fr, fIdx) => (
-                        <div
+                        <button
                           key={fIdx}
-                          onClick={() => selectFile(fr.loc.file)}
+                          type="button"
+                          onClick={() => jumpToLocation(fr.loc.file, fr.loc.line, fr.loc.column)}
                           style={{
+                            width: '100%',
                             padding: '5px 9px',
                             marginBottom: 4,
                             borderRadius: 4,
                             cursor: 'pointer',
                             fontFamily: 'var(--ide-mono)',
                             fontSize: 12,
+                            color: 'var(--ide-text)',
                             background: 'var(--ide-surface-subtle)',
                             border: '1px solid var(--ide-border)',
                             borderLeft: fIdx === 0 ? '3px solid var(--ide-brand)' : undefined,
@@ -430,21 +605,43 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                           <span style={{ color: 'var(--ide-muted)' }}>
                             {fr.loc.file}:{fr.loc.line}
                           </span>
-                        </div>
+                        </button>
                       ))}
                     </div>
 
-                    {step.rapBuffer && step.rapBuffer.length > 0 && (
-                      <div style={{ marginBottom: 12 }}>
+                    {/* RAP Transactional Buffer, Locked Keys & Business Events */}
+                    {((step.rapBuffer && step.rapBuffer.length > 0) || allEvents.length > 0) && (
+                      <div style={{ marginBottom: 12 }} data-testid="debug-rap-buffer">
                         <div className="horizon-section-caption">
-                          RAP Transactional Buffer (Uncommitted LUW)
+                          RAP Transactional Buffer (Uncommitted LUW, Locks &amp; Events)
                         </div>
-                        {step.rapBuffer.map((eb) => (
+                        {(step.rapBuffer ?? []).map((eb) => (
                           <div key={eb.entityName} style={{ marginBottom: 8 }}>
                             <div style={{ fontSize: 12, marginBottom: 4 }}>
                               <b>{eb.entityName}</b> — created: {eb.createdCount} · updated:{' '}
                               {eb.updatedCount} · deleted: {eb.deletedCount}
                             </div>
+                            {eb.lockedKeys && eb.lockedKeys.length > 0 && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  gap: 4,
+                                  flexWrap: 'wrap',
+                                  alignItems: 'center',
+                                  marginBottom: 5,
+                                  fontSize: 11.5,
+                                }}
+                              >
+                                <span style={{ color: 'var(--ide-muted)', fontWeight: 600 }}>
+                                  🔒 Locked Keys:
+                                </span>
+                                {eb.lockedKeys.map((lk) => (
+                                  <Tag key={lk} design="Critical" hideStateIcon>
+                                    {lk}
+                                  </Tag>
+                                ))}
+                              </div>
+                            )}
                             {eb.rows.length > 0 && (
                               <table className="horizon-data-table">
                                 <thead>
@@ -471,6 +668,41 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                             )}
                           </div>
                         ))}
+                        {allEvents.length > 0 && (
+                          <div style={{ marginTop: 6 }}>
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                color: 'var(--ide-muted)',
+                                marginBottom: 4,
+                              }}
+                            >
+                              Business Events ({allEvents.length})
+                            </div>
+                            {allEvents.map((ev, eIdx) => (
+                              <div key={eIdx} className="debug-event-card">
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                  <b>
+                                    {ev.entity}~{ev.event}
+                                  </b>
+                                  <Tag
+                                    design={ev.committed ? 'Positive' : 'Critical'}
+                                    hideStateIcon
+                                  >
+                                    {ev.committed ? 'Committed' : 'Pending'}
+                                  </Tag>
+                                </div>
+                                <pre
+                                  className="horizon-console-pre"
+                                  style={{ margin: '4px 0 0', fontSize: 11.5 }}
+                                >
+                                  {JSON.stringify(ev.payloads, null, 2)}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -527,8 +759,8 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
               <div>
                 <div className="horizon-section-caption">
                   {previewResult.entityName}
-                  {previewResult.label ? ` — ${previewResult.label}` : ''} ({previewResult.rowCount}{' '}
-                  rows)
+                  {previewResult.label ? ` — ${previewResult.label}` : ''} (
+                  {previewResult.rowCount} rows)
                 </div>
                 <table className="horizon-data-table">
                   <thead>
@@ -536,7 +768,13 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                       {previewResult.columns.map(([cname, ctype]) => (
                         <th key={cname}>
                           <div>{cname}</div>
-                          <div style={{ fontSize: 10.5, fontWeight: 400, color: 'var(--ide-muted)' }}>
+                          <div
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 400,
+                              color: 'var(--ide-muted)',
+                            }}
+                          >
                             {ctype}
                           </div>
                         </th>
@@ -558,21 +796,92 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
           </>
         )}
 
-        {/* 4. ABAP Unit Results */}
+        {/* 4. ABAP Unit Results (with Expected vs Actual diff + Run Class / Run Method) */}
         {activeOutputTab === 'unit' && (
           <>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <span className="horizon-section-caption" style={{ marginBottom: 0 }}>
+                ABAP Unit Runner
+              </span>
+              <Button
+                design="Emphasized"
+                disabled={busyAction !== null}
+                onClick={() => void runUnitTests()}
+                data-testid="unit-run-all-btn"
+              >
+                Run All Tests
+              </Button>
+            </div>
             {!execution?.unitTests || execution.unitTests.length === 0 ? (
               <div style={{ color: 'var(--ide-muted)' }}>
-                Click <b>ABAP Unit</b> above to run all <code>FOR TESTING</code> test classes in the
-                workspace.
+                Click <b>Run All Tests</b> above to execute all <code>FOR TESTING</code> test
+                classes in the workspace.
               </div>
             ) : (
-              execution.unitTests.map((u, idx) => (
-                <div key={idx} style={{ marginBottom: 8 }}>
-                  <MessageStrip design={u.passed ? 'Positive' : 'Negative'} hideCloseButton>
-                    <b>{u.passed ? 'PASS' : 'FAIL'}</b> {u.className}-&gt;{u.methodName}
-                    {u.failureMessage ? ` — ${u.failureMessage}` : ''}
-                  </MessageStrip>
+              unitByClass.map(([clsName, methods]) => (
+                <div key={clsName} className="unit-class-group" data-testid={`unit-class-${clsName}`}>
+                  <div className="unit-class-header">
+                    <span>
+                      <b>{clsName}</b> ({methods.filter((m) => m.passed).length}/{methods.length}{' '}
+                      passed)
+                    </span>
+                    <Button
+                      design="Transparent"
+                      disabled={busyAction !== null}
+                      onClick={() => void runUnitTests({ testClass: clsName })}
+                      data-testid={`unit-run-class-${clsName}`}
+                    >
+                      ▶ Run Class
+                    </Button>
+                  </div>
+                  {methods.map((u, idx) => (
+                    <div key={`${u.className}:${u.methodName}:${idx}`} style={{ marginBottom: 8 }}>
+                      <div className="unit-method-row">
+                        <div style={{ flex: 1 }}>
+                          <MessageStrip
+                            design={u.passed ? 'Positive' : 'Negative'}
+                            hideCloseButton
+                          >
+                            <b>{u.passed ? 'PASS' : 'FAIL'}</b> {u.className}-&gt;{u.methodName}
+                            {u.failureMessage ? ` — ${u.failureMessage}` : ''}
+                          </MessageStrip>
+                        </div>
+                        <Button
+                          design="Transparent"
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            void runUnitTests({
+                              testClass: u.className,
+                              testMethod: u.methodName,
+                            })
+                          }
+                          data-testid={`unit-run-method-${u.methodName}`}
+                        >
+                          ▶ Run Method
+                        </Button>
+                      </div>
+
+                      {!u.passed && (u.expected !== undefined || u.actual !== undefined) && (
+                        <div className="unit-diff-grid" data-testid={`unit-diff-${u.methodName}`}>
+                          <div className="unit-diff-box unit-diff-expected">
+                            <div className="unit-diff-title">Expected</div>
+                            <pre className="unit-diff-pre">{u.expected ?? '(empty)'}</pre>
+                          </div>
+                          <div className="unit-diff-box unit-diff-actual">
+                            <div className="unit-diff-title">Actual</div>
+                            <pre className="unit-diff-pre">{u.actual ?? '(empty)'}</pre>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               ))
             )}
@@ -601,15 +910,24 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                     gap: 10,
                   }}
                 >
-                  <div
-                    style={{ cursor: 'pointer' }}
+                  <button
+                    type="button"
+                    style={{
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      color: 'inherit',
+                      flex: 1,
+                    }}
                     onClick={() => jumpToLocation(d.loc.file, d.loc.line, d.loc.column)}
                   >
                     <div style={{ fontWeight: 700, fontSize: 12 }}>
                       {d.loc.file}:{d.loc.line}:{d.loc.column} [{d.code}]
                     </div>
                     <div style={{ fontSize: 12.5, marginTop: 2 }}>{d.message}</div>
-                  </div>
+                  </button>
                   {d.quickFix && (
                     <Button
                       design="Positive"
@@ -622,7 +940,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                         )
                       }
                     >
-                      {d.quickFix.title}
+                      💡 {d.quickFix.title}
                     </Button>
                   )}
                 </div>
@@ -638,7 +956,8 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
               <div style={{ color: 'var(--ide-muted)', lineHeight: 1.55 }}>
                 Place your cursor on any ABAP class, interface, method, attribute, variable, or CDS
                 entity and press <b>Shift + F12</b> to list all workspace references. Press{' '}
-                <b>F12</b>, <b>F3</b>, or <b>Ctrl/Cmd + Click</b> to jump straight to its definition.
+                <b>F12</b>, <b>F3</b>, or <b>Ctrl/Cmd + Click</b> to jump straight to its
+                definition.
               </div>
             ) : (
               <div>
@@ -647,9 +966,11 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                   {references.length === 1 ? 'reference' : 'references'})
                 </div>
                 {references.map((r, idx) => (
-                  <div
+                  <button
                     key={`${r.file}:${r.line}:${r.column}:${idx}`}
+                    type="button"
                     className="abap-ref-row"
+                    style={{ width: '100%', textAlign: 'left' }}
                     onClick={() => jumpToLocation(r.file, r.line, r.column)}
                     data-testid={`reference-row-${idx}`}
                   >
@@ -664,7 +985,7 @@ export function OutputDock({ style }: { style?: React.CSSProperties }) {
                       )}
                     </div>
                     <div className="abap-ref-preview">{r.linePreview}</div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}

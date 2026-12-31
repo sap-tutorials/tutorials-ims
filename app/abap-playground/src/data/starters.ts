@@ -1987,6 +1987,367 @@ ENDCLASS.
     ],
   },
   {
+    id: 'xco-cloud-library-tour',
+    title: 'XCO Cloud Library Tour (XCO_CP, TIME, JSON & Introspection)',
+    category: 'Modern ABAP Syntax',
+    summary:
+      'Fluent ABAP Cloud XCO standard library tour: XCO_CP=>STRING pipelines, XCO_CP=>UUID formats (C32/C36/C22), XCO_CP=>SY->DATE & XCO_CP_TIME ISO-8601 formatting, XCO_CP_JSON camelCase round-trip, and XCO_CP_ABAP introspection.',
+    tags: ['XCO_CP', 'XCO_CP_TIME', 'XCO_CP_JSON', 'UUID', 'Clean Core'],
+    files: [
+      {
+        name: 'zcl_xco_cloud_tour.clas.abap',
+        content: `CLASS zcl_xco_cloud_tour DEFINITION
+  PUBLIC
+  FINAL
+  CREATE PUBLIC.
+
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+CLASS zcl_xco_cloud_tour IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    " 1. XCO_CP=>STRING fluent string transformations
+    FINAL(cleaned) = xco_cp=>string( \`abap_cloud_xco\` )->to_upper_case( )->prepend( \`SAP-\` )->append( \`-2026\` )->value.
+    FINAL(parts) = xco_cp=>string( cleaned )->split( \`-\` ).
+    out->write( |1. XCO_CP=>STRING: { cleaned } ({ lines( parts ) } segments)| ).
+
+    " 2. XCO_CP=>UUID in C36, C32, and compact C22 Base64URL formats
+    FINAL(uuid_obj) = xco_cp=>uuid( ).
+    FINAL(uuid_c36) = uuid_obj->as( xco_cp_uuid=>format->c36 )->value.
+    FINAL(uuid_c22) = uuid_obj->as( xco_cp_uuid=>format->c22 )->value.
+    out->write( |2. XCO_CP=>UUID: C36={ uuid_c36 } \\| C22={ uuid_c22 }| ).
+
+    " 3. XCO_CP=>SY->DATE & XCO_CP=>SY->TIME (XCO_CP_DATE / XCO_CP_TIME ISO-8601)
+    FINAL(iso_date) = xco_cp=>sy->date( )->as( xco_cp_date=>format->iso_8601_extended ).
+    FINAL(iso_time) = xco_cp=>sy->time( )->as( xco_cp_time=>format->iso_8601_extended ).
+    out->write( |3. XCO_CP_TIME / DATE: { iso_date }T{ iso_time }Z| ).
+
+    " 4. XCO_CP_JSON fluent serializer & parser with camelCase name transformations
+    TYPES: BEGIN OF flight_summary_type,
+             carrier_id     TYPE c LENGTH 3,
+             airline_name   TYPE string,
+             average_price  TYPE p LENGTH 10 DECIMALS 2,
+             currency_code  TYPE c LENGTH 3,
+           END OF flight_summary_type.
+
+    FINAL(flight_summary) = VALUE flight_summary_type(
+      carrier_id    = 'LH'
+      airline_name  = \`Lufthansa\`
+      average_price = '842.50'
+      currency_code = 'EUR' ).
+
+    FINAL(json_payload) = xco_cp_json=>data->from_abap( flight_summary )->apply(
+      VALUE #( ( xco_cp_json=>transformation->underscore_to_camel_case ) )
+    )->to_string( ).
+    out->write( data = json_payload name = '4. XCO_CP_JSON Serialized (camelCase)' ).
+
+    DATA roundtrip TYPE flight_summary_type.
+    xco_cp_json=>data->from_string( json_payload )->apply(
+      VALUE #( ( xco_cp_json=>transformation->camel_case_to_underscore ) )
+    )->write_to( REF #( roundtrip ) ).
+    out->write( data = roundtrip name = '5. XCO_CP_JSON Deserialized Back to ABAP Struct' ).
+
+    " 6. ABAP Class & Structure Introspection (XCO_CP_ABAP + RTTI)
+    FINAL(class_exists) = xco_cp_abap=>class( \`ZCL_XCO_CLOUD_TOUR\` )->exists( ).
+    FINAL(struct_descr) = CAST cl_abap_structdescr( cl_abap_typedescr=>describe_by_data( roundtrip ) ).
+    FINAL(components)   = struct_descr->get_components( ).
+    out->write( |6. XCO_CP_ABAP exists={ class_exists }; RTTI found { lines( components ) } struct components| ).
+  ENDMETHOD.
+ENDCLASS.
+`,
+      },
+    ],
+  },
+  {
+    id: 'cds-table-entity-rap-functions',
+    title: 'CDS Table Entity, DEFINE TYPE & RAP Functions + Deep Insert',
+    category: 'Full-Stack RAP',
+    summary:
+      'Modern ABAP Cloud CDS Table Entities (`DEFINE ROOT TABLE ENTITY`), CDS Enum/Struct `DEFINE TYPE`, RAP `function` / `static function` / `static action`, parent-child composition, and OData V4 Deep Insert!',
+    tags: ['Table Entity', 'DEFINE TYPE', 'RAP Functions', 'Static Action', 'Deep Insert', 'OData V4'],
+    defaultActiveFile: 'zte_order.ddls.asddls',
+    publishOnLoad: true,
+    files: [
+      {
+        name: 'zty_order_types.ddls.asddls',
+        content: `define type ZTY_ORD_STATUS : abap.char(1) enum {
+  New      = initial;
+  Open     = 'O';
+  Approved = 'A';
+  Closed   = 'C';
+}
+
+define type ZTY_ORD_QTY : abap.int4;
+
+define type ZTY_ORD_SUMMARY {
+  order_count : abap.int4;
+  note        : abap.char(40);
+}
+`,
+      },
+      {
+        name: 'zte_order.ddls.asddls',
+        content: `@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'CDS Root Table Entity: Sales Order'
+define root table entity ZTE_ORDER {
+  key order_id      : abap.char(10) not null;
+      customer_name : abap.char(40);
+      @Semantics.quantity.unitOfMeasure: 'unit_code'
+      quantity      : ZTY_ORD_QTY;
+      unit_code     : abap.unit(3);
+      @Semantics.amount.currencyCode: 'currency_code'
+      total_amount  : abap.curr(12,2);
+      currency_code : abap.cuky;
+      status        : ZTY_ORD_STATUS;
+      _Item         : composition of many ZTE_ORDER_ITEM;
+}
+`,
+      },
+      {
+        name: 'zte_order_item.ddls.asddls',
+        content: `@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'CDS Child Table Entity: Order Item'
+define table entity ZTE_ORDER_ITEM {
+  key order_id   : abap.char(10) not null;
+  key item_no    : abap.char(4) not null;
+      product    : abap.char(40);
+      @Semantics.quantity.unitOfMeasure: 'unit_code'
+      item_qty   : ZTY_ORD_QTY;
+      unit_code  : abap.unit(3);
+      item_price : abap.curr(12,2);
+      _Order     : association to parent ZTE_ORDER
+        on $projection.order_id = _Order.order_id;
+}
+`,
+      },
+      {
+        name: 'za_order_pct.ddls.asddls',
+        content: `@EndUserText.label: 'Discount Percentage Parameter'
+define abstract entity ZA_ORDER_PCT {
+  pct : abap.int4;
+}
+`,
+      },
+      {
+        name: 'za_order_calc.ddls.asddls',
+        content: `@EndUserText.label: 'Order Calculation Result'
+define abstract entity ZA_ORDER_CALC {
+  amount : abap.int4;
+  note   : abap.char(40);
+}
+`,
+      },
+      {
+        name: 'zi_order_te.ddls.asddls',
+        content: `@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'Order BO over CDS Table Entity'
+@Search.searchable: true
+define root view entity ZI_ORDER_TE
+  as select from ZTE_ORDER
+  composition [0..*] of ZI_ORDER_ITEM_TE as _Item
+{
+  @Search.defaultSearchElement: true
+  key order_id      as OrderId,
+  @Search.defaultSearchElement: true
+      customer_name as CustomerName,
+      @Semantics.quantity.unitOfMeasure: 'UnitCode'
+      quantity      as Quantity,
+      unit_code     as UnitCode,
+      @Semantics.amount.currencyCode: 'CurrencyCode'
+      total_amount  as TotalAmount,
+      currency_code as CurrencyCode,
+      status        as Status,
+      _Item
+}
+`,
+      },
+      {
+        name: 'zi_order_item_te.ddls.asddls',
+        content: `@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'Order Item Child View'
+define view entity ZI_ORDER_ITEM_TE
+  as select from ZTE_ORDER_ITEM
+  association to parent ZI_ORDER_TE as _Order
+    on $projection.OrderId = _Order.OrderId
+{
+  key order_id   as OrderId,
+  key item_no    as ItemNo,
+      product    as Product,
+      @Semantics.quantity.unitOfMeasure: 'UnitCode'
+      item_qty   as ItemQty,
+      unit_code  as UnitCode,
+      item_price as ItemPrice,
+      _Order
+}
+`,
+      },
+      {
+        name: 'zi_order_te.bdef.asbdef',
+        content: `managed implementation in class zbp_i_order_te unique;
+strict ( 2 );
+
+define behavior for ZI_ORDER_TE alias Order
+persistent table zte_order
+lock master
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  action approveOrder result [1] $self;
+  static action ( authorization : none ) markAllOpen result [1] ZA_ORDER_CALC;
+  function calcDiscount parameter ZA_ORDER_PCT result [1] ZA_ORDER_CALC;
+  static function getOrderSummary result [1] ZA_ORDER_CALC;
+
+  association _Item { create; }
+
+  mapping for zte_order
+  {
+    OrderId      = order_id;
+    CustomerName = customer_name;
+    Quantity     = quantity;
+    UnitCode     = unit_code;
+    TotalAmount  = total_amount;
+    CurrencyCode = currency_code;
+    Status       = status;
+  }
+}
+
+define behavior for ZI_ORDER_ITEM_TE alias Item
+persistent table zte_order_item
+lock dependent by _Order
+authorization dependent by _Order
+{
+  update;
+  delete;
+  field ( readonly ) OrderId;
+  association _Order;
+
+  mapping for zte_order_item
+  {
+    OrderId   = order_id;
+    ItemNo    = item_no;
+    Product   = product;
+    ItemQty   = item_qty;
+    UnitCode  = unit_code;
+    ItemPrice = item_price;
+  }
+}
+`,
+      },
+      {
+        name: 'zbp_i_order_te.clas.abap',
+        content: `CLASS zbp_i_order_te DEFINITION PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF zi_order_te.
+ENDCLASS.
+
+CLASS zbp_i_order_te IMPLEMENTATION.
+ENDCLASS.
+
+CLASS lhc_order DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR Order RESULT result.
+    METHODS approveOrder FOR MODIFY
+      IMPORTING keys FOR ACTION Order~approveOrder RESULT result.
+    METHODS markAllOpen FOR MODIFY
+      IMPORTING keys FOR ACTION Order~markAllOpen RESULT result.
+    METHODS calcDiscount FOR READ
+      IMPORTING keys FOR FUNCTION Order~calcDiscount RESULT result.
+    METHODS getOrderSummary FOR FUNCTION
+      IMPORTING keys FOR Order~getOrderSummary RESULT result.
+ENDCLASS.
+
+CLASS lhc_order IMPLEMENTATION.
+  METHOD get_global_authorizations.
+  ENDMETHOD.
+
+  METHOD approveOrder.
+    MODIFY ENTITIES OF zi_order_te IN LOCAL MODE
+      ENTITY Order UPDATE FIELDS ( Status )
+      WITH VALUE #( FOR key_entry IN keys ( %tky = key_entry-%tky Status = 'A' ) ).
+
+    READ ENTITIES OF zi_order_te IN LOCAL MODE
+      ENTITY Order ALL FIELDS WITH CORRESPONDING #( keys )
+      RESULT FINAL(orders).
+
+    result = VALUE #( FOR order_row IN orders ( %tky = order_row-%tky %param = order_row ) ).
+  ENDMETHOD.
+
+  METHOD markAllOpen.
+    UPDATE zte_order SET status = 'O'.
+    FINAL(updated_count) = sy-dbcnt.
+    APPEND VALUE #( %param = VALUE #( amount = updated_count note = \`All orders marked Open\` ) ) TO result.
+  ENDMETHOD.
+
+  METHOD calcDiscount.
+    READ ENTITIES OF zi_order_te IN LOCAL MODE
+      ENTITY Order FIELDS ( TotalAmount ) WITH CORRESPONDING #( keys )
+      RESULT FINAL(orders).
+    LOOP AT keys INTO FINAL(key_entry).
+      READ TABLE orders INTO FINAL(order_row) WITH KEY OrderId = key_entry-OrderId.
+      FINAL(discount_amount) = CONV i( order_row-TotalAmount * key_entry-%param-pct / 100 ).
+      APPEND VALUE #( %tky = key_entry-%tky
+                      %param = VALUE #( amount = discount_amount note = |Discount { key_entry-%param-pct }%| ) ) TO result.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD getOrderSummary.
+    SELECT order_id FROM zte_order INTO TABLE @FINAL(order_ids).
+    APPEND VALUE #( %param = VALUE #( amount = lines( order_ids ) note = \`Active Table Entity Orders\` ) ) TO result.
+  ENDMETHOD.
+ENDCLASS.
+`,
+      },
+      {
+        name: 'zui_order_te_o4.srvd.srvdsrv',
+        content: `@EndUserText.label: 'CDS Table Entity & RAP Functions OData V4 Service'
+define service ZUI_Order_TE_O4 {
+  expose ZI_ORDER_TE      as Orders;
+  expose ZI_ORDER_ITEM_TE as OrderItems;
+}
+`,
+      },
+      {
+        name: 'zcl_order_te_seed.clas.abap',
+        content: `CLASS zcl_order_te_seed DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+CLASS zcl_order_te_seed IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    DELETE FROM zte_order.
+    DELETE FROM zte_order_item.
+
+    DATA orders TYPE STANDARD TABLE OF zte_order WITH EMPTY KEY.
+    orders = VALUE #(
+      ( order_id = 'ORD-1001' customer_name = 'Acme Cloud GmbH' quantity = 5 unit_code = 'EA' total_amount = '2500.00' currency_code = 'EUR' status = 'O' )
+      ( order_id = 'ORD-1002' customer_name = 'Horizon Travel AG' quantity = 12 unit_code = 'EA' total_amount = '4800.00' currency_code = 'EUR' status = 'A' )
+    ).
+    INSERT zte_order FROM TABLE @orders.
+
+    DATA items TYPE STANDARD TABLE OF zte_order_item WITH EMPTY KEY.
+    items = VALUE #(
+      ( order_id = 'ORD-1001' item_no = '0010' product = 'BTP ABAP Runtime Seat' item_qty = 5 unit_code = 'EA' item_price = '500.00' )
+      ( order_id = 'ORD-1002' item_no = '0010' product = 'Fiori Launchpad Pack' item_qty = 12 unit_code = 'EA' item_price = '400.00' )
+    ).
+    INSERT zte_order_item FROM TABLE @items.
+
+    READ ENTITIES OF zi_order_te
+      ENTITY Order EXECUTE getOrderSummary FROM VALUE #( ( ) )
+      RESULT FINAL(summary_rows).
+
+    out->write( |Seeded { lines( orders ) } Orders & { lines( items ) } Items into CDS Table Entities.| ).
+    out->write( |RAP Static Function getOrderSummary: { summary_rows[ 1 ]-%param-amount } ({ summary_rows[ 1 ]-%param-note })| ).
+  ENDMETHOD.
+ENDCLASS.
+`,
+      },
+    ],
+  },
+  {
     id: 'clean-core-gatekeeper',
     title: 'Clean Core Lab: Migrating Legacy R/3 to ABAP Cloud',
     category: 'Testing & Clean Core',
@@ -2013,11 +2374,18 @@ export type ArtifactKind =
   | 'http'
   | 'unit'
   | 'tabl'
+  | 'table_entity'
   | 'cds'
+  | 'cds_type'
   | 'ddlx'
   | 'bdef'
   | 'srvd'
+  | 'srvb'
   | 'dcl'
+  | 'dtel'
+  | 'doma'
+  | 'stru'
+  | 'msag'
   | 'scratchpad';
 
 export function buildNewArtifactFile(kind: ArtifactKind, rawName: string): SourceFile {
@@ -2026,6 +2394,7 @@ export function buildNewArtifactFile(kind: ArtifactKind, rawName: string): Sourc
     .replace(/\.[a-z.]+$/i, '')
     .replace(/[^a-zA-Z0-9_/]/g, '_') || 'z_custom';
   const low = clean.toLowerCase();
+  const up = clean.toUpperCase();
 
   switch (kind) {
     case 'class':
@@ -2048,10 +2417,20 @@ export function buildNewArtifactFile(kind: ArtifactKind, rawName: string): Sourc
         name: `${low}.tabl.abap`,
         content: `@EndUserText.label : '${clean}'\n@AbapCatalog.tableCategory : #TRANSPARENT\ndefine table ${low} {\n  key client   : abap.clnt not null;\n  key id       : abap.numc(8) not null;\n  description  : abap.char(120);\n  amount       : abap.curr(16,2);\n  currency     : abap.cuky;\n}\n`,
       };
+    case 'table_entity':
+      return {
+        name: `${low}.ddls.asddls`,
+        content: `@AccessControl.authorizationCheck: #NOT_REQUIRED\n@EndUserText.label: '${clean}'\ndefine root table entity ${up} {\n  key id          : abap.char(10) not null;\n      description : abap.char(80);\n      amount      : abap.curr(12,2);\n      currency    : abap.cuky;\n}\n`,
+      };
     case 'cds':
       return {
         name: `${low}.ddls.asddls`,
         content: `@AccessControl.authorizationCheck: #NOT_REQUIRED\n@EndUserText.label: '${clean}'\ndefine view entity ${clean}\n  as select from /dmo/flight\n{\n  key carrier_id    as CarrierId,\n  key connection_id as ConnectionId,\n      flight_date   as FlightDate,\n      price         as Price,\n      currency_code as CurrencyCode\n}\n`,
+      };
+    case 'cds_type':
+      return {
+        name: `${low}.ddls.asddls`,
+        content: `@EndUserText.label: '${clean} Enumerated Type'\ndefine type ${up} : abap.char(1) enum {\n  Open     = initial;\n  Approved = 'A';\n  Rejected = 'X';\n}\n\n@EndUserText.label: '${clean} Structured Type'\ndefine type ${up}_STRUCT {\n  code   : ${up};\n  label  : abap.char(40);\n}\n`,
       };
     case 'ddlx':
       return {
@@ -2068,10 +2447,122 @@ export function buildNewArtifactFile(kind: ArtifactKind, rawName: string): Sourc
         name: `${low}.srvd.srvdsrv`,
         content: `@EndUserText.label: 'OData V4 Service ${clean}'\ndefine service ${clean} {\n  expose /DMO/I_Travel_U as Travel;\n}\n`,
       };
+    case 'srvb':
+      return {
+        name: `${low}.srvb.json`,
+        content: `${JSON.stringify(
+          {
+            formatVersion: '1',
+            header: {
+              description: `${clean} OData V4 Service Binding`,
+              originalLanguage: 'en',
+              abapLanguageVersion: 'cloudDevelopment',
+            },
+            bindingType: 'odataV4Ui',
+            services: [
+              {
+                serviceDefinition: up,
+                version: '0001',
+              },
+            ],
+          },
+          null,
+          2
+        )}\n`,
+      };
     case 'dcl':
       return {
         name: `${low}.dcls.asdcls`,
         content: `@EndUserText.label: 'Access Control for ${clean}'\n@MappingRole: true\ndefine role ${clean} {\n  grant select on ${clean}\n    where true;\n}\n`,
+      };
+    case 'dtel':
+      return {
+        name: `${low}.dtel.json`,
+        content: `${JSON.stringify(
+          {
+            formatVersion: '1',
+            header: {
+              description: `${clean} Data Element`,
+              originalLanguage: 'en',
+              abapLanguageVersion: 'cloudDevelopment',
+            },
+            dataType: {
+              typeKind: 'predefinedAbapType',
+              dataType: 'CHAR',
+              length: 40,
+            },
+            fieldLabels: {
+              short: up.slice(0, 10),
+              medium: clean,
+              long: clean,
+              heading: clean,
+            },
+          },
+          null,
+          2
+        )}\n`,
+      };
+    case 'doma':
+      return {
+        name: `${low}.doma.json`,
+        content: `${JSON.stringify(
+          {
+            formatVersion: '1',
+            header: {
+              description: `${clean} Domain`,
+              originalLanguage: 'en',
+              abapLanguageVersion: 'cloudDevelopment',
+            },
+            format: {
+              dataType: 'CHAR',
+              length: 10,
+            },
+            outputInformation: {
+              length: 10,
+            },
+            valueInformation: {
+              fixedValues: [
+                { fixedValue: 'O', description: 'Open' },
+                { fixedValue: 'A', description: 'Approved' },
+              ],
+            },
+          },
+          null,
+          2
+        )}\n`,
+      };
+    case 'stru':
+      return {
+        name: `${low}.stru.abap`,
+        content: `@EndUserText.label : '${clean}'\n@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE\ndefine structure ${low} {\n  id          : abap.numc(8);\n  description : abap.char(80);\n  amount      : abap.curr(12,2);\n  currency    : abap.cuky;\n}\n`,
+      };
+    case 'msag':
+      return {
+        name: `${low}.msag.json`,
+        content: `${JSON.stringify(
+          {
+            formatVersion: '1',
+            header: {
+              description: `${clean} Message Class`,
+              originalLanguage: 'en',
+              abapLanguageVersion: 'cloudDevelopment',
+            },
+            messages: [
+              {
+                number: '001',
+                text: 'Validation failed for &1: &2',
+                selfexplanatory: true,
+              },
+              {
+                number: '002',
+                text: 'Record &1 successfully processed.',
+                selfexplanatory: true,
+              },
+            ],
+          },
+          null,
+          2
+        )}\n`,
       };
     case 'scratchpad':
       return {

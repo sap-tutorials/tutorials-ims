@@ -4,6 +4,7 @@ import type {
   DataPreviewResult,
   DebugSessionTrace,
   DefinitionLocation,
+  DocumentSymbol,
   ExecutionResult,
   HighlightSpan,
   HoverInfo,
@@ -11,10 +12,12 @@ import type {
   HttpRequestData,
   ODataServiceInfo,
   ReferenceLocation,
+  RuntimeContextInput,
   SignatureHelp,
   SourceFile,
   TableDelta,
 } from '../types/playground';
+import { extractDocumentSymbolsFallback } from './ide-helpers';
 
 let workerInstance: Worker | null = null;
 let nextRequestId = 1;
@@ -50,6 +53,18 @@ async function call<T>(action: string, payload: unknown): Promise<{ elapsedMs: n
     });
     w.postMessage({ id, action, payload });
   });
+}
+
+function normalizeRuntimeContext(ctx?: RuntimeContextInput): Record<string, unknown> | undefined {
+  if (!ctx) return undefined;
+  const out: Record<string, unknown> = {};
+  if (ctx.uname && ctx.uname.trim()) out.uname = ctx.uname.trim().toUpperCase();
+  if (ctx.datum && ctx.datum.trim()) out.datum = ctx.datum.replace(/-/g, '').trim();
+  if (ctx.uzeit && ctx.uzeit.trim()) out.uzeit = ctx.uzeit.replace(/:/g, '').trim();
+  if (ctx.timezone && ctx.timezone.trim()) out.timezone = ctx.timezone.trim();
+  if (ctx.langu && ctx.langu.trim()) out.langu = ctx.langu.trim();
+  if (ctx.roles) out.roles = ctx.roles;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export interface CheckResponse {
@@ -102,12 +117,54 @@ export interface HandleServiceResponse {
 
 export const wasmClient = {
   check: (files: SourceFile[]) => call<CheckResponse>('check', { files }),
-  run: (files: SourceFile[], runUnitTests = false, maxFuel = 150_000, activeFile?: string) =>
-    call<RunResponse>('run', { files, runUnitTests, maxFuel, activeFile }),
-  debug: (files: SourceFile[], maxTraceSteps = 1_500, maxFuel = 150_000, activeFile?: string) =>
-    call<DebugResponse>('debug', { files, maxTraceSteps, maxFuel, activeFile }),
-  preview: (files: SourceFile[], entityName?: string | null, maxRows = 100) =>
-    call<PreviewResponse>('preview', { files, entityName: entityName || undefined, maxRows }),
+  run: (
+    files: SourceFile[],
+    runUnitTests = false,
+    maxFuel = 150_000,
+    activeFile?: string,
+    opts?: {
+      testClass?: string;
+      testMethod?: string;
+      context?: RuntimeContextInput;
+    }
+  ) =>
+    call<RunResponse>('run', {
+      files,
+      runUnitTests,
+      maxFuel,
+      activeFile,
+      ...(opts?.testClass ? { testClass: opts.testClass } : {}),
+      ...(opts?.testMethod ? { testMethod: opts.testMethod } : {}),
+      ...(normalizeRuntimeContext(opts?.context)
+        ? { context: normalizeRuntimeContext(opts?.context) }
+        : {}),
+    }),
+  debug: (
+    files: SourceFile[],
+    maxTraceSteps = 1_500,
+    maxFuel = 150_000,
+    activeFile?: string,
+    context?: RuntimeContextInput
+  ) =>
+    call<DebugResponse>('debug', {
+      files,
+      maxTraceSteps,
+      maxFuel,
+      activeFile,
+      ...(normalizeRuntimeContext(context) ? { context: normalizeRuntimeContext(context) } : {}),
+    }),
+  preview: (
+    files: SourceFile[],
+    entityName?: string | null,
+    maxRows = 100,
+    context?: RuntimeContextInput
+  ) =>
+    call<PreviewResponse>('preview', {
+      files,
+      entityName: entityName || undefined,
+      maxRows,
+      ...(normalizeRuntimeContext(context) ? { context: normalizeRuntimeContext(context) } : {}),
+    }),
   highlight: (fileName: string, content: string) =>
     call<{ spans: HighlightSpan[] }>('highlight', { fileName, content }),
   complete: (files: SourceFile[], activeFile: string, utf16Offset: number) =>
@@ -135,6 +192,29 @@ export const wasmClient = {
       line,
       column,
     }),
+  documentSymbols: async (
+    files: SourceFile[],
+    fileName: string,
+    content?: string
+  ): Promise<{ elapsedMs: number; data: { symbols: DocumentSymbol[] } }> => {
+    try {
+      const res = await call<{ symbols: DocumentSymbol[] | null }>('documentSymbols', {
+        files,
+        fileName,
+        activeFile: fileName,
+      });
+      if (Array.isArray(res.data?.symbols) && res.data.symbols.length > 0) {
+        return { elapsedMs: res.elapsedMs, data: { symbols: res.data.symbols } };
+      }
+    } catch {
+      // Fall back to deterministic client-side symbol extractor
+    }
+    const text = content ?? files.find((f) => f.name === fileName)?.content ?? '';
+    return {
+      elapsedMs: 0,
+      data: { symbols: extractDocumentSymbolsFallback(fileName, text) },
+    };
+  },
   expand: (snippet: string, className = 'zcl_playground_demo') =>
     call<{ className: string; source: string }>('expand', { snippet, className }),
   disasm: (files: SourceFile[]) =>
@@ -149,32 +229,44 @@ export const wasmClient = {
     serviceName?: string;
     request: HttpRequestData;
     roles?: string[];
+    context?: RuntimeContextInput;
     maxFuel?: number;
-  }) =>
-    call<HandleServiceResponse>('handleOdata', {
+  }) => {
+    const ctx = normalizeRuntimeContext({
+      ...params.context,
+      roles: params.roles ?? params.context?.roles ?? [],
+    }) ?? { roles: [] };
+    return call<HandleServiceResponse>('handleOdata', {
       programId: params.programId,
       files: params.files,
       serviceName: params.serviceName || undefined,
       request: params.request,
-      context: { roles: params.roles ?? [] },
+      context: ctx,
       maxFuel: params.maxFuel ?? 200_000,
-    }),
+    });
+  },
   handleHttp: (params: {
     programId?: number;
     files?: SourceFile[];
     className?: string;
     request: HttpRequestData;
     roles?: string[];
+    context?: RuntimeContextInput;
     maxFuel?: number;
-  }) =>
-    call<HandleServiceResponse>('handleHttp', {
+  }) => {
+    const ctx = normalizeRuntimeContext({
+      ...params.context,
+      roles: params.roles ?? params.context?.roles ?? [],
+    }) ?? { roles: [] };
+    return call<HandleServiceResponse>('handleHttp', {
       programId: params.programId,
       files: params.files,
       className: params.className || undefined,
       request: params.request,
-      context: { roles: params.roles ?? [] },
+      context: ctx,
       maxFuel: params.maxFuel ?? 200_000,
-    }),
+    });
+  },
   disposeProgram: (programId: number) =>
     call<{ ok: boolean; disposed: boolean }>('disposeProgram', { programId }),
   resetDb: () => call<{ ok: boolean; dirtyTables: string[] }>('resetDb', {}),

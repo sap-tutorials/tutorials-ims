@@ -3,12 +3,15 @@ import type {
   CloudDiagnostic,
   DataPreviewResult,
   DebugSessionTrace,
+  DebugStepSnapshot,
   DockPosition,
+  DocumentSymbol,
   ExecutionResult,
   HttpInvokeResult,
   ODataServiceInfo,
   OutputTabId,
   ReferenceLocation,
+  RuntimeContextInput,
   ServiceHistoryEntry,
   SourceFile,
 } from '../types/playground';
@@ -21,8 +24,14 @@ import {
   type CloudConflictInfo,
   type CloudQuotaInfo,
 } from '../lib/cloud-workspace';
-import { decodeWorkspaceFromHash, encodeWorkspaceToHash } from '../lib/share-url';
-import { buildAbapGitZipBytes } from '../lib/abapgit-zip';
+import { decodeWorkspaceFromHash, encodeWorkspaceToShareUrl } from '../lib/share-url';
+import { buildAbapGitZipBytes, importAbapGitZip } from '../lib/abapgit-zip';
+import { classifyAffFile, evaluateDebugCondition } from '../lib/ide-helpers';
+
+export interface CustomHeaderRow {
+  key: string;
+  value: string;
+}
 
 export type CloudAuthState = 'unknown' | 'anonymous' | 'authenticated';
 export type CloudSyncStatus =
@@ -40,6 +49,7 @@ export interface PlaygroundState {
   files: SourceFile[];
   openTabs: string[];
   activeFile: string;
+  activeFileSymbols: DocumentSymbol[];
   modeBadge: string;
   perfBadge: string;
 
@@ -54,6 +64,7 @@ export interface PlaygroundState {
   newArtifactDialogOpen: boolean;
   commandPaletteOpen: boolean;
   shortcutsDialogOpen: boolean;
+  workspaceSearchOpen: boolean;
 
   // Engine outputs
   busyAction: string | null;
@@ -72,8 +83,16 @@ export interface PlaygroundState {
 
   // Debugger (`/h`)
   breakpoints: Record<string, number[]>;
+  breakpointConditions: Record<string, string>;
+  watchExpressions: string[];
   debugTrace: DebugSessionTrace | null;
   debugStepIdx: number;
+
+  // Shared Runtime Context (`sy-uname`, `sy-datum`, Timezone) & Custom HTTP Headers
+  runtimeUser: string;
+  runtimeDate: string;
+  runtimeTimezone: string;
+  serviceHeaders: CustomHeaderRow[];
 
   // Services (OData V4 Service Binding & ICM HTTP Services) + Persistent Sandbox DB
   dirtyTables: string[];
@@ -116,13 +135,15 @@ export interface PlaygroundState {
   selectFile: (name: string) => void;
   closeTab: (name: string) => void;
   updateFileContent: (name: string, content: string) => void;
+  setActiveFileSymbols: (symbols: DocumentSymbol[]) => void;
   createArtifact: (kind: ArtifactKind, rawName: string) => void;
   deleteFile: (name: string) => void;
   importFiles: (incoming: SourceFile[]) => void;
+  importZipArchive: (bytes: Uint8Array, fileName?: string) => Promise<void>;
 
   runCheck: () => Promise<CloudDiagnostic[]>;
   runConsole: () => Promise<void>;
-  runUnitTests: () => Promise<void>;
+  runUnitTests: (filter?: { testClass?: string; testMethod?: string }) => Promise<void>;
   runDataPreview: (entity?: string | null) => Promise<void>;
   runDisassembly: () => Promise<void>;
   formatActiveFile: () => Promise<void>;
@@ -130,6 +151,9 @@ export interface PlaygroundState {
 
   // Debugger controls
   toggleBreakpoint: (fileName: string, line: number) => void;
+  setBreakpointCondition: (fileName: string, line: number, condition: string) => void;
+  addWatchExpression: (expr: string) => void;
+  removeWatchExpression: (expr: string) => void;
   startDebug: () => Promise<void>;
   debugStepBack: () => void;
   debugStepInto: () => void;
@@ -138,7 +162,9 @@ export interface PlaygroundState {
   debugContinue: () => void;
   debugStop: () => void;
 
-  // Service Binding, OData/HTTP Tester & Persistent Sandbox DB
+  // Runtime Context & Service Binding, OData/HTTP Tester & Persistent Sandbox DB
+  setRuntimeContext: (patch: { user?: string; date?: string; timezone?: string }) => void;
+  setServiceHeaders: (headers: CustomHeaderRow[]) => void;
   publishServices: () => Promise<boolean>;
   unpublishServices: () => Promise<void>;
   sendServiceRequest: (override?: {
@@ -148,6 +174,10 @@ export interface PlaygroundState {
     path?: string;
     body?: string;
     roles?: string;
+    headers?: Record<string, string>;
+    user?: string;
+    date?: string;
+    timezone?: string;
   }) => Promise<void>;
   resetSandboxDb: () => Promise<void>;
   openFioriPreview: (serviceName?: string, entityAlias?: string) => Promise<void>;
@@ -159,6 +189,10 @@ export interface PlaygroundState {
     path?: string;
     roles?: string;
     body?: string;
+    headers?: CustomHeaderRow[];
+    user?: string;
+    date?: string;
+    timezone?: string;
   }) => void;
 
   // Sharing & Export
@@ -177,31 +211,16 @@ export interface PlaygroundState {
   setNewArtifactDialogOpen: (v: boolean) => void;
   setCommandPaletteOpen: (v: boolean) => void;
   setShortcutsDialogOpen: (v: boolean) => void;
+  setWorkspaceSearchOpen: (v: boolean) => void;
 }
 
 const initialStarter = STARTER_TEMPLATES[0];
 
-function computeModeLabel(fileName: string, engineMode?: 'scratchpad' | 'adtClass'): string {
-  const low = fileName.toLowerCase();
-  if (low.endsWith('.tabl.abap') || low.endsWith('.astabl') || low.endsWith('.tabl')) {
-    return 'DDIC Table (TABL)';
-  }
-  if (low.endsWith('.asddls') || low.endsWith('.ddls') || low.endsWith('.ddls.acds')) {
-    return 'ABAP CDS (DDLS)';
-  }
-  if (low.endsWith('.asbdef') || low.endsWith('.bdef') || low.endsWith('.bdef.acds')) {
-    return 'RAP Behavior (BDEF)';
-  }
-  if (low.endsWith('.srvdsrv') || low.endsWith('.assrvd') || low.endsWith('.srvd')) {
-    return 'Service Definition (SRVD)';
-  }
-  if (low.endsWith('.asdcls') || low.endsWith('.dcls') || low.endsWith('.dcl')) {
-    return 'Access Control (DCL)';
-  }
-  if (low.endsWith('.asddlxs') || low.endsWith('.asddlx') || low.endsWith('.ddlx')) {
-    return 'Metadata Extension (DDLX)';
-  }
-  return engineMode === 'scratchpad' ? 'Scratchpad Mode' : 'Strict ADT Class';
+export function computeModeLabel(
+  fileName: string,
+  engineMode?: 'scratchpad' | 'adtClass'
+): string {
+  return classifyAffFile(fileName, engineMode).modeLabel;
 }
 
 export function computeFilesSignature(files: SourceFile[]): string {
@@ -226,6 +245,39 @@ function parseRolesInput(raw: string): string[] {
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function buildRuntimeContextFromState(
+  s: Pick<PlaygroundState, 'runtimeUser' | 'runtimeDate' | 'runtimeTimezone' | 'serviceRoles'>,
+  override?: { user?: string; date?: string; timezone?: string; roles?: string }
+): RuntimeContextInput {
+  const user = override?.user ?? s.runtimeUser;
+  const date = override?.date ?? s.runtimeDate;
+  const tz = override?.timezone ?? s.runtimeTimezone;
+  const roles = parseRolesInput(override?.roles ?? s.serviceRoles);
+  return {
+    ...(user.trim() ? { uname: user.trim().toUpperCase() } : {}),
+    ...(date.trim() ? { datum: date.replace(/-/g, '').trim() } : {}),
+    ...(tz.trim() ? { timezone: tz.trim() } : {}),
+    roles,
+  };
+}
+
+function bpConditionKey(fileName: string, line: number): string {
+  return `${fileName}:${line}`;
+}
+
+function stepMatchesBreakpoint(
+  step: DebugStepSnapshot,
+  breakpoints: Record<string, number[]>,
+  breakpointConditions: Record<string, string>
+): boolean {
+  if (step.isExplicitBreakpoint) return true;
+  const lines = breakpoints[step.loc.file] || [];
+  if (!lines.includes(step.loc.line)) return false;
+  const cond = breakpointConditions[bpConditionKey(step.loc.file, step.loc.line)];
+  if (!cond || !cond.trim()) return true;
+  return evaluateDebugCondition(step.variables, step.sy, cond);
 }
 
 let nextServiceHistoryId = 1;
@@ -425,6 +477,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   files: initialStarter.files.map((f) => ({ ...f })),
   openTabs: initialStarter.files.map((f) => f.name),
   activeFile: initialStarter.defaultActiveFile || initialStarter.files[0].name,
+  activeFileSymbols: [],
   modeBadge: 'Strict ADT Class',
   perfBadge: 'WASM Ready',
 
@@ -437,6 +490,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   newArtifactDialogOpen: false,
   commandPaletteOpen: false,
   shortcutsDialogOpen: false,
+  workspaceSearchOpen: false,
 
   busyAction: null,
   diagnostics: [],
@@ -452,8 +506,15 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   pendingCursorTarget: null,
 
   breakpoints: {},
+  breakpointConditions: {},
+  watchExpressions: [],
   debugTrace: null,
   debugStepIdx: 0,
+
+  runtimeUser: 'DEVELOPER',
+  runtimeDate: '',
+  runtimeTimezone: 'UTC',
+  serviceHeaders: [],
 
   dirtyTables: [],
   publishedProgramId: null,
@@ -624,12 +685,14 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     // 3. Anonymous or disabled: restore auto-saved IndexedDB workspace if present
     const saved = await loadWorkspaceDraft('current');
     if (saved && saved.files.length > 0) {
+      const active = saved.activeFile || saved.files[0].name;
       set({
         starterId: saved.starterId,
         workspaceTitle: saved.title,
         files: saved.files,
         openTabs: saved.files.map((f) => f.name),
-        activeFile: saved.activeFile || saved.files[0].name,
+        activeFile: active,
+        modeBadge: computeModeLabel(active),
       });
     }
 
@@ -818,7 +881,6 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     });
     scheduleDraftSave(get, set);
     if (tpl.openFioriOnLoad) {
-      // Seed custom table via F9 data generator if present, publish OData V4 service, and open Fiori Preview!
       const hasClassrun = files.some(
         (f) => f.name.endsWith('.clas.abap') && f.content.toLowerCase().includes('if_oo_adt_classrun')
       );
@@ -827,6 +889,12 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       }
       await get().openFioriPreview();
     } else if (tpl.publishOnLoad) {
+      const hasClassrun = files.some(
+        (f) => f.name.endsWith('.clas.abap') && f.content.toLowerCase().includes('if_oo_adt_classrun')
+      );
+      if (hasClassrun) {
+        await get().runConsole();
+      }
       const ok = await get().publishServices();
       if (ok) {
         await get().sendServiceRequest();
@@ -863,7 +931,11 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const nextTabs = s.openTabs.filter((t) => t !== name);
     const nextActive =
       s.activeFile === name ? nextTabs[nextTabs.length - 1] : s.activeFile;
-    set({ openTabs: nextTabs, activeFile: nextActive });
+    set({
+      openTabs: nextTabs,
+      activeFile: nextActive,
+      modeBadge: computeModeLabel(nextActive, s.execution?.mode),
+    });
   },
 
   updateFileContent: (name: string, content: string) => {
@@ -872,6 +944,8 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }));
     scheduleDraftSave(get, set);
   },
+
+  setActiveFileSymbols: (activeFileSymbols) => set({ activeFileSymbols }),
 
   createArtifact: (kind: ArtifactKind, rawName: string) => {
     const newFile = buildNewArtifactFile(kind, rawName);
@@ -884,6 +958,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       files: [...s.files, file],
       openTabs: [...s.openTabs, file.name],
       activeFile: file.name,
+      modeBadge: computeModeLabel(file.name),
       newArtifactDialogOpen: false,
       toastMessage: `Created ${file.name}`,
     });
@@ -900,7 +975,12 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const nextTabs = s.openTabs.filter((t) => t !== name);
     const tabs = nextTabs.length > 0 ? nextTabs : [nextFiles[0].name];
     const nextActive = tabs.includes(s.activeFile) ? s.activeFile : tabs[0];
-    set({ files: nextFiles, openTabs: tabs, activeFile: nextActive });
+    set({
+      files: nextFiles,
+      openTabs: tabs,
+      activeFile: nextActive,
+      modeBadge: computeModeLabel(nextActive, s.execution?.mode),
+    });
     scheduleDraftSave(get, set);
   },
 
@@ -918,9 +998,30 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       files: merged,
       openTabs,
       activeFile: active,
+      modeBadge: computeModeLabel(active),
       toastMessage: `Imported ${incoming.length} file(s) into workspace.`,
     });
     scheduleDraftSave(get, set);
+  },
+
+  importZipArchive: async (bytes: Uint8Array, fileName = 'archive.zip') => {
+    try {
+      const extracted = await importAbapGitZip(bytes);
+      if (extracted.length === 0) {
+        set({
+          toastMessage: `No supported ABAP/CDS/AFF source files found inside ${fileName}.`,
+        });
+        return;
+      }
+      get().importFiles(extracted);
+      set({
+        toastMessage: `Imported ${extracted.length} AFF file(s) from ${fileName}.`,
+      });
+    } catch (err) {
+      set({
+        toastMessage: `Failed to import ${fileName}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   },
 
   runCheck: async () => {
@@ -943,13 +1044,17 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
     set({ busyAction: 'run', debugTrace: null });
     try {
-      const { elapsedMs, data } = await wasmClient.run(s.files, false, 150_000, s.activeFile);
+      const ctx = buildRuntimeContextFromState(s);
+      const { elapsedMs, data } = await wasmClient.run(s.files, false, 150_000, s.activeFile, {
+        context: ctx,
+      });
       const diags = data.diagnostics || [];
       set({
         diagnostics: diags,
         execution: data.execution || null,
         dirtyTables: data.dirtyTables ?? s.dirtyTables,
-        activeOutputTab: diags.some((d) => d.severity === 'error') && !data.execution ? 'problems' : 'console',
+        activeOutputTab:
+          diags.some((d) => d.severity === 'error') && !data.execution ? 'problems' : 'console',
         modeBadge: computeModeLabel(s.activeFile, data.execution?.mode),
         perfBadge: `${elapsedMs} ms` + (data.execution ? ` · ${data.execution.fuelUsed} ops` : ''),
       });
@@ -958,16 +1063,44 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     }
   },
 
-  runUnitTests: async () => {
+  runUnitTests: async (filter) => {
     const s = get();
     set({ busyAction: 'unit', debugTrace: null });
     try {
-      const { elapsedMs, data } = await wasmClient.run(s.files, true);
+      const ctx = buildRuntimeContextFromState(s);
+      const { elapsedMs, data } = await wasmClient.run(s.files, true, 150_000, s.activeFile, {
+        testClass: filter?.testClass,
+        testMethod: filter?.testMethod,
+        context: ctx,
+      });
+      let exec = data.execution || null;
+      if (exec && (filter?.testClass || filter?.testMethod)) {
+        const filtered = exec.unitTests.filter((u) => {
+          if (filter.testClass && u.className.toUpperCase() !== filter.testClass.toUpperCase()) {
+            return false;
+          }
+          if (
+            filter.testMethod &&
+            u.methodName.toUpperCase() !== filter.testMethod.toUpperCase()
+          ) {
+            return false;
+          }
+          return true;
+        });
+        if (filtered.length > 0) {
+          exec = { ...exec, unitTests: filtered };
+        }
+      }
+      const labelSuffix = filter?.testMethod
+        ? ` (${filter.testMethod})`
+        : filter?.testClass
+        ? ` (${filter.testClass})`
+        : '';
       set({
         diagnostics: data.diagnostics || [],
-        execution: data.execution || null,
+        execution: exec,
         activeOutputTab: 'unit',
-        perfBadge: `ABAP Unit ${elapsedMs} ms`,
+        perfBadge: `ABAP Unit${labelSuffix} ${elapsedMs} ms`,
       });
     } finally {
       set({ busyAction: null });
@@ -978,7 +1111,8 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const s = get();
     set({ busyAction: 'preview' });
     try {
-      const { elapsedMs, data } = await wasmClient.preview(s.files, entity);
+      const ctx = buildRuntimeContextFromState(s);
+      const { elapsedMs, data } = await wasmClient.preview(s.files, entity, 100, ctx);
       const chosen =
         data.preview?.entityName || entity || data.availableEntities?.[0] || '/DMO/TRAVEL';
       set({
@@ -988,7 +1122,8 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
         previewResult: data.preview || null,
         previewError: data.error || null,
         activeOutputTab: 'preview',
-        perfBadge: `F8 Preview ${elapsedMs} ms` + (data.preview ? ` · ${data.preview.rowCount} rows` : ''),
+        perfBadge:
+          `F8 Preview ${elapsedMs} ms` + (data.preview ? ` · ${data.preview.rowCount} rows` : ''),
       });
     } finally {
       set({ busyAction: null });
@@ -1010,6 +1145,20 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const s = get();
     const cur = s.files.find((f) => f.name === s.activeFile);
     if (!cur) return;
+    if (cur.name.toLowerCase().endsWith('.json')) {
+      try {
+        const pretty = `${JSON.stringify(JSON.parse(cur.content), null, 2)}\n`;
+        if (pretty !== cur.content) {
+          get().updateFileContent(cur.name, pretty);
+          set({ toastMessage: `Formatted JSON in ${cur.name}` });
+        } else {
+          set({ toastMessage: `${cur.name} is already formatted.` });
+        }
+      } catch {
+        set({ toastMessage: `Cannot format ${cur.name}: invalid JSON.` });
+      }
+      return;
+    }
     const { elapsedMs, data } = await wasmClient.format(cur.name, cur.content);
     if (data.formatted && data.formatted !== cur.content) {
       get().updateFileContent(cur.name, data.formatted);
@@ -1044,22 +1193,69 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   toggleBreakpoint: (fileName: string, line: number) => {
     set((s) => {
       const existing = new Set(s.breakpoints[fileName] || []);
-      if (existing.has(line)) existing.delete(line);
-      else existing.add(line);
+      const nextConds = { ...s.breakpointConditions };
+      if (existing.has(line)) {
+        existing.delete(line);
+        delete nextConds[bpConditionKey(fileName, line)];
+      } else {
+        existing.add(line);
+      }
       return {
         breakpoints: {
           ...s.breakpoints,
           [fileName]: [...existing].sort((a, b) => a - b),
         },
+        breakpointConditions: nextConds,
       };
     });
+  },
+
+  setBreakpointCondition: (fileName: string, line: number, condition: string) => {
+    set((s) => {
+      const nextConds = { ...s.breakpointConditions };
+      const key = bpConditionKey(fileName, line);
+      if (condition.trim()) nextConds[key] = condition.trim();
+      else delete nextConds[key];
+      const existing = new Set(s.breakpoints[fileName] || []);
+      existing.add(line);
+      return {
+        breakpoints: {
+          ...s.breakpoints,
+          [fileName]: [...existing].sort((a, b) => a - b),
+        },
+        breakpointConditions: nextConds,
+      };
+    });
+  },
+
+  addWatchExpression: (expr: string) => {
+    const clean = expr.trim();
+    if (!clean) return;
+    set((s) => ({
+      watchExpressions: s.watchExpressions.some((w) => w.toLowerCase() === clean.toLowerCase())
+        ? s.watchExpressions
+        : [...s.watchExpressions, clean],
+    }));
+  },
+
+  removeWatchExpression: (expr: string) => {
+    set((s) => ({
+      watchExpressions: s.watchExpressions.filter((w) => w !== expr),
+    }));
   },
 
   startDebug: async () => {
     const s = get();
     set({ busyAction: 'debug' });
     try {
-      const { elapsedMs, data } = await wasmClient.debug(s.files, 1_500, 150_000, s.activeFile);
+      const ctx = buildRuntimeContextFromState(s);
+      const { elapsedMs, data } = await wasmClient.debug(
+        s.files,
+        1_500,
+        150_000,
+        s.activeFile,
+        ctx
+      );
       const steps = data.trace?.steps || [];
       if (!data.trace || steps.length === 0) {
         set({
@@ -1070,9 +1266,9 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
         return;
       }
 
-      const isBp = (st: (typeof steps)[number]) =>
-        st.isExplicitBreakpoint || (s.breakpoints[st.loc.file] || []).includes(st.loc.line);
-      const firstHit = steps.findIndex(isBp);
+      const firstHit = steps.findIndex((st) =>
+        stepMatchesBreakpoint(st, s.breakpoints, s.breakpointConditions)
+      );
       const idx = firstHit >= 0 ? firstHit : 0;
       const targetFile = steps[idx].loc.file;
       const openTabs = s.openTabs.includes(targetFile) ? s.openTabs : [...s.openTabs, targetFile];
@@ -1123,9 +1319,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const curDepth = steps[s.debugStepIdx].stackDepth;
     let target = steps.length - 1;
     for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
-      const hitBp =
-        steps[i].isExplicitBreakpoint ||
-        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
+      const hitBp = stepMatchesBreakpoint(steps[i], s.breakpoints, s.breakpointConditions);
       if (steps[i].stackDepth <= curDepth || hitBp) {
         target = i;
         break;
@@ -1146,9 +1340,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const curDepth = steps[s.debugStepIdx].stackDepth;
     let target = steps.length - 1;
     for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
-      const hitBp =
-        steps[i].isExplicitBreakpoint ||
-        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
+      const hitBp = stepMatchesBreakpoint(steps[i], s.breakpoints, s.breakpointConditions);
       if (steps[i].stackDepth < curDepth || hitBp) {
         target = i;
         break;
@@ -1168,10 +1360,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const steps = s.debugTrace.steps;
     let target = steps.length - 1;
     for (let i = s.debugStepIdx + 1; i < steps.length; i++) {
-      const hitBp =
-        steps[i].isExplicitBreakpoint ||
-        (s.breakpoints[steps[i].loc.file] || []).includes(steps[i].loc.line);
-      if (hitBp) {
+      if (stepMatchesBreakpoint(steps[i], s.breakpoints, s.breakpointConditions)) {
         target = i;
         break;
       }
@@ -1185,6 +1374,15 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   },
 
   debugStop: () => set({ debugTrace: null, debugStepIdx: 0 }),
+
+  setRuntimeContext: (patch) =>
+    set((s) => ({
+      runtimeUser: patch.user ?? s.runtimeUser,
+      runtimeDate: patch.date ?? s.runtimeDate,
+      runtimeTimezone: patch.timezone ?? s.runtimeTimezone,
+    })),
+
+  setServiceHeaders: (serviceHeaders) => set({ serviceHeaders }),
 
   publishServices: async () => {
     const s = get();
@@ -1294,6 +1492,9 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     const rawPath = override?.path ?? s.servicePath;
     const body = override?.body ?? s.serviceBody;
     const rolesStr = override?.roles ?? s.serviceRoles;
+    const user = override?.user ?? s.runtimeUser;
+    const date = override?.date ?? s.runtimeDate;
+    const timezone = override?.timezone ?? s.runtimeTimezone;
     const target =
       override?.target ??
       (kind === 'odata' ? s.selectedODataService : s.selectedHttpHandler);
@@ -1307,6 +1508,16 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     if (roles.length > 0) {
       headers['X-Roles'] = roles.join(',');
     }
+    for (const h of s.serviceHeaders) {
+      if (h.key.trim()) {
+        headers[h.key.trim()] = h.value;
+      }
+    }
+    if (override?.headers) {
+      Object.assign(headers, override.headers);
+    }
+
+    const ctx = buildRuntimeContextFromState(s, { user, date, timezone, roles: rolesStr });
 
     set({
       busyAction: 'service-call',
@@ -1317,6 +1528,9 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       servicePath: rawPath,
       serviceBody: body,
       serviceRoles: rolesStr,
+      runtimeUser: user,
+      runtimeDate: date,
+      runtimeTimezone: timezone,
       activeOutputTab: 'services',
     });
 
@@ -1335,19 +1549,29 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
               serviceName: target || undefined,
               request: req,
               roles,
+              context: ctx,
             })
           : await wasmClient.handleHttp({
               programId: pid,
               className: target || undefined,
               request: req,
               roles,
+              context: ctx,
             });
 
       const res = data.result ?? null;
-      const deltaCount = res?.tableDeltas?.reduce(
-        (acc, d) => acc + d.inserted.length + d.updated.length + d.deleted.length,
-        0
-      ) ?? 0;
+      const deltaCount =
+        res?.tableDeltas?.reduce(
+          (acc, d) => acc + d.inserted.length + d.updated.length + d.deleted.length,
+          0
+        ) ?? 0;
+
+      const customHeaderSnap: Record<string, string> = {};
+      for (const [hk, hv] of Object.entries(headers)) {
+        if (hk !== 'Content-Type' && hk !== 'X-Roles') {
+          customHeaderSnap[hk] = hv;
+        }
+      }
 
       const entry: ServiceHistoryEntry | null = res
         ? {
@@ -1361,6 +1585,12 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
             elapsedMs,
             fuelUsed: res.fuelUsed,
             deltaCount,
+            headers: customHeaderSnap,
+            body: method === 'POST' || method === 'PATCH' ? body : undefined,
+            roles: rolesStr,
+            user,
+            date,
+            timezone,
           }
         : null;
 
@@ -1368,7 +1598,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
         lastServiceResult: res,
         lastServiceElapsedMs: elapsedMs,
         dirtyTables: data.dirtyTables ?? prev.dirtyTables,
-        serviceHistory: entry ? [entry, ...prev.serviceHistory].slice(0, 15) : prev.serviceHistory,
+        serviceHistory: entry ? [entry, ...prev.serviceHistory].slice(0, 20) : prev.serviceHistory,
         perfBadge: res
           ? `${method} ${res.response.status} · ${elapsedMs} ms · ${res.fuelUsed} ops`
           : `Service error (${elapsedMs} ms)`,
@@ -1406,7 +1636,8 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
     if (!srv || srv.entities.length === 0) {
       set({
         activeOutputTab: 'services',
-        toastMessage: 'Publish a CDS Service Definition (SRVD) with at least one entity set to preview a Fiori App.',
+        toastMessage:
+          'Publish a CDS Service Definition (SRVD) with at least one entity set to preview a Fiori App.',
       });
       return;
     }
@@ -1430,16 +1661,26 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
       servicePath: patch.path ?? s.servicePath,
       serviceRoles: patch.roles ?? s.serviceRoles,
       serviceBody: patch.body ?? s.serviceBody,
+      serviceHeaders: patch.headers ?? s.serviceHeaders,
+      runtimeUser: patch.user ?? s.runtimeUser,
+      runtimeDate: patch.date ?? s.runtimeDate,
+      runtimeTimezone: patch.timezone ?? s.runtimeTimezone,
     })),
 
   copyShareUrl: async () => {
     const s = get();
-    const hash = await encodeWorkspaceToHash(s.files, s.activeFile, s.workspaceTitle);
-    const fullUrl = `${window.location.origin}${window.location.pathname}#${hash}`;
-    history.replaceState(null, '', `#${hash}`);
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const res = await encodeWorkspaceToShareUrl(s.files, s.activeFile, s.workspaceTitle, baseUrl);
+    if (res.exceedsSafeLimit) {
+      set({ toastMessage: res.warning || 'Share URL exceeds safe length — export abapGit .zip instead.' });
+      return;
+    }
+    history.replaceState(null, '', `#${res.hash}`);
     try {
-      await navigator.clipboard.writeText(fullUrl);
-      set({ toastMessage: 'Copied compressed workspace Share URL to clipboard!' });
+      await navigator.clipboard.writeText(res.fullUrl);
+      set({
+        toastMessage: `Copied compressed workspace Share URL (${res.length} chars) to clipboard!`,
+      });
     } catch {
       set({ toastMessage: 'Updated browser URL hash (#ws=...) — copy from address bar!' });
     }
@@ -1501,4 +1742,5 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
   setNewArtifactDialogOpen: (newArtifactDialogOpen) => set({ newArtifactDialogOpen }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setShortcutsDialogOpen: (shortcutsDialogOpen) => set({ shortcutsDialogOpen }),
+  setWorkspaceSearchOpen: (workspaceSearchOpen) => set({ workspaceSearchOpen }),
 }));
