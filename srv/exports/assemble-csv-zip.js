@@ -1,6 +1,10 @@
 import { ZipArchive } from 'archiver';
 import { stringify as csvStringify } from 'csv-stringify';
 import { PassThrough } from 'node:stream';
+import {
+  buildCsvZip,
+  _isNativeCsvZipBuilderActiveForTest,
+} from '../lib/native-export-builders.js';
 
 import * as tasks from './tasks.js';
 import * as taskRecords from './task-records.js';
@@ -19,6 +23,23 @@ const FILES = [
 ];
 
 export async function assembleCsvZip(db, outStream, opts = {}) {
+  if (_isNativeCsvZipBuilderActiveForTest()) {
+    const entries = [];
+    for (const [name, mod] of FILES) {
+      const rows = [];
+      for await (const row of mod.rows(db, opts)) {
+        rows.push(row);
+      }
+      entries.push({ name, headers: mod.legacyHeader, rows });
+    }
+    const zipBuf = await buildCsvZip(entries, { compressionLevel: 6 });
+    await new Promise((resolve, reject) => {
+      outStream.once('error', reject);
+      outStream.end(zipBuf, resolve);
+    });
+    return;
+  }
+
   const archive = new ZipArchive({ zlib: { level: 6 } });
   archive.pipe(outStream);
 

@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { createRequire } from 'node:module';
 import { ensurePrincipalUser } from './lib/principal-registry.js';
 import { resolveActingPrincipal } from './lib/acting-principal.js';
 import { calculateTutorialProgress, parseOptionalSteps } from './lib/status-calculator.js';
@@ -93,12 +94,55 @@ function isInt0to10(v) { return v == null || (Number.isInteger(v) && v >= 0 && v
 //   3. Encode residual angle brackets that never formed a tag (e.g. "a < b")
 //      so an attacker can't round-trip a partial tag past the strip pass.
 //   4. Cap at 2000 chars.
+const _require = createRequire(import.meta.url);
+let _nativeCommentSanitizerCache; // undefined = unloaded, null = unavailable, object = loaded addon
+let _nativeCommentSanitizerLoader = () => _require('@sap-tutorials/cap-native');
+
+function getNativeCommentSanitizer() {
+  if (process.env.CAP_NATIVE_GUARDRAILS_BYPASS === 'true') return null;
+  if (_nativeCommentSanitizerCache !== undefined) return _nativeCommentSanitizerCache;
+  try {
+    const mod = _nativeCommentSanitizerLoader();
+    _nativeCommentSanitizerCache = mod && typeof mod.stripHtmlToText === 'function' ? mod : null;
+  } catch {
+    _nativeCommentSanitizerCache = null;
+  }
+  return _nativeCommentSanitizerCache;
+}
+
+export function _setNativeCommentSanitizerLoaderForTest(loader = null) {
+  _nativeCommentSanitizerCache = undefined;
+  _nativeCommentSanitizerLoader = typeof loader === 'function'
+    ? loader
+    : () => _require('@sap-tutorials/cap-native');
+}
+
+export function _isNativeCommentSanitizerActiveForTest() {
+  return getNativeCommentSanitizer() !== null;
+}
+
 const DANGEROUS_TAGS_RE = /<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 const ANY_TAG_RE = /<\/?[a-zA-Z][^>]*>/g;
 
-function sanitizeComment(s) {
+export function sanitizeComment(s) {
   if (!s) return null;
-  let out = String(s);
+  const raw = String(s);
+  const native = getNativeCommentSanitizer();
+  if (native) {
+    try {
+      const stripped = native.stripHtmlToText(raw);
+      if (typeof stripped === 'string') {
+        return stripped
+          .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .slice(0, 2000);
+      }
+    } catch {
+      // Fall back seamlessly to regex comment sanitizer
+    }
+  }
+  let out = raw;
   out = out.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
   out = out.replace(DANGEROUS_TAGS_RE, '');
   out = out.replace(ANY_TAG_RE, '');
