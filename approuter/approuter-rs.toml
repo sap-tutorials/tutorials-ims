@@ -18,20 +18,57 @@ allowed_redirect_origins = [
 # Built-in reserved auth paths (/login, /logout, /backchannel-logout, /github-oidc,
 # /sap-oauth, /.well-known/oauth-*, /.well-known/openid-*) already fail closed in
 # sap-xs-router.
+# NOTE (@sap-tutorials/approuter-rs >= 0.1.8):
+#   - /search, /sitemap_*, and /.well-known/security.txt are served natively via [stateless_routes].
+#   - /sap/bc/adt, /sap/public/bc/icf/logoff, and /sap/public/bc/icf/virtualhost are served
+#     natively via [[passthrough_proxies]], while /sap/bc/adt/core/http/reentranceticket
+#     stays delegated here (and in exclude_paths) for authenticated XSUAA session reentrance.
 delegate_prefixes = [
   "/.well-known/mcp*",
-  "/.well-known/security.txt",
-  "/sitemap_*",
-  "/search",
   "/mcp-oauth",
   "/mcp-auth",
   "/mcp-admin",
   "/media-qa",
   "/media-prerelease",
-  "/sap/bc/adt",
-  "/sap/public/bc/icf/logoff",
-  "/sap/public/bc/icf/virtualhost",
+  "/sap/bc/adt/core/http/reentranceticket",
 ]
+
+# Native Rust transparent passthrough proxy for SAP ADT (Eclipse ADT & SAPSE.adt-vscode)
+# endpoints served by abap-cloud-mcp (@sap-tutorials/approuter-rs >= 0.1.8, #3644).
+# Preserves multi-value Set-Cookie (SAP_SESSIONID_PLG_100) and manual 302 redirects,
+# strips spoofed internal x-abap-* headers, answers /sap/public/bc/icf/virtualhost locally,
+# and excludes /sap/bc/adt/core/http/reentranceticket so session reentrance stays on Node.
+[[passthrough_proxies]]
+path_prefixes = ["/sap/bc/adt", "/sap/public/bc/icf/logoff"]
+exclude_paths = ["/sap/bc/adt/core/http/reentranceticket"]
+destination = "srv-mcp-abap-api"
+preserve_set_cookie = true
+strip_header_prefixes = ["x-abap-user-", "x-abap-auth-"]
+max_body_bytes = 524288
+timeout_secs = 30
+hmac_secret_env = "ABAP_WORKSPACE_HMAC_SECRET"
+virtualhost_path = "/sap/public/bc/icf/virtualhost"
+
+# Declarative stateless public routes served directly from Rust without delegating to Node
+# (@sap-tutorials/approuter-rs >= 0.1.8). Mirrors approuter/lib/{search-redirect,
+# sitemap-index-redirect,security-txt}.js byte-for-byte.
+[stateless_routes.search_redirect]
+enabled = true
+path = "/search"
+target = "/tutorial-navigator/"
+status_code = 301
+
+[stateless_routes.sitemap_index_redirect]
+enabled = true
+prefix = "/sitemap_"
+target = "/sitemap.xml"
+status_code = 301
+
+[stateless_routes.security_txt]
+enabled = true
+path = "/.well-known/security.txt"
+body = "Contact: https://www.sap.com/report-a-vulnerability\nExpires: 2028-01-31T18:29:00.000Z\n"
+cache_control = "public, max-age=3600"
 
 # Route-scoped 'unsafe-eval' CSP grant for /devtoberfest/* selfie background removal
 # (onnxruntime-web + imgly) — mirrors devtoberfestCspHandler in approuter/server.js.
