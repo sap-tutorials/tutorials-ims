@@ -1488,7 +1488,7 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
         nonce: nextCursorJumpNonce++,
       },
     });
-    scheduleDraftSave(get);
+    scheduleDraftSave(get, set);
   },
 
   clearPendingCursorTarget: () => set({ pendingCursorTarget: null }),
