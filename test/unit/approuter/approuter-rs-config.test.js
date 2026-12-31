@@ -139,7 +139,7 @@ describe('@sap-tutorials/approuter-rs Phase 2a configuration (#3523 PR 2/3)', ()
       strip_header_prefixes: ['x-abap-user-', 'x-abap-auth-'],
       max_body_bytes: ABAP_ADT_MAX_BODY_BYTES,
       timeout_secs: 30,
-      hmac_secret_env: 'ABAP_WORKSPACE_HMAC_SECRET',
+      hmac_secret_env: 'ABAP_WORKSPACE_API_KEY',
       virtualhost_path: ABAP_ADT_VIRTUALHOST_PATH,
     });
   });

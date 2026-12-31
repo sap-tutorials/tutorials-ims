@@ -46,7 +46,7 @@ preserve_set_cookie = true
 strip_header_prefixes = ["x-abap-user-", "x-abap-auth-"]
 max_body_bytes = 524288
 timeout_secs = 30
-hmac_secret_env = "ABAP_WORKSPACE_HMAC_SECRET"
+hmac_secret_env = "ABAP_WORKSPACE_API_KEY"
 virtualhost_path = "/sap/public/bc/icf/virtualhost"
 
 # Declarative stateless public routes served directly from Rust without delegating to Node
