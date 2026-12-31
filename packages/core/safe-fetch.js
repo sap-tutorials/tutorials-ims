@@ -228,6 +228,16 @@ export async function resolveAndCheckHost(hostname) {
  * @returns {Promise<Response>}
  * @throws Error with .code in {'SSRF_BLOCKED','TOO_MANY_REDIRECTS'}.
  */
+const INITIAL_GLOBAL_FETCH = typeof globalThis.fetch === 'function' ? globalThis.fetch : null;
+
+function isGlobalFetchStubbed() {
+  const cur = globalThis.fetch;
+  if (typeof cur !== 'function') return false;
+  if (INITIAL_GLOBAL_FETCH && cur !== INITIAL_GLOBAL_FETCH) return true;
+  if (cur.mock || cur._isMockFunction) return true;
+  return false;
+}
+
 export async function safeFetch(url, opts = {}) {
   const {
     allowedHosts,
@@ -240,16 +250,18 @@ export async function safeFetch(url, opts = {}) {
     fetchImpl,
   } = opts;
 
-  // Native DNS-pinning SSRF fetch (cap-native >= 0.2.0): pins resolved public IP
+  // Native DNS-pinning SSRF fetch (cap-native >= 0.1.9): pins resolved public IP
   // to the TLS socket so DNS rebinding between lookup and connect is impossible.
-  // Skipped when a custom transport (`fetchImpl`, e.g. curl) or test `_lookup`
-  // override is injected, or when the request body is a non-serializable stream.
+  // Skipped when a custom transport (`fetchImpl`, e.g. curl), a stubbed global
+  // `fetch`, or a test `_lookup` override is injected, or when the request body
+  // is a non-serializable stream.
   const native = getNativeSafeFetch();
   if (
     native
     && typeof native.safeFetchUrl === 'function'
     && !fetchImpl
     && !_hasCustomLookup
+    && !isGlobalFetchStubbed()
     && isNativeSerializableBody(fetchInit.body)
   ) {
     try {

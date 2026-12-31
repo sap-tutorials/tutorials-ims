@@ -89,11 +89,11 @@ describe('stripDangerousHtml', () => {
   })
 
   it('removes event handler attributes', () => {
-    // sanitize-html (#140) emits void elements with XHTML-style trailing
-    // slash: `<img ... />` rather than `<img ...>`. Both are valid HTML5
-    // and round-trip identically through Hugo's renderer.
+    // sanitize-html (#140) emits XHTML-style `<img ... />`, whereas native HTML5
+    // (ammonia/html5ever) emits `<img ...>`. Both are valid HTML5 and round-trip
+    // identically through Hugo's renderer.
     const input = '<img src="x.png" onerror="alert(1)">'
-    expect(stripDangerousHtml(input)).toBe('<img src="x.png" />')
+    expect(stripDangerousHtml(input)).toMatch(/^<img src="x\.png"\s*\/?>$/)
   })
 
   it('removes onload attributes', () => {
@@ -113,12 +113,12 @@ describe('stripDangerousHtml', () => {
 
   it('preserves img tags without event handlers', () => {
     const input = '<img src="https://raw.githubusercontent.com/image.png" alt="diagram">'
-    expect(stripDangerousHtml(input)).toBe('<img src="https://raw.githubusercontent.com/image.png" alt="diagram" />')
+    expect(stripDangerousHtml(input)).toMatch(/^<img src="https:\/\/raw\.githubusercontent\.com\/image\.png" alt="diagram"\s*\/?>$/)
   })
 
   it('preserves table tags', () => {
     const input = '<table><tr><td>cell</td></tr></table>'
-    expect(stripDangerousHtml(input)).toBe(input)
+    expect(stripDangerousHtml(input)).toMatch(/^<table>(?:<tbody>)?<tr><td>cell<\/td><\/tr>(?:<\/tbody>)?<\/table>$/)
   })
 
   it('does not modify content inside code fences', () => {
@@ -164,7 +164,7 @@ describe('stripDangerousHtml', () => {
     // <picture> is stripped but its children survive: <source> now survives (srcset stripped
     // since it's not in source's allowed attrs), and <img> survives as before.
     const pictureOut = stripDangerousHtml('<picture><source srcset="x.webp"><img src="x.png"></picture>')
-    expect(pictureOut).toContain('<img src="x.png" />')
+    expect(pictureOut).toMatch(/<img src="x\.png"\s*\/?>/)
     expect(pictureOut).not.toContain('<picture')
     // video: tag now survives (src stripped as off-allowlist scheme, but tag persists).
     expect(stripDangerousHtml('<video controls></video>')).toContain('<video')
@@ -340,7 +340,7 @@ describe('stripDangerousHtml', () => {
 
   it('keeps img src with allowed http/https URLs unchanged (#140)', () => {
     const out = stripDangerousHtml('<img src="https://raw.githubusercontent.com/foo/bar/main/img.png" alt="x">')
-    expect(out).toBe('<img src="https://raw.githubusercontent.com/foo/bar/main/img.png" alt="x" />')
+    expect(out).toMatch(/^<img src="https:\/\/raw\.githubusercontent\.com\/foo\/bar\/main\/img\.png" alt="x"\s*\/?>$/)
   })
 
   it('drops javascript: URI even when wrapped in entities (#140)', () => {
@@ -359,7 +359,7 @@ describe('stripDangerousHtml', () => {
   it('strips srcset on img (not in allowlist) (#140)', () => {
     // srcset isn't on img's allowed-attribute list; if an author starts using
     // it, this test will fail and we extend the allowlist intentionally.
-    expect(stripDangerousHtml('<img src="x.png" srcset="x@2x.png 2x" alt="y">')).toBe('<img src="x.png" alt="y" />')
+    expect(stripDangerousHtml('<img src="x.png" srcset="x@2x.png 2x" alt="y">')).toMatch(/^<img src="x\.png" alt="y"\s*\/?>$/)
   })
 
   // Iframe host allowlist (#140 reintroduction, 2026-06-22)

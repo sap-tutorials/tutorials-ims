@@ -103,9 +103,9 @@ describe('analytics-sql-validator: injection fuzz (#797)', () => {
 
     // CURRENT_USER is a reserved keyword under the MySQL parser dialect and
     // requires parentheses (CURRENT_USER()); the bare form fails at parse time.
-    it('rejects SELECT CURRENT_USER FROM Users (parse error under MySQL dialect)', () => {
+    it('rejects SELECT CURRENT_USER FROM Users (parse error under MySQL dialect or reserved register under native sqlparser)', () => {
       expect(() => validator.validateSelect('SELECT CURRENT_USER FROM Users', ALLOWED)).toThrow(
-        /parse error/i,
+        /parse error|reserved session-context/i,
       );
     });
 

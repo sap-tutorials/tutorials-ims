@@ -425,6 +425,7 @@ describe('Wave-2 @sap-tutorials/cap-native caller integrations', () => {
       expect(spy.mock.calls[0][1]).toEqual({
         allowedIframeHostnames: [...ALLOWED_IFRAME_HOSTNAMES],
         allowDataUrls: true,
+        lazyEmbedIframes: true,
       });
       expect(out).toContain('{{< tut-ui "Save" >}}');
       expect(out).toContain('<b>ok</b>');

@@ -73,6 +73,10 @@ function mapNativeSqlRejection(reason) {
         : `Reserved session-context identifier is not allowed: ${msg}`
     )
   }
+  if (/column\s+'([^']+)'\s+is not in the allowed columns list for table '([^']+)'/i.test(msg)) {
+    const m = msg.match(/column\s+'([^']+)'\s+is not in the allowed columns list for table '([^']+)'/i)
+    return new Error(`Column '${m[1]}' is not exposed on table '${m[2]}' in AnalyticsService`)
+  }
   if (/column\s+'[^']+'\s+is not (?:allowed|exposed)|SELECT \* is not allowed/i.test(msg)) {
     return new Error(msg)
   }
@@ -238,16 +242,33 @@ function validateSelect(sql, allowedTableNames, opts = {}) {
     const allowedTables = allowedTableNames && typeof allowedTableNames[Symbol.iterator] === 'function'
       ? [...allowedTableNames]
       : undefined
-    const hasDisallowedOnly = Boolean(disallowedMap && !allowedMap)
-    if (typeof native.validateAndRewriteSelectSql === 'function' && !hasDisallowedOnly) {
-      const allowedColumns = allowedMap
-        ? Object.fromEntries([...allowedMap.entries()].map(([t, cols]) => [t, [...cols]]))
+    if (typeof native.validateAndRewriteSelectSql === 'function') {
+      const disallowedColumns = disallowedMap
+        ? Object.fromEntries([...disallowedMap.entries()].map(([t, cols]) => [t, [...cols]]))
         : undefined
+      // Only enforce per-table allowedColumns in Rust for tables that have excluded
+      // columns (disallowedMap) — or all entries when no disallowedMap was passed —
+      // so unrestricted tables continue to permit `SELECT *` and `COUNT(*)`.
+      let allowedColumns
+      if (allowedMap) {
+        const entries = disallowedMap
+          ? [...allowedMap.entries()].filter(([t]) => disallowedMap.has(t))
+          : [...allowedMap.entries()]
+        if (entries.length > 0) {
+          allowedColumns = Object.fromEntries(entries.map(([t, cols]) => [t, [...cols]]))
+        }
+      }
+      // Exclude scalar functions explicitly permitted in ALLOWED_FUNCTIONS (e.g.
+      // CURRENT_DATE, CURRENT_TIMESTAMP) from blockedRegisters so sqlparser's
+      // register guard doesn't shadow allowed functions while keeping SYSTEM_USER /
+      // CURRENT_USER / SESSION_USER / SYSUUID blocked.
+      const effectiveBlockedRegisters = [...BLOCKED_REGISTERS].filter((r) => !ALLOWED_FUNCTIONS.has(r))
       const nativeRes = native.validateAndRewriteSelectSql(sql, {
         allowedTables,
         allowedColumns,
+        disallowedColumns,
         allowedFunctions: [...ALLOWED_FUNCTIONS],
-        blockedRegisters: [...BLOCKED_REGISTERS],
+        blockedRegisters: effectiveBlockedRegisters,
         maxLimit: opts?.maxLimit ?? 0,
         defaultLimit: opts?.defaultLimit,
         allowSubqueries: true,
