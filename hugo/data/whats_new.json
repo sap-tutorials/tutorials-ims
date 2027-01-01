@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T18:38:43.798Z",
+  "generatedAt": "2027-01-01T20:20:00.000Z",
   "repos": [
     {
       "key": "tutorials-ims",
@@ -8,6 +8,58 @@
     }
   ],
   "entries": [
+    {
+      "id": "tutorials-ims#3693",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3693,
+      "title": "Render full multi-line auto-growing Python notebook cells with unified scrolling",
+      "summary": "Upgraded the SAP Business AI Platform Playground Python notebook layout so Markdown and code cells auto-grow to show all lines with line numbers, active-cell focus borders, and smooth unified document scrolling.",
+      "category": "Fix",
+      "mergedAt": "2027-01-01T20:15:01Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3693"
+    },
+    {
+      "id": "tutorials-ims#3692",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3692,
+      "title": "Upgrade SAP Business AI Platform Playground to v0.2.1 with interactive CLI, Python Notebooks, and Live UI5/Fiori Preview",
+      "summary": "Added an interactive CLI terminal emulator (btp --format json, jq, CIS curl, Kyma kubectl, Advanced Event Mesh, hana-cli, cds repl), interactive Python Jupyter notebooks (.ipynb, SPARQL 1.1 Knowledge Graph, hana_ml classifiers, CrewAI/LangGraph/RPT-1 agents, Orchestration v2, SVG charts), live SAPUI5/Fiori Elements preview with persistent OData V4 CRUD, CAP views/cds.test()/cds import YAML, MCP Gateway, and security hardening.",
+      "category": "Feature",
+      "mergedAt": "2027-01-01T19:20:20Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3692"
+    },
+    {
+      "id": "tutorials-ims#3689",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3689,
+      "title": "Use GitHub App authentication and flush pending rebuilds in admin-curate CLI",
+      "summary": "Defaulted admin-curate CLI runs to GitHub App dispatch authentication and ensured queued catalog rebuilds flush or cancel cleanly on completion.",
+      "category": "Fix",
+      "mergedAt": "2027-01-01T16:25:27Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3689"
+    },
+    {
+      "id": "tutorials-ims#3688",
+      "repo": "tutorials-ims",
+      "label": "Developer Portal",
+      "number": 3688,
+      "title": "Launch Multi-Runtime SAP Business AI Platform WebAssembly Playground",
+      "summary": "Introduced pure-Rust WebAssembly playgrounds for CAP Node.js, Python with SAP HANA Cloud and SAP Generative AI Hub shims, SAP Business AI Platform Simulator, and the Virtual Platform Mesh — available both inline in tutorials and as a Fiori Horizon Web IDE at /platform-playground/.",
+      "category": "Feature",
+      "mergedAt": "2027-01-01T15:11:32Z",
+      "week": "2026-W53",
+      "weekStart": "2026-12-28",
+      "url": "https://github.com/sap-tutorials/tutorials-ims/pull/3688"
+    },
     {
       "id": "tutorials-ims#3685",
       "repo": "tutorials-ims",
