@@ -49,6 +49,8 @@ The feature tutorials use SAP Business Technology Platform and SAP Cloud Applica
 | [Synced Option Tabs](https://developers.sap.com/tutorials/directive-synced-option-tabs) | 10 min | Synchronize `runtime`, `account`, `ide`, and custom `syncGroups` choices across steps with URL deep-linking. |
 | [Rich Media and Tables](https://developers.sap.com/tutorials/directive-rich-media) | 30 min | Group figures (`:::figure`), compare screenshots (`::compare`), embed dark-aware SVG diagrams (`::diagram`), hotspots, `.cast` recordings, and `{.sortable .filterable .sticky}` tables. |
 | [Content Reuse and References](https://developers.sap.com/tutorials/directive-content-reuse) | 20 min | Reuse `_snippets/` via `::include`, link with `:tutorial` / `:mission` / `:note` / `:help` / `:api` / `:since`, declare `testedWith`, and render `::requires` cards. |
+| [Embed Interactive ABAP Cloud and CDS Playgrounds](https://developers.sap.com/tutorials/directive-abap-playground) | 20 min | Embed runnable ABAP Cloud (`2611`/`2702`), ABAP SQL (`/DMO/*`), multi-file CDS View Entities (`entity="..."`), Managed RAP, and ABAP Unit (`unit=true`) playgrounds with 1-click `/abap-playground/` Web IDE handoff. |
+| [Embed Interactive SAP Business AI Platform Playgrounds](https://developers.sap.com/tutorials/directive-platform-playground) | 25 min | Embed client-side WebAssembly CAP OData V4, CAP REPL (`mode="repl"`), Python & Jupyter Notebooks (`mode="notebook"`), Platform Simulator & CLI Terminal (`mode="terminal"`), and Virtual Platform Mesh (`runtime="mesh"`) playgrounds. |
 
 ### 5. Add validation and AI features
 
@@ -78,7 +80,7 @@ The feature tutorials use SAP Business Technology Platform and SAP Cloud Applica
 
 ## Publication and maintenance
 
-The `sap-tutorials/meta-tutorials` inventory contains **26** active tutorials: **25** in the six groups of the `tutorial-authoring` mission above plus **1** supporting reference (`fcms-upload-file`). Legacy pre-migration slugs (`docs-tutorial-*`, `v2-example-tutorial`, `tutorial-dashboard-intro`, `tutorial-callout-reference`, `vscode-getting-started`, and `update-tutorial-helper*`) have been retired with `301` redirects to their modern replacements.
+The `sap-tutorials/meta-tutorials` inventory contains **28** active tutorials: **27** in the six groups of the `tutorial-authoring` mission above plus **1** supporting reference (`fcms-upload-file`). Legacy pre-migration slugs (`docs-tutorial-*`, `v2-example-tutorial`, `tutorial-dashboard-intro`, `tutorial-callout-reference`, `vscode-getting-started`, and `update-tutorial-helper*`) have been retired with `301` redirects to their modern replacements.
 
 Tutorial source and the mission catalog have separate owners:
 - Change tutorial Markdown, images, and `rules.vr` via a pull request in [`sap-tutorials/meta-tutorials`](https://github.com/sap-tutorials/meta-tutorials).
@@ -87,6 +89,7 @@ Tutorial source and the mission catalog have separate owners:
 ## Related
 
 - [Writing tutorials](./writing-tutorials.md) — full Markdown, frontmatter, directive, and `rules.vr` reference.
+- [Interactive playgrounds](./interactive-playgrounds.md) — authoring ABAP Cloud and SAP Business AI Platform `:::playground` blocks.
 - [Single-repo authoring](./single-repo-workflow.md) — PR-as-QA-preview workflow and `@stored-in-ims` answer handling.
 - [Product and service name changes](./product-and-service-name-changes.md) — approved SAP product and service names and Naming Center lookup tools.
 - [Repo / group owners](./repo-group-owners.md) — reviewing PRs and managing tutorial repositories.

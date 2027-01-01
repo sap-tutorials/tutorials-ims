@@ -168,6 +168,12 @@ Use GitHub-style blockquote alerts (or `:::type[Title]` container directives):
    :::
    ```
 
+6. **Interactive WebAssembly playgrounds (`:::playground`):**
+   - Embed runnable, zero-backend client-side sandboxes for **ABAP Cloud & CDS** (`runtime="abap"`, default) and **SAP Business AI Platform** (`runtime="cap" | "python" | "platform" | "mesh"`).
+   - Key attributes: `title`, `runtime`, `mode` (`standard | notebook | terminal | repl`), `entity` (ABAP F8 Data Preview), `unit=true` (ABAP Unit `FOR TESTING`), `request` (HTTP method + path for `cap` / `mesh` / `platform`), `command` (CLI command for `platform` / `terminal`), and `persona` (`admin | developer | viewer | anonymous`).
+   - Label multi-file fences with bracketed paths (e.g., ```` ```cds [zi_carrier.ddls.asddls] ```` or ```` ```cds [db/schema.cds] ````); mixed runtimes auto-upgrade to `mesh`, and `.ipynb` or multi-`# %%` Python files auto-detect `mode="notebook"`.
+   - Full reference: `docs/authors/interactive-playgrounds.md`, `:tutorial[directive-abap-playground]`, and `:tutorial[directive-platform-playground]`.
+
 ---
 
 ## 6. Rich Media & Interactive Tables
