@@ -17,6 +17,8 @@ const require = createRequire(import.meta.url);
 const {
   parseArgs,
   normalizeSpec,
+  applyCliRuntimeDefaults,
+  settlePendingRebuild,
   executeSpecWithService,
   formatDiffReport,
 } = require('../../scripts/admin-curate.cjs');
@@ -713,6 +715,46 @@ describe('AdminService Batch Curation Tools (#3393)', () => {
       expect(commitArgs.env).toBe('dev');
       expect(commitArgs.dryRun).toBe(false);
       expect(commitArgs.commit).toBe(true);
+      expect(commitArgs.noRebuild).toBe(false);
+
+      const noRebuildArgs = parseArgs([
+        '--env', 'prod', '--file', 'changes.json', '--commit', '--no-rebuild',
+      ]);
+      expect(noRebuildArgs.noRebuild).toBe(true);
+
+      // Runtime defaults: enable GitHub App for remote CF envs when unset, preserve explicit overrides, leave local untouched
+      const prodEnv = {};
+      applyCliRuntimeDefaults('prod', prodEnv);
+      expect(prodEnv.USE_GITHUB_APP).toBe('true');
+
+      const devEnv = {};
+      applyCliRuntimeDefaults('dev', devEnv);
+      expect(devEnv.USE_GITHUB_APP).toBe('true');
+
+      const explicitOffEnv = { USE_GITHUB_APP: 'false' };
+      applyCliRuntimeDefaults('prod', explicitOffEnv);
+      expect(explicitOffEnv.USE_GITHUB_APP).toBe('false');
+
+      const localEnv = {};
+      applyCliRuntimeDefaults('local', localEnv);
+      expect(localEnv.USE_GITHUB_APP).toBeUndefined();
+
+      // Rebuild settlement: flush on commit, cancel on --no-rebuild or dry-run
+      const fakeTrigger = {
+        flushPendingRebuild: vi.fn(async () => ({ dispatched: true, mode: 'catalog-only', environment: 'prod', status: 204 })),
+        cancelPendingRebuild: vi.fn(() => ({ cancelled: true })),
+      };
+      const flushed = await settlePendingRebuild({ dryRun: false, noRebuild: false }, fakeTrigger);
+      expect(flushed.dispatched).toBe(true);
+      expect(fakeTrigger.flushPendingRebuild).toHaveBeenCalledTimes(1);
+
+      const skippedNoRebuild = await settlePendingRebuild({ dryRun: false, noRebuild: true }, fakeTrigger);
+      expect(skippedNoRebuild).toEqual({ dispatched: false, skipped: true, reason: 'no-rebuild-flag', cancelled: true });
+      expect(fakeTrigger.cancelPendingRebuild).toHaveBeenCalledTimes(1);
+
+      const skippedDryRun = await settlePendingRebuild({ dryRun: true, noRebuild: false }, fakeTrigger);
+      expect(skippedDryRun).toEqual({ dispatched: false, skipped: true, reason: 'dry-run', cancelled: true });
+      expect(fakeTrigger.cancelPendingRebuild).toHaveBeenCalledTimes(2);
 
       const spec = {
         homepageShelves: [

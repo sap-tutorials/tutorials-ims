@@ -126,6 +126,62 @@ function mergePending({ mode, slug, forceCapRefetch }) {
   }
 }
 
+async function executePendingDispatch() {
+  const reasonAtFire = _state.pendingReason;
+  const modeAtFire = _state.pendingMode ?? 'full';
+  const slugsAtFire = [..._state.pendingSlugs];
+  const forceCapRefetchAtFire = _state.pendingForceCapRefetch;
+  // Reset state immediately so a new trigger during the dispatch starts
+  // a fresh window.
+  _state.pendingTimer = null;
+  _state.pendingReason = null;
+  _state.pendingMode = null;
+  _state.pendingSlugs = new Set();
+  _state.pendingForceCapRefetch = false;
+
+  try {
+    let outcome = { dispatched: false, skipped: true, reason: 'no-token' };
+    await withGithubToken('GITHUB_DISPATCH_TOKEN', async token => {
+      if (!token) {
+        // No token reachable from credstore or env. Skip dispatch entirely;
+        // checkFeatureFlag() has already logged the gap at boot.
+        return;
+      }
+      const { rebuildTargetEnv } = await resolveTenantSettings();
+      const inputs = {
+        'trigger-source': reasonAtFire,
+        environment: rebuildTargetEnv,
+        mode: modeAtFire,
+      };
+      if (modeAtFire === 'slug-targeted' && slugsAtFire.length > 0) {
+        inputs.slugs = slugsAtFire.join(',');
+      }
+      if (forceCapRefetchAtFire) {
+        inputs['force-cap-refetch'] = true;
+      }
+      const res = await _state.dispatchFn(inputs, token);
+      outcome = res?.skipped
+        ? { dispatched: false, skipped: true, reason: 'no-token' }
+        : { dispatched: true, mode: modeAtFire, environment: rebuildTargetEnv, status: res?.status ?? 204 };
+    }, { logTag: '[rebuild-trigger]' });
+    return outcome;
+  } catch (err) {
+    const safe = /^GitHub dispatch failed \(HTTP [1-5][0-9]{2}\); details withheld$/.test(err?.message || '') ? err.message : 'Rebuild dispatch failed; details withheld';
+    console.error('[rebuild-trigger] dispatch failed:', safe);
+    void alerting.raise({
+      eventType: 'RebuildDispatchFailed',
+      severity: 'ERROR',
+      category: 'ALERT',
+      subject: 'Rebuild dispatch failed',
+      body: safe,
+      resource: { resourceName: 'rebuild-dispatch', resourceType: 'service' },
+    });
+    // Do NOT rethrow. Admin save already succeeded; the next trigger
+    // picks up the missed change.
+    return { dispatched: false, error: safe };
+  }
+}
+
 /**
  * Schedule a rebuild dispatch after the debounce window.
  *
@@ -152,54 +208,37 @@ export async function scheduleRebuild(reason, opts = {}) {
   mergePending({ mode, slug, forceCapRefetch });
 
   _state.pendingTimer = setTimeout(async () => {
-    const reasonAtFire = _state.pendingReason;
-    const modeAtFire = _state.pendingMode ?? 'full';
-    const slugsAtFire = [..._state.pendingSlugs];
-    const forceCapRefetchAtFire = _state.pendingForceCapRefetch;
-    // Reset state immediately so a new trigger during the dispatch starts
-    // a fresh window.
-    _state.pendingTimer = null;
-    _state.pendingReason = null;
-    _state.pendingMode = null;
-    _state.pendingSlugs = new Set();
-    _state.pendingForceCapRefetch = false;
-
-    try {
-      await withGithubToken('GITHUB_DISPATCH_TOKEN', async token => {
-        if (!token) {
-          // No token reachable from credstore or env. Skip dispatch entirely;
-          // checkFeatureFlag() has already logged the gap at boot.
-          return;
-        }
-        const { rebuildTargetEnv } = await resolveTenantSettings();
-        const inputs = {
-          'trigger-source': reasonAtFire,
-          environment: rebuildTargetEnv,
-          mode: modeAtFire,
-        };
-        if (modeAtFire === 'slug-targeted' && slugsAtFire.length > 0) {
-          inputs.slugs = slugsAtFire.join(',');
-        }
-        if (forceCapRefetchAtFire) {
-          inputs['force-cap-refetch'] = true;
-        }
-        await _state.dispatchFn(inputs, token);
-      }, { logTag: '[rebuild-trigger]' });
-    } catch (err) {
-      const safe = /^GitHub dispatch failed \(HTTP [1-5][0-9]{2}\); details withheld$/.test(err?.message || '') ? err.message : 'Rebuild dispatch failed; details withheld';
-      console.error('[rebuild-trigger] dispatch failed:', safe);
-      void alerting.raise({
-        eventType: 'RebuildDispatchFailed',
-        severity: 'ERROR',
-        category: 'ALERT',
-        subject: 'Rebuild dispatch failed',
-        body: safe,
-        resource: { resourceName: 'rebuild-dispatch', resourceType: 'service' },
-      });
-      // Do NOT rethrow. Admin save already succeeded; the next trigger
-      // picks up the missed change.
-    }
+    await executePendingDispatch();
   }, _state.debounceMs);
+}
+
+/**
+ * Immediately execute any pending debounced rebuild instead of waiting for the
+ * 60s timer. Intended for short-lived CLI processes (e.g. scripts/admin-curate.cjs)
+ * that would otherwise hang for 60s before exiting.
+ */
+export async function flushPendingRebuild() {
+  if (!_state.pendingTimer) {
+    return { dispatched: false, skipped: true, reason: 'no-pending' };
+  }
+  clearTimeout(_state.pendingTimer);
+  return executePendingDispatch();
+}
+
+/**
+ * Cancel any pending debounced rebuild without dispatching.
+ */
+export function cancelPendingRebuild() {
+  const hadPending = Boolean(_state.pendingTimer);
+  if (_state.pendingTimer) {
+    clearTimeout(_state.pendingTimer);
+  }
+  _state.pendingTimer = null;
+  _state.pendingReason = null;
+  _state.pendingMode = null;
+  _state.pendingSlugs = new Set();
+  _state.pendingForceCapRefetch = false;
+  return { cancelled: hadPending };
 }
 
 // One-time boot warning if no token is reachable.
