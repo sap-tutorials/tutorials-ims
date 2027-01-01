@@ -10,11 +10,14 @@ import {
   navigateCommandHistory,
   parseHttpRequestString,
   parseNotebookCells,
+  pruneDownstreamNotebookResults,
   renderNotebookChartSvg,
   renderNotebookTableHtml,
+  renderSimpleMarkdownHtml,
   renderTerminalLineHtml,
   renderWasmSpansToHtml,
   serializeNotebookToIpynb,
+  stripDuplicateTerminalEcho,
   type HighlightSpan,
 } from '../platform-playground-embed.ts';
 
@@ -407,5 +410,100 @@ describe('inline :::playground multi-runtime embed (platform-playground-embed)',
     expect(source).toContain('runPythonNotebookJson');
     expect(source).toContain('runPlatformCliSessionJson');
     expect(source).toContain('runCapReplJson');
+  });
+
+  it('renders notebook Markdown preserving stars inside inline code, safe links, fenced code blocks, and ordered lists', () => {
+    // Inline code backtick-star protection (P2 #13)
+    const inlineHtml = renderSimpleMarkdownHtml('Use `a * b * c` and *italics* and **bold**');
+    expect(inlineHtml).toBe(
+      '<p>Use <code>a * b * c</code> and <em>italics</em> and <strong>bold</strong></p>',
+    );
+    expect(inlineHtml).not.toContain('<code>a <em>');
+
+    // Safe Markdown links vs blocked unsafe schemes
+    const safeLinkHtml = renderSimpleMarkdownHtml(
+      'Visit [SAP](https://developers.sap.com), [Local](/tutorials/cap), or [Dev](http://localhost:4004).',
+    );
+    expect(safeLinkHtml).toContain(
+      '<a href="https://developers.sap.com" target="_blank" rel="noopener noreferrer">SAP</a>',
+    );
+    expect(safeLinkHtml).toContain(
+      '<a href="/tutorials/cap" target="_blank" rel="noopener noreferrer">Local</a>',
+    );
+    expect(safeLinkHtml).toContain(
+      '<a href="http://localhost:4004" target="_blank" rel="noopener noreferrer">Dev</a>',
+    );
+
+    const blockedLinkHtml = renderSimpleMarkdownHtml(
+      'Blocked: [xss](javascript:alert(1)) [data](data:text/html,<script>alert(1)</script>) [proto](//evil.example/x)',
+    );
+    expect(blockedLinkHtml).not.toContain('<a ');
+    expect(blockedLinkHtml).not.toContain('javascript:');
+    expect(blockedLinkHtml).not.toContain('data:');
+    expect(blockedLinkHtml).not.toContain('<script>');
+    expect(blockedLinkHtml).toContain('xss');
+
+    // Fenced code blocks + ordered & unordered lists
+    const richMd = [
+      '## Steps',
+      '1. Connect to **SAP HANA Cloud**',
+      '2. Run `a * b` query',
+      '',
+      '```python',
+      '# a * b * c',
+      'tag = "<script>alert(1)</script>"',
+      '',
+      'print(tag)',
+      '```',
+      '',
+      '- Verify output',
+      '- Export results',
+    ].join('\n');
+    const richHtml = renderSimpleMarkdownHtml(richMd);
+    expect(richHtml).toContain('<h4 class="tut-pg-cell__md-h">Steps</h4>');
+    expect(richHtml).toContain('<ol class="tut-pg-cell__md-list tut-pg-cell__md-list--ordered">');
+    expect(richHtml).toContain('<li>Connect to <strong>SAP HANA Cloud</strong></li>');
+    expect(richHtml).toContain('<li>Run <code>a * b</code> query</li>');
+    expect(richHtml).toContain(
+      '<pre class="tut-pg-cell__md-pre"><code class="language-python"># a * b * c\ntag = &quot;&lt;script&gt;alert(1)&lt;/script&gt;&quot;\n\nprint(tag)</code></pre>',
+    );
+    expect(richHtml).not.toContain('<script>');
+    expect(richHtml).toContain('<ul class="tut-pg-cell__md-list"><li>Verify output</li><li>Export results</li></ul>');
+  });
+
+  it('strips duplicate terminal command echo lines while preserving real output (P1 #7)', () => {
+    const lines = [
+      { ansiKind: 'cmd', text: '$ cf apps' },
+      { ansiKind: 'default', text: 'Getting apps in org dev / space sap...' },
+      { ansiKind: 'success', text: 'bookshop-srv   started' },
+    ];
+    expect(stripDuplicateTerminalEcho(lines, '  cf apps  ')).toEqual(lines.slice(1));
+
+    // Only skips when ansiKind === 'cmd' AND text === '$ ' + trimmed
+    const nonCmd = [{ ansiKind: 'default', text: '$ cf apps' }];
+    expect(stripDuplicateTerminalEcho(nonCmd, 'cf apps')).toEqual(nonCmd);
+
+    const diffCmd = [{ ansiKind: 'cmd', text: '$ cf services' }];
+    expect(stripDuplicateTerminalEcho(diffCmd, 'cf apps')).toEqual(diffCmd);
+  });
+
+  it('prunes stale downstream notebook cell results when re-running an earlier cell (P2 #12)', () => {
+    const cells = [
+      { id: 'cell-1', kind: 'code' as const, source: 'x = 1' },
+      { id: 'cell-2', kind: 'markdown' as const, source: '## Notes' },
+      { id: 'cell-3', kind: 'code' as const, source: 'print(x + 1)' },
+      { id: 'cell-4', kind: 'code' as const, source: 'print(x + 2)' },
+    ];
+    const results = new Map([
+      ['cell-1', { id: 'cell-1', ok: true, executionCount: 1, stdout: '1' }],
+      ['cell-3', { id: 'cell-3', ok: true, executionCount: 2, stdout: '2' }],
+      ['cell-4', { id: 'cell-4', ok: true, executionCount: 3, stdout: '3' }],
+    ]);
+
+    const cleared = pruneDownstreamNotebookResults(cells, results, 0);
+    expect(cleared).toEqual(['cell-2', 'cell-3', 'cell-4']);
+    expect(results.has('cell-1')).toBe(true);
+    expect(results.has('cell-3')).toBe(false);
+    expect(results.has('cell-4')).toBe(false);
   });
 });

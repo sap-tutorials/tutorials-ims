@@ -313,11 +313,12 @@ export interface EventMeshSubscriberResult {
 
 export interface EventMeshPipelineResult {
   ok: boolean;
-  event: Record<string, unknown>;
-  matchedSubscribers: EventMeshSubscriberResult[];
+  error?: string;
+  event?: Record<string, unknown>;
+  matchedSubscribers?: EventMeshSubscriberResult[];
   ragResult?: unknown;
-  trace: { hops?: MeshHop[] } | MeshHop[] | unknown;
-  diagnostics: PlatformDiagnostic[];
+  trace?: { hops?: MeshHop[] } | MeshHop[] | unknown;
+  diagnostics?: PlatformDiagnostic[];
 }
 
 export interface HighlightSpan {

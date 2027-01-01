@@ -11,6 +11,8 @@ import {
 import { TerminalEmulator } from '../components/TerminalEmulator';
 import { NotebookEmulator } from '../components/NotebookEmulator';
 import { Ui5LivePreview } from '../components/Ui5LivePreview';
+import { OutputDock } from '../components/OutputDock';
+import { usePlatformStore } from '../store/usePlatformStore';
 
 // Tell React 19 that tests run inside act() environment
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -544,5 +546,229 @@ describe('Ui5LivePreview component', () => {
     expect(srcDoc).toContain('https://ui5.sap.com/resources/sap-ui-core.js');
     expect(srcDoc).not.toMatch(/\beval\s*\(/);
     expect(srcDoc).not.toMatch(/\bnew Function\b/);
+  });
+
+  it('parses @UI.LineItem: { $value: [...] }, renders @UI.Chart SVG, @UI.HeaderFacets KPIs, @Common.ValueList dropdowns, disables CRUD on @readonly, and bundles webapp/**/* virtual AMD modules', async () => {
+    const analyticsRows = [
+      { ID: 1, category: 'Cloud', title: 'SAP Build', revenue: 420, rating: 5, criticality: 3 },
+      { ID: 2, category: 'AI', title: 'Generative AI Hub', revenue: 680, rating: 4, criticality: 3 },
+    ];
+    const categoryRows = [
+      { code: 'Cloud', name: 'Cloud Services' },
+      { code: 'AI', name: 'Artificial Intelligence' },
+    ];
+
+    const onODataRequest = vi.fn(async (req: { method: string; path: string }) => {
+      if (req.path.endsWith('/Categories')) {
+        return {
+          status: 200,
+          body: JSON.stringify({ value: categoryRows }),
+          json: { value: categoryRows },
+        };
+      }
+      return {
+        status: 200,
+        body: JSON.stringify({ value: analyticsRows }),
+        json: { value: analyticsRows },
+      };
+    });
+
+    const csn: Record<string, unknown> = {
+      definitions: {
+        AnalyticsService: { kind: 'service', '@path': '/odata/v4/analytics' },
+        'AnalyticsService.Products': {
+          kind: 'entity',
+          '@readonly': true,
+          '@UI.HeaderInfo': {
+            TypeName: 'Product',
+            TypeNamePlural: 'Analytics Products',
+            Title: { Value: { '=': 'title' } },
+            Description: { Value: { '=': 'category' } },
+          },
+          // Object-wrapped $value form from fiori-elements-fpm-exercises-codejam
+          '@UI.LineItem': {
+            $value: [
+              { Value: { '=': 'title' }, Label: 'Product Name' },
+              { Value: { '=': 'category' }, Label: 'Category' },
+              { Value: { '=': 'revenue' }, Label: 'Revenue' },
+            ],
+          },
+          '@UI.SelectionFields': {
+            $value: [{ '=': 'category' }],
+          },
+          '@UI.Chart': {
+            Title: 'Revenue by Category',
+            ChartType: { '#': 'Bar' },
+            Dimensions: [{ '=': 'category' }],
+            Measures: [{ '=': 'revenue' }],
+          },
+          '@UI.HeaderFacets': {
+            $value: [
+              { Target: '@UI.DataPoint#Revenue' },
+              { Target: '@UI.DataPoint#Rating' },
+            ],
+          },
+          '@UI.DataPoint#Revenue': {
+            Title: 'Annual Revenue',
+            Value: { '=': 'revenue' },
+            TargetValue: 1000,
+            Criticality: { '=': 'criticality' },
+          },
+          '@UI.DataPoint#Rating': {
+            Title: 'Customer Rating',
+            Value: { '=': 'rating' },
+            TargetValue: 5,
+            Visualization: '#Rating',
+          },
+          elements: {
+            ID: { type: 'cds.Integer', key: true },
+            title: { type: 'cds.String', '@Common.Label': 'Product Name' },
+            category: {
+              type: 'cds.String',
+              '@Common.Label': 'Category',
+              '@Common.ValueList': {
+                CollectionPath: 'Categories',
+                Parameters: [
+                  {
+                    $Type: 'Common.ValueListParameterInOut',
+                    LocalDataProperty: { '=': 'category' },
+                    ValueListProperty: 'code',
+                  },
+                  {
+                    $Type: 'Common.ValueListParameterDisplayOnly',
+                    ValueListProperty: 'name',
+                  },
+                ],
+              },
+            },
+            revenue: { type: 'cds.Integer' },
+            rating: { type: 'cds.Integer' },
+            criticality: { type: 'cds.Integer' },
+          },
+        },
+      },
+    };
+
+    const files = [
+      { name: 'srv/analytics-service.cds', content: 'service AnalyticsService {}' },
+      {
+        name: 'webapp/manifest.json',
+        content: JSON.stringify({
+          'sap.app': {
+            id: 'sap.codejam.analytics',
+            dataSources: { mainService: { uri: '/odata/v4/analytics/' } },
+          },
+        }),
+      },
+      { name: 'webapp/Component.js', content: 'sap.ui.define(["sap/ui/core/UIComponent"], function(U){ return U.extend("sap.codejam.analytics.Component", {}); });' },
+      { name: 'webapp/controller/App.controller.js', content: 'sap.ui.define(["sap/ui/core/mvc/Controller"], function(C){ return C.extend("sap.codejam.analytics.controller.App", {}); });' },
+      { name: 'webapp/model/formatter.js', content: 'sap.ui.define([], function(){ return { upper: function(v){ return String(v).toUpperCase(); } }; });' },
+      { name: 'webapp/i18n/i18n.properties', content: 'appTitle=SAP Business AI Platform Analytics\n' },
+      { name: 'webapp/css/style.css', content: '.customBadge { font-weight: 700; }' },
+      { name: 'webapp/view/App.view.xml', content: '<mvc:View xmlns:mvc="sap.ui.core.mvc" xmlns="sap.m"><Text text="{i18n>appTitle}"/></mvc:View>' },
+    ];
+
+    const container = mountElement(
+      React.createElement(Ui5LivePreview, {
+        files,
+        entities: ['Products'],
+        csn,
+        onODataRequest,
+      })
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // @UI.LineItem: { $value: [...] } columns rendered
+    expect(container.textContent).toContain('Product Name');
+    expect(container.textContent).toContain('Generative AI Hub');
+
+    // @readonly badge and disabled CRUD buttons on List Report
+    expect(container.querySelector('[data-testid="fiori-readonly-badge"]')?.textContent).toContain(
+      'Read-Only Entity'
+    );
+    const createBtn = container.querySelector('[data-testid="fiori-create-btn"]') as HTMLElement & {
+      disabled?: boolean;
+    };
+    expect(Boolean(createBtn.disabled || createBtn.hasAttribute('disabled'))).toBe(true);
+    const rowEditBtn = container.querySelector('[data-testid="fiori-row-edit-0"]') as HTMLButtonElement;
+    const rowDelBtn = container.querySelector('[data-testid="fiori-row-delete-0"]') as HTMLButtonElement;
+    expect(rowEditBtn.disabled).toBe(true);
+    expect(rowDelBtn.disabled).toBe(true);
+
+    // @UI.Chart pure-SVG chart rendered
+    const chartCard = container.querySelector('[data-testid="fiori-ui-chart"]');
+    expect(chartCard).not.toBeNull();
+    expect(chartCard?.textContent).toContain('Revenue by Category');
+    expect(container.querySelector('[data-testid="fiori-ui-chart-svg"]')).not.toBeNull();
+
+    // @Common.ValueList dropdown rendered in Filter Bar
+    const vlSelect = container.querySelector(
+      '[data-testid="fiori-valuelist-filter-category"]'
+    ) as HTMLSelectElement;
+    expect(vlSelect).not.toBeNull();
+    expect(vlSelect.tagName.toLowerCase()).toBe('select');
+    expect(vlSelect.textContent).toContain('Cloud Services');
+    expect(vlSelect.textContent).toContain('Artificial Intelligence');
+
+    // Drill into Object Page -> verify @UI.HeaderFacets / @UI.DataPoint KPI cards & disabled Edit/Delete
+    const firstRow = container.querySelector('[data-testid="fiori-row-0"]') as HTMLElement;
+    act(() => {
+      firstRow.click();
+    });
+    const kpiContainer = container.querySelector('[data-testid="fiori-header-kpis"]');
+    expect(kpiContainer).not.toBeNull();
+    expect(kpiContainer?.textContent).toContain('Annual Revenue');
+    expect(kpiContainer?.textContent).toContain('420');
+    expect(kpiContainer?.textContent).toContain('Customer Rating');
+    const objEditBtn = container.querySelector('[data-testid="fiori-object-edit-btn"]') as HTMLElement & {
+      disabled?: boolean;
+    };
+    const objDelBtn = container.querySelector('[data-testid="fiori-object-delete-btn"]') as HTMLElement & {
+      disabled?: boolean;
+    };
+    expect(Boolean(objEditBtn.disabled || objEditBtn.hasAttribute('disabled'))).toBe(true);
+    expect(Boolean(objDelBtn.disabled || objDelBtn.hasAttribute('disabled'))).toBe(true);
+
+    // Switch to SAPUI5 Sandbox iframe -> verify virtual AMD loader bundles webapp/**/* files
+    const iframeToggle = container.querySelector('[data-testid="mode-sapui5-iframe"]') as HTMLButtonElement;
+    act(() => {
+      iframeToggle.click();
+    });
+    const iframe = container.querySelector('[data-testid="sapui5-sandbox-iframe"]') as HTMLIFrameElement;
+    const srcDoc = iframe.getAttribute('srcdoc') ?? '';
+    expect(srcDoc).toContain('controller/App.controller.js');
+    expect(srcDoc).toContain('model/formatter.js');
+    expect(srcDoc).toContain('i18n/i18n.properties');
+    expect(srcDoc).toContain('sap.codejam.analytics');
+    expect(srcDoc).toContain('data-sap-ui-resourceroots');
+    expect(srcDoc).toContain('resolveVirtualFile');
+    expect(srcDoc).toContain('.customBadge');
+    expect(srcDoc).not.toMatch(/\beval\s*\(/);
+    expect(srcDoc).not.toMatch(/\bnew Function\b/);
+    expect(srcDoc).not.toMatch(/\bBTP\b/);
+  });
+});
+
+describe('OutputDock defensive Event Mesh error handling', () => {
+  it('renders error EventMeshPipelineResult without throwing when matchedSubscribers or event is missing', () => {
+    usePlatformStore.setState({
+      runtime: 'mesh',
+      activeOutputTab: 'events',
+      eventPipelineResult: {
+        ok: false,
+        error: 'invalid runEventMeshPipeline request JSON: missing field `event`',
+      },
+    });
+
+    const container = mountElement(React.createElement(OutputDock));
+    expect(container.querySelector('[data-testid="event-pipeline-error"]')?.textContent).toContain(
+      'missing field `event`'
+    );
+    expect(container.textContent).toContain('Matched Subscribers (0)');
+    expect(container.textContent).toContain('FAILED');
   });
 });

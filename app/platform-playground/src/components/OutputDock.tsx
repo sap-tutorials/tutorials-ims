@@ -1178,62 +1178,92 @@ export function OutputDock() {
                 </div>
               )}
 
-              {eventPipelineResult && (
-                <div style={{ marginTop: 8 }}>
-                  <div className="ide-section-title">
-                    <span>Matched Subscribers ({eventPipelineResult.matchedSubscribers.length})</span>
-                    <Tag design={eventPipelineResult.ok ? 'Positive' : 'Negative'} hideStateIcon>
-                      {eventPipelineResult.ok ? 'DELIVERED' : 'FAILED'}
-                    </Tag>
-                  </div>
+              {eventPipelineResult && (() => {
+                const matchedSubscribers = Array.isArray(eventPipelineResult.matchedSubscribers)
+                  ? eventPipelineResult.matchedSubscribers
+                  : [];
+                const publishedTopic =
+                  typeof eventPipelineResult.event?.topic === 'string'
+                    ? eventPipelineResult.event.topic
+                    : undefined;
+                return (
+                  <div style={{ marginTop: 8 }}>
+                    <div className="ide-section-title">
+                      <span>
+                        Matched Subscribers ({matchedSubscribers.length})
+                        {publishedTopic ? ` · ${publishedTopic}` : ''}
+                      </span>
+                      <Tag design={eventPipelineResult.ok ? 'Positive' : 'Negative'} hideStateIcon>
+                        {eventPipelineResult.ok ? 'DELIVERED' : 'FAILED'}
+                      </Tag>
+                    </div>
 
-                  {eventPipelineResult.matchedSubscribers.map((sub, idx) => (
-                    <div key={`${sub.name}-${idx}`} className="ide-topo-node" style={{ marginBottom: 6 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <strong>{sub.name}</strong>
-                          <Tag design="Information" hideStateIcon>
-                            {sub.runtime}
+                    {!eventPipelineResult.ok && eventPipelineResult.error && (
+                      <div
+                        role="alert"
+                        data-testid="event-pipeline-error"
+                        style={{
+                          padding: '8px 10px',
+                          marginBottom: 8,
+                          borderRadius: 6,
+                          border: '1px solid var(--ide-negative)',
+                          background: 'rgba(204, 25, 25, 0.08)',
+                          color: 'var(--ide-negative)',
+                          fontSize: 12,
+                        }}
+                      >
+                        {eventPipelineResult.error}
+                      </div>
+                    )}
+
+                    {matchedSubscribers.map((sub, idx) => (
+                      <div key={`${sub.name}-${idx}`} className="ide-topo-node" style={{ marginBottom: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <strong>{sub.name}</strong>
+                            <Tag design="Information" hideStateIcon>
+                              {sub.runtime}
+                            </Tag>
+                            <code style={{ fontSize: 11.5 }}>{sub.topicPattern}</code>
+                          </div>
+                          <Tag design={statusTagDesign(sub.status)} hideStateIcon>
+                            {String(sub.status)}
                           </Tag>
-                          <code style={{ fontSize: 11.5 }}>{sub.topicPattern}</code>
                         </div>
-                        <Tag design={statusTagDesign(sub.status)} hideStateIcon>
-                          {String(sub.status)}
-                        </Tag>
+                        {sub.detail && (
+                          <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ide-muted)' }}>
+                            {sub.detail}
+                          </div>
+                        )}
+                        {Array.isArray(sub.console) && sub.console.length > 0 && (
+                          <pre className="ide-pre" style={{ marginTop: 6, maxHeight: 120 }}>
+                            {sub.console.map((c) => c.text).join('\n')}
+                          </pre>
+                        )}
                       </div>
-                      {sub.detail && (
-                        <div style={{ fontSize: 12, marginTop: 4, color: 'var(--ide-muted)' }}>
-                          {sub.detail}
+                    ))}
+
+                    {eventPipelineResult.ragResult !== undefined && eventPipelineResult.ragResult !== null && (
+                      <div style={{ marginTop: 10 }}>
+                        <div className="ide-section-title">
+                          <span>Post-Grounding RAG Result</span>
                         </div>
-                      )}
-                      {sub.console && sub.console.length > 0 && (
-                        <pre className="ide-pre" style={{ marginTop: 6, maxHeight: 120 }}>
-                          {sub.console.map((c) => c.text).join('\n')}
+                        <pre className="ide-pre" style={{ maxHeight: 200 }} data-testid="event-rag-result">
+                          {typeof eventPipelineResult.ragResult === 'string'
+                            ? eventPipelineResult.ragResult
+                            : JSON.stringify(eventPipelineResult.ragResult, null, 2)}
                         </pre>
-                      )}
-                    </div>
-                  ))}
-
-                  {eventPipelineResult.ragResult !== undefined && eventPipelineResult.ragResult !== null && (
-                    <div style={{ marginTop: 10 }}>
-                      <div className="ide-section-title">
-                        <span>Post-Grounding RAG Result</span>
                       </div>
-                      <pre className="ide-pre" style={{ maxHeight: 200 }} data-testid="event-rag-result">
-                        {typeof eventPipelineResult.ragResult === 'string'
-                          ? eventPipelineResult.ragResult
-                          : JSON.stringify(eventPipelineResult.ragResult, null, 2)}
-                      </pre>
-                    </div>
-                  )}
+                    )}
 
-                  {eventTraceHops.length > 0 && (
-                    <div style={{ marginTop: 8, fontSize: 11.5, fontFamily: 'var(--ide-mono)', color: 'var(--ide-muted)' }}>
-                      Pipeline Hops: {eventTraceHops.map((h) => `${h.component}(${h.status})`).join(' → ')}
-                    </div>
-                  )}
-                </div>
-              )}
+                    {eventTraceHops.length > 0 && (
+                      <div style={{ marginTop: 8, fontSize: 11.5, fontFamily: 'var(--ide-mono)', color: 'var(--ide-muted)' }}>
+                        Pipeline Hops: {eventTraceHops.map((h) => `${h.component}(${h.status})`).join(' → ')}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

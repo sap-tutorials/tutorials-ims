@@ -21,11 +21,20 @@ export interface Ui5LivePreviewProps {
   }) => Promise<{ status: number; body: string; json?: unknown }>;
 }
 
+interface ValueListMeta {
+  collectionPath: string;
+  valueProperty: string;
+  displayProperty?: string;
+  label?: string;
+  fixedValues?: boolean;
+}
+
 interface EntityFieldMeta {
   name: string;
   label: string;
   type: string;
   isKey: boolean;
+  valueList?: ValueListMeta;
 }
 
 interface HeaderInfoMeta {
@@ -45,6 +54,24 @@ interface FacetMeta {
   fields: LineItemColMeta[];
 }
 
+interface DataPointMeta {
+  id: string;
+  title: string;
+  valueField: string;
+  targetValue?: number;
+  criticalityField?: string;
+  criticalityLiteral?: number;
+  visualization?: 'Number' | 'Rating' | 'Progress';
+}
+
+interface ChartAnnotationMeta {
+  title: string;
+  description?: string;
+  chartType: 'bar' | 'donut';
+  dimensionField: string;
+  measureField: string;
+}
+
 interface EntityPreviewMeta {
   fullName: string;
   shortName: string;
@@ -57,6 +84,8 @@ interface EntityPreviewMeta {
   lineItems: LineItemColMeta[];
   selectionFields: string[];
   facets: FacetMeta[];
+  headerDataPoints: DataPointMeta[];
+  chart?: ChartAnnotationMeta;
 }
 
 interface ODataLogEntry {
@@ -82,6 +111,40 @@ function humanizeField(name: string): string {
     .replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
+function generateBridgeToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ui5-bridge-${crypto.randomUUID()}`;
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return `ui5-bridge-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return `ui5-bridge-${Date.now().toString(36)}`;
+}
+
+function unwrapAnnotationArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  const rec = asRecord(raw);
+  if (!rec) return [];
+  if (Array.isArray(rec.$value)) return rec.$value;
+  if (Array.isArray(rec.Data)) return rec.Data;
+  return [];
+}
+
+function extractEnumName(val: unknown): string {
+  if (typeof val === 'string') {
+    return val.replace(/^#/, '').split('/').pop()?.trim() ?? '';
+  }
+  const rec = asRecord(val);
+  if (!rec) return '';
+  if (typeof rec['#'] === 'string') return rec['#'].replace(/^#/, '').trim();
+  if (typeof rec['$EnumMember'] === 'string') {
+    return rec['$EnumMember'].split('/').pop()?.trim() ?? '';
+  }
+  return '';
+}
+
 function extractExprField(value: unknown): string | undefined {
   if (typeof value === 'string') {
     return value.replace(/^['"]|['"]$/g, '').trim() || undefined;
@@ -91,9 +154,141 @@ function extractExprField(value: unknown): string | undefined {
   if (typeof rec['='] === 'string') return rec['='].trim();
   if (typeof rec['$PropertyPath'] === 'string') return rec['$PropertyPath'].trim();
   if (typeof rec['$Path'] === 'string') return rec['$Path'].trim();
+  if (typeof rec['$AnnotationPath'] === 'string') return rec['$AnnotationPath'].trim();
   if (typeof rec['Value'] === 'string') return rec['Value'].trim();
   if (rec['Value']) return extractExprField(rec['Value']);
   return undefined;
+}
+
+function extractValueListMeta(el: Record<string, unknown>, elName: string): ValueListMeta | undefined {
+  const rawVl = asRecord(el['@Common.ValueList']) ?? asRecord(el['@Common.ValueList#default']);
+  if (!rawVl) return undefined;
+  const collectionPath =
+    typeof rawVl.CollectionPath === 'string' && rawVl.CollectionPath.trim()
+      ? rawVl.CollectionPath.trim()
+      : undefined;
+  if (!collectionPath) return undefined;
+
+  const params = unwrapAnnotationArray(rawVl.Parameters);
+  let valueProperty = elName;
+  let displayProperty: string | undefined;
+
+  for (const p of params) {
+    const pRec = asRecord(p);
+    if (!pRec) continue;
+    const vlProp =
+      typeof pRec.ValueListProperty === 'string' ? pRec.ValueListProperty.trim() : undefined;
+    if (!vlProp) continue;
+    const pType = typeof pRec.$Type === 'string' ? pRec.$Type : '';
+    if (pType.includes('DisplayOnly')) {
+      if (!displayProperty) displayProperty = vlProp;
+    } else if (pRec.LocalDataProperty !== undefined || pType.includes('InOut') || pType.includes('Out')) {
+      valueProperty = vlProp;
+    } else if (!displayProperty && vlProp !== valueProperty) {
+      displayProperty = vlProp;
+    }
+  }
+
+  return {
+    collectionPath,
+    valueProperty,
+    displayProperty,
+    label: typeof rawVl.Label === 'string' ? rawVl.Label : undefined,
+    fixedValues: el['@Common.ValueListWithFixedValues'] === true,
+  };
+}
+
+function extractDataPointMeta(
+  id: string,
+  rawDp: unknown,
+  fields: EntityFieldMeta[]
+): DataPointMeta | null {
+  const dp = asRecord(rawDp);
+  if (!dp) return null;
+  const valueField = extractExprField(dp.Value);
+  if (!valueField) return null;
+  const fieldMeta = fields.find((f) => f.name === valueField);
+  const title =
+    (typeof dp.Title === 'string' && dp.Title) ||
+    fieldMeta?.label ||
+    humanizeField(valueField);
+  const targetValue =
+    typeof dp.TargetValue === 'number' && Number.isFinite(dp.TargetValue)
+      ? dp.TargetValue
+      : undefined;
+  const criticalityLiteral =
+    typeof dp.Criticality === 'number' && Number.isFinite(dp.Criticality)
+      ? dp.Criticality
+      : undefined;
+  const criticalityField =
+    criticalityLiteral === undefined ? extractExprField(dp.Criticality) : undefined;
+  const vizName = extractEnumName(dp.Visualization).toLowerCase();
+  const visualization: DataPointMeta['visualization'] =
+    vizName.includes('rating')
+      ? 'Rating'
+      : vizName.includes('progress')
+      ? 'Progress'
+      : 'Number';
+  return {
+    id,
+    title,
+    valueField,
+    targetValue,
+    criticalityField,
+    criticalityLiteral,
+    visualization,
+  };
+}
+
+function extractChartMeta(
+  def: Record<string, unknown> | null,
+  fields: EntityFieldMeta[]
+): ChartAnnotationMeta | undefined {
+  if (!def) return undefined;
+  let rawChart = asRecord(def['@UI.Chart']);
+  if (!rawChart) {
+    for (const [k, v] of Object.entries(def)) {
+      if (k.startsWith('@UI.Chart#')) {
+        const rec = asRecord(v);
+        if (rec) {
+          rawChart = rec;
+          break;
+        }
+      }
+    }
+  }
+  if (!rawChart) return undefined;
+
+  const dims = unwrapAnnotationArray(rawChart.Dimensions)
+    .map((d) => extractExprField(d))
+    .filter((d): d is string => Boolean(d));
+  const measures = unwrapAnnotationArray(rawChart.Measures)
+    .map((m) => extractExprField(m))
+    .filter((m): m is string => Boolean(m));
+
+  const dimensionField =
+    dims[0] ?? fields.find((f) => !f.isKey && f.type.toLowerCase().includes('string'))?.name ?? fields[0]?.name;
+  const measureField =
+    measures[0] ??
+    fields.find((f) => /int|dec|double|float/i.test(f.type) && !f.isKey)?.name ??
+    fields[1]?.name ??
+    fields[0]?.name;
+
+  if (!dimensionField || !measureField) return undefined;
+
+  const chartEnum = extractEnumName(rawChart.ChartType).toLowerCase();
+  const chartType: 'bar' | 'donut' =
+    chartEnum.includes('donut') || chartEnum.includes('pie') ? 'donut' : 'bar';
+
+  return {
+    title:
+      (typeof rawChart.Title === 'string' && rawChart.Title) ||
+      `${humanizeField(measureField)} by ${humanizeField(dimensionField)}`,
+    description: typeof rawChart.Description === 'string' ? rawChart.Description : undefined,
+    chartType,
+    dimensionField,
+    measureField,
+  };
 }
 
 function inferServiceBasePath(
@@ -196,6 +391,7 @@ function extractEntityMeta(
         label,
         type: rawType.replace(/^cds\./, ''),
         isKey: el.key === true,
+        valueList: extractValueListMeta(el, elName),
       });
     }
   }
@@ -217,8 +413,19 @@ function extractEntityMeta(
     descriptionField: extractExprField(rawHeader?.Description),
   };
 
-  // @UI.LineItem
-  const rawLineItems = Array.isArray(def?.['@UI.LineItem']) ? def['@UI.LineItem'] : [];
+  // @UI.LineItem (supports both [...] and { $value: [...] } from fiori-elements-fpm-exercises-codejam)
+  let rawLineItems = unwrapAnnotationArray(def?.['@UI.LineItem']);
+  if (rawLineItems.length === 0 && def) {
+    for (const [k, v] of Object.entries(def)) {
+      if (k.startsWith('@UI.LineItem#')) {
+        const candidate = unwrapAnnotationArray(v);
+        if (candidate.length > 0) {
+          rawLineItems = candidate;
+          break;
+        }
+      }
+    }
+  }
   const lineItems: LineItemColMeta[] = [];
   for (const item of rawLineItems) {
     const rec = asRecord(item);
@@ -236,14 +443,14 @@ function extractEntityMeta(
     }
   }
 
-  // @UI.SelectionFields
-  const rawSel = Array.isArray(def?.['@UI.SelectionFields']) ? def['@UI.SelectionFields'] : [];
+  // @UI.SelectionFields (supports both [...] and { $value: [...] })
+  const rawSel = unwrapAnnotationArray(def?.['@UI.SelectionFields']);
   const selectionFields = rawSel
     .map((s) => extractExprField(s))
     .filter((s): s is string => Boolean(s));
 
-  // @UI.Facets
-  const rawFacets = Array.isArray(def?.['@UI.Facets']) ? def['@UI.Facets'] : [];
+  // @UI.Facets (supports both [...] and { $value: [...] })
+  const rawFacets = unwrapAnnotationArray(def?.['@UI.Facets']);
   const facets: FacetMeta[] = [];
   for (const rawFacet of rawFacets) {
     const fRec = asRecord(rawFacet);
@@ -252,17 +459,13 @@ function extractEntityMeta(
       (typeof fRec.Label === 'string' && fRec.Label) ||
       (typeof fRec.ID === 'string' && humanizeField(fRec.ID)) ||
       'Details';
-    const target = typeof fRec.Target === 'string' ? fRec.Target : '';
+    const target = extractExprField(fRec.Target) ?? '';
     const facetFields: LineItemColMeta[] = [];
 
     if (target && def) {
       const normalizedTarget = target.startsWith('@') ? target : `@${target}`;
       const targetAnn = def[normalizedTarget];
-      const dataArr = Array.isArray(targetAnn)
-        ? targetAnn
-        : Array.isArray(asRecord(targetAnn)?.Data)
-        ? (asRecord(targetAnn)!.Data as unknown[])
-        : [];
+      const dataArr = unwrapAnnotationArray(targetAnn);
       for (const entry of dataArr) {
         const eRec = asRecord(entry);
         const field = extractExprField(eRec?.Value ?? entry);
@@ -289,18 +492,61 @@ function extractEntityMeta(
     });
   }
 
+  // @UI.HeaderFacets & @UI.DataPoint (KPI header cards on Object Page)
+  const headerDataPoints: DataPointMeta[] = [];
+  const seenDpKeys = new Set<string>();
+  const rawHeaderFacets = unwrapAnnotationArray(def?.['@UI.HeaderFacets']);
+  if (def && rawHeaderFacets.length > 0) {
+    for (const rawHf of rawHeaderFacets) {
+      const hfRec = asRecord(rawHf);
+      if (!hfRec) continue;
+      const target = extractExprField(hfRec.Target) ?? '';
+      if (!target) continue;
+      const normalizedTarget = target.startsWith('@') ? target : `@${target}`;
+      if (normalizedTarget.startsWith('@UI.DataPoint')) {
+        const dp = extractDataPointMeta(normalizedTarget, def[normalizedTarget], fields);
+        if (dp && !seenDpKeys.has(normalizedTarget)) {
+          seenDpKeys.add(normalizedTarget);
+          headerDataPoints.push(dp);
+        }
+      }
+    }
+  }
+  if (def && headerDataPoints.length === 0) {
+    for (const [k, v] of Object.entries(def)) {
+      if (k === '@UI.DataPoint' || k.startsWith('@UI.DataPoint#')) {
+        const dp = extractDataPointMeta(k, v, fields);
+        if (dp && !seenDpKeys.has(k)) {
+          seenDpKeys.add(k);
+          headerDataPoints.push(dp);
+        }
+      }
+    }
+  }
+
+  // @UI.Chart
+  const chart = extractChartMeta(def, fields);
+
+  const readOnly =
+    def?.['@readonly'] === true ||
+    (asRecord(def?.['@Capabilities.InsertRestrictions'])?.Insertable === false &&
+      asRecord(def?.['@Capabilities.UpdateRestrictions'])?.Updatable === false &&
+      asRecord(def?.['@Capabilities.DeleteRestrictions'])?.Deletable === false);
+
   return {
     fullName,
     shortName,
     servicePath,
     entityPath: `${servicePath}/${shortName}`,
-    readOnly: def?.['@readonly'] === true,
+    readOnly,
     keys,
     fields,
     headerInfo,
     lineItems,
     selectionFields,
     facets,
+    headerDataPoints,
+    chart,
   };
 }
 
@@ -412,8 +658,12 @@ ${cellXml}
 
 /**
  * Generates a strict-CSP-safe HTML document for `<iframe sandbox="allow-scripts">`
- * containing a `postMessage` OData V4 interceptor (for both `fetch` and `XMLHttpRequest`)
- * and an OpenUI5 / SAPUI5 bootstrapper. Zero `eval()`, zero `new Function()`.
+ * containing:
+ *  - a `postMessage` OData V4 interceptor (for both `fetch` and `XMLHttpRequest`)
+ *  - a virtual AMD / static resource loader for workspace `webapp/` files
+ *    (controllers, formatters, fragments, ext/, i18n properties, manifest.json, Component.js, CSS)
+ *  - an OpenUI5 / SAPUI5 bootstrapper.
+ * Zero `eval()`, zero `new Function()`.
  */
 function buildUi5IframeSrcDoc(options: {
   bridgeToken: string;
@@ -423,14 +673,22 @@ function buildUi5IframeSrcDoc(options: {
 }): string {
   const { bridgeToken, servicePath, meta, files } = options;
 
-  const customViewFile = files.find((f) => /^webapp\/view\/.+\.view\.xml$/i.test(f.name));
-  const manifestFile = files.find((f) => /^webapp\/manifest\.json$/i.test(f.name));
+  const webappFiles = files.filter((f) => /^webapp\//i.test(f.name));
+  const customViewFile = webappFiles.find((f) => /^webapp\/view\/.+\.view\.xml$/i.test(f.name));
+  const manifestFile = webappFiles.find((f) => /^webapp\/manifest\.json$/i.test(f.name));
+  const componentFile = webappFiles.find((f) => /^webapp\/Component\.js$/i.test(f.name));
+  const i18nFile = webappFiles.find((f) => /^webapp\/i18n\/.+\.properties$/i.test(f.name));
+  const cssFiles = webappFiles.filter((f) => /^webapp\/.*\.css$/i.test(f.name));
 
   let resolvedServicePath = servicePath;
+  let appNamespace = 'sap.playground.app';
   if (manifestFile) {
     try {
       const mJson = JSON.parse(manifestFile.content) as Record<string, unknown>;
       const sapApp = asRecord(mJson['sap.app']);
+      if (typeof sapApp?.id === 'string' && sapApp.id.trim()) {
+        appNamespace = sapApp.id.trim();
+      }
       const dataSources = asRecord(sapApp?.dataSources);
       const mainService = asRecord(dataSources?.mainService);
       if (typeof mainService?.uri === 'string' && mainService.uri.trim()) {
@@ -441,13 +699,39 @@ function buildUi5IframeSrcDoc(options: {
     }
   }
 
+  // Build virtual file map keyed by normalized relative path under webapp/
+  const virtualFiles: Record<string, string> = {};
+  for (const wf of webappFiles) {
+    const normalized = wf.name.replace(/^\/+/, '').replace(/^webapp\//i, '');
+    if (normalized) {
+      virtualFiles[normalized] = wf.content;
+    }
+  }
+
   const xmlDefinition = customViewFile?.content ?? buildDefaultXmlView(meta);
+  const namespacePathPrefix = appNamespace.replace(/\./g, '/');
+  const resourceRootsAttr = escapeXmlAttr(
+    JSON.stringify({
+      [appNamespace]: './webapp/',
+      webapp: './webapp/',
+    })
+  );
+
+  const inlineCssBlock = cssFiles
+    .map((f) => f.content.replace(/<\/style/gi, '<\\/style'))
+    .join('\n');
+
   const safeBundleJson = JSON.stringify({
     bridgeToken,
     servicePath: resolvedServicePath.endsWith('/') ? resolvedServicePath : `${resolvedServicePath}/`,
     xmlDefinition,
     entityName: meta.shortName,
     usingCustomView: Boolean(customViewFile),
+    appNamespace,
+    namespacePathPrefix,
+    hasComponent: Boolean(componentFile),
+    i18nBundlePath: i18nFile ? i18nFile.name.replace(/^webapp\//i, '') : null,
+    virtualFiles,
   }).replace(/<\//g, '<\\/');
 
   return `<!DOCTYPE html>
@@ -459,6 +743,7 @@ function buildUi5IframeSrcDoc(options: {
   <style>
     html, body, #content { margin: 0; padding: 0; width: 100%; height: 100%; font-family: '72', sans-serif; background: #f5f6f7; }
     #boot-banner { padding: 14px 16px; font-size: 13px; color: #556b82; }
+${inlineCssBlock}
   </style>
   <script id="sap-playground-bundle" type="application/json">${safeBundleJson}</script>
   <script>
@@ -466,6 +751,8 @@ function buildUi5IframeSrcDoc(options: {
       var bundleEl = document.getElementById('sap-playground-bundle');
       var cfg = JSON.parse(bundleEl ? bundleEl.textContent : '{}');
       var token = cfg.bridgeToken;
+      var vfs = cfg.virtualFiles || Object.create(null);
+      var nsPrefix = cfg.namespacePathPrefix || '';
       var pending = Object.create(null);
       var reqSeq = 0;
 
@@ -478,6 +765,45 @@ function buildUi5IframeSrcDoc(options: {
         var idx = url.indexOf('/odata/v4/');
         if (idx >= 0) return url.slice(idx);
         return url;
+      }
+
+      function guessMimeType(path) {
+        var low = String(path || '').toLowerCase();
+        if (low.endsWith('.js')) return 'application/javascript; charset=utf-8';
+        if (low.endsWith('.json')) return 'application/json; charset=utf-8';
+        if (low.endsWith('.xml')) return 'application/xml; charset=utf-8';
+        if (low.endsWith('.properties')) return 'text/plain; charset=utf-8';
+        if (low.endsWith('.css')) return 'text/css; charset=utf-8';
+        if (low.endsWith('.html')) return 'text/html; charset=utf-8';
+        return 'text/plain; charset=utf-8';
+      }
+
+      function resolveVirtualFile(rawUrl) {
+        if (typeof rawUrl !== 'string' || !rawUrl) return null;
+        if (/^https?:\\/\\//i.test(rawUrl) && rawUrl.indexOf('/webapp/') === -1) return null;
+        var clean = rawUrl.split('?')[0].split('#')[0];
+        var webappIdx = clean.indexOf('/webapp/');
+        var rel = '';
+        if (webappIdx >= 0) {
+          rel = clean.slice(webappIdx + '/webapp/'.length);
+        } else {
+          rel = clean.replace(/^\\.\\//, '').replace(/^\\/+/, '').replace(/^webapp\\//i, '');
+        }
+        if (nsPrefix && rel.indexOf(nsPrefix + '/') === 0) {
+          rel = rel.slice(nsPrefix.length + 1);
+        }
+        if (Object.prototype.hasOwnProperty.call(vfs, rel)) {
+          return { path: rel, content: vfs[rel], contentType: guessMimeType(rel) };
+        }
+        // Fallback for localized SAPUI5 i18n bundles (e.g. i18n/i18n_en_US.properties -> i18n/i18n.properties)
+        var i18nMatch = /^(.*\\/i18n|i18n)(?:_[A-Za-z0-9-]+)+\\.properties$/i.exec(rel);
+        if (i18nMatch) {
+          var baseI18n = i18nMatch[1] + '.properties';
+          if (Object.prototype.hasOwnProperty.call(vfs, baseI18n)) {
+            return { path: baseI18n, content: vfs[baseI18n], contentType: 'text/plain; charset=utf-8' };
+          }
+        }
+        return null;
       }
 
       window.addEventListener('message', function (event) {
@@ -504,10 +830,17 @@ function buildUi5IframeSrcDoc(options: {
         });
       }
 
-      // 1. Intercept window.fetch for OData V4 calls
+      // 1. Intercept window.fetch for virtual webapp/**/* assets and OData V4 calls
       var origFetch = window.fetch ? window.fetch.bind(window) : null;
       window.fetch = function (input, init) {
         var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        var vFile = resolveVirtualFile(url);
+        if (vFile) {
+          return Promise.resolve(new Response(vFile.content, {
+            status: 200,
+            headers: { 'Content-Type': vFile.contentType }
+          }));
+        }
         if (!isODataUrl(url)) {
           return origFetch ? origFetch(input, init) : Promise.reject(new Error('Network unavailable'));
         }
@@ -525,11 +858,13 @@ function buildUi5IframeSrcDoc(options: {
         });
       };
 
-      // 2. Intercept XMLHttpRequest for SAPUI5 ODataModel V4
+      // 2. Intercept XMLHttpRequest for virtual webapp/**/* AMD modules and SAPUI5 ODataModel V4
       var OrigXHR = window.XMLHttpRequest;
       function BridgedXHR() {
         this._inner = new OrigXHR();
         this._bridged = false;
+        this._virtualFile = null;
+        this._async = true;
         this._method = 'GET';
         this._url = '';
         this._headers = {};
@@ -547,13 +882,22 @@ function buildUi5IframeSrcDoc(options: {
       BridgedXHR.prototype.open = function (method, url, async) {
         this._method = method;
         this._url = String(url || '');
+        this._async = async !== false;
+        var vFile = resolveVirtualFile(this._url);
+        if (vFile) {
+          this._bridged = true;
+          this._virtualFile = vFile;
+          this.readyState = 1;
+          return;
+        }
+        this._virtualFile = null;
         if (isODataUrl(this._url)) {
           this._bridged = true;
           this.readyState = 1;
           return;
         }
         this._bridged = false;
-        return this._inner.open(method, url, async !== false);
+        return this._inner.open(method, url, this._async);
       };
       BridgedXHR.prototype.setRequestHeader = function (k, v) {
         if (this._bridged) {
@@ -566,12 +910,15 @@ function buildUi5IframeSrcDoc(options: {
         if (!this._bridged) return this._inner.getResponseHeader(name);
         var key = String(name || '').toLowerCase();
         if (key === 'content-type') return this._resContentType || 'application/json; charset=utf-8';
-        if (key === 'odata-version') return '4.0';
+        if (key === 'odata-version' && !this._virtualFile) return '4.0';
         return null;
       };
       BridgedXHR.prototype.getAllResponseHeaders = function () {
         if (!this._bridged) return this._inner.getAllResponseHeaders();
-        return 'content-type: ' + (this._resContentType || 'application/json; charset=utf-8') + '\\r\\nodata-version: 4.0\\r\\n';
+        var ct = this._resContentType || 'application/json; charset=utf-8';
+        return this._virtualFile
+          ? 'content-type: ' + ct + '\\r\\n'
+          : 'content-type: ' + ct + '\\r\\nodata-version: 4.0\\r\\n';
       };
       BridgedXHR.prototype.addEventListener = function (type, fn) {
         if (!this._bridged) return this._inner.addEventListener(type, fn);
@@ -586,8 +933,38 @@ function buildUi5IframeSrcDoc(options: {
       BridgedXHR.prototype.abort = function () {
         if (!this._bridged) return this._inner.abort();
       };
+      BridgedXHR.prototype._finishResponse = function (status, bodyText, contentType) {
+        this._resContentType = contentType || 'application/json; charset=utf-8';
+        this.status = status || 200;
+        this.statusText = this.status >= 200 && this.status < 300 ? 'OK' : 'Error';
+        this.responseText = bodyText || '';
+        this.response = this.responseText;
+        if (this._resContentType.indexOf('xml') !== -1 && window.DOMParser) {
+          try {
+            this.responseXML = new DOMParser().parseFromString(this.responseText, 'application/xml');
+          } catch (e) {
+            this.responseXML = null;
+          }
+        }
+        this.readyState = 4;
+        if (this.onreadystatechange) this.onreadystatechange();
+        if (this.onload) this.onload({ target: this });
+        (this._listeners['load'] || []).forEach(function (fn) { fn({ target: this }); }, this);
+        (this._listeners['loadend'] || []).forEach(function (fn) { fn({ target: this }); }, this);
+      };
       BridgedXHR.prototype.send = function (body) {
         var self = this;
+        if (this._virtualFile) {
+          var vf = this._virtualFile;
+          if (!this._async) {
+            self._finishResponse(200, vf.content, vf.contentType);
+            return;
+          }
+          Promise.resolve().then(function () {
+            self._finishResponse(200, vf.content, vf.contentType);
+          });
+          return;
+        }
         if (!this._bridged) {
           this._inner.onreadystatechange = function () {
             self.readyState = self._inner.readyState;
@@ -603,23 +980,7 @@ function buildUi5IframeSrcDoc(options: {
           return this._inner.send(body);
         }
         forwardToParent(this._method, this._url, typeof body === 'string' ? body : undefined).then(function (res) {
-          self._resContentType = res.contentType || 'application/json; charset=utf-8';
-          self.status = res.status || 200;
-          self.statusText = self.status >= 200 && self.status < 300 ? 'OK' : 'Error';
-          self.responseText = res.body || '';
-          self.response = self.responseText;
-          if (self._resContentType.indexOf('xml') !== -1 && window.DOMParser) {
-            try {
-              self.responseXML = new DOMParser().parseFromString(self.responseText, 'application/xml');
-            } catch (e) {
-              self.responseXML = null;
-            }
-          }
-          self.readyState = 4;
-          if (self.onreadystatechange) self.onreadystatechange();
-          if (self.onload) self.onload({ target: self });
-          (self._listeners['load'] || []).forEach(function (fn) { fn({ target: self }); });
-          (self._listeners['loadend'] || []).forEach(function (fn) { fn({ target: self }); });
+          self._finishResponse(res.status || 200, res.body || '', res.contentType || 'application/json; charset=utf-8');
         });
       };
       window.XMLHttpRequest = BridgedXHR;
@@ -632,6 +993,7 @@ function buildUi5IframeSrcDoc(options: {
     data-sap-ui-libs="sap.m,sap.ui.core"
     data-sap-ui-async="true"
     data-sap-ui-compatVersion="edge"
+    data-sap-ui-resourceroots="${resourceRootsAttr}"
   ></script>
 </head>
 <body class="sapUiBody">
@@ -643,6 +1005,30 @@ function buildUi5IframeSrcDoc(options: {
       var bundleEl = document.getElementById('sap-playground-bundle');
       var cfg = JSON.parse(bundleEl ? bundleEl.textContent : '{}');
 
+      function mountXmlView(XMLView, ODataModel, ResourceModel) {
+        var model = new ODataModel({
+          serviceUrl: cfg.servicePath,
+          synchronizationMode: 'None',
+          autoExpandSelect: true
+        });
+        XMLView.create({ definition: cfg.xmlDefinition }).then(function (view) {
+          view.setModel(model);
+          if (cfg.i18nBundlePath && ResourceModel) {
+            try {
+              view.setModel(new ResourceModel({ bundleUrl: './webapp/' + cfg.i18nBundlePath }), 'i18n');
+            } catch (e) {
+              // Optional i18n bundle fallback
+            }
+          }
+          var host = document.getElementById('content');
+          if (host) host.textContent = '';
+          view.placeAt('content');
+        }).catch(function (err) {
+          var host = document.getElementById('content');
+          if (host) host.textContent = 'SAPUI5 View Error: ' + (err && err.message ? err.message : String(err));
+        });
+      }
+
       function startUi5() {
         if (!window.sap || !window.sap.ui || !window.sap.ui.getCore) {
           var banner = document.getElementById('boot-banner');
@@ -653,22 +1039,27 @@ function buildUi5IframeSrcDoc(options: {
         }
         window.sap.ui.require([
           'sap/ui/core/mvc/XMLView',
-          'sap/ui/model/odata/v4/ODataModel'
-        ], function (XMLView, ODataModel) {
-          var model = new ODataModel({
-            serviceUrl: cfg.servicePath,
-            synchronizationMode: 'None',
-            autoExpandSelect: true
-          });
-          XMLView.create({ definition: cfg.xmlDefinition }).then(function (view) {
-            view.setModel(model);
-            var host = document.getElementById('content');
-            if (host) host.textContent = '';
-            view.placeAt('content');
-          }).catch(function (err) {
-            var host = document.getElementById('content');
-            if (host) host.textContent = 'SAPUI5 View Error: ' + (err && err.message ? err.message : String(err));
-          });
+          'sap/ui/model/odata/v4/ODataModel',
+          'sap/ui/model/resource/ResourceModel',
+          'sap/ui/core/ComponentContainer'
+        ], function (XMLView, ODataModel, ResourceModel, ComponentContainer) {
+          if (cfg.hasComponent && cfg.appNamespace && ComponentContainer) {
+            try {
+              var container = new ComponentContainer({
+                name: cfg.appNamespace,
+                async: true,
+                manifest: true,
+                height: '100%'
+              });
+              var host = document.getElementById('content');
+              if (host) host.textContent = '';
+              container.placeAt('content');
+              return;
+            } catch (e) {
+              // Fall back to direct XMLView bootstrap
+            }
+          }
+          mountXmlView(XMLView, ODataModel, ResourceModel);
         });
       }
 
@@ -687,6 +1078,191 @@ function buildUi5IframeSrcDoc(options: {
   </script>
 </body>
 </html>`;
+}
+
+const CHART_PALETTE = ['#0070f2', '#188918', '#e76500', '#7858ff', '#046c7a', '#d20a0a', '#5d36ff', '#0057d2'];
+
+function criticalityColor(code?: number): string {
+  if (code === 1) return 'var(--ide-negative)';
+  if (code === 2) return '#e76500';
+  if (code === 3) return 'var(--ide-positive)';
+  return 'var(--ide-brand)';
+}
+
+function resolveRowCriticality(dp: DataPointMeta, row: Record<string, unknown>): number | undefined {
+  if (dp.criticalityLiteral !== undefined) return dp.criticalityLiteral;
+  if (dp.criticalityField) {
+    const raw = Number(row[dp.criticalityField]);
+    if (Number.isFinite(raw)) return raw;
+  }
+  return undefined;
+}
+
+function FioriUiChartCard({
+  chart,
+  rows,
+}: {
+  chart: ChartAnnotationMeta;
+  rows: Record<string, unknown>[];
+}) {
+  const series = useMemo(() => {
+    const buckets = new Map<string, number>();
+    for (const row of rows) {
+      const dimRaw = row[chart.dimensionField];
+      const label = dimRaw === undefined || dimRaw === null || dimRaw === '' ? '(empty)' : String(dimRaw);
+      const valRaw = Number(row[chart.measureField]);
+      const val = Number.isFinite(valRaw) ? valRaw : 1;
+      buckets.set(label, (buckets.get(label) ?? 0) + val);
+    }
+    return Array.from(buckets.entries())
+      .map(([label, value]) => ({ label, value }))
+      .slice(0, 8);
+  }, [chart.dimensionField, chart.measureField, rows]);
+
+  if (series.length === 0) return null;
+
+  const total = series.reduce((acc, s) => acc + Math.max(0, s.value), 0);
+  const maxVal = Math.max(...series.map((s) => Math.abs(s.value)), 1);
+
+  return (
+    <div className="ide-section-card" data-testid="fiori-ui-chart" style={{ marginBottom: 10 }}>
+      <div className="ide-section-title">
+        <span>{chart.title}</span>
+        <Tag design="Information" hideStateIcon>
+          @UI.Chart · {chart.chartType === 'donut' ? 'Donut' : 'Bar'}
+        </Tag>
+      </div>
+      {chart.description && (
+        <div style={{ fontSize: 11.5, color: 'var(--ide-muted)', marginBottom: 6 }}>
+          {chart.description}
+        </div>
+      )}
+      {chart.chartType === 'donut' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <svg
+            width="140"
+            height="140"
+            viewBox="0 0 140 140"
+            role="img"
+            aria-label={chart.title}
+            data-testid="fiori-ui-chart-svg"
+          >
+            {(() => {
+              const r = 46;
+              const circ = 2 * Math.PI * r;
+              let accOffset = 0;
+              return series.map((item, idx) => {
+                const frac = total > 0 ? Math.max(0, item.value) / total : 1 / series.length;
+                const dash = frac * circ;
+                const offset = -accOffset;
+                accOffset += dash;
+                return (
+                  <circle
+                    key={item.label}
+                    cx="70"
+                    cy="70"
+                    r={r}
+                    fill="none"
+                    stroke={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                    strokeWidth="22"
+                    strokeDasharray={`${dash.toFixed(2)} ${(circ - dash).toFixed(2)}`}
+                    strokeDashoffset={offset.toFixed(2)}
+                    transform="rotate(-90 70 70)"
+                  />
+                );
+              });
+            })()}
+            <text
+              x="70"
+              y="68"
+              textAnchor="middle"
+              fontSize="13"
+              fontWeight="700"
+              fill="currentColor"
+            >
+              {Math.round(total * 100) / 100}
+            </text>
+            <text
+              x="70"
+              y="83"
+              textAnchor="middle"
+              fontSize="9.5"
+              fill="var(--ide-muted, #6a6d70)"
+            >
+              {humanizeField(chart.measureField)}
+            </text>
+          </svg>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+            {series.map((item, idx) => (
+              <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: 2,
+                    background: CHART_PALETTE[idx % CHART_PALETTE.length],
+                    display: 'inline-block',
+                  }}
+                />
+                <span>{item.label}</span>
+                <strong style={{ fontFamily: 'var(--ide-mono)', marginLeft: 4 }}>
+                  {Math.round(item.value * 100) / 100}
+                </strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <svg
+          width="100%"
+          height={Math.max(110, series.length * 26 + 24)}
+          viewBox={`0 0 460 ${Math.max(110, series.length * 26 + 24)}`}
+          role="img"
+          aria-label={chart.title}
+          data-testid="fiori-ui-chart-svg"
+          style={{ display: 'block', maxWidth: 560 }}
+        >
+          {series.map((item, idx) => {
+            const y = 12 + idx * 26;
+            const barW = Math.max(4, (Math.abs(item.value) / maxVal) * 240);
+            const displayLabel =
+              item.label.length > 20 ? `${item.label.slice(0, 19)}…` : item.label;
+            return (
+              <g key={item.label}>
+                <text
+                  x="132"
+                  y={y + 13}
+                  textAnchor="end"
+                  fontSize="11"
+                  fill="currentColor"
+                >
+                  {displayLabel}
+                </text>
+                <rect
+                  x="140"
+                  y={y + 2}
+                  width={barW}
+                  height="16"
+                  rx="3"
+                  fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                />
+                <text
+                  x={146 + barW}
+                  y={y + 14}
+                  fontSize="11"
+                  fontFamily="monospace"
+                  fill="currentColor"
+                >
+                  {Math.round(item.value * 100) / 100}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </div>
+  );
 }
 
 function statusTagDesign(status: number): 'Positive' | 'Critical' | 'Negative' | 'Information' {
@@ -732,7 +1308,12 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
   // Sandboxed iframe state
   const [iframeKey, setIframeKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const bridgeTokenRef = useRef(`ui5-bridge-${Math.random().toString(36).slice(2, 10)}`);
+  const bridgeTokenRef = useRef(generateBridgeToken());
+
+  // @Common.ValueList fetched options keyed by collectionPath
+  const [valueListCollections, setValueListCollections] = useState<
+    Record<string, Record<string, unknown>[]>
+  >({});
 
   // Live OData request log strip
   const [requestLogs, setRequestLogs] = useState<ODataLogEntry[]>([]);
@@ -821,6 +1402,41 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
     }
   }, [previewMode, activeEntityName, fetchEntityRows]);
 
+  // Fetch @Common.ValueList collections for dropdowns in filter bar and forms
+  useEffect(() => {
+    if (previewMode !== 'fiori-elements') return;
+    const collections = Array.from(
+      new Set(
+        entityMeta.fields
+          .map((f) => f.valueList?.collectionPath)
+          .filter((cp): cp is string => Boolean(cp))
+      )
+    );
+    if (collections.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      for (const cp of collections) {
+        try {
+          const path = cp.startsWith('/') ? cp : `${servicePath}/${cp}`;
+          const res = await onODataRequest({ method: 'GET', path });
+          if (cancelled) return;
+          if (res.status >= 200 && res.status < 300) {
+            const parsed = parseJsonSafe(res.body, res.json);
+            const colRows = extractRows(parsed);
+            setValueListCollections((prev) => ({ ...prev, [cp]: colRows }));
+          }
+        } catch {
+          // Non-fatal: falls back to distinct values from current entity rows
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode, entityMeta.fields, servicePath, onODataRequest]);
+
   // Parent window postMessage bridge for Sandboxed SAPUI5 <iframe>
   useEffect(() => {
     if (previewMode !== 'sapui5-iframe') return;
@@ -907,6 +1523,37 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
     }));
   }, [entityMeta.fields, effectiveColumns, rows]);
 
+  const valueListOptionsByField = useMemo<
+    Record<string, Array<{ value: string; label: string }>>
+  >(() => {
+    const map: Record<string, Array<{ value: string; label: string }>> = {};
+    for (const f of effectiveFieldsForForm) {
+      if (!f.valueList) continue;
+      const seen = new Map<string, string>();
+      const colRows = valueListCollections[f.valueList.collectionPath] ?? [];
+      for (const r of colRows) {
+        const rawVal = r[f.valueList.valueProperty] ?? r[f.name] ?? r.ID ?? r.code;
+        if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') continue;
+        const valStr = String(rawVal);
+        const dispRaw = f.valueList.displayProperty ? r[f.valueList.displayProperty] : undefined;
+        const label =
+          dispRaw !== undefined && dispRaw !== null && String(dispRaw) !== valStr
+            ? `${valStr} — ${String(dispRaw)}`
+            : valStr;
+        if (!seen.has(valStr)) seen.set(valStr, label);
+      }
+      // Also include distinct values from live rows as fallback
+      for (const r of rows) {
+        const rawVal = r[f.name];
+        if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') continue;
+        const valStr = String(rawVal);
+        if (!seen.has(valStr)) seen.set(valStr, valStr);
+      }
+      map[f.name] = Array.from(seen.entries()).map(([value, label]) => ({ value, label }));
+    }
+    return map;
+  }, [effectiveFieldsForForm, valueListCollections, rows]);
+
   const filteredAndSortedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = rows.filter((row) => {
@@ -963,10 +1610,11 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
       draft[f.name] = row[f.name] === undefined || row[f.name] === null ? '' : String(row[f.name]);
     }
     setEditDraft(draft);
-    setEditingObjectPage(startInEdit);
+    setEditingObjectPage(entityMeta.readOnly ? false : startInEdit);
   };
 
   const handleOpenCreate = () => {
+    if (entityMeta.readOnly) return;
     const initial: Record<string, string> = {};
     for (const f of effectiveFieldsForForm) {
       initial[f.name] = '';
@@ -979,6 +1627,7 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
 
   const handleCreateSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (entityMeta.readOnly) return;
     const payload: Record<string, unknown> = {};
     for (const f of effectiveFieldsForForm) {
       const raw = createDraft[f.name] ?? '';
@@ -1012,7 +1661,7 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedRow) return;
+    if (!selectedRow || entityMeta.readOnly) return;
     const payload: Record<string, unknown> = {};
     for (const f of effectiveFieldsForForm) {
       if (f.isKey) continue;
@@ -1048,6 +1697,7 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
   };
 
   const handleDeleteRow = async (row: Record<string, unknown>) => {
+    if (entityMeta.readOnly) return;
     const targetPath = buildRecordPath(entityMeta, row);
     setLoading(true);
     setBannerError(null);
@@ -1304,9 +1954,15 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                     ← Back to {entityMeta.headerInfo.typeNamePlural}
                   </Button>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {entityMeta.readOnly && (
+                      <Tag design="Neutral" hideStateIcon data-testid="fiori-readonly-badge">
+                        Read-Only Entity
+                      </Tag>
+                    )}
                     {!editingObjectPage ? (
                       <Button
                         design="Emphasized"
+                        disabled={entityMeta.readOnly || loading}
                         data-testid="fiori-object-edit-btn"
                         onClick={() => openObjectPage(selectedRow, true)}
                       >
@@ -1322,6 +1978,7 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                     )}
                     <Button
                       design="Negative"
+                      disabled={entityMeta.readOnly || loading}
                       data-testid="fiori-object-delete-btn"
                       onClick={() => void handleDeleteRow(selectedRow)}
                     >
@@ -1350,6 +2007,98 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                   {objectPageDesc && (
                     <div style={{ fontSize: 12.5, color: 'var(--ide-muted)' }}>{objectPageDesc}</div>
                   )}
+
+                  {/* KPI Header Cards (@UI.HeaderFacets / @UI.DataPoint) */}
+                  {entityMeta.headerDataPoints.length > 0 && (
+                    <div
+                      data-testid="fiori-header-kpis"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+                        gap: 8,
+                        marginTop: 10,
+                      }}
+                    >
+                      {entityMeta.headerDataPoints.map((dp) => {
+                        const rawVal = selectedRow[dp.valueField];
+                        const numVal = Number(rawVal);
+                        const hasNum = rawVal !== undefined && rawVal !== null && Number.isFinite(numVal);
+                        const accent = criticalityColor(resolveRowCriticality(dp, selectedRow));
+                        const pct =
+                          hasNum && dp.targetValue && dp.targetValue > 0
+                            ? Math.max(0, Math.min(100, Math.round((numVal / dp.targetValue) * 100)))
+                            : null;
+                        return (
+                          <div
+                            key={dp.id}
+                            data-testid={`fiori-kpi-${dp.valueField}`}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 6,
+                              background: 'var(--ide-surface)',
+                              border: '1px solid var(--ide-border)',
+                              borderTop: `3px solid ${accent}`,
+                            }}
+                          >
+                            <div style={{ fontSize: 11, color: 'var(--ide-muted)', fontWeight: 600 }}>
+                              {dp.title}
+                            </div>
+                            <div
+                              style={{
+                                marginTop: 3,
+                                fontSize: 18,
+                                fontWeight: 700,
+                                fontFamily: 'var(--ide-mono)',
+                                color: accent,
+                              }}
+                            >
+                              {rawVal === undefined || rawVal === null ? '—' : String(rawVal)}
+                              {dp.targetValue !== undefined && (
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 500,
+                                    color: 'var(--ide-muted)',
+                                    marginLeft: 4,
+                                  }}
+                                >
+                                  / {dp.targetValue}
+                                </span>
+                              )}
+                            </div>
+                            {dp.visualization === 'Rating' && hasNum && (
+                              <div
+                                aria-label={`Rating ${numVal} of ${dp.targetValue ?? 5}`}
+                                style={{ fontSize: 12, color: '#e76500', marginTop: 2 }}
+                              >
+                                {'★'.repeat(Math.max(0, Math.min(5, Math.round(numVal))))}
+                                {'☆'.repeat(Math.max(0, 5 - Math.max(0, Math.min(5, Math.round(numVal)))))}
+                              </div>
+                            )}
+                            {pct !== null && dp.visualization !== 'Rating' && (
+                              <div
+                                style={{
+                                  marginTop: 5,
+                                  height: 5,
+                                  borderRadius: 3,
+                                  background: 'var(--ide-border)',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${pct}%`,
+                                    height: '100%',
+                                    background: accent,
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Object Page Facet Sections (@UI.Facets) */}
@@ -1365,27 +2114,51 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                         gap: 10,
                       }}
                     >
-                      {effectiveFieldsForForm.map((f) => (
-                        <label
-                          key={f.name}
-                          style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}
-                        >
-                          <span style={{ color: 'var(--ide-muted)', fontWeight: 600 }}>
-                            {f.label} {f.isKey ? '(key)' : ''}
-                          </span>
-                          <input
-                            type="text"
-                            disabled={f.isKey}
-                            value={editDraft[f.name] ?? ''}
-                            onChange={(e) =>
-                              setEditDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
-                            }
-                            className="ide-http-input"
-                            style={{ minWidth: 0, opacity: f.isKey ? 0.65 : 1 }}
-                            data-testid={`fiori-edit-field-${f.name}`}
-                          />
-                        </label>
-                      ))}
+                      {effectiveFieldsForForm.map((f) => {
+                        const vlOptions = f.valueList ? valueListOptionsByField[f.name] ?? [] : null;
+                        return (
+                          <label
+                            key={f.name}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}
+                          >
+                            <span style={{ color: 'var(--ide-muted)', fontWeight: 600 }}>
+                              {f.label} {f.isKey ? '(key)' : ''}
+                            </span>
+                            {vlOptions ? (
+                              <select
+                                disabled={f.isKey}
+                                value={editDraft[f.name] ?? ''}
+                                onChange={(e) =>
+                                  setEditDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
+                                }
+                                className="ide-http-input"
+                                style={{ minWidth: 0, opacity: f.isKey ? 0.65 : 1 }}
+                                data-valuelist="true"
+                                data-testid={`fiori-edit-field-${f.name}`}
+                              >
+                                <option value="">— Select {f.label} —</option>
+                                {vlOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                disabled={f.isKey}
+                                value={editDraft[f.name] ?? ''}
+                                onChange={(e) =>
+                                  setEditDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
+                                }
+                                className="ide-http-input"
+                                style={{ minWidth: 0, opacity: f.isKey ? 0.65 : 1 }}
+                                data-testid={`fiori-edit-field-${f.name}`}
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                     <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
                       <Button
@@ -1467,13 +2240,14 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                       {filteredAndSortedRows.length} / {rows.length} items
                     </Tag>
                     {entityMeta.readOnly && (
-                      <Tag design="Neutral" hideStateIcon>
-                        @readonly
+                      <Tag design="Neutral" hideStateIcon data-testid="fiori-readonly-badge">
+                        Read-Only Entity
                       </Tag>
                     )}
                   </div>
                   <Button
                     design="Emphasized"
+                    disabled={entityMeta.readOnly || loading}
                     data-testid="fiori-create-btn"
                     onClick={handleOpenCreate}
                   >
@@ -1482,7 +2256,7 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                 </div>
 
                 {/* Create Record Dialog Panel (POST) */}
-                {createOpen && (
+                {createOpen && !entityMeta.readOnly && (
                   <form
                     onSubmit={(e) => void handleCreateSubmit(e)}
                     className="ide-section-card"
@@ -1499,27 +2273,50 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                         gap: 8,
                       }}
                     >
-                      {effectiveFieldsForForm.map((f) => (
-                        <label
-                          key={f.name}
-                          style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5 }}
-                        >
-                          <span style={{ color: 'var(--ide-muted)', fontWeight: 600 }}>
-                            {f.label} ({f.type})
-                          </span>
-                          <input
-                            type="text"
-                            value={createDraft[f.name] ?? ''}
-                            onChange={(e) =>
-                              setCreateDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
-                            }
-                            placeholder={f.name}
-                            className="ide-http-input"
-                            style={{ minWidth: 0 }}
-                            data-testid={`fiori-create-field-${f.name}`}
-                          />
-                        </label>
-                      ))}
+                      {effectiveFieldsForForm.map((f) => {
+                        const vlOptions = f.valueList ? valueListOptionsByField[f.name] ?? [] : null;
+                        return (
+                          <label
+                            key={f.name}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5 }}
+                          >
+                            <span style={{ color: 'var(--ide-muted)', fontWeight: 600 }}>
+                              {f.label} ({f.type})
+                            </span>
+                            {vlOptions ? (
+                              <select
+                                value={createDraft[f.name] ?? ''}
+                                onChange={(e) =>
+                                  setCreateDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
+                                }
+                                className="ide-http-input"
+                                style={{ minWidth: 0 }}
+                                data-valuelist="true"
+                                data-testid={`fiori-create-field-${f.name}`}
+                              >
+                                <option value="">— Select {f.label} —</option>
+                                {vlOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={createDraft[f.name] ?? ''}
+                                onChange={(e) =>
+                                  setCreateDraft((prev) => ({ ...prev, [f.name]: e.target.value }))
+                                }
+                                placeholder={f.name}
+                                className="ide-http-input"
+                                style={{ minWidth: 0 }}
+                                data-testid={`fiori-create-field-${f.name}`}
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                     <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
                       <Button
@@ -1537,7 +2334,12 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                   </form>
                 )}
 
-                {/* Selection / Filter Bar (@UI.SelectionFields) */}
+                {/* Inline Pure-SVG Analytics Chart (@UI.Chart) */}
+                {entityMeta.chart && filteredAndSortedRows.length > 0 && (
+                  <FioriUiChartCard chart={entityMeta.chart} rows={filteredAndSortedRows} />
+                )}
+
+                {/* Selection / Filter Bar (@UI.SelectionFields + @Common.ValueList) */}
                 <div className="ide-http-bar" style={{ marginBottom: 10 }}>
                   <input
                     type="search"
@@ -1548,20 +2350,48 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
-                  {effectiveSelectionFields.map((field) => (
-                    <input
-                      key={field}
-                      type="text"
-                      aria-label={`Filter by ${humanizeField(field)}`}
-                      className="ide-http-input"
-                      style={{ maxWidth: 165, minWidth: 110 }}
-                      placeholder={`${humanizeField(field)}…`}
-                      value={fieldFilters[field] ?? ''}
-                      onChange={(e) =>
-                        setFieldFilters((prev) => ({ ...prev, [field]: e.target.value }))
-                      }
-                    />
-                  ))}
+                  {effectiveSelectionFields.map((field) => {
+                    const fieldMeta = effectiveFieldsForForm.find((f) => f.name === field);
+                    const vlOptions = fieldMeta?.valueList
+                      ? valueListOptionsByField[field] ?? []
+                      : null;
+                    if (vlOptions) {
+                      return (
+                        <select
+                          key={field}
+                          aria-label={`Filter by ${fieldMeta?.label ?? humanizeField(field)}`}
+                          data-testid={`fiori-valuelist-filter-${field}`}
+                          className="ide-http-input"
+                          style={{ maxWidth: 185, minWidth: 120 }}
+                          value={fieldFilters[field] ?? ''}
+                          onChange={(e) =>
+                            setFieldFilters((prev) => ({ ...prev, [field]: e.target.value }))
+                          }
+                        >
+                          <option value="">All {fieldMeta?.label ?? humanizeField(field)}</option>
+                          {vlOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    }
+                    return (
+                      <input
+                        key={field}
+                        type="text"
+                        aria-label={`Filter by ${humanizeField(field)}`}
+                        className="ide-http-input"
+                        style={{ maxWidth: 165, minWidth: 110 }}
+                        placeholder={`${humanizeField(field)}…`}
+                        value={fieldFilters[field] ?? ''}
+                        onChange={(e) =>
+                          setFieldFilters((prev) => ({ ...prev, [field]: e.target.value }))
+                        }
+                      />
+                    );
+                  })}
                   {(searchQuery || Object.values(fieldFilters).some(Boolean)) && (
                     <Button
                       design="Transparent"
@@ -1636,7 +2466,14 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                               <button
                                 type="button"
                                 className="ide-chip"
-                                style={{ marginRight: 4 }}
+                                disabled={entityMeta.readOnly}
+                                title={entityMeta.readOnly ? 'Read-Only Entity' : 'Edit'}
+                                data-testid={`fiori-row-edit-${idx}`}
+                                style={{
+                                  marginRight: 4,
+                                  opacity: entityMeta.readOnly ? 0.45 : 1,
+                                  cursor: entityMeta.readOnly ? 'not-allowed' : 'pointer',
+                                }}
                                 onClick={() => openObjectPage(row, true)}
                               >
                                 Edit
@@ -1644,6 +2481,13 @@ export function Ui5LivePreview({ files, entities, csn, onODataRequest }: Ui5Live
                               <button
                                 type="button"
                                 className="ide-chip"
+                                disabled={entityMeta.readOnly}
+                                title={entityMeta.readOnly ? 'Read-Only Entity' : 'Delete'}
+                                data-testid={`fiori-row-delete-${idx}`}
+                                style={{
+                                  opacity: entityMeta.readOnly ? 0.45 : 1,
+                                  cursor: entityMeta.readOnly ? 'not-allowed' : 'pointer',
+                                }}
                                 onClick={() => void handleDeleteRow(row)}
                               >
                                 Delete

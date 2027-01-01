@@ -1394,54 +1394,153 @@ export function serializeNotebookToIpynb(cells: readonly NotebookCellInput[]): s
   return JSON.stringify(ipynb, null, 2) + '\n';
 }
 
+export function pruneDownstreamNotebookResults(
+  cells: readonly NotebookCellInput[],
+  cellResults: Map<string, NotebookCellResult>,
+  runUpToIndex: number,
+): string[] {
+  const clearedIds: string[] = [];
+  for (let i = runUpToIndex + 1; i < cells.length; i++) {
+    const id = cells[i].id;
+    cellResults.delete(id);
+    clearedIds.push(id);
+  }
+  return clearedIds;
+}
+
 export function renderSimpleMarkdownHtml(md: string): string {
   const lines = normalizeNewlines(md).split('\n');
   const out: string[] = [];
-  let inList = false;
+  let listKind: 'ul' | 'ol' | null = null;
+  let inFence = false;
+  let fenceLang = '';
+  let fenceLines: string[] = [];
+
+  const closeList = () => {
+    if (listKind) {
+      out.push(`</${listKind}>`);
+      listKind = null;
+    }
+  };
+
+  const flushFence = () => {
+    const safeLang = fenceLang.replace(/[^A-Za-z0-9_+-]/g, '');
+    const langAttr = safeLang ? ` class="language-${safeLang}"` : '';
+    out.push(
+      `<pre class="tut-pg-cell__md-pre"><code${langAttr}>${escapeHtml(fenceLines.join('\n'))}</code></pre>`,
+    );
+    inFence = false;
+    fenceLang = '';
+    fenceLines = [];
+  };
+
+  const applyEmphasis = (str: string): string =>
+    str
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+  const isSafeMarkdownHref = (href: string): boolean =>
+    /^https?:\/\//i.test(href) ||
+    (href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/\\'));
 
   const formatInline = (text: string): string => {
-    let s = escapeHtml(text);
-    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    let s = escapeHtml(text.replace(/\u0000/g, ''));
+
+    // Protect inline code spans with placeholders BEFORE links, bold, and italic so `*` inside code is preserved
+    const codeSpans: string[] = [];
+    s = s.replace(/`([^`]+)`/g, (_match, inner: string) => {
+      const idx = codeSpans.push(`<code>${inner}</code>`) - 1;
+      return `\u0000CODE${idx}\u0000`;
+    });
+
+    // Safe Markdown link rendering: allow only https://, http://, or relative root paths starting with /
+    const linkSpans: string[] = [];
+    s = s.replace(
+      /\[([^\]]+)\]\(\s*([^()\s]*(?:\([^()]*\)[^()\s]*)*)\s*\)/g,
+      (_match, rawLabel: string, rawHref: string) => {
+        const href = rawHref.trim();
+        if (!href || !isSafeMarkdownHref(href)) {
+          return rawLabel;
+        }
+        const labelHtml = applyEmphasis(rawLabel);
+        const idx =
+          linkSpans.push(
+            `<a href="${href}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`,
+          ) - 1;
+        return `\u0000LINK${idx}\u0000`;
+      },
+    );
+
+    s = applyEmphasis(s);
+
+    // Restore protected links first, then inline code spans (code spans may appear inside link labels)
+    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_m, i: string) => linkSpans[Number(i)] ?? '');
+    s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codeSpans[Number(i)] ?? '');
     return s;
   };
 
   for (const rawLine of lines) {
     const line = rawLine.trimEnd();
-    if (!line.trim()) {
-      if (inList) {
-        out.push('</ul>');
-        inList = false;
+
+    if (inFence) {
+      if (/^[ \t]*```[ \t]*$/.test(line)) {
+        flushFence();
+      } else {
+        fenceLines.push(rawLine);
       }
       continue;
     }
+
+    const fenceOpen = line.match(/^[ \t]*```([A-Za-z0-9_+-]*)(?:\s.*)?$/);
+    if (fenceOpen) {
+      closeList();
+      inFence = true;
+      fenceLang = fenceOpen[1] || '';
+      fenceLines = [];
+      continue;
+    }
+
+    if (!line.trim()) {
+      closeList();
+      continue;
+    }
+
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
-      if (inList) {
-        out.push('</ul>');
-        inList = false;
-      }
+      closeList();
       const level = Math.min(6, heading[1].length + 2);
       out.push(`<h${level} class="tut-pg-cell__md-h">${formatInline(heading[2])}</h${level}>`);
       continue;
     }
+
     const bullet = line.match(/^[ \t]*[-*]\s+(.+)$/);
     if (bullet) {
-      if (!inList) {
+      if (listKind !== 'ul') {
+        closeList();
         out.push('<ul class="tut-pg-cell__md-list">');
-        inList = true;
+        listKind = 'ul';
       }
       out.push(`<li>${formatInline(bullet[1])}</li>`);
       continue;
     }
-    if (inList) {
-      out.push('</ul>');
-      inList = false;
+
+    const ordered = line.match(/^[ \t]*\d+\.\s+(.+)$/);
+    if (ordered) {
+      if (listKind !== 'ol') {
+        closeList();
+        out.push('<ol class="tut-pg-cell__md-list tut-pg-cell__md-list--ordered">');
+        listKind = 'ol';
+      }
+      out.push(`<li>${formatInline(ordered[1])}</li>`);
+      continue;
     }
+
+    closeList();
     out.push(`<p>${formatInline(line)}</p>`);
   }
-  if (inList) out.push('</ul>');
+
+  if (inFence) flushFence();
+  closeList();
   return out.join('') || '<p class="tut-platform-pg__muted">Empty markdown cell</p>';
 }
 
@@ -1710,6 +1809,25 @@ export function renderTerminalLineHtml(line: CliOutputLine): string {
   return `<div class="tut-pg-terminal__line tut-pg-terminal__line--${safeKind}">${body || '&nbsp;'}</div>`;
 }
 
+export function stripDuplicateTerminalEcho(
+  lines: readonly CliOutputLine[],
+  command: string,
+): CliOutputLine[] {
+  if (!Array.isArray(lines) || lines.length === 0) return [];
+  const trimmed = command.trim();
+  const first = lines[0];
+  if (
+    trimmed.length > 0 &&
+    first &&
+    String(first.ansiKind || '').toLowerCase() === 'cmd' &&
+    typeof first.text === 'string' &&
+    first.text.trim() === `$ ${trimmed}`
+  ) {
+    return lines.slice(1);
+  }
+  return [...lines];
+}
+
 export function extractTerminalStarterCommands(
   files: PlatformPlaygroundFile[],
   attrCommand: string,
@@ -1939,6 +2057,20 @@ function hydrateNotebookPlayground(
         ? Math.max(0, Math.min(cells.length - 1, runUpToIndex))
         : cells.length - 1;
 
+    // Clear stale outputs & execution counts on downstream cells (> targetEnd)
+    const clearedIds = pruneDownstreamNotebookResults(cells, cellResults, targetEnd);
+    for (const id of clearedIds) {
+      const el = cellContainers.get(id);
+      const countEl = cellGutters.get(id);
+      const outEl = cellOutputs.get(id);
+      el?.classList.remove('is-running', 'is-error');
+      if (countEl) countEl.textContent = '[ ]';
+      if (outEl) {
+        outEl.innerHTML = '';
+        outEl.hidden = true;
+      }
+    }
+
     for (let i = 0; i <= targetEnd; i++) {
       const c = cells[i];
       if (c.kind !== 'code') continue;
@@ -1970,9 +2102,13 @@ function hydrateNotebookPlayground(
         wasm.runPythonNotebookJson(JSON.stringify(payload)),
       );
 
+      const allowedIds = new Set(cells.slice(0, targetEnd + 1).map((c) => c.id));
+      cellResults.clear();
       if (Array.isArray(res.cells)) {
         for (const cr of res.cells) {
-          cellResults.set(cr.id, cr);
+          if (allowedIds.has(cr.id)) {
+            cellResults.set(cr.id, cr);
+          }
         }
       }
 
@@ -1990,14 +2126,21 @@ function hydrateNotebookPlayground(
             }
             if (!cr.ok || cr.error) {
               el?.classList.add('is-error');
+            } else {
+              el?.classList.remove('is-error');
             }
             if (outEl) {
               const html = renderNotebookCellResultHtml(cr);
               outEl.innerHTML = html;
               outEl.hidden = html.length === 0;
             }
-          } else if (countEl) {
-            countEl.textContent = '[ ]';
+          } else {
+            el?.classList.remove('is-error');
+            if (countEl) countEl.textContent = '[ ]';
+            if (outEl) {
+              outEl.innerHTML = '';
+              outEl.hidden = true;
+            }
           }
         }
       }
@@ -2022,6 +2165,14 @@ function hydrateNotebookPlayground(
     } catch (err: any) {
       for (const c of cells) {
         cellContainers.get(c.id)?.classList.remove('is-running');
+        if (c.kind === 'code') {
+          const countEl = cellGutters.get(c.id);
+          const prev = cellResults.get(c.id);
+          if (countEl) {
+            countEl.textContent =
+              prev && typeof prev.executionCount === 'number' ? `[${prev.executionCount}]` : '[ ]';
+          }
+        }
       }
       diagBanner.innerHTML = `<div class="tut-platform-pg__diag is-error">Failed to execute Python notebook: ${escapeHtml(err?.message || String(err))}</div>`;
       diagBanner.hidden = false;
@@ -2517,7 +2668,10 @@ function hydrateTerminalPlayground(
           promptEl.textContent = currentPrompt;
         }
         if (Array.isArray(res.lines) && res.lines.length > 0) {
-          appendLines(res.lines);
+          const outputLines = stripDuplicateTerminalEcho(res.lines, cmd);
+          if (outputLines.length > 0) {
+            appendLines(outputLines);
+          }
         }
         if (res.ok) {
           sessionHistory.push(cmd);

@@ -211,6 +211,96 @@ function normalizeHttpMethod(method: string): HttpMethod {
   return 'GET';
 }
 
+function isValidPersonaId(val: unknown): val is PersonaId {
+  return val === 'admin' || val === 'viewer' || val === 'developer' || val === 'anonymous';
+}
+
+function parseSharedRequest(
+  raw?: string
+): { method: HttpMethod; path: string } | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /^(GET|POST|PATCH|PUT|DELETE)\s+(\S+)$/i.exec(trimmed);
+  if (match) {
+    return {
+      method: normalizeHttpMethod(match[1]),
+      path: match[2].startsWith('/') ? match[2] : `/${match[2]}`,
+    };
+  }
+  if (trimmed.startsWith('/')) {
+    return { method: 'GET', path: trimmed };
+  }
+  return null;
+}
+
+export interface PreviewMutationEntry {
+  method: HttpMethod;
+  path: string;
+  body?: string;
+}
+
+function splitODataServicePath(
+  rawPath: string
+): { serviceBase: string; relativeUrl: string } | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return null;
+  // Standard CAP OData V4 path: /odata/v4/<service>/<entity-and-query>
+  const odataMatch = /^(\/odata\/v\d+\/[^/?#]+)\/(.+)$/i.exec(trimmed);
+  if (odataMatch) {
+    return { serviceBase: odataMatch[1], relativeUrl: odataMatch[2] };
+  }
+  // Custom @path service: /<serviceBase>/<entity-and-query>
+  const qIdx = trimmed.search(/[?#]/);
+  const pathOnly = qIdx >= 0 ? trimmed.slice(0, qIdx) : trimmed;
+  const suffix = qIdx >= 0 ? trimmed.slice(qIdx) : '';
+  const lastSlash = pathOnly.lastIndexOf('/');
+  if (lastSlash <= 0) return null;
+  return {
+    serviceBase: pathOnly.slice(0, lastSlash),
+    relativeUrl: pathOnly.slice(lastSlash + 1) + suffix,
+  };
+}
+
+function parseBatchSubBody(raw?: string): unknown {
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function enrichMutationBodyWithReturnedKey(
+  method: HttpMethod,
+  reqBody: string | undefined,
+  respJson: unknown
+): string | undefined {
+  if (method !== 'POST' || !reqBody || !respJson || typeof respJson !== 'object' || Array.isArray(respJson)) {
+    return method === 'DELETE' ? undefined : reqBody;
+  }
+  try {
+    const parsedReq = JSON.parse(reqBody) as Record<string, unknown>;
+    if (!parsedReq || typeof parsedReq !== 'object' || Array.isArray(parsedReq)) {
+      return reqBody;
+    }
+    const respRec = respJson as Record<string, unknown>;
+    let changed = false;
+    for (const keyName of ['ID', 'id']) {
+      if (parsedReq[keyName] === undefined && respRec[keyName] !== undefined) {
+        parsedReq[keyName] = respRec[keyName];
+        changed = true;
+      }
+    }
+    return changed ? JSON.stringify(parsedReq) : reqBody;
+  } catch {
+    return reqBody;
+  }
+}
+
+const MAX_TERMINAL_SESSION_HISTORY = 250;
+const MAX_PREVIEW_MUTATION_LOG = 100;
+
 export interface PlatformState {
   runtime: RuntimeMode;
   starterId: string;
@@ -228,7 +318,10 @@ export interface PlatformState {
   terminalMode: TerminalMode;
   terminalPrompt: string;
   terminalHistory: string[];
+  terminalSessionHistory: string[];
   terminalTranscript: TerminalTranscriptEntry[];
+
+  previewMutationLog: PreviewMutationEntry[];
 
   httpMethod: HttpMethod;
   httpPath: string;
@@ -301,6 +394,7 @@ export interface PlatformState {
     path: string;
     body?: string;
   }) => Promise<{ status: number; body: string; json?: unknown }>;
+  resetPreviewMutations: () => void;
 
   setHttpMethod: (method: HttpMethod) => void;
   setHttpPath: (path: string) => void;
@@ -360,7 +454,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     terminalMode: 'cap-repl',
     terminalPrompt: DEFAULT_REPL_PROMPT,
     terminalHistory: [],
+    terminalSessionHistory: [],
     terminalTranscript: [],
+
+    previewMutationLog: [],
 
     httpMethod: initialStarter.defaultRequest?.method ?? 'GET',
     httpPath: initialStarter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
@@ -412,6 +509,11 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
               ? 'cap-repl'
               : 'platform';
 
+          const parsedReq = parseSharedRequest(decoded.request);
+          const nextPersona: PersonaId = isValidPersonaId(decoded.persona)
+            ? decoded.persona
+            : 'admin';
+
           set({
             runtime: decoded.runtime,
             starterId: starter.id,
@@ -419,6 +521,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             files: decoded.files,
             openTabs: [active],
             activeFile: active,
+            persona: nextPersona,
             editorViewMode: openAsNotebook ? 'notebook' : 'code',
             notebookCells: openAsNotebook ? extractCellsFromFile(activeFileObj) : [],
             notebookResults: {},
@@ -427,11 +530,14 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             terminalPrompt:
               nextTerminalMode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
             terminalHistory: [],
+            terminalSessionHistory: [],
             terminalTranscript: [],
+            previewMutationLog: [],
             activeOutputTab: defaultOutputTabFor(decoded.runtime, decoded.mode),
-            httpMethod: starter.defaultRequest?.method ?? 'GET',
-            httpPath: starter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
+            httpMethod: parsedReq?.method ?? starter.defaultRequest?.method ?? 'GET',
+            httpPath: parsedReq?.path ?? starter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
             httpBody: starter.defaultRequest?.body ?? '{}',
+            cliCommand: decoded.command ?? starter.defaultCommand ?? 'btp list accounts/subaccount',
             toastMessage: 'Loaded shared workspace from link.',
           });
           await get().runActiveRuntime();
@@ -533,7 +639,9 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         terminalPrompt:
           nextTerminalMode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
         terminalHistory: [],
+        terminalSessionHistory: [],
         terminalTranscript: [],
+        previewMutationLog: [],
         httpMethod: starter.defaultRequest?.method ?? 'GET',
         httpPath: starter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
         httpBody: starter.defaultRequest?.body ?? '{}',
@@ -625,12 +733,12 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         if (name === s.activeFile && name.toLowerCase().endsWith('.ipynb')) {
           try {
             const parsed = parseIpynb(content);
-            return { files, notebookCells: parsed };
+            return { files, notebookCells: parsed, previewMutationLog: [] };
           } catch {
-            return { files };
+            return { files, previewMutationLog: [] };
           }
         }
-        return { files };
+        return { files, previewMutationLog: [] };
       });
       persist();
     },
@@ -655,6 +763,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         activeFile: name,
         editorViewMode: isNb ? 'notebook' : 'code',
         ...(isNb ? { notebookCells: extractCellsFromFile(nextFile), notebookResults: {} } : {}),
+        previewMutationLog: [],
         toastMessage: `Created ${name}`,
       }));
       persist();
@@ -671,6 +780,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         files: s.files.map((f) => (f.name === oldName ? { ...f, name: newName } : f)),
         openTabs: s.openTabs.map((t) => (t === oldName ? newName : t)),
         activeFile: s.activeFile === oldName ? newName : s.activeFile,
+        previewMutationLog: [],
       }));
       persist();
     },
@@ -693,6 +803,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           activeFile,
           editorViewMode: isNb ? 'notebook' : 'code',
           ...(isNb ? { notebookCells: extractCellsFromFile(activeObj), notebookResults: {} } : {}),
+          previewMutationLog: [],
           toastMessage: `Deleted ${name}`,
         };
       });
@@ -752,12 +863,21 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           persona: personaInfo,
         });
 
-        const nextResults: Record<string, NotebookCellResult> = { ...get().notebookResults };
+        const currentState = get();
+        // Drop stale downstream notebookResults for cells at index > idx so they render [ ]
+        const upToIds = new Set(currentState.notebookCells.slice(0, idx + 1).map((c) => c.id));
+        const nextResults: Record<string, NotebookCellResult> = {};
+        for (const [cellId, existingRes] of Object.entries(currentState.notebookResults)) {
+          if (upToIds.has(cellId)) {
+            nextResults[cellId] = existingRes;
+          }
+        }
         for (const cr of data.cells ?? []) {
-          nextResults[cr.id] = cr;
+          if (upToIds.has(cr.id)) {
+            nextResults[cr.id] = cr;
+          }
         }
 
-        const currentState = get();
         const activeIsIpynb = currentState.activeFile.toLowerCase().endsWith('.ipynb');
         const updatedFiles = activeIsIpynb
           ? currentState.files.map((f) =>
@@ -791,22 +911,29 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         persist();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        set((st) => ({
-          busyAction: null,
-          runningCellId: null,
-          notebookResults: {
-            ...st.notebookResults,
-            [targetCell.id]: {
-              id: targetCell.id,
-              kind: targetCell.kind,
-              ok: false,
-              stdout: [],
-              error: msg,
-              fuelUsed: 0,
-            },
-          },
-          consoleLogs: [{ level: 'error', text: msg }],
-        }));
+        set((st) => {
+          const upToIds = new Set(st.notebookCells.slice(0, idx + 1).map((c) => c.id));
+          const prunedResults: Record<string, NotebookCellResult> = {};
+          for (const [cellId, existingRes] of Object.entries(st.notebookResults)) {
+            if (upToIds.has(cellId)) {
+              prunedResults[cellId] = existingRes;
+            }
+          }
+          prunedResults[targetCell.id] = {
+            id: targetCell.id,
+            kind: targetCell.kind,
+            ok: false,
+            stdout: [],
+            error: msg,
+            fuelUsed: 0,
+          };
+          return {
+            busyAction: null,
+            runningCellId: null,
+            notebookResults: prunedResults,
+            consoleLogs: [{ level: 'error', text: msg }],
+          };
+        });
       }
     },
 
@@ -972,7 +1099,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         if (s.terminalMode === 'cap-repl') {
           const { elapsedMs, data } = await platformClient.runCapRepl({
             files: s.files,
-            history: s.terminalHistory,
+            history: s.terminalSessionHistory,
             line: cmd,
             persona: personaInfo,
           });
@@ -1010,7 +1137,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             busyAction: null,
             elapsedMs,
             fuelUsed: data.fuelUsed ?? st.fuelUsed,
-            terminalHistory: data.ok ? [...st.terminalHistory.slice(-49), cmd] : st.terminalHistory,
+            terminalHistory: [...st.terminalHistory.slice(-(MAX_TERMINAL_SESSION_HISTORY - 1)), cmd],
+            terminalSessionHistory: data.ok
+              ? [...st.terminalSessionHistory.slice(-(MAX_TERMINAL_SESSION_HISTORY - 1)), cmd]
+              : st.terminalSessionHistory,
             terminalTranscript: [
               ...st.terminalTranscript,
               { command: cmd, prompt: promptUsed, lines: outLines },
@@ -1023,7 +1153,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         // Platform CLI stateful session
         const { elapsedMs, data } = await platformClient.runPlatformCliSession({
           files: s.files,
-          history: s.terminalHistory,
+          history: s.terminalSessionHistory,
           command: cmd,
           persona: personaInfo,
         });
@@ -1059,7 +1189,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           elapsedMs,
           terminalPrompt: nextPrompt,
           cliCommand: cmd,
-          terminalHistory: data.ok ? [...st.terminalHistory.slice(-49), cmd] : st.terminalHistory,
+          terminalHistory: [...st.terminalHistory.slice(-(MAX_TERMINAL_SESSION_HISTORY - 1)), cmd],
+          terminalSessionHistory: data.ok
+            ? [...st.terminalSessionHistory.slice(-(MAX_TERMINAL_SESSION_HISTORY - 1)), cmd]
+            : st.terminalSessionHistory,
           cliHistory:
             st.cliHistory[st.cliHistory.length - 1] !== cmd
               ? [...st.cliHistory.slice(-19), cmd]
@@ -1074,6 +1207,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         const msg = err instanceof Error ? err.message : String(err);
         set((st) => ({
           busyAction: null,
+          terminalHistory: [...st.terminalHistory.slice(-(MAX_TERMINAL_SESSION_HISTORY - 1)), cmd],
           terminalTranscript: [
             ...st.terminalTranscript,
             {
@@ -1110,7 +1244,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       try {
         const { data } = await platformClient.runPlatformCliSession({
           files: s.files,
-          history: s.terminalHistory,
+          history: s.terminalSessionHistory,
           command: '',
           completePrefix: prefix,
           persona: PERSONAS[s.persona],
@@ -1132,6 +1266,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       const mode = get().terminalMode;
       set({
         terminalHistory: [],
+        terminalSessionHistory: [],
         terminalTranscript: [],
         terminalPrompt: mode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
         toastMessage: 'Terminal session reset.',
@@ -1199,6 +1334,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
               openTabs,
               activeFile: data.cdsFileName,
               editorViewMode: 'code',
+              previewMutationLog: [],
               diagnostics: data.diagnostics ?? [],
               toastMessage: `Imported ${data.entities.length} entities into ${data.cdsFileName}.`,
             };
@@ -1312,9 +1448,144 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
 
     /* ─── Direct OData Helper for Ui5LivePreview (never overwrites editor state) ─── */
 
+    resetPreviewMutations: () => {
+      set({ previewMutationLog: [] });
+    },
+
     runPreviewODataRequest: async (req) => {
       const s = get();
       const method = normalizeHttpMethod(req.method);
+      const isMutation =
+        method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE';
+      const isSpecialEndpoint = /\/\$(metadata|batch)([?#]|$)/i.test(req.path);
+      const splitTarget = !isSpecialEndpoint ? splitODataServicePath(req.path) : null;
+
+      const populateCsnIfMissing = (data: {
+        ok: boolean;
+        csn?: unknown;
+        ddl?: { sqlite: string; hana: string };
+        edmx?: string;
+        diagnostics?: PlatformDiagnostic[];
+        entities?: string[];
+      }) => {
+        if (!get().cdsCompile && (data.csn || data.ddl || data.edmx)) {
+          set({
+            cdsCompile: {
+              ok: data.ok,
+              csn: data.csn ?? {},
+              ddl: data.ddl ?? { sqlite: '', hana: '' },
+              edmx: data.edmx ?? '',
+              diagnostics: data.diagnostics ?? [],
+              entities: data.entities ?? [],
+              services: [],
+            },
+          });
+        }
+      };
+
+      const recordMutation = (respJson: unknown) => {
+        const storedBody = enrichMutationBodyWithReturnedKey(method, req.body, respJson);
+        set((st) => ({
+          previewMutationLog: [
+            ...st.previewMutationLog.slice(-(MAX_PREVIEW_MUTATION_LOG - 1)),
+            {
+              method,
+              path: req.path,
+              ...(storedBody !== undefined ? { body: storedBody } : {}),
+            },
+          ],
+        }));
+      };
+
+      // Replay prior successful CRUD mutations against the same CapDatabase via OData V4 JSON $batch
+      if (s.previewMutationLog.length > 0 && splitTarget) {
+        const priorForService = s.previewMutationLog
+          .map((m) => ({ entry: m, split: splitODataServicePath(m.path) }))
+          .filter(
+            (item): item is { entry: PreviewMutationEntry; split: { serviceBase: string; relativeUrl: string } } =>
+              Boolean(item.split && item.split.serviceBase === splitTarget.serviceBase)
+          );
+
+        if (priorForService.length > 0) {
+          const batchRequests = [
+            ...priorForService.map((item, idx) => ({
+              id: String(idx + 1),
+              method: item.entry.method,
+              url: item.split.relativeUrl,
+              ...(item.entry.method !== 'GET' &&
+              item.entry.method !== 'DELETE' &&
+              item.entry.body !== undefined
+                ? { body: parseBatchSubBody(item.entry.body) }
+                : {}),
+            })),
+            {
+              id: String(priorForService.length + 1),
+              method,
+              url: splitTarget.relativeUrl,
+              ...(method !== 'GET' && method !== 'DELETE' && req.body !== undefined
+                ? { body: parseBatchSubBody(req.body) }
+                : {}),
+            },
+          ];
+
+          const { data: batchData } = await platformClient.runCap({
+            files: s.files,
+            request: {
+              method: 'POST',
+              path: `${splitTarget.serviceBase}/$batch`,
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ requests: batchRequests }),
+            },
+            persona: PERSONAS[s.persona],
+          });
+
+          populateCsnIfMissing(batchData);
+
+          const batchResp = batchData.response;
+          let parsedBatch: { responses?: Array<{ id?: string; status?: number; body?: unknown }> } | null = null;
+          if (batchResp?.json && typeof batchResp.json === 'object') {
+            parsedBatch = batchResp.json as { responses?: Array<{ id?: string; status?: number; body?: unknown }> };
+          } else if (batchResp?.body) {
+            try {
+              parsedBatch = JSON.parse(batchResp.body) as {
+                responses?: Array<{ id?: string; status?: number; body?: unknown }>;
+              };
+            } catch {
+              parsedBatch = null;
+            }
+          }
+
+          if (
+            batchResp &&
+            batchResp.status >= 200 &&
+            batchResp.status < 300 &&
+            Array.isArray(parsedBatch?.responses) &&
+            parsedBatch.responses.length > 0
+          ) {
+            const lastSub = parsedBatch.responses[parsedBatch.responses.length - 1];
+            const subStatus = typeof lastSub.status === 'number' ? lastSub.status : 200;
+            const subBodyVal = lastSub.body;
+            const subBodyStr =
+              typeof subBodyVal === 'string'
+                ? subBodyVal
+                : subBodyVal !== undefined && subBodyVal !== null
+                ? JSON.stringify(subBodyVal)
+                : '';
+            const subJson = typeof subBodyVal === 'string' ? undefined : subBodyVal;
+
+            if (isMutation && subStatus >= 200 && subStatus < 400) {
+              recordMutation(subJson);
+            }
+
+            return {
+              status: subStatus,
+              body: subBodyStr,
+              json: subJson,
+            };
+          }
+        }
+      }
+
       const { data } = await platformClient.runCap({
         files: s.files,
         request: {
@@ -1325,24 +1596,16 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         persona: PERSONAS[s.persona],
       });
 
-      // Populate compiled CSN metadata if not yet populated, without touching editor or active tab
-      if (!get().cdsCompile && (data.csn || data.ddl || data.edmx)) {
-        set({
-          cdsCompile: {
-            ok: data.ok,
-            csn: data.csn ?? {},
-            ddl: data.ddl ?? { sqlite: '', hana: '' },
-            edmx: data.edmx ?? '',
-            diagnostics: data.diagnostics ?? [],
-            entities: data.entities ?? [],
-            services: [],
-          },
-        });
-      }
+      populateCsnIfMissing(data);
 
       const resp = data.response;
+      const status = resp?.status ?? (data.ok ? 200 : 500);
+      if (isMutation && !isSpecialEndpoint && status >= 200 && status < 400) {
+        recordMutation(resp?.json);
+      }
+
       return {
-        status: resp?.status ?? (data.ok ? 200 : 500),
+        status,
         body:
           resp?.body ??
           (resp?.json !== undefined
@@ -1617,6 +1880,9 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         ...(derivedMode ? { mode: derivedMode } : {}),
         active: s.activeFile,
         title: s.workspaceTitle,
+        request: `${s.httpMethod} ${s.httpPath}`,
+        command: s.cliCommand,
+        persona: s.persona,
         baseUrl,
       });
       if (typeof window !== 'undefined') {

@@ -1,6 +1,7 @@
 import type { PlaygroundMode, RuntimeMode, SourceFile } from '../types/platform';
 
 export const MAX_SAFE_SHARE_URL_LEN = 8000;
+export const MAX_DECOMPRESSED_SHARE_BYTES = 1024 * 1024; // 1 MiB decompression bomb cap
 
 export interface SharedWorkspacePayload {
   v: 1;
@@ -8,7 +9,49 @@ export interface SharedWorkspacePayload {
   mode?: PlaygroundMode;
   title?: string;
   active?: string;
+  request?: string;
+  command?: string;
+  persona?: string;
   files: SourceFile[];
+}
+
+export type ShareableWorkspacePayload = SharedWorkspacePayload;
+
+async function readStreamWithByteCap(
+  readable: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel('Decompressed share payload exceeded 1 MiB safety cap');
+        } catch {
+          // Ignore cancel errors on closed/aborted stream
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
 export interface ShareHashResult {
@@ -60,6 +103,9 @@ export async function encodeWorkspaceToHash(
     mode?: PlaygroundMode;
     active?: string;
     title?: string;
+    request?: string;
+    command?: string;
+    persona?: string;
     forceUncompressed?: boolean;
   }
 ): Promise<string> {
@@ -69,6 +115,9 @@ export async function encodeWorkspaceToHash(
     ...(options?.mode ? { mode: options.mode } : {}),
     ...(options?.title ? { title: options.title } : {}),
     ...(options?.active ? { active: options.active } : {}),
+    ...(options?.request ? { request: options.request } : {}),
+    ...(options?.command ? { command: options.command } : {}),
+    ...(options?.persona ? { persona: options.persona } : {}),
     files,
   };
   const rawBytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -76,8 +125,8 @@ export async function encodeWorkspaceToHash(
   if (!options?.forceUncompressed && typeof CompressionStream === 'function') {
     const cs = new CompressionStream('deflate-raw');
     const writer = cs.writable.getWriter();
-    void writer.write(rawBytes as unknown as BufferSource);
-    void writer.close();
+    void writer.write(rawBytes as unknown as BufferSource).catch(() => {});
+    void writer.close().catch(() => {});
     const compressed = new Uint8Array(await new Response(cs.readable).arrayBuffer());
     return `ws=z.${bytesToBase64Url(compressed)}`;
   }
@@ -92,6 +141,9 @@ export async function encodeWorkspaceToShareUrl(
     mode?: PlaygroundMode;
     active?: string;
     title?: string;
+    request?: string;
+    command?: string;
+    persona?: string;
     baseUrl?: string;
   }
 ): Promise<ShareHashResult> {
@@ -118,6 +170,9 @@ export async function decodeWorkspaceFromHash(
   files: SourceFile[];
   active?: string;
   title?: string;
+  request?: string;
+  command?: string;
+  persona?: string;
 } | null> {
   const clean = hash.replace(/^#/, '');
   const params = new URLSearchParams(clean);
@@ -130,11 +185,16 @@ export async function decodeWorkspaceFromHash(
       const compressed = base64UrlToBytes(token.slice(2));
       const ds = new DecompressionStream('deflate-raw');
       const writer = ds.writable.getWriter();
-      void writer.write(compressed as unknown as BufferSource);
-      void writer.close();
-      jsonBytes = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+      void writer.write(compressed as unknown as BufferSource).catch(() => {});
+      void writer.close().catch(() => {});
+      const decompressed = await readStreamWithByteCap(ds.readable, MAX_DECOMPRESSED_SHARE_BYTES);
+      if (!decompressed) return null;
+      jsonBytes = decompressed;
     } else if (token.startsWith('u.')) {
       jsonBytes = base64UrlToBytes(token.slice(2));
+      if (jsonBytes.byteLength > MAX_DECOMPRESSED_SHARE_BYTES) {
+        return null;
+      }
     } else {
       return null;
     }
@@ -158,6 +218,18 @@ export async function decodeWorkspaceFromHash(
         : inferRuntimeFromFiles(validFiles);
 
     const validMode = isValidPlaygroundMode(parsed.mode) ? parsed.mode : undefined;
+    const validRequest =
+      typeof parsed.request === 'string' && parsed.request.trim().length > 0
+        ? parsed.request.trim()
+        : undefined;
+    const validCommand =
+      typeof parsed.command === 'string' && parsed.command.trim().length > 0
+        ? parsed.command.trim()
+        : undefined;
+    const validPersona =
+      typeof parsed.persona === 'string' && parsed.persona.trim().length > 0
+        ? parsed.persona.trim()
+        : undefined;
 
     return {
       runtime: validRuntime,
@@ -165,6 +237,9 @@ export async function decodeWorkspaceFromHash(
       files: validFiles,
       active: parsed.active,
       title: parsed.title,
+      ...(validRequest ? { request: validRequest } : {}),
+      ...(validCommand ? { command: validCommand } : {}),
+      ...(validPersona ? { persona: validPersona } : {}),
     };
   } catch {
     return null;

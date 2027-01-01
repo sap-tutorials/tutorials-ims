@@ -165,6 +165,32 @@ function buildPersonaContext(persona: PersonaInfo) {
   };
 }
 
+export function buildEventMeshPipelinePayload(params: {
+  files: SourceFile[];
+  topic: string;
+  eventType: string;
+  data: unknown;
+  queryAfter?: string;
+  persona: PersonaInfo;
+  maxFuel?: number;
+}) {
+  return {
+    files: params.files,
+    event: {
+      topic: params.topic,
+      type: params.eventType,
+      eventType: params.eventType,
+      data: params.data,
+    },
+    ...(params.queryAfter ? { queryAfter: params.queryAfter } : {}),
+    persona: params.persona,
+    roles: params.persona.roles,
+    user: params.persona.user,
+    context: buildPersonaContext(params.persona),
+    maxFuel: params.maxFuel ?? 350_000,
+  };
+}
+
 export const platformClient = {
   runCap: (params: {
     files: SourceFile[];
@@ -335,16 +361,8 @@ export const platformClient = {
     persona: PersonaInfo;
     maxFuel?: number;
   }) =>
-    call<EventMeshPipelineResult>('runEventMeshPipeline', {
-      files: params.files,
-      topic: params.topic,
-      eventType: params.eventType,
-      data: params.data,
-      ...(params.queryAfter ? { queryAfter: params.queryAfter } : {}),
-      persona: params.persona,
-      roles: params.persona.roles,
-      user: params.persona.user,
-      context: buildPersonaContext(params.persona),
-      maxFuel: params.maxFuel ?? 350_000,
-    }),
+    call<EventMeshPipelineResult>(
+      'runEventMeshPipeline',
+      buildEventMeshPipelinePayload(params)
+    ),
 };

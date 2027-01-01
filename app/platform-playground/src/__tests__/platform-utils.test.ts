@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PERSONAS,
   RUNTIME_META,
@@ -7,13 +7,16 @@ import {
   getStarterForRuntime,
 } from '../data/starters';
 import { parseIpynb } from '../lib/ipynb';
+import { buildEventMeshPipelinePayload, platformClient } from '../lib/platform-client';
 import {
+  MAX_DECOMPRESSED_SHARE_BYTES,
   decodeWorkspaceFromHash,
   encodeWorkspaceToHash,
   encodeWorkspaceToShareUrl,
   inferRuntimeFromFiles,
 } from '../lib/share-hash';
 import { buildProjectZipBytes } from '../lib/zip-export';
+import { usePlatformStore } from '../store/usePlatformStore';
 import type { RuntimeMode } from '../types/platform';
 
 describe('Share Hash Deep-Link Encoder & Decoder (#ws=z / #ws=u)', () => {
@@ -104,6 +107,59 @@ describe('Share Hash Deep-Link Encoder & Decoder (#ws=z / #ws=u)', () => {
     expect(await decodeWorkspaceFromHash('')).toBeNull();
     expect(await decodeWorkspaceFromHash('#ws=z.invalid!!!')).toBeNull();
     expect(await decodeWorkspaceFromHash('#foo=bar')).toBeNull();
+  });
+
+  it('preserves request, command, persona, and mode across compressed and uncompressed share hashes', async () => {
+    const starter = getStarterForRuntime('cap');
+    const hash = await encodeWorkspaceToHash(starter.files, {
+      runtime: 'cap',
+      mode: 'repl',
+      active: 'srv/cat-service.js',
+      title: 'Shared Bookshop',
+      request: 'POST /odata/v4/catalog/submitOrder',
+      command: 'cf apps',
+      persona: 'developer',
+    });
+
+    const decoded = await decodeWorkspaceFromHash(`#${hash}`);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.runtime).toBe('cap');
+    expect(decoded?.mode).toBe('repl');
+    expect(decoded?.request).toBe('POST /odata/v4/catalog/submitOrder');
+    expect(decoded?.command).toBe('cf apps');
+    expect(decoded?.persona).toBe('developer');
+
+    const rawHash = await encodeWorkspaceToHash(starter.files, {
+      runtime: 'platform',
+      mode: 'terminal',
+      request: 'GET /odata/v4/catalog/Books',
+      command: 'btp list accounts/subaccount',
+      persona: 'viewer',
+      forceUncompressed: true,
+    });
+    const rawDecoded = await decodeWorkspaceFromHash(`#${rawHash}`);
+    expect(rawDecoded?.request).toBe('GET /odata/v4/catalog/Books');
+    expect(rawDecoded?.command).toBe('btp list accounts/subaccount');
+    expect(rawDecoded?.persona).toBe('viewer');
+    expect(rawDecoded?.mode).toBe('terminal');
+  });
+
+  it('rejects oversized decompressed share payloads exceeding 1 MiB (zip-bomb defense)', async () => {
+    expect(MAX_DECOMPRESSED_SHARE_BYTES).toBe(1024 * 1024);
+    // Highly compressible >1 MiB payload compresses into a small #ws=z. token
+    const oversizedFiles = [
+      { name: 'bomb.txt', content: 'A'.repeat(MAX_DECOMPRESSED_SHARE_BYTES + 65_536) },
+    ];
+    const compressedBomb = await encodeWorkspaceToHash(oversizedFiles, {
+      runtime: 'cap',
+    });
+    expect(await decodeWorkspaceFromHash(`#${compressedBomb}`)).toBeNull();
+
+    const uncompressedOversized = await encodeWorkspaceToHash(oversizedFiles, {
+      runtime: 'cap',
+      forceUncompressed: true,
+    });
+    expect(await decodeWorkspaceFromHash(`#${uncompressedOversized}`)).toBeNull();
   });
 
   it('infers all 4 runtime modes from file extensions including .ipynb', () => {
@@ -302,5 +358,236 @@ describe('Starter Templates (all 11 starters) & SAP Business AI Platform Naming 
       expect(persona.label).not.toMatch(/\bBTP\b/);
       expect(persona.description).not.toMatch(/\bBTP\b/);
     }
+  });
+});
+
+describe('platform-client & usePlatformStore P0/P1/P2 behavior', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('builds nested { event: { topic, type, data } } payload for runEventMeshPipeline', () => {
+    const payload = buildEventMeshPipelinePayload({
+      files: [{ name: 'event_grounding.py', content: 'print("ok")' }],
+      topic: 'sap/s4/salesorder/created/v1',
+      eventType: 'sap.s4.beh.salesorder.v1.SalesOrder.Created.v1',
+      data: { orderId: 'SO-1001', amount: 420 },
+      queryAfter: 'latest sales order',
+      persona: PERSONAS.developer,
+    });
+
+    expect(payload.event).toEqual({
+      topic: 'sap/s4/salesorder/created/v1',
+      type: 'sap.s4.beh.salesorder.v1.SalesOrder.Created.v1',
+      eventType: 'sap.s4.beh.salesorder.v1.SalesOrder.Created.v1',
+      data: { orderId: 'SO-1001', amount: 420 },
+    });
+    expect(payload.queryAfter).toBe('latest sales order');
+    expect(payload.context).toEqual({
+      user: PERSONAS.developer.user,
+      roles: PERSONAS.developer.roles,
+      scopes: PERSONAS.developer.scopes,
+    });
+    expect((payload as Record<string, unknown>).topic).toBeUndefined();
+  });
+
+  it('separates terminalHistory (all typed recall) from terminalSessionHistory (successful WASM replay)', async () => {
+    const cliSpy = vi
+      .spyOn(platformClient, 'runPlatformCliSession')
+      .mockResolvedValueOnce({
+        elapsedMs: 2,
+        data: {
+          ok: true,
+          cwd: '/workspace',
+          prompt: 'developer@sap-platform:~/workspace $',
+          lines: [{ text: 'ok', ansiKind: 'success' }],
+          topology: {},
+          vcapServices: {},
+          vcapApplication: {},
+          events: [],
+          auditLog: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        elapsedMs: 2,
+        data: {
+          ok: false,
+          cwd: '/workspace',
+          prompt: 'developer@sap-platform:~/workspace $',
+          lines: [{ text: 'unknown command', ansiKind: 'error' }],
+          topology: {},
+          vcapServices: {},
+          vcapApplication: {},
+          events: [],
+          auditLog: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        elapsedMs: 2,
+        data: {
+          ok: true,
+          cwd: '/workspace',
+          prompt: 'developer@sap-platform:~/workspace $',
+          lines: [{ text: 'services listed', ansiKind: 'info' }],
+          topology: {},
+          vcapServices: {},
+          vcapApplication: {},
+          events: [],
+          auditLog: [],
+        },
+      });
+
+    usePlatformStore.setState({
+      terminalMode: 'platform',
+      terminalHistory: [],
+      terminalSessionHistory: [],
+      terminalTranscript: [],
+    });
+
+    await usePlatformStore.getState().executeTerminalCommand('cf apps');
+    await usePlatformStore.getState().executeTerminalCommand('cf invalid-cmd');
+    await usePlatformStore.getState().executeTerminalCommand('cf services');
+
+    // Recall history keeps ALL typed commands including the failed one
+    expect(usePlatformStore.getState().terminalHistory).toEqual([
+      'cf apps',
+      'cf invalid-cmd',
+      'cf services',
+    ]);
+    // Replay history only keeps successful commands
+    expect(usePlatformStore.getState().terminalSessionHistory).toEqual([
+      'cf apps',
+      'cf services',
+    ]);
+    // 3rd call replayed ONLY successful commands (excluding 'cf invalid-cmd')
+    expect(cliSpy.mock.calls[2][0].history).toEqual(['cf apps']);
+  });
+
+  it('drops stale downstream notebookResults for cells at index > idx when running cell idx', async () => {
+    vi.spyOn(platformClient, 'runPythonNotebook').mockResolvedValueOnce({
+      elapsedMs: 5,
+      data: {
+        ok: true,
+        totalFuelUsed: 500,
+        diagnostics: [],
+        cells: [
+          {
+            id: 'cell-1',
+            kind: 'code',
+            executionCount: 1,
+            ok: true,
+            stdout: ['x = 99'],
+            fuelUsed: 500,
+          },
+        ],
+      },
+    });
+
+    usePlatformStore.setState({
+      activeFile: 'demo.py',
+      files: [{ name: 'demo.py', content: '' }],
+      notebookCells: [
+        { id: 'cell-1', kind: 'code', source: 'x = 99' },
+        { id: 'cell-2', kind: 'code', source: 'print(x)' },
+        { id: 'cell-3', kind: 'code', source: 'print(x + 1)' },
+      ],
+      notebookResults: {
+        'cell-1': { id: 'cell-1', kind: 'code', executionCount: 1, ok: true, stdout: ['old'], fuelUsed: 10 },
+        'cell-2': { id: 'cell-2', kind: 'code', executionCount: 2, ok: true, stdout: ['stale-2'], fuelUsed: 10 },
+        'cell-3': { id: 'cell-3', kind: 'code', executionCount: 3, ok: true, stdout: ['stale-3'], fuelUsed: 10 },
+      },
+    });
+
+    await usePlatformStore.getState().runNotebookCell(0);
+
+    const results = usePlatformStore.getState().notebookResults;
+    expect(results['cell-1']?.stdout).toEqual(['x = 99']);
+    expect(results['cell-2']).toBeUndefined();
+    expect(results['cell-3']).toBeUndefined();
+  });
+
+  it('persists Ui5LivePreview CRUD mutations via OData V4 $batch replay and resets on file edits', async () => {
+    const runCapSpy = vi
+      .spyOn(platformClient, 'runCap')
+      .mockResolvedValueOnce({
+        elapsedMs: 3,
+        data: {
+          ok: true,
+          console: [],
+          diagnostics: [],
+          entities: ['Books'],
+          fuelUsed: 10,
+          response: {
+            status: 201,
+            headers: {},
+            body: JSON.stringify({ ID: 300, title: 'Clean Core' }),
+            json: { ID: 300, title: 'Clean Core' },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        elapsedMs: 4,
+        data: {
+          ok: true,
+          console: [],
+          diagnostics: [],
+          entities: ['Books'],
+          fuelUsed: 20,
+          response: {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({
+              responses: [
+                { id: '1', status: 201, body: { ID: 300, title: 'Clean Core' } },
+                {
+                  id: '2',
+                  status: 200,
+                  body: { value: [{ ID: 201, title: 'Wuthering Heights' }, { ID: 300, title: 'Clean Core' }] },
+                },
+              ],
+            }),
+            json: {
+              responses: [
+                { id: '1', status: 201, body: { ID: 300, title: 'Clean Core' } },
+                {
+                  id: '2',
+                  status: 200,
+                  body: { value: [{ ID: 201, title: 'Wuthering Heights' }, { ID: 300, title: 'Clean Core' }] },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+    usePlatformStore.setState({
+      previewMutationLog: [],
+      files: [{ name: 'db/schema.cds', content: 'entity Books { key ID: Integer; title: String; }' }],
+    });
+
+    const postRes = await usePlatformStore.getState().runPreviewODataRequest({
+      method: 'POST',
+      path: '/odata/v4/catalog/Books',
+      body: JSON.stringify({ ID: 300, title: 'Clean Core' }),
+    });
+    expect(postRes.status).toBe(201);
+    expect(usePlatformStore.getState().previewMutationLog).toHaveLength(1);
+
+    const getRes = await usePlatformStore.getState().runPreviewODataRequest({
+      method: 'GET',
+      path: '/odata/v4/catalog/Books',
+    });
+    expect(getRes.status).toBe(200);
+    expect(getRes.json).toEqual({
+      value: [
+        { ID: 201, title: 'Wuthering Heights' },
+        { ID: 300, title: 'Clean Core' },
+      ],
+    });
+    expect(runCapSpy.mock.calls[1][0].request.path).toBe('/odata/v4/catalog/$batch');
+
+    // Editing any workspace file resets the mutation replay log
+    usePlatformStore.getState().updateFileContent('db/schema.cds', 'entity Books { key ID: Integer; }');
+    expect(usePlatformStore.getState().previewMutationLog).toEqual([]);
   });
 });
