@@ -34,7 +34,13 @@ vi.mock('../../srv/lib/github-app-token.js', async (importOriginal) => {
 });
 import { getInstallationToken, _resetForTests as _resetGithubAppToken } from '../../srv/lib/github-app-token.js';
 
-import { scheduleRebuild, _resetForTests, invalidateDispatchTokenCache } from '../../srv/lib/rebuild-trigger.js';
+import {
+  scheduleRebuild,
+  flushPendingRebuild,
+  cancelPendingRebuild,
+  _resetForTests,
+  invalidateDispatchTokenCache,
+} from '../../srv/lib/rebuild-trigger.js';
 
 describe('scheduleRebuild — opts-based signature (#429)', () => {
   let captured;
@@ -265,5 +271,40 @@ describe('scheduleRebuild — GitHub App token (#1154)', () => {
       'ghs_appdispatch'
     );
     delete process.env.USE_GITHUB_APP;
+  });
+});
+
+describe('flushPendingRebuild / cancelPendingRebuild', () => {
+  it('flushPendingRebuild dispatches immediately without waiting for debounce and does not double-fire', async () => {
+    const dispatch = vi.fn(async () => ({ status: 204 }));
+    _resetForTests({ dispatchFn: dispatch, debounceMs: 60_000, token: 'tok-flush' });
+
+    await scheduleRebuild('admin-curate', { mode: 'catalog-only' });
+    const res = await flushPendingRebuild();
+
+    expect(res).toEqual({
+      dispatched: true,
+      mode: 'catalog-only',
+      environment: 'dev',
+      status: 204,
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+
+    // Second flush is a no-op.
+    const second = await flushPendingRebuild();
+    expect(second).toEqual({ dispatched: false, skipped: true, reason: 'no-pending' });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancelPendingRebuild clears the pending timer so nothing dispatches', async () => {
+    const dispatch = vi.fn(async () => ({ status: 204 }));
+    _resetForTests({ dispatchFn: dispatch, debounceMs: 10, token: 'tok-cancel' });
+
+    await scheduleRebuild('admin-curate', { mode: 'catalog-only' });
+    expect(cancelPendingRebuild()).toEqual({ cancelled: true });
+    expect(cancelPendingRebuild()).toEqual({ cancelled: false });
+
+    await new Promise(r => setTimeout(r, 30));
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

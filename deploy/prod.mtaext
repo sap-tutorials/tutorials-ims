@@ -63,6 +63,9 @@ modules:
 
   - name: tutorials-srv-qa
     properties:
+      # GitHub App runtime path (#1154): mirror tutorials-srv so srv-qa does not
+      # fall back to the legacy GITHUB_DISPATCH_TOKEN PAT.
+      USE_GITHUB_APP: 'true'
       # Rust CAP data-plane edge accelerator + Redis 6 Cluster Mode rate limiting (#3535).
       CAP_EDGE_RS_BYPASS: "false"
       CAP_EDGE_DISABLE_REDIS_RATE_LIMIT: "false"
