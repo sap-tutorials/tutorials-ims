@@ -43,6 +43,19 @@ export const PLAYGROUND_RUNTIMES: readonly PlaygroundRuntime[] = [
 
 const VALID_RUNTIMES = new Set<string>(PLAYGROUND_RUNTIMES);
 
+export type PlaygroundMode = 'standard' | 'notebook' | 'terminal' | 'repl';
+
+export const PLAYGROUND_MODES: readonly PlaygroundMode[] = [
+  'standard',
+  'notebook',
+  'terminal',
+  'repl',
+] as const;
+
+const VALID_MODES = new Set<string>(PLAYGROUND_MODES);
+
+const PERCENT_CELL_RE = /^[ \t]*# %%(?:[ \t]|$)/gm;
+
 export interface PlaygroundFileEntry {
   name: string;
   lang: string;
@@ -130,8 +143,12 @@ export function extractPlaygroundFiles(
         }
       } else if (rawLang === 'js' || rawLang === 'javascript' || rawLang === 'mjs' || rawLang === 'cjs') {
         name = pickUniqueName('srv/service.js', `srv/service_${idx}.js`, usedNames);
+      } else if (rawLang === 'ipynb' || rawLang === 'notebook') {
+        name = pickUniqueName('notebook.ipynb', `notebook_${idx}.ipynb`, usedNames);
       } else if (rawLang === 'py' || rawLang === 'python') {
         name = pickUniqueName('main.py', `script_${idx}.py`, usedNames);
+      } else if (rawLang === 'md' || rawLang === 'markdown') {
+        name = pickUniqueName('notes.md', `notes_${idx}.md`, usedNames);
       } else if (rawLang === 'yaml' || rawLang === 'yml') {
         name = pickUniqueName('mta.yaml', `config_${idx}.yaml`, usedNames);
       } else if (rawLang === 'json') {
@@ -165,6 +182,7 @@ export function extractPlaygroundFiles(
 export function detectPlaygroundRuntime(
   files: PlaygroundFileEntry[],
   explicitRuntime?: string,
+  explicitMode?: PlaygroundMode,
 ): PlaygroundRuntime {
   const explicit = (explicitRuntime || '').trim().toLowerCase();
   if (VALID_RUNTIMES.has(explicit)) {
@@ -180,6 +198,10 @@ export function detectPlaygroundRuntime(
     const lowName = (f.name || '').toLowerCase();
     const base = baseNameLower(f.name || '');
     const lang = (f.lang || '').toLowerCase();
+
+    if (lang === 'md' || lang === 'markdown' || lowName.endsWith('.md')) {
+      continue;
+    }
 
     const isAbapFile =
       lang === 'abap' ||
@@ -205,7 +227,13 @@ export function detectPlaygroundRuntime(
       continue;
     }
 
-    const isPythonFile = lang === 'py' || lang === 'python' || lowName.endsWith('.py');
+    const isPythonFile =
+      lang === 'py' ||
+      lang === 'python' ||
+      lang === 'ipynb' ||
+      lang === 'notebook' ||
+      lowName.endsWith('.py') ||
+      lowName.endsWith('.ipynb');
     if (isPythonFile) {
       hasPython = true;
       continue;
@@ -261,7 +289,56 @@ export function detectPlaygroundRuntime(
   if (hasCap) return 'cap';
   if (hasPython) return 'python';
   if (hasPlatform) return 'platform';
+  if (explicitMode === 'notebook') return 'python';
+  if (explicitMode === 'terminal') return 'platform';
+  if (explicitMode === 'repl') return 'cap';
   return 'abap';
+}
+
+function hasMultiplePercentCells(content: string): boolean {
+  const matches = content.match(PERCENT_CELL_RE);
+  if (!matches || matches.length === 0) return false;
+  if (matches.length >= 2) return true;
+  // Single `# %%` marker with non-empty code preceding it also forms 2 cells
+  const firstIdx = content.search(/^[ \t]*# %%(?:[ \t]|$)/m);
+  if (firstIdx > 0 && content.slice(0, firstIdx).trim().length > 0) {
+    return true;
+  }
+  return false;
+}
+
+export function detectPlaygroundMode(
+  files: PlaygroundFileEntry[],
+  runtime: PlaygroundRuntime,
+  explicitMode?: string,
+): PlaygroundMode {
+  const explicit = (explicitMode || '').trim().toLowerCase();
+  if (VALID_MODES.has(explicit)) {
+    return explicit as PlaygroundMode;
+  }
+
+  for (const f of files) {
+    const lowName = (f.name || '').toLowerCase();
+    const lang = (f.lang || '').toLowerCase();
+    if (lowName.endsWith('.ipynb') || lang === 'ipynb' || lang === 'notebook') {
+      return 'notebook';
+    }
+  }
+
+  if (runtime === 'python') {
+    for (const f of files) {
+      const lowName = (f.name || '').toLowerCase();
+      const lang = (f.lang || '').toLowerCase();
+      if (
+        (lowName.endsWith('.py') || lang === 'py' || lang === 'python') &&
+        hasMultiplePercentCells(f.content || '')
+      ) {
+        return 'notebook';
+      }
+    }
+  }
+
+  return 'standard';
 }
 
 export function registerPlaygroundDirective(): void {
@@ -280,6 +357,11 @@ export function registerPlaygroundDirective(): void {
         values: [...PLAYGROUND_RUNTIMES],
         required: false,
       },
+      mode: {
+        type: 'enum',
+        values: [...PLAYGROUND_MODES],
+        required: false,
+      },
       request: { type: 'string', required: false },
       command: { type: 'string', required: false },
       persona: { type: 'string', required: false },
@@ -293,14 +375,24 @@ export function registerPlaygroundDirective(): void {
         rawExplicitRuntime && VALID_RUNTIMES.has(rawExplicitRuntime)
           ? (rawExplicitRuntime as PlaygroundRuntime)
           : undefined;
+      const rawExplicitMode =
+        typeof n.attrs?.mode === 'string' ? n.attrs.mode.trim().toLowerCase() : undefined;
+      const explicitMode =
+        rawExplicitMode && VALID_MODES.has(rawExplicitMode)
+          ? (rawExplicitMode as PlaygroundMode)
+          : undefined;
       const files = extractPlaygroundFiles(n.body ?? '', explicitRuntime);
-      const runtime = detectPlaygroundRuntime(files, explicitRuntime);
+      const runtime = detectPlaygroundRuntime(files, explicitRuntime, explicitMode);
+      const mode = detectPlaygroundMode(files, runtime, explicitMode);
 
       const params: Record<string, string> = {
         files: JSON.stringify(files),
       };
       if (runtime !== 'abap' || explicitRuntime !== undefined) {
         params.runtime = runtime;
+      }
+      if (mode !== 'standard') {
+        params.mode = mode;
       }
       if (typeof n.attrs?.title === 'string' && n.attrs.title.trim()) {
         params.title = n.attrs.title.trim();

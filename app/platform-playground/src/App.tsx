@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Toast } from '@ui5/webcomponents-react/Toast';
 import { EditorPane } from './components/EditorPane';
 import { FileExplorer } from './components/FileExplorer';
+import { NotebookEmulator } from './components/NotebookEmulator';
 import { OutputDock } from './components/OutputDock';
 import { WorkbenchHeader } from './components/WorkbenchHeader';
 import { RUNTIME_META } from './data/starters';
@@ -14,9 +15,22 @@ export default function App() {
   const runtime = usePlatformStore((s) => s.runtime);
   const workspaceTitle = usePlatformStore((s) => s.workspaceTitle);
   const activeFile = usePlatformStore((s) => s.activeFile);
+  const editorViewMode = usePlatformStore((s) => s.editorViewMode);
+  const notebookCells = usePlatformStore((s) => s.notebookCells);
+  const notebookResults = usePlatformStore((s) => s.notebookResults);
+  const runningCellId = usePlatformStore((s) => s.runningCellId);
+  const busyAction = usePlatformStore((s) => s.busyAction);
   const diagnostics = usePlatformStore((s) => s.diagnostics);
   const toastMessage = usePlatformStore((s) => s.toastMessage);
+
   const setToastMessage = usePlatformStore((s) => s.setToastMessage);
+  const setNotebookCells = usePlatformStore((s) => s.setNotebookCells);
+  const runNotebookCell = usePlatformStore((s) => s.runNotebookCell);
+  const runAllNotebookCells = usePlatformStore((s) => s.runAllNotebookCells);
+  const restartNotebookKernel = usePlatformStore((s) => s.restartNotebookKernel);
+  const clearNotebookOutputs = usePlatformStore((s) => s.clearNotebookOutputs);
+  const importIpynbFile = usePlatformStore((s) => s.importIpynbFile);
+  const exportIpynbFile = usePlatformStore((s) => s.exportIpynbFile);
 
   const [outputRatio, setOutputRatio] = useState(0.48);
   const [dragging, setDragging] = useState(false);
@@ -50,7 +64,11 @@ export default function App() {
   }, [dragging, dockPosition]);
 
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
-  const editorBasis = `${Math.round((1 - outputRatio) * 100)}%`;
+  // Notebook cells already display rich outputs inline (stdout, tables, SVG charts),
+  // so give the Notebook canvas wider default breathing room while keeping the Output Dock accessible.
+  const effectiveOutputRatio =
+    editorViewMode === 'notebook' && dockPosition === 'right' ? Math.min(outputRatio, 0.28) : outputRatio;
+  const editorBasis = `${Math.round((1 - effectiveOutputRatio) * 100)}%`;
 
   return (
     <div className="ide-shell">
@@ -67,11 +85,44 @@ export default function App() {
             style={{
               flex: `0 0 ${editorBasis}`,
               display: 'flex',
-              minWidth: 240,
-              minHeight: 180,
+              flexDirection: 'column',
+              minWidth: 280,
+              minHeight: 0,
+              height: dockPosition === 'right' ? '100%' : undefined,
+              overflow: 'hidden',
             }}
           >
-            <EditorPane />
+            {editorViewMode === 'notebook' ? (
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  height: '100%',
+                  padding: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  boxSizing: 'border-box',
+                }}
+              >
+                <NotebookEmulator
+                  title={activeFile || workspaceTitle}
+                  cells={notebookCells}
+                  results={notebookResults}
+                  runningCellId={runningCellId}
+                  busy={busyAction !== null}
+                  onChangeCells={setNotebookCells}
+                  onRunCell={runNotebookCell}
+                  onRunAll={runAllNotebookCells}
+                  onRestartKernel={restartNotebookKernel}
+                  onClearOutputs={clearNotebookOutputs}
+                  onImportIpynb={importIpynbFile}
+                  onExportIpynb={exportIpynbFile}
+                />
+              </div>
+            ) : (
+              <EditorPane />
+            )}
           </div>
 
           <div
@@ -89,6 +140,7 @@ export default function App() {
       <footer className="ide-footer">
         <div>
           <strong>{workspaceTitle}</strong> · {RUNTIME_META[runtime].title} · {activeFile} ·{' '}
+          {editorViewMode === 'notebook' ? 'Notebook View · ' : ''}
           <span style={{ color: errorCount > 0 ? 'var(--ide-negative)' : undefined }}>
             {errorCount} {errorCount === 1 ? 'error' : 'errors'}
           </span>
