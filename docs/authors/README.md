@@ -55,6 +55,7 @@ The scope is needed in both authoring models: in a migrated [single-repo](single
 
 - [Authoring aids](./authoring-aids.md) — author notes (`%% … %%`), QA-only blocks (`:::qa-only`), and CLI freshness lint
 - [Content reuse and references](./content-reuse-and-references.md) — `::include` snippets, smart links (`:tutorial`, `:mission`, `:group`, `:note`, `:help`, `:api`, `:since`), `testedWith`, and `::requires` cards
+- [Interactive playgrounds](./interactive-playgrounds.md) — `:::playground` client-side WebAssembly sandboxes for ABAP Cloud & CDS (`abap`) and SAP Business AI Platform (`cap`, `python`, `platform`, `mesh`), including Jupyter Notebooks, Interactive CLI Terminal, CAP REPL, and Full Web IDEs
 - [Rich media and tables](./rich-media-and-tables.md) — `:::figure`, `:image`, `::compare` sliders, hotspot images, `::cast` terminal recordings, `::diagram` SVGs, and interactive tables
 - [UI instruction directives](./ui-instruction-directives.md) — `:menu`, `:kbd` (OS-aware), `:icon`, `:ui`, and `:ask` (Ask Joule)
 

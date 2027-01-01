@@ -124,6 +124,7 @@ export default defineConfig({
         { text: 'Authoring reference', items: [
           { text: 'Authoring aids',              link: '/authors/authoring-aids' },
           { text: 'Content reuse and references', link: '/authors/content-reuse-and-references' },
+          { text: 'Interactive playgrounds',     link: '/authors/interactive-playgrounds' },
           { text: 'Rich media and tables',       link: '/authors/rich-media-and-tables' },
           { text: 'UI instruction directives',   link: '/authors/ui-instruction-directives' }
         ]},
