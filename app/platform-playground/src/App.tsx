@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from 'react';
+import { Toast } from '@ui5/webcomponents-react/Toast';
+import { EditorPane } from './components/EditorPane';
+import { FileExplorer } from './components/FileExplorer';
+import { OutputDock } from './components/OutputDock';
+import { WorkbenchHeader } from './components/WorkbenchHeader';
+import { RUNTIME_META } from './data/starters';
+import { usePlatformStore } from './store/usePlatformStore';
+
+export default function App() {
+  const bootstrap = usePlatformStore((s) => s.bootstrap);
+  const explorerOpen = usePlatformStore((s) => s.explorerOpen);
+  const dockPosition = usePlatformStore((s) => s.dockPosition);
+  const runtime = usePlatformStore((s) => s.runtime);
+  const workspaceTitle = usePlatformStore((s) => s.workspaceTitle);
+  const activeFile = usePlatformStore((s) => s.activeFile);
+  const diagnostics = usePlatformStore((s) => s.diagnostics);
+  const toastMessage = usePlatformStore((s) => s.toastMessage);
+  const setToastMessage = usePlatformStore((s) => s.setToastMessage);
+
+  const [outputRatio, setOutputRatio] = useState(0.48);
+  const [dragging, setDragging] = useState(false);
+  const splitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (ev: MouseEvent) => {
+      const el = splitRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (dockPosition === 'right') {
+        const rel = 1 - (ev.clientX - rect.left) / Math.max(1, rect.width);
+        setOutputRatio(Math.min(0.7, Math.max(0.24, rel)));
+      } else {
+        const rel = 1 - (ev.clientY - rect.top) / Math.max(1, rect.height);
+        setOutputRatio(Math.min(0.72, Math.max(0.22, rel)));
+      }
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [dragging, dockPosition]);
+
+  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const editorBasis = `${Math.round((1 - outputRatio) * 100)}%`;
+
+  return (
+    <div className="ide-shell">
+      <WorkbenchHeader />
+
+      <main className="ide-workbench">
+        {explorerOpen && <FileExplorer />}
+
+        <div
+          ref={splitRef}
+          className={`ide-center-split${dockPosition === 'bottom' ? ' dock-bottom' : ''}`}
+        >
+          <div
+            style={{
+              flex: `0 0 ${editorBasis}`,
+              display: 'flex',
+              minWidth: 240,
+              minHeight: 180,
+            }}
+          >
+            <EditorPane />
+          </div>
+
+          <div
+            role="separator"
+            aria-orientation={dockPosition === 'right' ? 'vertical' : 'horizontal'}
+            aria-label="Resize Editor and Output Inspector"
+            className={`ide-splitter${dragging ? ' dragging' : ''}`}
+            onMouseDown={() => setDragging(true)}
+          />
+
+          <OutputDock />
+        </div>
+      </main>
+
+      <footer className="ide-footer">
+        <div>
+          <strong>{workspaceTitle}</strong> · {RUNTIME_META[runtime].title} · {activeFile} ·{' '}
+          <span style={{ color: errorCount > 0 ? 'var(--ide-negative)' : undefined }}>
+            {errorCount} {errorCount === 1 ? 'error' : 'errors'}
+          </span>
+        </div>
+        <div>
+          SAP Business AI Platform Educational Sandbox (Client-Side WASM · Mocked SAP Services)
+        </div>
+      </footer>
+
+      <Toast
+        open={Boolean(toastMessage)}
+        duration={3200}
+        onClose={() => setToastMessage(null)}
+      >
+        {toastMessage}
+      </Toast>
+    </div>
+  );
+}
