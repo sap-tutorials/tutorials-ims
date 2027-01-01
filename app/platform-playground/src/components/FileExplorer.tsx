@@ -10,6 +10,8 @@ function badgeForFile(name: string): string {
   if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'JS';
   if (lower.endsWith('.ts')) return 'TS';
   if (lower.endsWith('.py')) return 'PY';
+  if (lower.endsWith('.ipynb')) return 'IPYNB';
+  if (lower.endsWith('.xml') || lower.endsWith('.edmx')) return 'XML';
   if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'YAML';
   if (lower.endsWith('.json')) return 'JSON';
   if (lower.endsWith('.csv')) return 'CSV';

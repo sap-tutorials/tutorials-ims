@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Option } from '@ui5/webcomponents-react/Option';
 import { SegmentedButton } from '@ui5/webcomponents-react/SegmentedButton';
@@ -16,10 +17,11 @@ import '@ui5/webcomponents-icons/dist/palette.js';
 import '@ui5/webcomponents-icons/dist/menu2.js';
 import '@ui5/webcomponents-icons/dist/border.js';
 import '@ui5/webcomponents-icons/dist/syntax.js';
+import '@ui5/webcomponents-icons/dist/lab.js';
 import { PERSONAS, RUNTIME_META, STARTER_TEMPLATES } from '../data/starters';
 import { useHorizonTheme } from '../lib/theme';
 import { usePlatformStore } from '../store/usePlatformStore';
-import type { PersonaId, RuntimeMode } from '../types/platform';
+import type { EditorViewMode, PersonaId, RuntimeMode } from '../types/platform';
 
 const RUNTIMES: RuntimeMode[] = ['cap', 'python', 'platform', 'mesh'];
 const PERSONA_ORDER: PersonaId[] = ['admin', 'developer', 'viewer', 'anonymous'];
@@ -30,6 +32,7 @@ export function WorkbenchHeader() {
   const runtime = usePlatformStore((s) => s.runtime);
   const starterId = usePlatformStore((s) => s.starterId);
   const persona = usePlatformStore((s) => s.persona);
+  const editorViewMode = usePlatformStore((s) => s.editorViewMode);
   const explorerOpen = usePlatformStore((s) => s.explorerOpen);
   const dockPosition = usePlatformStore((s) => s.dockPosition);
   const busyAction = usePlatformStore((s) => s.busyAction);
@@ -39,13 +42,26 @@ export function WorkbenchHeader() {
   const setRuntime = usePlatformStore((s) => s.setRuntime);
   const loadStarter = usePlatformStore((s) => s.loadStarter);
   const setPersona = usePlatformStore((s) => s.setPersona);
+  const setEditorViewMode = usePlatformStore((s) => s.setEditorViewMode);
   const setExplorerOpen = usePlatformStore((s) => s.setExplorerOpen);
   const setDockPosition = usePlatformStore((s) => s.setDockPosition);
   const runActiveRuntime = usePlatformStore((s) => s.runActiveRuntime);
   const compileCds = usePlatformStore((s) => s.compileCds);
+  const runCapTests = usePlatformStore((s) => s.runCapTests);
   const copyShareUrl = usePlatformStore((s) => s.copyShareUrl);
   const exportProjectZip = usePlatformStore((s) => s.exportProjectZip);
   const resetCurrentStarter = usePlatformStore((s) => s.resetCurrentStarter);
+
+  const groupedStarters = useMemo(
+    () =>
+      RUNTIMES.flatMap((rt) =>
+        STARTER_TEMPLATES.filter((tpl) => tpl.runtime === rt).map((tpl) => ({
+          ...tpl,
+          groupLabel: RUNTIME_META[rt].shortLabel,
+        }))
+      ),
+    []
+  );
 
   const themeLabel =
     themeMode === 'auto'
@@ -125,6 +141,36 @@ export function WorkbenchHeader() {
             {busyAction ? busyAction : 'Run (F9)'}
           </Button>
 
+          {runtime === 'python' && (
+            <SegmentedButton
+              accessibleName="Toggle Python Code or Jupyter Notebook View"
+              data-testid="editor-view-switcher"
+              onSelectionChange={(e) => {
+                const selected = e.detail.selectedItems?.[0]?.getAttribute('data-view-mode') as
+                  | EditorViewMode
+                  | null;
+                if (selected && selected !== editorViewMode) {
+                  setEditorViewMode(selected);
+                }
+              }}
+            >
+              <SegmentedButtonItem
+                data-view-mode="code"
+                selected={editorViewMode === 'code'}
+                tooltip="Edit raw Python / JSON source"
+              >
+                Code
+              </SegmentedButtonItem>
+              <SegmentedButtonItem
+                data-view-mode="notebook"
+                selected={editorViewMode === 'notebook'}
+                tooltip="Interactive Jupyter Notebook Emulator (.ipynb / # %%)"
+              >
+                Notebook
+              </SegmentedButtonItem>
+            </SegmentedButton>
+          )}
+
           {(runtime === 'cap' || runtime === 'mesh') && (
             <Button
               design="Default"
@@ -137,13 +183,26 @@ export function WorkbenchHeader() {
               Compile CDS
             </Button>
           )}
+
+          {runtime === 'cap' && (
+            <Button
+              design="Default"
+              icon="lab"
+              disabled={busyAction !== null}
+              onClick={() => void runCapTests()}
+              tooltip="Execute CAP automated tests using cds.test()"
+              data-testid="btn-run-cap-tests"
+            >
+              Run Tests (cds.test)
+            </Button>
+          )}
         </div>
 
         <div className="ide-action-group">
           <span className="ide-inline-label">Starter</span>
           <Select
             accessibleName="Starter Template Picker"
-            style={{ width: 225 }}
+            style={{ width: 270 }}
             data-testid="starter-select"
             onChange={(e) => {
               const id = e.detail.selectedOption?.getAttribute('data-starter-id');
@@ -152,8 +211,13 @@ export function WorkbenchHeader() {
               }
             }}
           >
-            {STARTER_TEMPLATES.map((tpl) => (
-              <Option key={tpl.id} data-starter-id={tpl.id} selected={tpl.id === starterId}>
+            {groupedStarters.map((tpl) => (
+              <Option
+                key={tpl.id}
+                data-starter-id={tpl.id}
+                additionalText={tpl.groupLabel}
+                selected={tpl.id === starterId}
+              >
                 {tpl.title}
               </Option>
             ))}
