@@ -64,7 +64,11 @@ export default function App() {
   }, [dragging, dockPosition]);
 
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
-  const editorBasis = `${Math.round((1 - outputRatio) * 100)}%`;
+  // Notebook cells already display rich outputs inline (stdout, tables, SVG charts),
+  // so give the Notebook canvas wider default breathing room while keeping the Output Dock accessible.
+  const effectiveOutputRatio =
+    editorViewMode === 'notebook' && dockPosition === 'right' ? Math.min(outputRatio, 0.28) : outputRatio;
+  const editorBasis = `${Math.round((1 - effectiveOutputRatio) * 100)}%`;
 
   return (
     <div className="ide-shell">
@@ -81,28 +85,40 @@ export default function App() {
             style={{
               flex: `0 0 ${editorBasis}`,
               display: 'flex',
-              minWidth: 240,
-              minHeight: 180,
+              flexDirection: 'column',
+              minWidth: 280,
+              minHeight: 0,
+              height: dockPosition === 'right' ? '100%' : undefined,
+              overflow: 'hidden',
             }}
           >
             {editorViewMode === 'notebook' ? (
-              <div style={{ flex: 1, minWidth: 0, minHeight: 0, padding: 8, display: 'flex' }}>
-                <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-                  <NotebookEmulator
-                    title={activeFile || workspaceTitle}
-                    cells={notebookCells}
-                    results={notebookResults}
-                    runningCellId={runningCellId}
-                    busy={busyAction !== null}
-                    onChangeCells={setNotebookCells}
-                    onRunCell={runNotebookCell}
-                    onRunAll={runAllNotebookCells}
-                    onRestartKernel={restartNotebookKernel}
-                    onClearOutputs={clearNotebookOutputs}
-                    onImportIpynb={importIpynbFile}
-                    onExportIpynb={exportIpynbFile}
-                  />
-                </div>
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  height: '100%',
+                  padding: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  boxSizing: 'border-box',
+                }}
+              >
+                <NotebookEmulator
+                  title={activeFile || workspaceTitle}
+                  cells={notebookCells}
+                  results={notebookResults}
+                  runningCellId={runningCellId}
+                  busy={busyAction !== null}
+                  onChangeCells={setNotebookCells}
+                  onRunCell={runNotebookCell}
+                  onRunAll={runAllNotebookCells}
+                  onRestartKernel={restartNotebookKernel}
+                  onClearOutputs={clearNotebookOutputs}
+                  onImportIpynb={importIpynbFile}
+                  onExportIpynb={exportIpynbFile}
+                />
               </div>
             ) : (
               <EditorPane />

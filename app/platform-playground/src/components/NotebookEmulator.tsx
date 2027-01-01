@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -648,9 +649,23 @@ export function NotebookEmulator({
   onImportIpynb,
 }: NotebookEmulatorProps) {
   const [editingMarkdownIds, setEditingMarkdownIds] = useState<Record<string, boolean>>({});
+  const [activeCellId, setActiveCellId] = useState<string | null>(cells[0]?.id ?? null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+  // Auto-size every code & markdown textarea to its full line content so there are
+  // no cramped per-cell inner scrollbars — users scroll the entire notebook smoothly.
+  useLayoutEffect(() => {
+    for (const cell of cells) {
+      const el = textareaRefs.current[cell.id];
+      if (!el) continue;
+      const lines = Math.max(3, cell.source.split('\n').length);
+      const minPx = Math.round(lines * 21 + 24);
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(minPx, el.scrollHeight)}px`;
+    }
+  }, [cells, editingMarkdownIds]);
 
   const focusCell = (cellIndex: number, targetCells: NotebookCell[] = cells) => {
     const target = targetCells[cellIndex];
@@ -782,8 +797,10 @@ export function NotebookEmulator({
   const wrapperStyle: CSSProperties = {
     display: 'flex',
     flexDirection: 'column',
+    flex: 1,
+    width: '100%',
     height: '100%',
-    minHeight: 300,
+    minHeight: 0,
     background: 'var(--ide-surface-subtle)',
     color: 'var(--ide-text)',
     borderRadius: 8,
@@ -795,10 +812,11 @@ export function NotebookEmulator({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    padding: '7px 12px',
+    gap: 6,
+    padding: '6px 12px',
     background: 'var(--ide-surface)',
     borderBottom: '1px solid var(--ide-border)',
+    flexShrink: 0,
     flexWrap: 'wrap',
   };
 
@@ -915,15 +933,17 @@ export function NotebookEmulator({
         </div>
       )}
 
-      {/* Scrollable Cells List */}
+      {/* Single Unified Scrollable Notebook Canvas */}
       <div
+        data-testid="notebook-scroll-canvas"
         style={{
-          flex: 1,
+          flex: '1 1 0',
           overflowY: 'auto',
-          padding: 12,
+          overflowX: 'hidden',
+          padding: '16px 18px 28px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 14,
           minHeight: 0,
         }}
       >
@@ -943,24 +963,39 @@ export function NotebookEmulator({
           cells.map((cell, index) => {
             const result = results[cell.id];
             const isRunning = runningCellId === cell.id;
+            const isActive = activeCellId === cell.id;
             const isEditingMd = cell.kind === 'markdown' && Boolean(editingMarkdownIds[cell.id]);
             const gutterCounter = isRunning
               ? '[*]'
               : result?.executionCount !== undefined && result?.executionCount !== null
               ? `[${result.executionCount}]`
               : '[ ]';
-            const lineCount = Math.max(2, cell.source.split('\n').length);
+            const sourceLines = cell.source.split('\n');
+            const lineCount = Math.max(3, sourceLines.length);
 
             return (
               <article
                 key={cell.id}
                 data-testid={`notebook-cell-${cell.id}`}
                 data-cell-kind={cell.kind}
+                onMouseDown={() => setActiveCellId(cell.id)}
                 style={{
-                  border: `1px solid ${isRunning ? 'var(--ide-brand)' : 'var(--ide-border)'}`,
+                  flex: '0 0 auto',
+                  flexShrink: 0,
+                  border: `1px solid ${isRunning || isActive ? 'var(--ide-brand)' : 'var(--ide-border)'}`,
+                  borderLeft: `3px solid ${
+                    isRunning
+                      ? 'var(--ide-brand)'
+                      : !result || result.ok
+                      ? isActive
+                        ? 'var(--ide-brand)'
+                        : 'transparent'
+                      : 'var(--ide-negative)'
+                  }`,
                   borderRadius: 8,
                   background: 'var(--ide-surface)',
-                  overflow: 'hidden',
+                  boxShadow: isActive ? '0 2px 10px rgba(0, 112, 242, 0.12)' : 'none',
+                  transition: 'border-color 120ms ease, box-shadow 120ms ease',
                 }}
               >
                 {/* Cell Header Toolbar */}
@@ -970,9 +1005,11 @@ export function NotebookEmulator({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    padding: '4px 10px',
+                    padding: '5px 10px',
                     background: 'var(--ide-surface-subtle)',
                     borderBottom: '1px solid var(--ide-border)',
+                    borderTopLeftRadius: 5,
+                    borderTopRightRadius: 7,
                     fontSize: 11.5,
                   }}
                 >
@@ -1057,18 +1094,18 @@ export function NotebookEmulator({
                   </div>
                 </div>
 
-                {/* Cell Body: Code Editor OR Markdown Editor/Preview */}
+                {/* Cell Body: Multi-Line Auto-Growing Code Editor OR Markdown Preview */}
                 <div style={{ display: 'flex', alignItems: 'stretch' }}>
                   <div
                     aria-hidden="true"
                     style={{
-                      width: 48,
+                      width: 56,
                       flexShrink: 0,
-                      padding: '10px 6px',
+                      padding: '12px 8px',
                       textAlign: 'right',
                       fontFamily: 'var(--ide-mono)',
                       fontSize: 11,
-                      color: 'var(--ide-gutter-fg)',
+                      color: isActive ? 'var(--ide-brand)' : 'var(--ide-gutter-fg)',
                       background: 'var(--ide-gutter-bg)',
                       borderRight: '1px solid var(--ide-border)',
                       userSelect: 'none',
@@ -1077,61 +1114,100 @@ export function NotebookEmulator({
                     {cell.kind === 'code' ? `In ${gutterCounter}` : 'Md'}
                   </div>
 
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'stretch' }}>
                     {cell.kind === 'code' || isEditingMd ? (
-                      <textarea
-                        ref={(el) => {
-                          textareaRefs.current[cell.id] = el;
-                        }}
-                        aria-label={
-                          cell.kind === 'code'
-                            ? `Python code cell ${index + 1}`
-                            : `Markdown cell ${index + 1}`
-                        }
-                        data-testid={`cell-editor-${cell.id}`}
-                        value={cell.source}
-                        rows={Math.min(20, lineCount)}
-                        spellCheck={cell.kind === 'markdown'}
-                        onChange={(e) => handleUpdateSource(index, e.target.value)}
-                        onKeyDown={(e) => void handleCellKeyDown(e, cell, index)}
-                        placeholder={
-                          cell.kind === 'code'
-                            ? '# Write Python code (Shift+Enter to run)...'
-                            : '## Write Markdown notes (Shift+Enter to preview)...'
-                        }
-                        style={{
-                          display: 'block',
-                          width: '100%',
-                          border: 'none',
-                          outline: 'none',
-                          resize: 'vertical',
-                          padding: '10px 12px',
-                          background: 'var(--ide-editor-bg)',
-                          color: 'var(--ide-text)',
-                          fontFamily: 'var(--ide-mono)',
-                          fontSize: 12.5,
-                          lineHeight: 1.55,
-                        }}
-                      />
+                      <>
+                        {cell.kind === 'code' && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              padding: '12px 8px 12px 10px',
+                              textAlign: 'right',
+                              fontFamily: 'var(--ide-mono)',
+                              fontSize: 12.5,
+                              lineHeight: '21px',
+                              color: 'var(--ide-gutter-fg)',
+                              background: 'var(--ide-editor-bg)',
+                              borderRight: '1px solid rgba(128,128,128,0.14)',
+                              userSelect: 'none',
+                              flexShrink: 0,
+                              minWidth: 34,
+                            }}
+                          >
+                            {Array.from({ length: lineCount }, (_, i) => (
+                              <div key={i}>{i + 1}</div>
+                            ))}
+                          </div>
+                        )}
+                        <textarea
+                          ref={(el) => {
+                            textareaRefs.current[cell.id] = el;
+                          }}
+                          aria-label={
+                            cell.kind === 'code'
+                              ? `Python code cell ${index + 1}`
+                              : `Markdown cell ${index + 1}`
+                          }
+                          data-testid={`cell-editor-${cell.id}`}
+                          value={cell.source}
+                          rows={lineCount}
+                          spellCheck={cell.kind === 'markdown'}
+                          onFocus={() => setActiveCellId(cell.id)}
+                          onChange={(e) => {
+                            const el = e.currentTarget;
+                            el.style.height = 'auto';
+                            el.style.height = `${Math.max(lineCount * 21 + 24, el.scrollHeight)}px`;
+                            handleUpdateSource(index, el.value);
+                          }}
+                          onKeyDown={(e) => void handleCellKeyDown(e, cell, index)}
+                          placeholder={
+                            cell.kind === 'code'
+                              ? '# Write Python code (Shift+Enter to run)...'
+                              : '## Write Markdown notes (Shift+Enter to preview)...'
+                          }
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            minHeight: `${lineCount * 21 + 24}px`,
+                            border: 'none',
+                            outline: 'none',
+                            resize: 'none',
+                            overflowY: 'hidden',
+                            overflowX: 'auto',
+                            whiteSpace: cell.kind === 'code' ? 'pre' : 'pre-wrap',
+                            padding: '12px 14px',
+                            background: 'var(--ide-editor-bg)',
+                            color: 'var(--ide-text)',
+                            fontFamily: 'var(--ide-mono)',
+                            fontSize: 13,
+                            lineHeight: '21px',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      </>
                     ) : (
                       <div
                         role="button"
                         tabIndex={0}
                         data-testid={`cell-md-preview-${cell.id}`}
-                        onClick={() =>
-                          setEditingMarkdownIds((prev) => ({ ...prev, [cell.id]: true }))
-                        }
+                        onClick={() => {
+                          setActiveCellId(cell.id);
+                          setEditingMarkdownIds((prev) => ({ ...prev, [cell.id]: true }));
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            setActiveCellId(cell.id);
                             setEditingMarkdownIds((prev) => ({ ...prev, [cell.id]: true }));
                           }
                         }}
                         title="Click to edit Markdown"
                         style={{
-                          padding: '10px 14px',
+                          flex: 1,
+                          padding: '14px 18px',
                           cursor: 'text',
                           background: 'var(--ide-surface)',
+                          lineHeight: 1.6,
                         }}
                       >
                         <MarkdownPreview source={cell.source} />
@@ -1149,14 +1225,16 @@ export function NotebookEmulator({
                       alignItems: 'stretch',
                       borderTop: '1px solid var(--ide-border)',
                       background: 'var(--ide-surface-subtle)',
+                      borderBottomLeftRadius: 5,
+                      borderBottomRightRadius: 7,
                     }}
                   >
                     <div
                       aria-hidden="true"
                       style={{
-                        width: 48,
+                        width: 56,
                         flexShrink: 0,
-                        padding: '10px 6px',
+                        padding: '12px 8px',
                         textAlign: 'right',
                         fontFamily: 'var(--ide-mono)',
                         fontSize: 11,
@@ -1171,13 +1249,13 @@ export function NotebookEmulator({
                         : 'Out'}
                     </div>
 
-                    <div style={{ flex: 1, minWidth: 0, padding: '8px 12px' }}>
+                    <div style={{ flex: 1, minWidth: 0, padding: '10px 14px' }}>
                       {/* stdout */}
                       {result.stdout.length > 0 && (
                         <pre
                           className="ide-pre"
                           data-testid={`cell-stdout-${cell.id}`}
-                          style={{ marginBottom: 6, maxHeight: 240 }}
+                          style={{ marginBottom: 8, maxHeight: 460 }}
                         >
                           {result.stdout.join('\n')}
                         </pre>
@@ -1261,6 +1339,33 @@ export function NotebookEmulator({
             );
           })
         )}
+
+        {/* Quick-Add Cell Footer inside the unified notebook scroll */}
+        <div
+          style={{
+            flex: '0 0 auto',
+            display: 'flex',
+            justifyContent: 'center',
+            gap: 8,
+            padding: '8px 0 4px',
+            opacity: 0.9,
+          }}
+        >
+          <button
+            type="button"
+            className="ide-chip"
+            onClick={() => handleAddCell('code')}
+          >
+            + Add Code Cell
+          </button>
+          <button
+            type="button"
+            className="ide-chip"
+            onClick={() => handleAddCell('markdown')}
+          >
+            + Add Markdown Cell
+          </button>
+        </div>
       </div>
     </section>
   );

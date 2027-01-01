@@ -876,6 +876,8 @@ html.dark .tut-pg-notebook {
   background: #14191f;
 }
 .tut-pg-cell {
+  flex: 0 0 auto;
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: 3.5rem minmax(0, 1fr);
   border: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
