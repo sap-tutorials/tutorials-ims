@@ -1,0 +1,763 @@
+/* ─── SAP Fiori Horizon Light & Dark Design System for SAP Business AI Platform Playground ─── */
+
+:root,
+:root[data-theme='light'] {
+  --ide-editor-bg: #ffffff;
+  --ide-gutter-bg: #f5f6f7;
+  --ide-gutter-fg: #6a6d70;
+  --ide-active-line: rgba(0, 112, 242, 0.06);
+  --ide-selection: rgba(0, 112, 242, 0.18);
+  --ide-surface: var(--sapGroup_ContentBackground, #ffffff);
+  --ide-surface-subtle: var(--sapBackgroundColor, #f5f6f7);
+  --ide-border: var(--sapList_BorderColor, #d9d9d9);
+  --ide-text: var(--sapTextColor, #1d2d3e);
+  --ide-muted: var(--sapContent_LabelColor, #556b82);
+  --ide-brand: var(--sapBrandColor, #0070f2);
+  --ide-positive: #188918;
+  --ide-warning: #c35500;
+  --ide-negative: #cc1919;
+  --ide-mono: '72Mono', 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+
+  --tok-keyword: #0057d2;
+  --tok-type: #00707a;
+  --tok-definition: #795e26;
+  --tok-function: #795e26;
+  --tok-variable: #1d2d3e;
+  --tok-string: #a31515;
+  --tok-number: #098658;
+  --tok-comment: #2b7a2b;
+  --tok-annotation: #b25000;
+  --tok-operator: #32363a;
+}
+
+:root[data-theme='dark'] {
+  --ide-editor-bg: #12171c;
+  --ide-gutter-bg: #171e26;
+  --ide-gutter-fg: #8396a8;
+  --ide-active-line: rgba(77, 177, 255, 0.08);
+  --ide-selection: rgba(0, 112, 242, 0.35);
+  --ide-surface: var(--sapGroup_ContentBackground, #1d232a);
+  --ide-surface-subtle: var(--sapBackgroundColor, #12171c);
+  --ide-border: var(--sapList_BorderColor, #2e3742);
+  --ide-text: var(--sapTextColor, #eaecee);
+  --ide-muted: var(--sapContent_LabelColor, #8396a8);
+  --ide-brand: var(--sapBrandColor, #4db1ff);
+  --ide-positive: #72e072;
+  --ide-warning: #ffb938;
+  --ide-negative: #ff6b6b;
+
+  --tok-keyword: #4db1ff;
+  --tok-type: #4ec9b0;
+  --tok-definition: #dcdcaa;
+  --tok-function: #dcdcaa;
+  --tok-variable: #9cdcfe;
+  --tok-string: #ce9178;
+  --tok-number: #b5cea8;
+  --tok-comment: #6a9955;
+  --tok-annotation: #ffb938;
+  --tok-operator: #d4d4d4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-family: var(--sapFontFamily, '72', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+}
+
+.ide-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+}
+
+/* ─── Action Bar ─────────────────────────────────────────────────────────── */
+
+.ide-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--ide-surface);
+  border-bottom: 1px solid var(--ide-border);
+  flex-wrap: wrap;
+}
+
+.ide-action-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ide-inline-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ide-muted);
+}
+
+/* ─── Main Workbench Layout ──────────────────────────────────────────────── */
+
+.ide-workbench {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ide-explorer {
+  width: 256px;
+  min-width: 210px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ide-surface);
+  border-right: 1px solid var(--ide-border);
+  min-height: 0;
+  user-select: none;
+}
+
+.ide-explorer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ide-border);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ide-muted);
+}
+
+.ide-new-file-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+}
+
+.ide-new-file-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12px;
+}
+
+.ide-tree-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.ide-tree-section {
+  padding: 7px 12px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ide-muted);
+}
+
+.ide-tree-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px 5px 16px;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: var(--ide-text);
+  border-left: 3px solid transparent;
+}
+
+.ide-tree-item:hover {
+  background: var(--ide-active-line);
+}
+
+.ide-tree-item.active {
+  background: var(--ide-active-line);
+  border-left-color: var(--ide-brand);
+  font-weight: 600;
+}
+
+.ide-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  font-family: var(--ide-mono);
+  font-size: 12px;
+}
+
+.ide-tree-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ide-tree-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+}
+
+.ide-tree-del {
+  border: none;
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+  border-radius: 3px;
+  opacity: 0.55;
+}
+
+.ide-tree-item:hover .ide-tree-del {
+  opacity: 1;
+}
+
+.ide-tree-del:hover {
+  background: rgba(204, 25, 25, 0.14);
+  color: var(--ide-negative);
+}
+
+.ide-explorer-footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  font-size: 11.5px;
+  color: var(--ide-muted);
+  line-height: 1.45;
+}
+
+/* ─── Center + Output Split ──────────────────────────────────────────────── */
+
+.ide-center-split {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ide-center-split.dock-bottom {
+  flex-direction: column;
+}
+
+.ide-editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  min-height: 180px;
+  background: var(--ide-editor-bg);
+}
+
+.ide-splitter {
+  flex: 0 0 5px;
+  background: var(--ide-surface-subtle);
+  border-left: 1px solid var(--ide-border);
+  border-right: 1px solid var(--ide-border);
+  cursor: col-resize;
+  transition: background 0.12s;
+}
+
+.ide-center-split.dock-bottom .ide-splitter {
+  border-left: none;
+  border-right: none;
+  border-top: 1px solid var(--ide-border);
+  border-bottom: 1px solid var(--ide-border);
+  cursor: row-resize;
+}
+
+.ide-splitter:hover,
+.ide-splitter.dragging {
+  background: var(--ide-brand);
+}
+
+.ide-output-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 300px;
+  min-height: 180px;
+  background: var(--ide-surface);
+  overflow: hidden;
+}
+
+/* ─── File Tabs & Editor ─────────────────────────────────────────────────── */
+
+.ide-file-tabs {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  min-height: 36px;
+}
+
+.ide-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-family: var(--ide-mono);
+  border-right: 1px solid var(--ide-border);
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  border-top: 2px solid transparent;
+}
+
+.ide-file-tab.active {
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  border-top-color: var(--ide-brand);
+  font-weight: 600;
+}
+
+.ide-file-tab-close {
+  border: none;
+  background: transparent;
+  color: var(--ide-muted);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+  border-radius: 3px;
+}
+
+.ide-file-tab-close:hover {
+  background: rgba(128, 128, 128, 0.2);
+  color: var(--ide-text);
+}
+
+.ide-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  font-size: 11.5px;
+  color: var(--ide-muted);
+}
+
+.ide-cm-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ide-editor-bg);
+}
+
+.ide-cm-host .cm-editor {
+  height: 100%;
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 13px;
+}
+
+.ide-cm-host .cm-scroller {
+  font-family: var(--ide-mono);
+  line-height: 1.56;
+}
+
+.ide-cm-host .cm-gutters {
+  background: var(--ide-gutter-bg);
+  color: var(--ide-gutter-fg);
+  border-right: 1px solid var(--ide-border);
+}
+
+.ide-cm-host .cm-activeLine,
+.ide-cm-host .cm-activeLineGutter {
+  background: var(--ide-active-line);
+}
+
+.ide-cm-host .cm-selectionBackground,
+.ide-cm-host .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--ide-selection) !important;
+}
+
+.ide-cm-host .cm-cursor {
+  border-left-color: var(--ide-brand);
+}
+
+.tok-keyword {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+.tok-type {
+  color: var(--tok-type);
+}
+.tok-definition {
+  color: var(--tok-definition);
+  font-weight: 600;
+}
+.tok-function {
+  color: var(--tok-function);
+}
+.tok-variable {
+  color: var(--tok-variable);
+}
+.tok-string {
+  color: var(--tok-string);
+}
+.tok-number {
+  color: var(--tok-number);
+}
+.tok-comment,
+.tok-doc_comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+.tok-annotation {
+  color: var(--tok-annotation);
+}
+.tok-operator {
+  color: var(--tok-operator);
+}
+
+/* ─── Output Dock Tabs & Body ────────────────────────────────────────────── */
+
+.ide-dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  overflow-x: auto;
+  min-height: 38px;
+}
+
+.ide-dock-tab {
+  border: none;
+  background: transparent;
+  color: var(--ide-muted);
+  padding: 9px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ide-dock-tab:hover {
+  color: var(--ide-text);
+}
+
+.ide-dock-tab.active {
+  color: var(--ide-brand);
+  border-bottom-color: var(--ide-brand);
+}
+
+.ide-dock-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 14px;
+  min-height: 0;
+}
+
+/* ─── Console, Diagnostics, Code Blocks & Tables ─────────────────────────── */
+
+.ide-console-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--ide-mono);
+  font-size: 12px;
+}
+
+.ide-console-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--ide-surface-subtle);
+  border: 1px solid var(--ide-border);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ide-console-row.level-error {
+  border-left: 3px solid var(--ide-negative);
+}
+
+.ide-console-row.level-warn {
+  border-left: 3px solid var(--ide-warning);
+}
+
+.ide-console-row.level-info {
+  border-left: 3px solid var(--ide-brand);
+}
+
+.ide-diag-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  margin-bottom: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.ide-diag-row:hover {
+  border-color: var(--ide-brand);
+}
+
+.ide-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 360px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ide-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  margin-top: 8px;
+}
+
+.ide-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ide-table th {
+  text-align: left;
+  padding: 7px 10px;
+  background: var(--ide-surface-subtle);
+  border-bottom: 1px solid var(--ide-border);
+  color: var(--ide-muted);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ide-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ide-border);
+  font-family: var(--ide-mono);
+  font-size: 11.5px;
+}
+
+/* ─── HTTP / OData Explorer ──────────────────────────────────────────────── */
+
+.ide-http-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.ide-http-input {
+  flex: 1;
+  min-width: 180px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12.5px;
+}
+
+.ide-http-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-editor-bg);
+  color: var(--ide-text);
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  resize: vertical;
+  margin-bottom: 10px;
+}
+
+.ide-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ide-chip {
+  padding: 3px 9px;
+  border-radius: 14px;
+  border: 1px solid var(--ide-border);
+  background: var(--ide-surface-subtle);
+  color: var(--ide-text);
+  font-size: 11.5px;
+  font-family: var(--ide-mono);
+  cursor: pointer;
+}
+
+.ide-chip:hover {
+  border-color: var(--ide-brand);
+  color: var(--ide-brand);
+}
+
+/* ─── Platform Cockpit Cards, Topology & MTA Graph ───────────────────────── */
+
+.ide-section-card {
+  border: 1px solid var(--ide-border);
+  border-radius: 8px;
+  background: var(--ide-surface-subtle);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.ide-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ide-muted);
+  margin-bottom: 8px;
+}
+
+.ide-topo-node {
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  background: var(--ide-surface);
+  padding: 8px 10px;
+  margin-top: 6px;
+}
+
+.ide-topo-children {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--ide-brand);
+}
+
+.ide-mta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ide-mta-node {
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  background: var(--ide-surface);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.ide-mta-node.kind-module {
+  border-top: 3px solid var(--ide-brand);
+}
+
+.ide-mta-node.kind-resource {
+  border-top: 3px solid var(--ide-positive);
+}
+
+/* ─── Platform Mesh Hop Trace ────────────────────────────────────────────── */
+
+.ide-mesh-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.ide-mesh-hop {
+  border: 1px solid var(--ide-border);
+  border-radius: 8px;
+  background: var(--ide-surface-subtle);
+  padding: 10px 12px;
+}
+
+.ide-mesh-hop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ide-mesh-seq {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ide-brand);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ide-mesh-arrow {
+  text-align: center;
+  color: var(--ide-brand);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  user-select: none;
+}
+
+/* ─── Status Footer ──────────────────────────────────────────────────────── */
+
+.ide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 14px;
+  background: var(--ide-surface);
+  border-top: 1px solid var(--ide-border);
+  font-size: 11.5px;
+  color: var(--ide-muted);
+  flex-wrap: wrap;
+}

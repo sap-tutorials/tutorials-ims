@@ -1,17 +1,32 @@
 {{- /*
-  tut-playground — renders a runnable client-side ABAP Cloud & CDS WebAssembly playground.
-  Emitted by expandDirectives when a :::playground container directive is expanded.
+  tut-playground — renders a runnable client-side WebAssembly playground.
+  Supports `runtime="abap"` (default, 100% backward-compatible with `abap-playground-embed.ts`)
+  and `runtime` in `cap | python | platform | mesh` (upgraded lazily by `platform-playground-embed.ts`).
   Decodes escapeShortcodeParam entities via htmlUnescape, embeds a script-safe JSON
-  manifest (`<` escaped as `\u003c`), and renders a static `<pre><code>` fallback that
-  `abap-playground-embed.ts` upgrades lazily on interaction.
+  manifest (`<` escaped as `\u003c`), and renders a static `<pre><code>` fallback.
 */ -}}
 {{- $filesRaw := .Get "files" | htmlUnescape | replaceRE "\r" "" -}}
-{{- $title := .Get "title" | default "ABAP Cloud & CDS Playground" | htmlUnescape -}}
+{{- $runtime := .Get "runtime" | default "abap" | htmlUnescape | lower -}}
+{{- $defaultTitle := "ABAP Cloud & CDS Playground" -}}
+{{- if eq $runtime "cap" -}}
+  {{- $defaultTitle = "SAP CAP (CDS + OData V4) Playground" -}}
+{{- else if eq $runtime "python" -}}
+  {{- $defaultTitle = "Python for SAP Business AI Platform Playground" -}}
+{{- else if eq $runtime "platform" -}}
+  {{- $defaultTitle = "SAP Business AI Platform Simulator" -}}
+{{- else if eq $runtime "mesh" -}}
+  {{- $defaultTitle = "SAP Business AI Platform Mesh Playground" -}}
+{{- end -}}
+{{- $title := .Get "title" | default $defaultTitle | htmlUnescape -}}
 {{- $entity := .Get "entity" | default "" | htmlUnescape -}}
 {{- $unit := .Get "unit" | default "false" | htmlUnescape -}}
+{{- $request := .Get "request" | default "" | htmlUnescape -}}
+{{- $command := .Get "command" | default "" | htmlUnescape -}}
+{{- $persona := .Get "persona" | default "" | htmlUnescape -}}
 {{- $safeJson := replace $filesRaw "<" "\\u003c" -}}
 {{- $parsedFiles := slice -}}
 {{- with $filesRaw -}}{{- $parsedFiles = transform.Unmarshal . -}}{{- end -}}
+{{- if eq $runtime "abap" -}}
 <div class="tut-abap-playground" data-abap-playground data-title="{{ $title }}"{{ if ne $entity "" }} data-entity="{{ $entity }}"{{ end }}{{ if eq $unit "true" }} data-unit="true"{{ end }}>
   <script type="application/json" class="tut-abap-playground-files">{{ $safeJson | safeJS }}</script>
   <div class="tut-abap-playground__fallback">
@@ -21,3 +36,14 @@
   </div>
   {{- with .Inner }}{{ . }}{{ end -}}
 </div>
+{{- else -}}
+<div class="tut-platform-playground" data-platform-playground data-runtime="{{ $runtime }}" data-title="{{ $title }}"{{ if ne $request "" }} data-request="{{ $request }}"{{ end }}{{ if ne $command "" }} data-command="{{ $command }}"{{ end }}{{ if ne $persona "" }} data-persona="{{ $persona }}"{{ end }}>
+  <script type="application/json" class="tut-platform-playground-files">{{ $safeJson | safeJS }}</script>
+  <div class="tut-platform-playground__fallback">
+    {{- range $parsedFiles -}}
+    <pre class="tut-platform-playground__pre"><code data-file="{{ .name }}">{{ .content }}</code></pre>
+    {{- end -}}
+  </div>
+  {{- with .Inner }}{{ . }}{{ end -}}
+</div>
+{{- end -}}

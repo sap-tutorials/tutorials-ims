@@ -1,0 +1,232 @@
+export type RuntimeMode = 'cap' | 'python' | 'platform' | 'mesh';
+
+export type PersonaId = 'admin' | 'viewer' | 'developer' | 'anonymous';
+
+export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+
+export type OutputTab = 'console' | 'http' | 'cds' | 'cockpit' | 'mesh';
+
+export interface SourceFile {
+  name: string;
+  content: string;
+}
+
+export interface ConsoleEntry {
+  level: 'log' | 'info' | 'warn' | 'error' | 'debug' | string;
+  text: string;
+  data?: unknown;
+}
+
+export interface QuickFix {
+  title: string;
+  replacement?: string;
+}
+
+export interface PlatformDiagnostic {
+  code: string;
+  severity: 'error' | 'warning' | 'info' | string;
+  message: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  quickFix?: QuickFix;
+}
+
+export interface HttpResponseData {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  json?: unknown;
+}
+
+export interface CdsDdlOutput {
+  sqlite: string;
+  hana: string;
+}
+
+export interface CapRunResult {
+  ok: boolean;
+  response?: HttpResponseData;
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  csn?: unknown;
+  ddl?: CdsDdlOutput;
+  edmx?: string;
+  entities: string[];
+  fuelUsed: number;
+}
+
+export interface CapCompileResult {
+  ok: boolean;
+  csn: unknown;
+  ddl: CdsDdlOutput;
+  edmx: string;
+  diagnostics: PlatformDiagnostic[];
+  entities: string[];
+  services: string[];
+}
+
+export interface PythonTableResult {
+  name: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface PythonRunResult {
+  ok: boolean;
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  tables?: PythonTableResult[] | Record<string, unknown[]>;
+  fuelUsed: number;
+  error?: string;
+}
+
+export interface MtaNode {
+  id: string;
+  name?: string;
+  kind: 'module' | 'resource' | string;
+  type?: string;
+  path?: string;
+}
+
+export interface MtaEdge {
+  from: string;
+  to: string;
+  label?: string;
+}
+
+export interface MtaGraph {
+  id: string;
+  version: string;
+  nodes: MtaNode[];
+  edges: MtaEdge[];
+  deployOrder: string[];
+}
+
+export interface RouteTraceStep {
+  rule?: string;
+  source?: string;
+  target?: string;
+  destination?: string;
+  service?: string;
+  authenticationType?: string;
+  scope?: string;
+  matched?: boolean;
+  status?: number;
+  detail?: string;
+}
+
+export interface RouteTrace {
+  requestPath?: string;
+  matchedRoute?: RouteTraceStep;
+  steps?: RouteTraceStep[];
+  allowed?: boolean;
+  reason?: string;
+}
+
+export interface PlatformTopologySpace {
+  name: string;
+  runtime?: string;
+  apps?: Array<{ name: string; state?: string; routes?: string[]; instances?: number; memory?: string }>;
+  services?: Array<{ name: string; label?: string; plan?: string; boundTo?: string[] }>;
+}
+
+export interface PlatformTopologySubaccount {
+  id?: string;
+  name: string;
+  region?: string;
+  subdomain?: string;
+  environments?: Array<{
+    name: string;
+    type?: string;
+    org?: string;
+    spaces?: PlatformTopologySpace[];
+    namespaces?: string[];
+  }>;
+  entitlements?: Array<{ service: string; plan: string; quota?: number | string }>;
+}
+
+export interface PlatformTopology {
+  globalAccount?: {
+    id?: string;
+    name: string;
+    commercialModel?: string;
+  };
+  subaccounts?: PlatformTopologySubaccount[];
+  [key: string]: unknown;
+}
+
+export interface PlatformSimResult {
+  ok: boolean;
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  topology: PlatformTopology;
+  vcapServices: Record<string, unknown>;
+  vcapApplication: Record<string, unknown>;
+  mtaGraph?: MtaGraph;
+  routeTrace?: RouteTrace;
+  jwt?: Record<string, unknown>;
+  events: Array<{ timestamp?: string; type: string; source?: string; detail: string }>;
+  auditLog: Array<{ timestamp?: string; actor?: string; action: string; resource?: string; outcome?: string }>;
+}
+
+export interface MeshHop {
+  seq: number;
+  component: string;
+  runtime: string;
+  action: string;
+  target: string;
+  status: number | string;
+  detail: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface MeshRunResult {
+  ok: boolean;
+  response: HttpResponseData;
+  trace: {
+    hops: MeshHop[];
+  };
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  vcapServices: Record<string, unknown>;
+  jwt?: Record<string, unknown>;
+  fuelUsed: number;
+}
+
+export interface HighlightSpan {
+  startUtf16: number;
+  endUtf16: number;
+  kind: string;
+}
+
+export interface StarterTemplate {
+  id: string;
+  runtime: RuntimeMode;
+  title: string;
+  subtitle: string;
+  description: string;
+  defaultFile: string;
+  defaultRequest?: {
+    method: HttpMethod;
+    path: string;
+    body?: string;
+  };
+  defaultCommand?: string;
+  quickEndpoints?: Array<{
+    label: string;
+    method: HttpMethod;
+    path: string;
+    body?: string;
+  }>;
+  files: SourceFile[];
+}
+
+export interface PersonaInfo {
+  id: PersonaId;
+  label: string;
+  user: string;
+  roles: string[];
+  scopes: string[];
+  description: string;
+}
