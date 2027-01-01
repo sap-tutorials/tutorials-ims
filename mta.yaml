@@ -142,6 +142,12 @@ build-parameters:
         - rm -rf approuter/static/abap-playground-ui
         - mkdir -p approuter/static/abap-playground-ui
         - cp -r app/abap-playground/dist/. approuter/static/abap-playground-ui/
+        # SAP Business AI Platform Playground — standalone React 19 + UI5 Web Components + Vite 6 + WASM SPA, base '/platform-playground-ui/'.
+        - npm --prefix app/platform-playground install --no-audit --no-fund
+        - npm --prefix app/platform-playground run build
+        - rm -rf approuter/static/platform-playground-ui
+        - mkdir -p approuter/static/platform-playground-ui
+        - cp -r app/platform-playground/dist/. approuter/static/platform-playground-ui/
         # Data Inspector UI (#999) — bundled inside @cap-js/data-inspector's
         # node_modules. Rewrite the UI5 bootstrap CDN in index.html from
         # sapui5.hana.ondemand.com (plugin default) to ui5.sap.com — the

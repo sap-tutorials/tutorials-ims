@@ -25,6 +25,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 
@@ -47,6 +48,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     commit: false,
     dryRun: true,
     allowOverwriteReviewed: false,
+    noRebuild: false,
     user: process.env.USER || process.env.USERNAME || 'admin',
     bound: false,
     help: false,
@@ -72,6 +74,8 @@ function parseArgs(argv = process.argv.slice(2)) {
       out.dryRun = true;
     } else if (a === '--allow-overwrite-reviewed') {
       out.allowOverwriteReviewed = true;
+    } else if (a === '--no-rebuild') {
+      out.noRebuild = true;
     } else if (a === '--user') {
       out.user = argv[++i] || out.user;
     } else if (a.startsWith('--user=')) {
@@ -252,11 +256,34 @@ function formatDiffReport(runOut, envName) {
   return lines.join('\n');
 }
 
+function applyCliRuntimeDefaults(envName, env = process.env) {
+  // `cds bind --exec` copies VCAP_SERVICES (credstore, HANA, ANS) from CF,
+  // NOT CF app env properties like USE_GITHUB_APP='true' from deploy/<env>.mtaext.
+  // Without this, srv/lib/github-app-token.js skips the GitHub App and falls
+  // back to the legacy GITHUB_DISPATCH_TOKEN PAT (which may be expired/revoked).
+  if (envName !== 'local' && env.USE_GITHUB_APP === undefined) {
+    env.USE_GITHUB_APP = 'true';
+  }
+}
+
+async function settlePendingRebuild(opts = {}, rebuildTrigger = null) {
+  const mod =
+    rebuildTrigger ||
+    (await import(pathToFileURL(path.resolve(__dirname, '..', 'srv', 'lib', 'rebuild-trigger.js')).href));
+  if (opts.dryRun || opts.noRebuild) {
+    const res = mod.cancelPendingRebuild();
+    return opts.noRebuild && !opts.dryRun
+      ? { dispatched: false, skipped: true, reason: 'no-rebuild-flag', cancelled: res.cancelled }
+      : { dispatched: false, skipped: true, reason: 'dry-run', cancelled: res.cancelled };
+  }
+  return mod.flushPendingRebuild();
+}
+
 async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (args.help) {
     console.log(
-      'Usage: npm run admin:curate -- --env <dev|prod|local> --file <changes.json|yaml> [--commit] [--allow-overwrite-reviewed]'
+      'Usage: npm run admin:curate -- --env <dev|prod|local> --file <changes.json|yaml> [--commit] [--allow-overwrite-reviewed] [--no-rebuild]'
     );
     return 0;
   }
@@ -276,25 +303,61 @@ async function main(argv = process.argv.slice(2)) {
     process.exit(res.status ?? 1);
   }
 
+  applyCliRuntimeDefaults(args.env);
+
   const spec = loadSpecFile(args.file);
   const cds = require('@sap/cds');
   cds.model = cds.linked(await cds.load('*'));
   void cds.model.entities;
   await cds.connect.to('db');
-  const AdminService = await cds
-    .serve('AdminService')
-    .from(path.resolve(__dirname, '..', 'srv', 'admin-service-mcp.cds'))
-    .with(path.resolve(__dirname, '..', 'srv', 'admin-service.js'));
 
-  const out = await executeSpecWithService(AdminService, spec, {
-    dryRun: args.dryRun,
-    allowOverwriteReviewed: args.allowOverwriteReviewed,
-    user: args.user,
-  });
+  let settled = false;
+  try {
+    const AdminService = await cds
+      .serve('AdminService')
+      .from(path.resolve(__dirname, '..', 'srv', 'admin-service-mcp.cds'))
+      .with(path.resolve(__dirname, '..', 'srv', 'admin-service.js'));
 
-  console.log(formatDiffReport(out, args.env));
-  console.log(JSON.stringify(out, null, 2));
-  return 0;
+    const out = await executeSpecWithService(AdminService, spec, {
+      dryRun: args.dryRun,
+      allowOverwriteReviewed: args.allowOverwriteReviewed,
+      user: args.user,
+    });
+
+    const rebuild = await settlePendingRebuild({
+      dryRun: args.dryRun,
+      noRebuild: args.noRebuild,
+    });
+    settled = true;
+
+    console.log(formatDiffReport(out, args.env));
+    if (!args.dryRun && rebuild) {
+      if (rebuild.dispatched) {
+        console.log(
+          `[admin:curate] rebuild dispatched: env=${rebuild.environment} mode=${rebuild.mode} status=${rebuild.status}`
+        );
+      } else if (rebuild.error) {
+        console.error(`[admin:curate] rebuild dispatch failed: ${rebuild.error}`);
+      } else if (rebuild.reason && rebuild.reason !== 'no-pending') {
+        console.log(`[admin:curate] rebuild skipped: ${rebuild.reason}`);
+      }
+    }
+    console.log(JSON.stringify(out, null, 2));
+    return 0;
+  } finally {
+    if (!settled) {
+      try {
+        await settlePendingRebuild({ dryRun: true });
+      } catch {
+        // Best-effort cleanup of any pending 60s timer on error.
+      }
+    }
+    try {
+      await cds.disconnect?.();
+    } catch {
+      // Best-effort DB disconnect so the CLI exits cleanly.
+    }
+  }
 }
 
 module.exports = {
@@ -302,6 +365,8 @@ module.exports = {
   loadSpecFile,
   normalizeSpec,
   resolveBindingProfile,
+  applyCliRuntimeDefaults,
+  settlePendingRebuild,
   executeSpecWithService,
   formatDiffReport,
   main,

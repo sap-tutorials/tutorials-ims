@@ -1,9 +1,12 @@
 // scripts/parsers/directives/tut-playground.ts
 //
-// Interactive ABAP Cloud & CDS WebAssembly Playground container directive (`:::playground`).
-// Extracts one or more fenced ABAP / CDS / BDEF code blocks from the container body
-// and renders a lazy-WASM `tut-playground` shortcode with multi-tab editing, `F9` Run,
-// `F8` Data Preview, `Shift+F1` Pretty Printer, and "Open in Full ABAP Playground" deep link.
+// Interactive multi-runtime WebAssembly Playground container directive (`:::playground`).
+// Supports ABAP Cloud & CDS (`abap`), SAP CAP (`cap`), Python for SAP Business AI Platform
+// (`python`), SAP Business AI Platform Simulator (`platform`), and end-to-end Platform Mesh
+// (`mesh`) — all running 100% client-side in pure-Rust WebAssembly with zero backend.
+//
+// Backward-compatible: omitting `runtime` auto-detects from fenced code blocks and defaults
+// to `'abap'` for every existing ABAP Cloud / DDLS / BDEF tutorial.
 //
 // Authoring syntax:
 //   :::playground{title="Top EUR Flights" entity="/DMO/FLIGHT"}
@@ -17,9 +20,28 @@
 //   out->write( lt_top ).
 //   ```
 //   :::
+//
+//   :::playground{runtime="cap" title="Bookshop OData V4" request="GET /odata/v4/catalog/Books?$top=3" persona="admin"}
+//   ```cds [db/schema.cds]
+//   namespace my.bookshop;
+//   entity Books { key ID : Integer; title : String; stock : Integer; }
+//   ```
+//   :::
 
 import { registerDirective, getRegistry } from '../directive-registry.js';
 import type { DirectiveNode } from '../directives.js';
+
+export type PlaygroundRuntime = 'abap' | 'cap' | 'python' | 'platform' | 'mesh';
+
+export const PLAYGROUND_RUNTIMES: readonly PlaygroundRuntime[] = [
+  'abap',
+  'cap',
+  'python',
+  'platform',
+  'mesh',
+] as const;
+
+const VALID_RUNTIMES = new Set<string>(PLAYGROUND_RUNTIMES);
 
 export interface PlaygroundFileEntry {
   name: string;
@@ -27,9 +49,46 @@ export interface PlaygroundFileEntry {
   content: string;
 }
 
-export function extractPlaygroundFiles(body: string): PlaygroundFileEntry[] {
+const ABAP_CDS_RE =
+  /(?:^|\n)\s*(?:@AbapCatalog|@AccessControl|define\s+(?:root\s+)?(?:view\s+entity|custom\s+entity|abstract\s+entity|table\s+function|behavior\s+for)\b|annotate\s+view\b|grant\s+select\s+on\b|as\s+select\s+from\s+\/)/i;
+
+const CAP_SERVICE_CDS_RE = /(?:^|\n)\s*service\s+[A-Za-z_][A-Za-z0-9_.]*\s*(?:\(|\{|as\b)/m;
+
+const PLATFORM_CONFIG_BASENAMES = new Set([
+  'mta.yaml',
+  'mta.yml',
+  'xs-app.json',
+  'xs-security.json',
+  'manifest.yaml',
+  'manifest.yml',
+  'destinations.json',
+]);
+
+function baseNameLower(filePath: string): string {
+  const parts = filePath.replace(/\\/g, '/').split('/');
+  return (parts[parts.length - 1] || '').toLowerCase();
+}
+
+function isAbapCdsContent(content: string): boolean {
+  return ABAP_CDS_RE.test(content);
+}
+
+function pickUniqueName(preferred: string, fallback: string, usedNames: Set<string>): string {
+  if (!usedNames.has(preferred)) {
+    usedNames.add(preferred);
+    return preferred;
+  }
+  usedNames.add(fallback);
+  return fallback;
+}
+
+export function extractPlaygroundFiles(
+  body: string,
+  explicitRuntime?: PlaygroundRuntime,
+): PlaygroundFileEntry[] {
   const lines = body.replace(/\r\n?/g, '\n').split('\n');
   const files: PlaygroundFileEntry[] = [];
+  const usedNames = new Set<string>();
   let i = 0;
 
   while (i < lines.length) {
@@ -57,13 +116,35 @@ export function extractPlaygroundFiles(body: string): PlaygroundFileEntry[] {
     let name = (bracketMatch?.[1] || fileAttrMatch?.[1] || '').trim();
     if (!name) {
       const idx = files.length + 1;
-      if (rawLang === 'cds' || rawLang === 'ddls' || rawLang === 'asddls') {
-        name = idx === 1 ? 'zi_view.ddls.asddls' : `zi_view_${idx}.ddls.asddls`;
+      if (rawLang === 'ddls' || rawLang === 'asddls') {
+        name = pickUniqueName('zi_view.ddls.asddls', `zi_view_${idx}.ddls.asddls`, usedNames);
       } else if (rawLang === 'bdef' || rawLang === 'asbdef') {
-        name = idx === 1 ? 'zi_view.bdef.asbdef' : `zi_view_${idx}.bdef.asbdef`;
+        name = pickUniqueName('zi_view.bdef.asbdef', `zi_view_${idx}.bdef.asbdef`, usedNames);
+      } else if (rawLang === 'cds') {
+        if (explicitRuntime === 'abap' || isAbapCdsContent(content)) {
+          name = pickUniqueName('zi_view.ddls.asddls', `zi_view_${idx}.ddls.asddls`, usedNames);
+        } else if (CAP_SERVICE_CDS_RE.test(content)) {
+          name = pickUniqueName('srv/service.cds', `srv/service_${idx}.cds`, usedNames);
+        } else {
+          name = pickUniqueName('db/schema.cds', `db/schema_${idx}.cds`, usedNames);
+        }
+      } else if (rawLang === 'js' || rawLang === 'javascript' || rawLang === 'mjs' || rawLang === 'cjs') {
+        name = pickUniqueName('srv/service.js', `srv/service_${idx}.js`, usedNames);
+      } else if (rawLang === 'py' || rawLang === 'python') {
+        name = pickUniqueName('main.py', `script_${idx}.py`, usedNames);
+      } else if (rawLang === 'yaml' || rawLang === 'yml') {
+        name = pickUniqueName('mta.yaml', `config_${idx}.yaml`, usedNames);
+      } else if (rawLang === 'json') {
+        name = pickUniqueName('xs-app.json', `config_${idx}.json`, usedNames);
+      } else if (rawLang === 'csv') {
+        name = pickUniqueName('db/data/Books.csv', `db/data/data_${idx}.csv`, usedNames);
+      } else if (rawLang === 'sh' || rawLang === 'bash' || rawLang === 'console' || rawLang === 'shell') {
+        name = pickUniqueName('commands.sh', `commands_${idx}.sh`, usedNames);
       } else {
-        name = idx === 1 ? 'demo.abap' : `part_${idx}.abap`;
+        name = pickUniqueName('demo.abap', `part_${idx}.abap`, usedNames);
       }
+    } else {
+      usedNames.add(name);
     }
 
     files.push({ name, lang: rawLang, content });
@@ -81,25 +162,146 @@ export function extractPlaygroundFiles(body: string): PlaygroundFileEntry[] {
   return files;
 }
 
+export function detectPlaygroundRuntime(
+  files: PlaygroundFileEntry[],
+  explicitRuntime?: string,
+): PlaygroundRuntime {
+  const explicit = (explicitRuntime || '').trim().toLowerCase();
+  if (VALID_RUNTIMES.has(explicit)) {
+    return explicit as PlaygroundRuntime;
+  }
+
+  let hasAbap = false;
+  let hasCap = false;
+  let hasPython = false;
+  let hasPlatform = false;
+
+  for (const f of files) {
+    const lowName = (f.name || '').toLowerCase();
+    const base = baseNameLower(f.name || '');
+    const lang = (f.lang || '').toLowerCase();
+
+    const isAbapFile =
+      lang === 'abap' ||
+      lang === 'ddls' ||
+      lang === 'asddls' ||
+      lang === 'bdef' ||
+      lang === 'asbdef' ||
+      lang === 'ddlx' ||
+      lang === 'dcls' ||
+      lang === 'srvd' ||
+      lowName.endsWith('.abap') ||
+      lowName.endsWith('.asddls') ||
+      lowName.endsWith('.ddls') ||
+      lowName.endsWith('.asbdef') ||
+      lowName.endsWith('.bdef') ||
+      lowName.endsWith('.asddlxs') ||
+      lowName.endsWith('.asdcls') ||
+      lowName.endsWith('.srvdsrv') ||
+      (lang === 'cds' && isAbapCdsContent(f.content));
+
+    if (isAbapFile) {
+      hasAbap = true;
+      continue;
+    }
+
+    const isPythonFile = lang === 'py' || lang === 'python' || lowName.endsWith('.py');
+    if (isPythonFile) {
+      hasPython = true;
+      continue;
+    }
+
+    const isPlatformFile =
+      PLATFORM_CONFIG_BASENAMES.has(base) ||
+      lang === 'yaml' ||
+      lang === 'yml' ||
+      lang === 'sh' ||
+      lang === 'bash' ||
+      lang === 'console' ||
+      lang === 'shell' ||
+      lowName.endsWith('.yaml') ||
+      lowName.endsWith('.yml') ||
+      lowName.endsWith('.sh') ||
+      ((lang === 'json' || lowName.endsWith('.json')) && base !== 'package.json');
+
+    if (isPlatformFile) {
+      hasPlatform = true;
+      continue;
+    }
+
+    const isCapFile =
+      lang === 'cds' ||
+      lang === 'js' ||
+      lang === 'javascript' ||
+      lang === 'mjs' ||
+      lang === 'cjs' ||
+      lang === 'ts' ||
+      lang === 'typescript' ||
+      lang === 'csv' ||
+      lowName.endsWith('.cds') ||
+      lowName.endsWith('.js') ||
+      lowName.endsWith('.mjs') ||
+      lowName.endsWith('.cjs') ||
+      lowName.endsWith('.ts') ||
+      lowName.endsWith('.csv') ||
+      base === 'package.json';
+
+    if (isCapFile) {
+      hasCap = true;
+    }
+  }
+
+  // Mixed multi-runtime workspaces automatically upgrade to end-to-end Platform Mesh
+  if ((hasCap && hasPlatform) || (hasCap && hasPython) || (hasPython && hasPlatform)) {
+    return 'mesh';
+  }
+  if (hasAbap && (hasCap || hasPython || hasPlatform)) {
+    return 'mesh';
+  }
+  if (hasCap) return 'cap';
+  if (hasPython) return 'python';
+  if (hasPlatform) return 'platform';
+  return 'abap';
+}
+
 export function registerPlaygroundDirective(): void {
   if (getRegistry().has('playground')) return;
   registerDirective({
     name: 'playground',
     kinds: ['container'],
     summary:
-      'Interactive zero-backend ABAP Cloud, ABAP SQL, CDS View Entity, and RAP WebAssembly playground.',
+      'Interactive zero-backend WebAssembly playground for ABAP Cloud, SAP CAP, Python, SAP Business AI Platform Simulator, and Platform Mesh.',
     attrs: {
       title: { type: 'string', required: false },
       entity: { type: 'string', required: false },
       unit: { type: 'boolean', required: false, default: false },
+      runtime: {
+        type: 'enum',
+        values: [...PLAYGROUND_RUNTIMES],
+        required: false,
+      },
+      request: { type: 'string', required: false },
+      command: { type: 'string', required: false },
+      persona: { type: 'string', required: false },
     },
     since: '1.50.0',
     render(node: unknown) {
       const n = node as DirectiveNode;
-      const files = extractPlaygroundFiles(n.body ?? '');
+      const rawExplicitRuntime =
+        typeof n.attrs?.runtime === 'string' ? n.attrs.runtime.trim().toLowerCase() : undefined;
+      const explicitRuntime =
+        rawExplicitRuntime && VALID_RUNTIMES.has(rawExplicitRuntime)
+          ? (rawExplicitRuntime as PlaygroundRuntime)
+          : undefined;
+      const files = extractPlaygroundFiles(n.body ?? '', explicitRuntime);
+      const runtime = detectPlaygroundRuntime(files, explicitRuntime);
+
       const params: Record<string, string> = {
         files: JSON.stringify(files),
       };
+      if (runtime !== 'abap' || explicitRuntime !== undefined) {
+        params.runtime = runtime;
+      }
       if (typeof n.attrs?.title === 'string' && n.attrs.title.trim()) {
         params.title = n.attrs.title.trim();
       }
@@ -108,6 +310,15 @@ export function registerPlaygroundDirective(): void {
       }
       if (n.attrs?.unit === true || n.attrs?.unit === 'true') {
         params.unit = 'true';
+      }
+      if (typeof n.attrs?.request === 'string' && n.attrs.request.trim()) {
+        params.request = n.attrs.request.trim();
+      }
+      if (typeof n.attrs?.command === 'string' && n.attrs.command.trim()) {
+        params.command = n.attrs.command.trim();
+      }
+      if (typeof n.attrs?.persona === 'string' && n.attrs.persona.trim()) {
+        params.persona = n.attrs.persona.trim();
       }
       return {
         shortcode: 'tut-playground',

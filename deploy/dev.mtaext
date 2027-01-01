@@ -58,6 +58,9 @@ modules:
 
   - name: tutorials-srv-qa
     properties:
+      # GitHub App runtime path (#1154): mirror tutorials-srv so srv-qa does not
+      # fall back to the legacy GITHUB_DISPATCH_TOKEN PAT.
+      USE_GITHUB_APP: 'true'
       # Enable Rust CAP data-plane edge accelerator on DEV QA channel for soak testing (#3523 PR 3/3).
       # Base .deploy/mta.yaml keeps CAP_EDGE_RS_BYPASS="true" for QA/PROD.
       CAP_EDGE_RS_BYPASS: "false"
