@@ -1,10 +1,29 @@
+import type { NotebookCell, NotebookCellResult } from '../lib/ipynb';
+
+export type { NotebookCell, NotebookCellResult };
+
 export type RuntimeMode = 'cap' | 'python' | 'platform' | 'mesh';
+
+export type PlaygroundMode = 'standard' | 'notebook' | 'terminal' | 'repl';
+
+export type EditorViewMode = 'code' | 'notebook';
+
+export type TerminalMode = 'platform' | 'cap-repl';
 
 export type PersonaId = 'admin' | 'viewer' | 'developer' | 'anonymous';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
-export type OutputTab = 'console' | 'http' | 'cds' | 'cockpit' | 'mesh';
+export type OutputTab =
+  | 'console'
+  | 'http'
+  | 'ui5'
+  | 'cds'
+  | 'tests'
+  | 'terminal'
+  | 'cockpit'
+  | 'mesh'
+  | 'events';
 
 export interface SourceFile {
   name: string;
@@ -194,6 +213,113 @@ export interface MeshRunResult {
   fuelUsed: number;
 }
 
+/* ─── v0.2.0 WASM Capability Result Types ────────────────────────────────── */
+
+export type TerminalAnsiKind = 'info' | 'success' | 'warn' | 'error' | 'dim' | 'cmd' | 'json';
+
+export interface PlatformCliLine {
+  text: string;
+  ansiKind?: TerminalAnsiKind | string;
+}
+
+export interface TerminalTranscriptEntry {
+  command?: string;
+  prompt?: string;
+  lines: Array<{
+    text: string;
+    ansiKind?: TerminalAnsiKind;
+  }>;
+}
+
+export interface PlatformCliSessionResult {
+  ok: boolean;
+  cwd: string;
+  prompt: string;
+  lines: PlatformCliLine[];
+  completions?: string[];
+  topology: PlatformTopology;
+  vcapServices: Record<string, unknown>;
+  vcapApplication: Record<string, unknown>;
+  mtaGraph?: MtaGraph;
+  events: Array<{ timestamp?: string; type: string; source?: string; detail: string }>;
+  auditLog: Array<{ timestamp?: string; actor?: string; action: string; resource?: string; outcome?: string }>;
+}
+
+export interface PythonNotebookResult {
+  ok: boolean;
+  cells: NotebookCellResult[];
+  totalFuelUsed: number;
+  diagnostics: PlatformDiagnostic[];
+}
+
+export interface CapTestCaseResult {
+  name: string;
+  ok: boolean;
+  message?: string;
+  durationMs: number;
+}
+
+export interface CapTestSuiteResult {
+  ok: boolean;
+  total: number;
+  passed: number;
+  failed: number;
+  cases: CapTestCaseResult[];
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  fuelUsed: number;
+}
+
+export interface CapReplResult {
+  ok: boolean;
+  output: string;
+  value?: unknown;
+  console: ConsoleEntry[];
+  diagnostics: PlatformDiagnostic[];
+  fuelUsed: number;
+}
+
+export interface CapImportExternalResult {
+  ok: boolean;
+  cdsFileName: string;
+  cdsContent: string;
+  entities: string[];
+  diagnostics: PlatformDiagnostic[];
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface McpGatewayResult {
+  ok: boolean;
+  tools?: McpToolDefinition[];
+  result?: unknown;
+  trace: { hops?: MeshHop[] } | MeshHop[] | unknown;
+  diagnostics: PlatformDiagnostic[];
+}
+
+export interface EventMeshSubscriberResult {
+  name: string;
+  runtime: string;
+  topicPattern: string;
+  status: number | string;
+  console: ConsoleEntry[];
+  detail: string;
+}
+
+export interface EventMeshPipelineResult {
+  ok: boolean;
+  event: Record<string, unknown>;
+  matchedSubscribers: EventMeshSubscriberResult[];
+  ragResult?: unknown;
+  trace: { hops?: MeshHop[] } | MeshHop[] | unknown;
+  diagnostics: PlatformDiagnostic[];
+}
+
 export interface HighlightSpan {
   startUtf16: number;
   endUtf16: number;
@@ -203,6 +329,7 @@ export interface HighlightSpan {
 export interface StarterTemplate {
   id: string;
   runtime: RuntimeMode;
+  mode?: PlaygroundMode;
   title: string;
   subtitle: string;
   description: string;

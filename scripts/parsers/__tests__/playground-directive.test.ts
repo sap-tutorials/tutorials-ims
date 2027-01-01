@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { expandDirectives } from '../directives.js';
 import '../directives/index.js';
 import {
+  detectPlaygroundMode,
   detectPlaygroundRuntime,
   extractPlaygroundFiles,
 } from '../directives/tut-playground.js';
@@ -173,5 +174,107 @@ describe(':::playground container directive', () => {
     ].join('\n');
     const out = expandDirectives(explicitMd, CTX);
     expect(out).toContain('runtime="mesh"');
+    expect(out).not.toContain('mode=');
+  });
+
+  it('infers notebook.ipynb filename for ipynb/notebook fences and auto-detects runtime="python" and mode="notebook"', () => {
+    const ipynbJson = JSON.stringify({
+      nbformat: 4,
+      cells: [
+        { cell_type: 'markdown', source: ['# SAP HANA Cloud Vector Analysis\n'] },
+        { cell_type: 'code', source: ['import hdbcli\n', 'print("ok")\n'] },
+      ],
+    });
+    const md = [
+      ':::playground{title="Vector Notebook"}',
+      '```ipynb',
+      ipynbJson,
+      '```',
+      ':::',
+    ].join('\n');
+
+    const out = expandDirectives(md, CTX);
+    expect(out).toContain('runtime="python"');
+    expect(out).toContain('mode="notebook"');
+    expect(out).toContain('notebook.ipynb');
+
+    const nbFiles = extractPlaygroundFiles(['```notebook', ipynbJson, '```'].join('\n'));
+    expect(nbFiles[0].name).toBe('notebook.ipynb');
+    expect(detectPlaygroundRuntime(nbFiles)).toBe('python');
+    expect(detectPlaygroundMode(nbFiles, 'python')).toBe('notebook');
+  });
+
+  it('auto-detects mode="notebook" for Python files with multiple # %% cells unless mode="standard" is explicit', () => {
+    const mdAuto = [
+      ':::playground{title="Multi-Cell Percent Notebook"}',
+      '```python [analysis.py]',
+      '# %% [markdown]',
+      '# # Sales Summary',
+      '# %%',
+      'rows = [10, 20, 30]',
+      '# %%',
+      'print(sum(rows))',
+      '```',
+      ':::',
+    ].join('\n');
+
+    const outAuto = expandDirectives(mdAuto, CTX);
+    expect(outAuto).toContain('runtime="python"');
+    expect(outAuto).toContain('mode="notebook"');
+
+    const mdStandardOverride = mdAuto.replace(
+      'title="Multi-Cell Percent Notebook"',
+      'title="Multi-Cell Percent Notebook" mode="standard"',
+    );
+    const outOverride = expandDirectives(mdStandardOverride, CTX);
+    expect(outOverride).toContain('runtime="python"');
+    expect(outOverride).not.toContain('mode=');
+  });
+
+  it('supports explicit mode="notebook" with multi-fence markdown + python blocks without triggering mesh/abap', () => {
+    const md = [
+      ':::playground{mode="notebook" title="Step-by-step AI Pipeline"}',
+      '```markdown',
+      '## Step 1: Load Embeddings',
+      '```',
+      '',
+      '```python',
+      'scores = [0.91, 0.87, 0.79]',
+      'print(max(scores))',
+      '```',
+      ':::',
+    ].join('\n');
+
+    const out = expandDirectives(md, CTX);
+    expect(out).toContain('runtime="python"');
+    expect(out).toContain('mode="notebook"');
+    expect(out).toContain('notes.md');
+    expect(out).toContain('main.py');
+  });
+
+  it('passes explicit mode="terminal" and mode="repl" to tut-playground shortcode', () => {
+    const termMd = [
+      ':::playground{mode="terminal" title="SAP Business AI Platform CLI" command="btp --format json list accounts/subaccount | jq"}',
+      '```sh [commands.sh]',
+      'btp --format json list accounts/subaccount | jq',
+      'cf apps',
+      '```',
+      ':::',
+    ].join('\n');
+    const termOut = expandDirectives(termMd, CTX);
+    expect(termOut).toContain('runtime="platform"');
+    expect(termOut).toContain('mode="terminal"');
+    expect(termOut).toContain('command="btp --format json list accounts/subaccount | jq"');
+
+    const replMd = [
+      ':::playground{mode="repl" title="CAP Interactive REPL"}',
+      '```cds [db/schema.cds]',
+      'entity Books { key ID : Integer; title : String; }',
+      '```',
+      ':::',
+    ].join('\n');
+    const replOut = expandDirectives(replMd, CTX);
+    expect(replOut).toContain('runtime="cap"');
+    expect(replOut).toContain('mode="repl"');
   });
 });

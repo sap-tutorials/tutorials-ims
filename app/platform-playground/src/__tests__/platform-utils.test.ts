@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PERSONAS, RUNTIME_META, STARTER_TEMPLATES, getStarterForRuntime } from '../data/starters';
+import {
+  PERSONAS,
+  RUNTIME_META,
+  STARTER_TEMPLATES,
+  getStarterById,
+  getStarterForRuntime,
+} from '../data/starters';
+import { parseIpynb } from '../lib/ipynb';
 import {
   decodeWorkspaceFromHash,
   encodeWorkspaceToHash,
@@ -25,6 +32,49 @@ describe('Share Hash Deep-Link Encoder & Decoder (#ws=z / #ws=u)', () => {
     expect(decoded?.active).toBe('srv/cat-service.js');
     expect(decoded?.title).toBe(starter.title);
     expect(decoded?.files).toEqual(starter.files);
+  });
+
+  it('round-trips #ws=z and #ws=u payloads with mode="notebook", mode="terminal", and mode="repl"', async () => {
+    const nbStarter = getStarterById('python-notebook-kg-rag')!;
+    const nbHash = await encodeWorkspaceToHash(nbStarter.files, {
+      runtime: 'python',
+      mode: 'notebook',
+      active: nbStarter.defaultFile,
+      title: nbStarter.title,
+    });
+    expect(nbHash.startsWith('ws=z.') || nbHash.startsWith('ws=u.')).toBe(true);
+    const nbDecoded = await decodeWorkspaceFromHash(`#${nbHash}`);
+    expect(nbDecoded).not.toBeNull();
+    expect(nbDecoded?.runtime).toBe('python');
+    expect(nbDecoded?.mode).toBe('notebook');
+    expect(nbDecoded?.active).toBe('hana_kg_rag.ipynb');
+    expect(nbDecoded?.files).toEqual(nbStarter.files);
+
+    const cliStarter = getStarterById('platform-cli-codejam')!;
+    const termHash = await encodeWorkspaceToHash(cliStarter.files, {
+      runtime: 'platform',
+      mode: 'terminal',
+      active: cliStarter.defaultFile,
+      title: cliStarter.title,
+    });
+    const termDecoded = await decodeWorkspaceFromHash(`#${termHash}`);
+    expect(termDecoded).not.toBeNull();
+    expect(termDecoded?.runtime).toBe('platform');
+    expect(termDecoded?.mode).toBe('terminal');
+    expect(termDecoded?.active).toBe('commands.sh');
+
+    const replHash = await encodeWorkspaceToHash(
+      [{ name: 'db/schema.cds', content: 'entity Books { key ID: Integer; }' }],
+      {
+        runtime: 'cap',
+        mode: 'repl',
+        forceUncompressed: true,
+      }
+    );
+    expect(replHash.startsWith('ws=u.')).toBe(true);
+    const replDecoded = await decodeWorkspaceFromHash(`#${replHash}`);
+    expect(replDecoded?.mode).toBe('repl');
+    expect(replDecoded?.runtime).toBe('cap');
   });
 
   it('round-trips uncompressed #ws=u.<base64url> payload and infers runtime when omitted', async () => {
@@ -56,9 +106,10 @@ describe('Share Hash Deep-Link Encoder & Decoder (#ws=z / #ws=u)', () => {
     expect(await decodeWorkspaceFromHash('#foo=bar')).toBeNull();
   });
 
-  it('infers all 4 runtime modes from file extensions', () => {
+  it('infers all 4 runtime modes from file extensions including .ipynb', () => {
     expect(inferRuntimeFromFiles([{ name: 'db/schema.cds', content: '' }])).toBe('cap');
     expect(inferRuntimeFromFiles([{ name: 'main.py', content: '' }])).toBe('python');
+    expect(inferRuntimeFromFiles([{ name: 'hana_kg_rag.ipynb', content: '' }])).toBe('python');
     expect(inferRuntimeFromFiles([{ name: 'mta.yaml', content: '' }])).toBe('platform');
     expect(
       inferRuntimeFromFiles([
@@ -108,13 +159,16 @@ describe('Pure-TS PKZIP Project Exporter', () => {
   });
 });
 
-describe('Starter Templates & SAP Business AI Platform Naming Integrity', () => {
+describe('Starter Templates (all 11 starters) & SAP Business AI Platform Naming Integrity', () => {
   const modes: RuntimeMode[] = ['cap', 'python', 'platform', 'mesh'];
 
-  it('provides a complete starter template for every runtime mode', () => {
+  it('provides 11 complete starter templates covering every runtime mode', () => {
+    expect(STARTER_TEMPLATES).toHaveLength(11);
     for (const mode of modes) {
       const tpl = getStarterForRuntime(mode);
       expect(tpl.runtime).toBe(mode);
+    }
+    for (const tpl of STARTER_TEMPLATES) {
       expect(tpl.files.length).toBeGreaterThan(0);
       expect(tpl.files.some((f) => f.name === tpl.defaultFile)).toBe(true);
       for (const f of tpl.files) {
@@ -124,7 +178,7 @@ describe('Starter Templates & SAP Business AI Platform Naming Integrity', () => 
     }
   });
 
-  it('includes all required files across CAP, Python RAG, Platform Sim, and Mesh starters', () => {
+  it('includes all required files across core and v0.2.0 CodeJam starters', () => {
     const capNames = getStarterForRuntime('cap').files.map((f) => f.name);
     expect(capNames).toEqual(
       expect.arrayContaining(['db/schema.cds', 'db/data/Books.csv', 'srv/cat-service.cds', 'srv/cat-service.js'])
@@ -137,30 +191,108 @@ describe('Starter Templates & SAP Business AI Platform Naming Integrity', () => 
     expect(pyCode).toContain('hana_ml');
     expect(pyCode).toContain('cfenv');
 
-    const platNames = getStarterForRuntime('platform').files.map((f) => f.name);
-    expect(platNames).toEqual(
-      expect.arrayContaining(['mta.yaml', 'xs-app.json', 'xs-security.json', 'commands.sh'])
+    // 3 Python Notebook starters parse as valid nbformat v4.5 .ipynb documents
+    const kgNb = getStarterById('python-notebook-kg-rag')!;
+    expect(kgNb.mode).toBe('notebook');
+    const kgCells = parseIpynb(kgNb.files[0].content);
+    expect(kgCells.length).toBeGreaterThanOrEqual(4);
+    const kgSrc = kgCells.map((c) => c.source).join('\n');
+    expect(kgSrc).toContain('INSERT DATA');
+    expect(kgSrc).toContain('SPARQL_TABLE');
+    expect(kgSrc).toContain('COSINE_SIMILARITY');
+    expect(kgSrc).toContain('plot_bar');
+
+    const agentNb = getStarterById('python-notebook-agents')!;
+    expect(agentNb.mode).toBe('notebook');
+    const agentSrc = parseIpynb(agentNb.files[0].content)
+      .map((c) => c.source)
+      .join('\n');
+    expect(agentSrc).toContain('@tool');
+    expect(agentSrc).toContain('crew.kickoff()');
+    expect(agentSrc).toContain('StateGraph');
+    expect(agentSrc).toContain('RPT1Client');
+    expect(agentSrc).toContain('AgentCard');
+
+    const mlNb = getStarterById('python-notebook-hana-ml')!;
+    expect(mlNb.mode).toBe('notebook');
+    const mlSrc = parseIpynb(mlNb.files[0].content)
+      .map((c) => c.source)
+      .join('\n');
+    expect(mlSrc).toContain('UnifiedReport');
+    expect(mlSrc).toContain('train_test_split');
+    expect(mlSrc).toContain('RDTClassifier');
+    expect(mlSrc).toContain('feature_importances');
+
+    // CAP + Fiori Elements Live Preview starter
+    const fiori = getStarterById('cap-fiori-bookshop')!;
+    expect(fiori.files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([
+        'db/schema.cds',
+        'db/data/Books.csv',
+        'srv/cat-service.cds',
+        'srv/cat-service.js',
+        'webapp/manifest.json',
+      ])
+    );
+    const fioriCds = fiori.files.find((f) => f.name === 'srv/cat-service.cds')!.content;
+    expect(fioriCds).toContain('UI.HeaderInfo');
+    expect(fioriCds).toContain('UI.LineItem');
+    expect(fioriCds).toContain('UI.Facets');
+    expect(fioriCds).toContain('UI.SelectionFields');
+
+    // CAP AI Service + cds.test() starter
+    const capAi = getStarterById('cap-ai-pii-tests')!;
+    expect(capAi.files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([
+        'db/schema.cds',
+        'srv/ai-service.cds',
+        'srv/ai-service.js',
+        'test/ai-service.test.js',
+      ])
+    );
+    expect(capAi.files.find((f) => f.name === 'db/schema.cds')!.content).toContain('Vector(8)');
+    expect(capAi.files.find((f) => f.name === 'srv/ai-service.js')!.content).toContain(
+      '@sap-ai-sdk/orchestration'
+    );
+    expect(capAi.files.find((f) => f.name === 'test/ai-service.test.js')!.content).toContain(
+      'cds.test'
     );
 
-    const meshNames = getStarterForRuntime('mesh').files.map((f) => f.name);
-    expect(meshNames).toEqual(
+    // Interactive CLI starter
+    const cli = getStarterById('platform-cli-codejam')!;
+    expect(cli.mode).toBe('terminal');
+    expect(cli.files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([
+        'kyma-agent.yaml',
+        'mta.yaml',
+        'xs-app.json',
+        'xs-security.json',
+        'commands.sh',
+      ])
+    );
+
+    // Virtual Mesh Event Grounding & MCP starter
+    const meshEv = getStarterById('mesh-event-grounding-mcp')!;
+    expect(meshEv.files.map((f) => f.name)).toEqual(
       expect.arrayContaining([
         'xs-app.json',
         'xs-security.json',
-        'mta.yaml',
         'db/schema.cds',
         'srv/cat-service.cds',
         'srv/cat-service.js',
-        'ai_enrich.py',
+        'event_grounding.py',
       ])
     );
   });
 
-  it('uses SAP Business AI Platform naming and never uses "BTP" in UI labels or descriptions', () => {
+  it('uses SAP Business AI Platform naming and never uses "BTP" in UI labels, descriptions, or starter files', () => {
     for (const tpl of STARTER_TEMPLATES) {
       expect(tpl.title).not.toMatch(/\bBTP\b/);
       expect(tpl.subtitle).not.toMatch(/\bBTP\b/);
       expect(tpl.description).not.toMatch(/\bBTP\b/);
+      for (const f of tpl.files) {
+        expect(f.content).not.toMatch(/\bBTP\b/);
+      }
     }
     for (const meta of Object.values(RUNTIME_META)) {
       expect(meta.title).not.toMatch(/\bBTP\b/);

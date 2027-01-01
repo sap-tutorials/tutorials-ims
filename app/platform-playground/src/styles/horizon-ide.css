@@ -484,6 +484,42 @@ body,
   min-height: 0;
 }
 
+.ide-dock-body.ide-dock-body-flex {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 12px;
+}
+
+.ide-terminal-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ide-test-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ide-test-case {
+  border: 1px solid var(--ide-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--ide-surface-subtle);
+}
+
+.ide-test-case.pass {
+  border-left: 3px solid var(--ide-positive);
+}
+
+.ide-test-case.fail {
+  border-left: 3px solid var(--ide-negative);
+}
+
 /* ─── Console, Diagnostics, Code Blocks & Tables ─────────────────────────── */
 
 .ide-console-list {
@@ -639,6 +675,13 @@ body,
 .ide-chip:hover {
   border-color: var(--ide-brand);
   color: var(--ide-brand);
+}
+
+.ide-chip.active {
+  border-color: var(--ide-brand);
+  color: var(--ide-brand);
+  background: var(--ide-active-line);
+  font-weight: 700;
 }
 
 /* ─── Platform Cockpit Cards, Topology & MTA Graph ───────────────────────── */

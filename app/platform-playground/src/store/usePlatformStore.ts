@@ -5,25 +5,60 @@ import {
   getStarterById,
   getStarterForRuntime,
 } from '../data/starters';
+import {
+  type NotebookCell,
+  type NotebookCellResult,
+  parseIpynb,
+  pyScriptToNotebookCells,
+  serializeIpynb,
+} from '../lib/ipynb';
 import { platformClient } from '../lib/platform-client';
 import { decodeWorkspaceFromHash, encodeWorkspaceToShareUrl } from '../lib/share-hash';
 import { buildProjectZipBytes, triggerZipDownload } from '../lib/zip-export';
 import type {
   CapCompileResult,
+  CapTestSuiteResult,
   ConsoleEntry,
+  EditorViewMode,
+  EventMeshPipelineResult,
   HttpMethod,
   HttpResponseData,
+  McpGatewayResult,
   MeshRunResult,
   OutputTab,
   PersonaId,
   PlatformDiagnostic,
   PlatformSimResult,
+  PlaygroundMode,
   PythonTableResult,
   RuntimeMode,
   SourceFile,
+  TerminalAnsiKind,
+  TerminalMode,
+  TerminalTranscriptEntry,
 } from '../types/platform';
 
 const STORAGE_KEY = 'sap-business-ai-platform-playground-v1';
+
+const DEFAULT_PLATFORM_PROMPT = 'developer@sap-platform:~/workspace $';
+const DEFAULT_REPL_PROMPT = 'cds >';
+
+const FALLBACK_CLI_COMPLETIONS = [
+  'btp list accounts/subaccount',
+  'btp list accounts/entitlement',
+  'btp --format json list accounts/subaccount | jq \'.subaccounts[].displayName\'',
+  'cf apps',
+  'cf services',
+  'cf env bookshop-srv',
+  'cf deploy',
+  'mbt build',
+  'kubectl get deployments',
+  'kubectl get pods',
+  'aem queues',
+  'hana-cli tables',
+  'curl',
+  'jq',
+];
 
 interface SavedDraft {
   runtime: RuntimeMode;
@@ -35,6 +70,8 @@ interface SavedDraft {
   httpMethod: HttpMethod;
   httpPath: string;
   httpBody: string;
+  editorViewMode?: EditorViewMode;
+  terminalMode?: TerminalMode;
 }
 
 function readLocalDraft(): SavedDraft | null {
@@ -63,7 +100,10 @@ function scheduleLocalSave(draft: SavedDraft): void {
   }, 250);
 }
 
-function defaultOutputTabFor(runtime: RuntimeMode): OutputTab {
+function defaultOutputTabFor(runtime: RuntimeMode, mode?: PlaygroundMode): OutputTab {
+  if (mode === 'terminal' || mode === 'repl') {
+    return 'terminal';
+  }
   switch (runtime) {
     case 'cap':
       return 'http';
@@ -74,6 +114,70 @@ function defaultOutputTabFor(runtime: RuntimeMode): OutputTab {
     case 'mesh':
       return 'mesh';
   }
+}
+
+function normalizeAnsiKind(kind?: string): TerminalAnsiKind {
+  switch ((kind ?? '').toLowerCase()) {
+    case 'success':
+      return 'success';
+    case 'warn':
+    case 'warning':
+      return 'warn';
+    case 'error':
+      return 'error';
+    case 'dim':
+      return 'dim';
+    case 'cmd':
+      return 'cmd';
+    case 'json':
+      return 'json';
+    default:
+      return 'info';
+  }
+}
+
+function extractCellsFromFile(file: SourceFile | undefined): NotebookCell[] {
+  if (!file) {
+    return [{ id: 'cell-1', kind: 'code', source: '' }];
+  }
+  if (file.name.toLowerCase().endsWith('.ipynb')) {
+    try {
+      const parsed = parseIpynb(file.content);
+      return parsed.length > 0 ? parsed : [{ id: 'cell-1', kind: 'code', source: '' }];
+    } catch {
+      return [{ id: 'cell-1', kind: 'code', source: file.content }];
+    }
+  }
+  return pyScriptToNotebookCells(file.content);
+}
+
+function notebookCellsToPyScript(cells: NotebookCell[]): string {
+  return cells
+    .map((c) => {
+      if (c.kind === 'markdown') {
+        const commented = c.source
+          .split('\n')
+          .map((l) => (l.length > 0 ? `# ${l}` : '#'))
+          .join('\n');
+        return `# %% [markdown]\n${commented}`;
+      }
+      return `# %%\n${c.source}`;
+    })
+    .join('\n\n');
+}
+
+function extractCdsEntityHints(files: SourceFile[], compiledEntities: string[]): string[] {
+  const found = new Set<string>(compiledEntities);
+  const re = /\bentity\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
+  for (const f of files) {
+    if (!f.name.toLowerCase().endsWith('.cds')) continue;
+    let m: RegExpExecArray | null;
+    re.lastIndex = 0;
+    while ((m = re.exec(f.content)) !== null) {
+      found.add(m[1]);
+    }
+  }
+  return Array.from(found);
 }
 
 function normalizePythonTables(
@@ -93,6 +197,20 @@ function normalizePythonTables(
   });
 }
 
+function normalizeHttpMethod(method: string): HttpMethod {
+  const upper = method.toUpperCase();
+  if (
+    upper === 'GET' ||
+    upper === 'POST' ||
+    upper === 'PATCH' ||
+    upper === 'PUT' ||
+    upper === 'DELETE'
+  ) {
+    return upper;
+  }
+  return 'GET';
+}
+
 export interface PlatformState {
   runtime: RuntimeMode;
   starterId: string;
@@ -101,6 +219,16 @@ export interface PlatformState {
   openTabs: string[];
   activeFile: string;
   persona: PersonaId;
+
+  editorViewMode: EditorViewMode;
+  notebookCells: NotebookCell[];
+  notebookResults: Record<string, NotebookCellResult>;
+  runningCellId: string | null;
+
+  terminalMode: TerminalMode;
+  terminalPrompt: string;
+  terminalHistory: string[];
+  terminalTranscript: TerminalTranscriptEntry[];
 
   httpMethod: HttpMethod;
   httpPath: string;
@@ -126,6 +254,9 @@ export interface PlatformState {
   pythonTables: PythonTableResult[];
   platformSim: PlatformSimResult | null;
   meshResult: MeshRunResult | null;
+  capTestResult: CapTestSuiteResult | null;
+  mcpGatewayResult: McpGatewayResult | null;
+  eventPipelineResult: EventMeshPipelineResult | null;
 
   bootstrap: () => Promise<void>;
   setRuntime: (runtime: RuntimeMode) => void;
@@ -139,6 +270,37 @@ export interface PlatformState {
   addFile: (name: string, content?: string) => void;
   renameFile: (oldName: string, newName: string) => void;
   deleteFile: (name: string) => void;
+
+  setEditorViewMode: (mode: EditorViewMode) => void;
+  setNotebookCells: (cells: NotebookCell[]) => void;
+  runNotebookCell: (idx: number) => Promise<void>;
+  runAllNotebookCells: () => Promise<void>;
+  restartNotebookKernel: () => void;
+  clearNotebookOutputs: () => void;
+  importIpynbFile: (rawJson: string) => void;
+  exportIpynbFile: () => void;
+
+  setTerminalMode: (mode: TerminalMode) => void;
+  executeTerminalCommand: (cmd: string) => Promise<void>;
+  completeTerminalCommand: (prefix: string) => Promise<string[]>;
+  clearTerminal: () => void;
+  resetTerminalSession: () => void;
+
+  runCapTests: () => Promise<void>;
+  importExternalEdmxOrOpenApi: (fileName: string, content: string) => Promise<void>;
+  runMcpGatewayList: () => Promise<void>;
+  runMcpGatewayCall: (toolName: string, args: Record<string, unknown>) => Promise<void>;
+  runEventMeshPipeline: (
+    topic: string,
+    eventType: string,
+    data: unknown,
+    queryAfter?: string
+  ) => Promise<void>;
+  runPreviewODataRequest: (req: {
+    method: string;
+    path: string;
+    body?: string;
+  }) => Promise<{ status: number; body: string; json?: unknown }>;
 
   setHttpMethod: (method: HttpMethod) => void;
   setHttpPath: (path: string) => void;
@@ -176,6 +338,8 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       httpMethod: s.httpMethod,
       httpPath: s.httpPath,
       httpBody: s.httpBody,
+      editorViewMode: s.editorViewMode,
+      terminalMode: s.terminalMode,
     });
   };
 
@@ -187,6 +351,16 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     openTabs: [initialStarter.defaultFile],
     activeFile: initialStarter.defaultFile,
     persona: 'admin',
+
+    editorViewMode: 'code',
+    notebookCells: [],
+    notebookResults: {},
+    runningCellId: null,
+
+    terminalMode: 'cap-repl',
+    terminalPrompt: DEFAULT_REPL_PROMPT,
+    terminalHistory: [],
+    terminalTranscript: [],
 
     httpMethod: initialStarter.defaultRequest?.method ?? 'GET',
     httpPath: initialStarter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
@@ -212,6 +386,9 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     pythonTables: [],
     platformSim: null,
     meshResult: null,
+    capTestResult: null,
+    mcpGatewayResult: null,
+    eventPipelineResult: null,
 
     bootstrap: async () => {
       if (typeof window !== 'undefined') {
@@ -222,7 +399,19 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             decoded.active && decoded.files.some((f) => f.name === decoded.active)
               ? decoded.active
               : decoded.files[0].name;
+          const activeFileObj = decoded.files.find((f) => f.name === active);
           const starter = getStarterForRuntime(decoded.runtime);
+          const openAsNotebook =
+            decoded.mode === 'notebook' || active.toLowerCase().endsWith('.ipynb');
+          const nextTerminalMode: TerminalMode =
+            decoded.mode === 'repl'
+              ? 'cap-repl'
+              : decoded.mode === 'terminal'
+              ? 'platform'
+              : decoded.runtime === 'cap'
+              ? 'cap-repl'
+              : 'platform';
+
           set({
             runtime: decoded.runtime,
             starterId: starter.id,
@@ -230,7 +419,16 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             files: decoded.files,
             openTabs: [active],
             activeFile: active,
-            activeOutputTab: defaultOutputTabFor(decoded.runtime),
+            editorViewMode: openAsNotebook ? 'notebook' : 'code',
+            notebookCells: openAsNotebook ? extractCellsFromFile(activeFileObj) : [],
+            notebookResults: {},
+            runningCellId: null,
+            terminalMode: nextTerminalMode,
+            terminalPrompt:
+              nextTerminalMode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
+            terminalHistory: [],
+            terminalTranscript: [],
+            activeOutputTab: defaultOutputTabFor(decoded.runtime, decoded.mode),
             httpMethod: starter.defaultRequest?.method ?? 'GET',
             httpPath: starter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
             httpBody: starter.defaultRequest?.body ?? '{}',
@@ -246,7 +444,6 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         const reqRuntime = qs.get('runtime') as RuntimeMode | null;
         if (reqStarter && getStarterById(reqStarter)) {
           get().loadStarter(reqStarter);
-          await get().runActiveRuntime();
           return;
         }
         if (
@@ -256,7 +453,6 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           reqRuntime === 'mesh'
         ) {
           get().setRuntime(reqRuntime);
-          await get().runActiveRuntime();
           return;
         }
 
@@ -266,6 +462,11 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           const active = saved.files.some((f) => f.name === saved.activeFile)
             ? saved.activeFile
             : saved.files[0].name;
+          const activeFileObj = saved.files.find((f) => f.name === active);
+          const openAsNotebook =
+            saved.editorViewMode === 'notebook' || active.toLowerCase().endsWith('.ipynb');
+          const nextTerminalMode: TerminalMode =
+            saved.terminalMode ?? (saved.runtime === 'cap' ? 'cap-repl' : 'platform');
           set({
             runtime: saved.runtime,
             starterId: saved.starterId,
@@ -274,6 +475,12 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             openTabs: [active],
             activeFile: active,
             persona: saved.persona || 'admin',
+            editorViewMode: openAsNotebook ? 'notebook' : 'code',
+            notebookCells: openAsNotebook ? extractCellsFromFile(activeFileObj) : [],
+            notebookResults: {},
+            terminalMode: nextTerminalMode,
+            terminalPrompt:
+              nextTerminalMode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
             httpMethod: saved.httpMethod || 'GET',
             httpPath: saved.httpPath || '/odata/v4/catalog/Books',
             httpBody: saved.httpBody || '{}',
@@ -291,18 +498,47 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
 
     loadStarter: (starterId) => {
       const starter = getStarterById(starterId) ?? STARTER_TEMPLATES[0];
+      const clonedFiles = starter.files.map((f) => ({ ...f }));
+      const defaultFileObj = clonedFiles.find((f) => f.name === starter.defaultFile) ?? clonedFiles[0];
+      const openAsNotebook =
+        starter.mode === 'notebook' || starter.defaultFile.toLowerCase().endsWith('.ipynb');
+      const nextTerminalMode: TerminalMode =
+        starter.mode === 'repl'
+          ? 'cap-repl'
+          : starter.mode === 'terminal'
+          ? 'platform'
+          : starter.runtime === 'cap'
+          ? 'cap-repl'
+          : 'platform';
+
+      const initialOutputTab: OutputTab =
+        starter.id === 'cap-fiori-bookshop'
+          ? 'ui5'
+          : starter.id === 'mesh-event-grounding-mcp'
+          ? 'events'
+          : defaultOutputTabFor(starter.runtime, starter.mode);
+
       set({
         runtime: starter.runtime,
         starterId: starter.id,
         workspaceTitle: starter.title,
-        files: starter.files.map((f) => ({ ...f })),
+        files: clonedFiles,
         openTabs: [starter.defaultFile],
         activeFile: starter.defaultFile,
+        editorViewMode: openAsNotebook ? 'notebook' : 'code',
+        notebookCells: openAsNotebook ? extractCellsFromFile(defaultFileObj) : [],
+        notebookResults: {},
+        runningCellId: null,
+        terminalMode: nextTerminalMode,
+        terminalPrompt:
+          nextTerminalMode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
+        terminalHistory: [],
+        terminalTranscript: [],
         httpMethod: starter.defaultRequest?.method ?? 'GET',
         httpPath: starter.defaultRequest?.path ?? '/odata/v4/catalog/Books',
         httpBody: starter.defaultRequest?.body ?? '{}',
         cliCommand: starter.defaultCommand ?? 'btp list accounts/subaccount',
-        activeOutputTab: defaultOutputTabFor(starter.runtime),
+        activeOutputTab: initialOutputTab,
         consoleLogs: [],
         diagnostics: [],
         httpResponse: null,
@@ -310,6 +546,9 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         pythonTables: [],
         platformSim: null,
         meshResult: null,
+        capTestResult: null,
+        mcpGatewayResult: null,
+        eventPipelineResult: null,
         elapsedMs: null,
         fuelUsed: null,
       });
@@ -330,9 +569,23 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
 
     selectFile: (name) => {
       set((s) => {
-        if (!s.files.some((f) => f.name === name)) return s;
+        const target = s.files.find((f) => f.name === name);
+        if (!target) return s;
         const openTabs = s.openTabs.includes(name) ? s.openTabs : [...s.openTabs, name];
-        return { activeFile: name, openTabs };
+        if (name.toLowerCase().endsWith('.ipynb')) {
+          return {
+            activeFile: name,
+            openTabs,
+            editorViewMode: 'notebook',
+            notebookCells: extractCellsFromFile(target),
+            notebookResults: {},
+          };
+        }
+        return {
+          activeFile: name,
+          openTabs,
+          editorViewMode: 'code',
+        };
       });
       persist();
     },
@@ -341,20 +594,44 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       set((s) => {
         const nextTabs = s.openTabs.filter((t) => t !== name);
         if (nextTabs.length === 0 && s.files.length > 0) {
-          const fallback = s.files[0].name;
-          return { openTabs: [fallback], activeFile: fallback };
+          const fallback = s.files[0];
+          const isNb = fallback.name.toLowerCase().endsWith('.ipynb');
+          return {
+            openTabs: [fallback.name],
+            activeFile: fallback.name,
+            editorViewMode: isNb ? 'notebook' : 'code',
+            ...(isNb ? { notebookCells: extractCellsFromFile(fallback), notebookResults: {} } : {}),
+          };
         }
         const nextActive =
           s.activeFile === name ? nextTabs[nextTabs.length - 1] ?? '' : s.activeFile;
-        return { openTabs: nextTabs, activeFile: nextActive };
+        const nextFileObj = s.files.find((f) => f.name === nextActive);
+        const isNb = nextActive.toLowerCase().endsWith('.ipynb');
+        return {
+          openTabs: nextTabs,
+          activeFile: nextActive,
+          editorViewMode: isNb ? 'notebook' : s.activeFile === name ? 'code' : s.editorViewMode,
+          ...(s.activeFile === name && isNb
+            ? { notebookCells: extractCellsFromFile(nextFileObj), notebookResults: {} }
+            : {}),
+        };
       });
       persist();
     },
 
     updateFileContent: (name, content) => {
-      set((s) => ({
-        files: s.files.map((f) => (f.name === name ? { ...f, content } : f)),
-      }));
+      set((s) => {
+        const files = s.files.map((f) => (f.name === name ? { ...f, content } : f));
+        if (name === s.activeFile && name.toLowerCase().endsWith('.ipynb')) {
+          try {
+            const parsed = parseIpynb(content);
+            return { files, notebookCells: parsed };
+          } catch {
+            return { files };
+          }
+        }
+        return { files };
+      });
       persist();
     },
 
@@ -366,10 +643,18 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         set({ toastMessage: `File "${name}" already exists.` });
         return;
       }
+      const isNb = name.toLowerCase().endsWith('.ipynb');
+      const initialContent =
+        isNb && !content.trim()
+          ? serializeIpynb([{ id: 'cell-1', kind: 'code', source: 'print("Hello SAP Business AI Platform")' }])
+          : content;
+      const nextFile: SourceFile = { name, content: initialContent };
       set((s) => ({
-        files: [...s.files, { name, content }],
+        files: [...s.files, nextFile],
         openTabs: [...s.openTabs, name],
         activeFile: name,
+        editorViewMode: isNb ? 'notebook' : 'code',
+        ...(isNb ? { notebookCells: extractCellsFromFile(nextFile), notebookResults: {} } : {}),
         toastMessage: `Created ${name}`,
       }));
       persist();
@@ -400,9 +685,671 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         const activeFile =
           s.activeFile === name ? openTabs[0] ?? files[0].name : s.activeFile;
         const ensuredTabs = openTabs.includes(activeFile) ? openTabs : [...openTabs, activeFile];
-        return { files, openTabs: ensuredTabs, activeFile, toastMessage: `Deleted ${name}` };
+        const activeObj = files.find((f) => f.name === activeFile);
+        const isNb = activeFile.toLowerCase().endsWith('.ipynb');
+        return {
+          files,
+          openTabs: ensuredTabs,
+          activeFile,
+          editorViewMode: isNb ? 'notebook' : 'code',
+          ...(isNb ? { notebookCells: extractCellsFromFile(activeObj), notebookResults: {} } : {}),
+          toastMessage: `Deleted ${name}`,
+        };
       });
       persist();
+    },
+
+    /* ─── Notebook Emulator Actions ─── */
+
+    setEditorViewMode: (mode) => {
+      const s = get();
+      if (mode === s.editorViewMode) return;
+      if (mode === 'notebook') {
+        const activeObj = s.files.find((f) => f.name === s.activeFile);
+        const cells = extractCellsFromFile(activeObj);
+        set({ editorViewMode: 'notebook', notebookCells: cells });
+      } else {
+        set({ editorViewMode: 'code' });
+      }
+      persist();
+    },
+
+    setNotebookCells: (cells) => {
+      set((s) => {
+        const activeIsIpynb = s.activeFile.toLowerCase().endsWith('.ipynb');
+        const activeIsPy = s.activeFile.toLowerCase().endsWith('.py');
+        const serialized = activeIsIpynb
+          ? serializeIpynb(cells, s.notebookResults)
+          : activeIsPy
+          ? notebookCellsToPyScript(cells)
+          : null;
+        const files =
+          serialized !== null
+            ? s.files.map((f) => (f.name === s.activeFile ? { ...f, content: serialized } : f))
+            : s.files;
+        return { notebookCells: cells, files };
+      });
+      persist();
+    },
+
+    runNotebookCell: async (idx) => {
+      const s = get();
+      const targetCell = s.notebookCells[idx];
+      if (!targetCell) return;
+      const personaInfo = PERSONAS[s.persona];
+      const supportFiles = s.files.filter((f) => f.name !== s.activeFile);
+
+      set({
+        busyAction: `Running cell ${idx + 1}...`,
+        runningCellId: targetCell.id,
+      });
+
+      try {
+        const { elapsedMs, data } = await platformClient.runPythonNotebook({
+          files: supportFiles,
+          cells: s.notebookCells,
+          runUpToIndex: idx,
+          persona: personaInfo,
+        });
+
+        const nextResults: Record<string, NotebookCellResult> = { ...get().notebookResults };
+        for (const cr of data.cells ?? []) {
+          nextResults[cr.id] = cr;
+        }
+
+        const currentState = get();
+        const activeIsIpynb = currentState.activeFile.toLowerCase().endsWith('.ipynb');
+        const updatedFiles = activeIsIpynb
+          ? currentState.files.map((f) =>
+              f.name === currentState.activeFile
+                ? { ...f, content: serializeIpynb(currentState.notebookCells, nextResults) }
+                : f
+            )
+          : currentState.files;
+
+        const cellLogs: ConsoleEntry[] = [];
+        const ran = nextResults[targetCell.id];
+        if (ran) {
+          for (const line of ran.stdout ?? []) {
+            cellLogs.push({ level: 'log', text: line });
+          }
+          if (!ran.ok && ran.error) {
+            cellLogs.push({ level: 'error', text: ran.error });
+          }
+        }
+
+        set({
+          busyAction: null,
+          runningCellId: null,
+          elapsedMs,
+          fuelUsed: data.totalFuelUsed ?? null,
+          notebookResults: nextResults,
+          files: updatedFiles,
+          diagnostics: data.diagnostics ?? [],
+          consoleLogs: cellLogs.length > 0 ? cellLogs : currentState.consoleLogs,
+        });
+        persist();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((st) => ({
+          busyAction: null,
+          runningCellId: null,
+          notebookResults: {
+            ...st.notebookResults,
+            [targetCell.id]: {
+              id: targetCell.id,
+              kind: targetCell.kind,
+              ok: false,
+              stdout: [],
+              error: msg,
+              fuelUsed: 0,
+            },
+          },
+          consoleLogs: [{ level: 'error', text: msg }],
+        }));
+      }
+    },
+
+    runAllNotebookCells: async () => {
+      const s = get();
+      if (s.notebookCells.length === 0) return;
+      const personaInfo = PERSONAS[s.persona];
+      const supportFiles = s.files.filter((f) => f.name !== s.activeFile);
+      const firstCodeCell = s.notebookCells.find((c) => c.kind === 'code');
+
+      set({
+        busyAction: 'Running Notebook...',
+        runningCellId: firstCodeCell?.id ?? null,
+      });
+
+      try {
+        const { elapsedMs, data } = await platformClient.runPythonNotebook({
+          files: supportFiles,
+          cells: s.notebookCells,
+          persona: personaInfo,
+        });
+
+        const nextResults: Record<string, NotebookCellResult> = {};
+        const logs: ConsoleEntry[] = [];
+        for (const cr of data.cells ?? []) {
+          nextResults[cr.id] = cr;
+          for (const line of cr.stdout ?? []) {
+            logs.push({ level: 'log', text: line });
+          }
+          if (!cr.ok && cr.error) {
+            logs.push({ level: 'error', text: cr.error });
+          }
+        }
+
+        const currentState = get();
+        const activeIsIpynb = currentState.activeFile.toLowerCase().endsWith('.ipynb');
+        const updatedFiles = activeIsIpynb
+          ? currentState.files.map((f) =>
+              f.name === currentState.activeFile
+                ? { ...f, content: serializeIpynb(currentState.notebookCells, nextResults) }
+                : f
+            )
+          : currentState.files;
+
+        set({
+          busyAction: null,
+          runningCellId: null,
+          elapsedMs,
+          fuelUsed: data.totalFuelUsed ?? null,
+          notebookResults: nextResults,
+          files: updatedFiles,
+          diagnostics: data.diagnostics ?? [],
+          consoleLogs: logs,
+        });
+        persist();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          runningCellId: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          toastMessage: msg,
+        });
+      }
+    },
+
+    restartNotebookKernel: () => {
+      set({
+        notebookResults: {},
+        runningCellId: null,
+        toastMessage: 'Python 3 WASM kernel restarted.',
+      });
+    },
+
+    clearNotebookOutputs: () => {
+      set((s) => {
+        const activeIsIpynb = s.activeFile.toLowerCase().endsWith('.ipynb');
+        const files = activeIsIpynb
+          ? s.files.map((f) =>
+              f.name === s.activeFile
+                ? { ...f, content: serializeIpynb(s.notebookCells, {}) }
+                : f
+            )
+          : s.files;
+        return { notebookResults: {}, files, toastMessage: 'Cleared notebook outputs.' };
+      });
+      persist();
+    },
+
+    importIpynbFile: (rawJson) => {
+      const parsed = parseIpynb(rawJson);
+      const serialized = serializeIpynb(parsed, {});
+      set((s) => {
+        const targetName = s.activeFile.toLowerCase().endsWith('.ipynb')
+          ? s.activeFile
+          : 'imported_notebook.ipynb';
+        const exists = s.files.some((f) => f.name === targetName);
+        const files = exists
+          ? s.files.map((f) => (f.name === targetName ? { ...f, content: serialized } : f))
+          : [...s.files, { name: targetName, content: serialized }];
+        const openTabs = s.openTabs.includes(targetName) ? s.openTabs : [...s.openTabs, targetName];
+        return {
+          files,
+          openTabs,
+          activeFile: targetName,
+          editorViewMode: 'notebook',
+          notebookCells: parsed,
+          notebookResults: {},
+          toastMessage: `Imported ${parsed.length} notebook cells into ${targetName}.`,
+        };
+      });
+      persist();
+    },
+
+    exportIpynbFile: () => {
+      const s = get();
+      const content = serializeIpynb(s.notebookCells, s.notebookResults);
+      if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+      const blob = new Blob([content], { type: 'application/x-ipynb+json' });
+      const url = URL.createObjectURL(blob);
+      const stem =
+        (s.activeFile.replace(/\.(ipynb|py)$/i, '') || s.starterId)
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-|-$/g, '') || 'notebook';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${stem}.ipynb`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      set({ toastMessage: `Exported ${stem}.ipynb` });
+    },
+
+    /* ─── Interactive Terminal / CAP REPL Actions ─── */
+
+    setTerminalMode: (mode) => {
+      set({
+        terminalMode: mode,
+        terminalPrompt: mode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
+      });
+      persist();
+    },
+
+    executeTerminalCommand: async (rawCmd) => {
+      const cmd = rawCmd.trim();
+      if (!cmd) return;
+      const s = get();
+      const personaInfo = PERSONAS[s.persona];
+      const promptUsed = s.terminalPrompt;
+
+      if (cmd === 'clear' || cmd === '.clear') {
+        get().clearTerminal();
+        return;
+      }
+
+      set({
+        busyAction: s.terminalMode === 'cap-repl' ? 'Evaluating CAP REPL...' : 'Running CLI...',
+      });
+
+      try {
+        if (s.terminalMode === 'cap-repl') {
+          const { elapsedMs, data } = await platformClient.runCapRepl({
+            files: s.files,
+            history: s.terminalHistory,
+            line: cmd,
+            persona: personaInfo,
+          });
+
+          const outLines: TerminalTranscriptEntry['lines'] = [];
+          for (const d of data.diagnostics ?? []) {
+            outLines.push({
+              text: `${d.code ? `[${d.code}] ` : ''}${d.message}`,
+              ansiKind: String(d.severity).toLowerCase() === 'warning' ? 'warn' : 'error',
+            });
+          }
+          for (const entry of data.console ?? []) {
+            if (entry?.text) {
+              outLines.push({
+                text: String(entry.text),
+                ansiKind: normalizeAnsiKind(entry.level),
+              });
+            }
+          }
+          if (typeof data.output === 'string' && data.output.length > 0) {
+            for (const line of data.output.replace(/\r\n/g, '\n').split('\n')) {
+              outLines.push({ text: line, ansiKind: data.ok ? 'info' : 'error' });
+            }
+          } else if (data.value !== undefined) {
+            const formatted =
+              typeof data.value === 'string'
+                ? data.value
+                : JSON.stringify(data.value, null, 2);
+            for (const line of formatted.split('\n')) {
+              outLines.push({ text: line, ansiKind: 'json' });
+            }
+          }
+
+          set((st) => ({
+            busyAction: null,
+            elapsedMs,
+            fuelUsed: data.fuelUsed ?? st.fuelUsed,
+            terminalHistory: data.ok ? [...st.terminalHistory.slice(-49), cmd] : st.terminalHistory,
+            terminalTranscript: [
+              ...st.terminalTranscript,
+              { command: cmd, prompt: promptUsed, lines: outLines },
+            ],
+            diagnostics: data.diagnostics ?? st.diagnostics,
+          }));
+          return;
+        }
+
+        // Platform CLI stateful session
+        const { elapsedMs, data } = await platformClient.runPlatformCliSession({
+          files: s.files,
+          history: s.terminalHistory,
+          command: cmd,
+          persona: personaInfo,
+        });
+
+        const nextPrompt =
+          typeof data.prompt === 'string' && data.prompt.trim().length > 0
+            ? data.prompt.trim()
+            : s.terminalPrompt;
+        const lines: TerminalTranscriptEntry['lines'] = (data.lines ?? []).map((l) => ({
+          text: l.text,
+          ansiKind: normalizeAnsiKind(l.ansiKind),
+        }));
+
+        const syncedSim: PlatformSimResult = {
+          ok: data.ok,
+          console: lines.map((l) => ({
+            level: l.ansiKind === 'error' ? 'error' : l.ansiKind === 'warn' ? 'warn' : 'info',
+            text: l.text,
+          })),
+          diagnostics: s.diagnostics,
+          topology: data.topology ?? s.platformSim?.topology ?? {},
+          vcapServices: data.vcapServices ?? s.platformSim?.vcapServices ?? {},
+          vcapApplication: data.vcapApplication ?? s.platformSim?.vcapApplication ?? {},
+          mtaGraph: data.mtaGraph ?? s.platformSim?.mtaGraph,
+          routeTrace: s.platformSim?.routeTrace,
+          jwt: s.platformSim?.jwt,
+          events: data.events ?? s.platformSim?.events ?? [],
+          auditLog: data.auditLog ?? s.platformSim?.auditLog ?? [],
+        };
+
+        set((st) => ({
+          busyAction: null,
+          elapsedMs,
+          terminalPrompt: nextPrompt,
+          cliCommand: cmd,
+          terminalHistory: data.ok ? [...st.terminalHistory.slice(-49), cmd] : st.terminalHistory,
+          cliHistory:
+            st.cliHistory[st.cliHistory.length - 1] !== cmd
+              ? [...st.cliHistory.slice(-19), cmd]
+              : st.cliHistory,
+          terminalTranscript: [
+            ...st.terminalTranscript,
+            { command: cmd, prompt: promptUsed, lines },
+          ],
+          platformSim: syncedSim,
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((st) => ({
+          busyAction: null,
+          terminalTranscript: [
+            ...st.terminalTranscript,
+            {
+              command: cmd,
+              prompt: promptUsed,
+              lines: [{ text: msg, ansiKind: 'error' }],
+            },
+          ],
+        }));
+      }
+    },
+
+    completeTerminalCommand: async (prefix) => {
+      const s = get();
+      const low = prefix.trim().toLowerCase();
+
+      if (s.terminalMode === 'cap-repl') {
+        const entityNames = extractCdsEntityHints(s.files, s.cdsCompile?.entities ?? []);
+        const candidates = [
+          '.entities',
+          '.services',
+          '.help',
+          '.clear',
+          'await SELECT.from(',
+          'await SELECT.one.from(',
+          'await INSERT.into(',
+          'await UPDATE(',
+          'await DELETE.from(',
+          ...entityNames.map((e) => `await SELECT.from(${e})`),
+        ];
+        return candidates.filter((c) => c.toLowerCase().startsWith(low));
+      }
+
+      try {
+        const { data } = await platformClient.runPlatformCliSession({
+          files: s.files,
+          history: s.terminalHistory,
+          command: '',
+          completePrefix: prefix,
+          persona: PERSONAS[s.persona],
+        });
+        if (Array.isArray(data.completions) && data.completions.length > 0) {
+          return data.completions;
+        }
+      } catch {
+        // Fallback to static completion list if v0.2.0 WASM export isn't loaded yet
+      }
+      return FALLBACK_CLI_COMPLETIONS.filter((c) => c.toLowerCase().startsWith(low));
+    },
+
+    clearTerminal: () => {
+      set({ terminalTranscript: [] });
+    },
+
+    resetTerminalSession: () => {
+      const mode = get().terminalMode;
+      set({
+        terminalHistory: [],
+        terminalTranscript: [],
+        terminalPrompt: mode === 'cap-repl' ? DEFAULT_REPL_PROMPT : DEFAULT_PLATFORM_PROMPT,
+        toastMessage: 'Terminal session reset.',
+      });
+    },
+
+    /* ─── CAP Tests & External EDMX/OpenAPI Import ─── */
+
+    runCapTests: async () => {
+      const s = get();
+      const personaInfo = PERSONAS[s.persona];
+      const testFile = s.activeFile.toLowerCase().endsWith('.test.js')
+        ? s.activeFile
+        : s.files.find((f) => f.name.toLowerCase().endsWith('.test.js'))?.name;
+
+      set({ busyAction: 'Running cds.test()...' });
+      try {
+        const { elapsedMs, data } = await platformClient.runCapTestSuite({
+          files: s.files,
+          testFile,
+          persona: personaInfo,
+        });
+        set({
+          busyAction: null,
+          elapsedMs,
+          fuelUsed: data.fuelUsed ?? null,
+          capTestResult: data,
+          consoleLogs: data.console ?? [],
+          diagnostics: data.diagnostics ?? [],
+          activeOutputTab: 'tests',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          activeOutputTab: 'tests',
+          toastMessage: msg,
+        });
+      }
+    },
+
+    importExternalEdmxOrOpenApi: async (fileName, content) => {
+      set({ busyAction: 'Importing External API...' });
+      try {
+        const { elapsedMs, data } = await platformClient.importCapExternal({
+          fileName,
+          content,
+        });
+        if (data.ok && data.cdsFileName && data.cdsContent) {
+          set((s) => {
+            const exists = s.files.some((f) => f.name === data.cdsFileName);
+            const files = exists
+              ? s.files.map((f) =>
+                  f.name === data.cdsFileName ? { ...f, content: data.cdsContent } : f
+                )
+              : [...s.files, { name: data.cdsFileName, content: data.cdsContent }];
+            const openTabs = s.openTabs.includes(data.cdsFileName)
+              ? s.openTabs
+              : [...s.openTabs, data.cdsFileName];
+            return {
+              busyAction: null,
+              elapsedMs,
+              files,
+              openTabs,
+              activeFile: data.cdsFileName,
+              editorViewMode: 'code',
+              diagnostics: data.diagnostics ?? [],
+              toastMessage: `Imported ${data.entities.length} entities into ${data.cdsFileName}.`,
+            };
+          });
+          persist();
+        } else {
+          set({
+            busyAction: null,
+            elapsedMs,
+            diagnostics: data.diagnostics ?? [],
+            toastMessage: 'External API import finished with diagnostics.',
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          toastMessage: msg,
+        });
+      }
+    },
+
+    /* ─── MCP Gateway & Event Mesh Pipeline Actions ─── */
+
+    runMcpGatewayList: async () => {
+      const s = get();
+      set({ busyAction: 'Discovering MCP Tools...' });
+      try {
+        const { elapsedMs, data } = await platformClient.runMcpGateway({
+          files: s.files,
+          method: 'tools/list',
+          persona: PERSONAS[s.persona],
+        });
+        set({
+          busyAction: null,
+          elapsedMs,
+          mcpGatewayResult: data,
+          diagnostics: data.diagnostics ?? [],
+          activeOutputTab: 'events',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          toastMessage: msg,
+        });
+      }
+    },
+
+    runMcpGatewayCall: async (toolName, args) => {
+      const s = get();
+      set({ busyAction: `Calling MCP ${toolName}...` });
+      try {
+        const { elapsedMs, data } = await platformClient.runMcpGateway({
+          files: s.files,
+          method: 'tools/call',
+          toolName,
+          arguments: args,
+          persona: PERSONAS[s.persona],
+        });
+        set((st) => ({
+          busyAction: null,
+          elapsedMs,
+          mcpGatewayResult: {
+            ...data,
+            tools: data.tools ?? st.mcpGatewayResult?.tools,
+          },
+          diagnostics: data.diagnostics ?? [],
+          activeOutputTab: 'events',
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          toastMessage: msg,
+        });
+      }
+    },
+
+    runEventMeshPipeline: async (topic, eventType, dataPayload, queryAfter) => {
+      const s = get();
+      set({ busyAction: 'Publishing CloudEvent...' });
+      try {
+        const { elapsedMs, data } = await platformClient.runEventMeshPipeline({
+          files: s.files,
+          topic,
+          eventType,
+          data: dataPayload,
+          queryAfter,
+          persona: PERSONAS[s.persona],
+        });
+        set({
+          busyAction: null,
+          elapsedMs,
+          eventPipelineResult: data,
+          diagnostics: data.diagnostics ?? [],
+          activeOutputTab: 'events',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({
+          busyAction: null,
+          consoleLogs: [{ level: 'error', text: msg }],
+          toastMessage: msg,
+        });
+      }
+    },
+
+    /* ─── Direct OData Helper for Ui5LivePreview (never overwrites editor state) ─── */
+
+    runPreviewODataRequest: async (req) => {
+      const s = get();
+      const method = normalizeHttpMethod(req.method);
+      const { data } = await platformClient.runCap({
+        files: s.files,
+        request: {
+          method,
+          path: req.path,
+          body: method === 'GET' || method === 'DELETE' ? undefined : req.body,
+        },
+        persona: PERSONAS[s.persona],
+      });
+
+      // Populate compiled CSN metadata if not yet populated, without touching editor or active tab
+      if (!get().cdsCompile && (data.csn || data.ddl || data.edmx)) {
+        set({
+          cdsCompile: {
+            ok: data.ok,
+            csn: data.csn ?? {},
+            ddl: data.ddl ?? { sqlite: '', hana: '' },
+            edmx: data.edmx ?? '',
+            diagnostics: data.diagnostics ?? [],
+            entities: data.entities ?? [],
+            services: [],
+          },
+        });
+      }
+
+      const resp = data.response;
+      return {
+        status: resp?.status ?? (data.ok ? 200 : 500),
+        body:
+          resp?.body ??
+          (resp?.json !== undefined
+            ? JSON.stringify(resp.json)
+            : JSON.stringify({ error: { message: 'Empty OData response' } })),
+        json: resp?.json,
+      };
     },
 
     setHttpMethod: (httpMethod) => {
@@ -434,6 +1381,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       set({
         activeFile: targetFile,
         openTabs,
+        editorViewMode: targetFile.toLowerCase().endsWith('.ipynb') ? 'notebook' : 'code',
         pendingCursorTarget: { file: targetFile, line, column, nonce: Date.now() },
       });
     },
@@ -445,6 +1393,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       const personaInfo = PERSONAS[s.persona];
 
       if (s.runtime === 'cap') {
+        if (s.activeFile.toLowerCase().endsWith('.test.js')) {
+          await get().runCapTests();
+          return;
+        }
         await get().sendHttpRequest();
         return;
       }
@@ -455,11 +1407,20 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       }
 
       if (s.runtime === 'platform') {
+        if (s.activeOutputTab === 'terminal') {
+          await get().executeTerminalCommand(s.cliCommand);
+          return;
+        }
         await get().runCliCommand();
         return;
       }
 
-      // Python runtime
+      // Python runtime — Notebook mode vs Code script mode
+      if (s.editorViewMode === 'notebook') {
+        await get().runAllNotebookCells();
+        return;
+      }
+
       set({ busyAction: 'Running Python...' });
       try {
         const entryFile = s.activeFile.endsWith('.py')
@@ -538,7 +1499,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             request: { method, path, body: method === 'GET' ? undefined : body },
             persona: personaInfo,
           });
-          set({
+          set((st) => ({
             busyAction: null,
             elapsedMs,
             fuelUsed: data.fuelUsed ?? null,
@@ -546,8 +1507,8 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
             httpResponse: data.response ?? null,
             consoleLogs: data.console ?? [],
             diagnostics: data.diagnostics ?? [],
-            activeOutputTab: 'mesh',
-          });
+            activeOutputTab: st.activeOutputTab === 'events' || st.activeOutputTab === 'ui5' ? st.activeOutputTab : 'mesh',
+          }));
         } catch (err) {
           set({
             busyAction: null,
@@ -580,7 +1541,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
               }
             : s.cdsCompile;
 
-        set({
+        set((st) => ({
           busyAction: null,
           elapsedMs,
           fuelUsed: data.fuelUsed ?? null,
@@ -588,8 +1549,8 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
           cdsCompile: compiled,
           consoleLogs: data.console ?? [],
           diagnostics: data.diagnostics ?? [],
-          activeOutputTab: 'http',
-        });
+          activeOutputTab: st.activeOutputTab === 'ui5' && !override ? 'ui5' : 'http',
+        }));
       } catch (err) {
         set({
           busyAction: null,
@@ -643,8 +1604,17 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         typeof window !== 'undefined'
           ? `${window.location.origin}${window.location.pathname}`
           : '';
+      const derivedMode: PlaygroundMode | undefined =
+        s.editorViewMode === 'notebook'
+          ? 'notebook'
+          : s.activeOutputTab === 'terminal'
+          ? s.terminalMode === 'cap-repl'
+            ? 'repl'
+            : 'terminal'
+          : undefined;
       const res = await encodeWorkspaceToShareUrl(s.files, {
         runtime: s.runtime,
+        ...(derivedMode ? { mode: derivedMode } : {}),
         active: s.activeFile,
         title: s.workspaceTitle,
         baseUrl,
@@ -675,7 +1645,9 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       });
       const slug = s.starterId.replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
       triggerZipDownload(bytes, `${slug}-sap-platform.zip`);
-      set({ toastMessage: `Exported ${slug}-sap-platform.zip (${bytes.byteLength.toLocaleString()} bytes).` });
+      set({
+        toastMessage: `Exported ${slug}-sap-platform.zip (${bytes.byteLength.toLocaleString()} bytes).`,
+      });
     },
   };
 });

@@ -13,6 +13,8 @@
 
 export type PlatformRuntime = 'cap' | 'python' | 'platform' | 'mesh';
 
+export type PlatformPlaygroundMode = 'standard' | 'notebook' | 'terminal' | 'repl';
+
 export interface PlatformPlaygroundFile {
   name: string;
   lang?: string;
@@ -27,6 +29,7 @@ export interface HighlightSpan {
 
 export interface PlatformDeepLinkOptions {
   runtime: PlatformRuntime;
+  mode?: PlatformPlaygroundMode;
   title: string;
   active: string;
   request?: string;
@@ -40,12 +43,88 @@ export interface ParsedHttpRequest {
   path: string;
 }
 
+export interface NotebookCellInput {
+  id: string;
+  kind: 'code' | 'markdown';
+  source: string;
+}
+
+export interface NotebookTableOutput {
+  title?: string;
+  columns: string[];
+  rows: unknown[][];
+  totalRows?: number;
+}
+
+export interface NotebookChartSeriesPoint {
+  label: string;
+  value: number;
+}
+
+export interface NotebookChartOutput {
+  title: string;
+  kind: 'bar' | 'line' | string;
+  xLabel?: string;
+  yLabel?: string;
+  series: NotebookChartSeriesPoint[];
+}
+
+export interface NotebookCellResult {
+  id: string;
+  kind: 'code' | 'markdown';
+  executionCount?: number | null;
+  ok: boolean;
+  stdout?: string[];
+  resultText?: string;
+  tables?: NotebookTableOutput[];
+  charts?: NotebookChartOutput[];
+  error?: string;
+  fuelUsed?: number;
+}
+
+export interface PythonNotebookResponse {
+  ok: boolean;
+  cells: NotebookCellResult[];
+  totalFuelUsed?: number;
+  diagnostics?: any[];
+}
+
+export interface CliOutputLine {
+  text: string;
+  ansiKind?: string;
+}
+
+export interface PlatformCliSessionResponse {
+  ok: boolean;
+  cwd?: string;
+  prompt?: string;
+  lines: CliOutputLine[];
+  completions?: string[];
+  topology?: unknown;
+  vcapServices?: unknown;
+  mtaGraph?: unknown;
+  events?: unknown[];
+  auditLog?: unknown[];
+}
+
+export interface CapReplResponse {
+  ok: boolean;
+  output?: string;
+  value?: unknown;
+  console?: any[];
+  diagnostics?: any[];
+  fuelUsed?: number;
+}
+
 interface PlatformWasmApi {
   runCapWorkspaceJson(req: string): string;
   compileCapCdsJson(req: string): string;
   runPythonWorkspaceJson(req: string): string;
   runPlatformSimJson(req: string): string;
   runMeshRequestJson(req: string): string;
+  runPythonNotebookJson?(req: string): string;
+  runPlatformCliSessionJson?(req: string): string;
+  runCapReplJson?(req: string): string;
   highlightSourceJson?(req: string): string;
 }
 
@@ -87,6 +166,7 @@ export async function encodePlatformIdeHash(opts: PlatformDeepLinkOptions): Prom
     active: opts.active,
     files: opts.files.map((f) => ({ name: f.name, content: f.content })),
   };
+  if (opts.mode && opts.mode !== 'standard') payload.mode = opts.mode;
   if (opts.request) payload.request = opts.request;
   if (opts.command) payload.command = opts.command;
   if (opts.persona) payload.persona = opts.persona;
@@ -230,8 +310,9 @@ const PYTHON_BUILTINS = new Set([
 ]);
 
 const CLI_COMMANDS = new Set([
-  'btp', 'cf', 'cds', 'mbt', 'curl', 'jq', 'npm', 'npx', 'node', 'python', 'python3', 'pip',
-  'echo', 'export', 'set', 'env',
+  'btp', 'cf', 'cds', 'mbt', 'curl', 'jq', 'kubectl', 'hana-cli', 'aem',
+  'npm', 'npx', 'node', 'python', 'python3', 'pip',
+  'echo', 'export', 'set', 'env', 'cat', 'ls', 'cd', 'pwd', 'grep', 'clear',
 ]);
 
 function readQuoted(content: string, start: number, quote: string): number {
@@ -1137,6 +1218,1514 @@ function createMethodSelect(initialMethod: string): HTMLSelectElement {
   return sel;
 }
 
+// ---------------------------------------------------------------------------
+// Notebook (`mode="notebook"`) helpers & interactive cell-stack renderer
+// ---------------------------------------------------------------------------
+
+function normalizeNewlines(s: string): string {
+  return (s || '').replace(/\r\n?/g, '\n');
+}
+
+function isIpynbFile(f: PlatformPlaygroundFile): boolean {
+  const low = (f.name || '').toLowerCase();
+  const lang = (f.lang || '').toLowerCase();
+  return low.endsWith('.ipynb') || lang === 'ipynb' || lang === 'notebook';
+}
+
+function isPythonFile(f: PlatformPlaygroundFile): boolean {
+  const low = (f.name || '').toLowerCase();
+  const lang = (f.lang || '').toLowerCase();
+  return low.endsWith('.py') || lang === 'py' || lang === 'python';
+}
+
+function isMarkdownFile(f: PlatformPlaygroundFile): boolean {
+  const low = (f.name || '').toLowerCase();
+  const lang = (f.lang || '').toLowerCase();
+  return low.endsWith('.md') || lang === 'md' || lang === 'markdown';
+}
+
+function splitPercentFormatCells(content: string): NotebookCellInput[] {
+  const lines = normalizeNewlines(content).split('\n');
+  const cells: NotebookCellInput[] = [];
+  let currentKind: 'code' | 'markdown' = 'code';
+  let currentLines: string[] = [];
+  let seenMarker = false;
+
+  const flush = () => {
+    const raw = currentLines.join('\n').replace(/\n+$/, '');
+    if (!seenMarker && raw.trim().length === 0) {
+      currentLines = [];
+      return;
+    }
+    if (raw.trim().length === 0 && cells.length === 0 && !seenMarker) {
+      currentLines = [];
+      return;
+    }
+    const source =
+      currentKind === 'markdown'
+        ? raw
+            .split('\n')
+            .map((l) => l.replace(/^[ \t]*#[ \t]?/, ''))
+            .join('\n')
+            .trim()
+        : raw.replace(/^\n+/, '');
+    if (source.length > 0 || seenMarker) {
+      cells.push({
+        id: `cell-${cells.length + 1}`,
+        kind: currentKind,
+        source,
+      });
+    }
+    currentLines = [];
+  };
+
+  for (const line of lines) {
+    const m = line.match(/^[ \t]*# %%(.*)$/);
+    if (m) {
+      if (currentLines.length > 0) {
+        flush();
+      }
+      seenMarker = true;
+      const meta = (m[1] || '').trim();
+      if (/^\[(?:markdown|md)\]/i.test(meta) || /^(?:markdown|md)\b/i.test(meta)) {
+        currentKind = 'markdown';
+        const rest = meta
+          .replace(/^\[(?:markdown|md)\]/i, '')
+          .replace(/^(?:markdown|md)\b/i, '')
+          .trim();
+        if (rest) currentLines.push(rest);
+      } else {
+        currentKind = 'code';
+        const title = meta.replace(/^\[code\]/i, '').trim();
+        if (title) currentLines.push(`# ${title}`);
+      }
+      continue;
+    }
+    currentLines.push(line);
+  }
+  if (currentLines.length > 0) {
+    flush();
+  }
+  return cells;
+}
+
+export function parseNotebookCells(files: PlatformPlaygroundFile[]): NotebookCellInput[] {
+  // 1. Explicit .ipynb JSON file
+  const ipynbFile = files.find(isIpynbFile);
+  if (ipynbFile) {
+    try {
+      const parsed = JSON.parse(ipynbFile.content);
+      if (parsed && Array.isArray(parsed.cells) && parsed.cells.length > 0) {
+        const out: NotebookCellInput[] = [];
+        for (let i = 0; i < parsed.cells.length; i++) {
+          const c = parsed.cells[i];
+          if (!c || typeof c !== 'object') continue;
+          const cellType = String(c.cell_type || 'code').toLowerCase();
+          if (cellType !== 'code' && cellType !== 'markdown') continue;
+          const rawSrc = Array.isArray(c.source)
+            ? c.source.join('')
+            : typeof c.source === 'string'
+              ? c.source
+              : '';
+          const source = normalizeNewlines(rawSrc).replace(/\n$/, '');
+          const id =
+            typeof c.id === 'string' && c.id.trim() ? c.id.trim() : `cell-${out.length + 1}`;
+          out.push({ id, kind: cellType === 'markdown' ? 'markdown' : 'code', source });
+        }
+        if (out.length > 0) return out;
+      }
+    } catch {
+      // Fall through to percent / multi-fence parsing
+    }
+  }
+
+  // 2. Python file with `# %%` cell markers
+  const percentFile = files.find(
+    (f) => isPythonFile(f) && /^[ \t]*# %%(?:[ \t]|$)/m.test(normalizeNewlines(f.content)),
+  );
+  if (percentFile) {
+    const split = splitPercentFormatCells(percentFile.content);
+    if (split.length > 0) return split;
+  }
+
+  // 3. Multi-fence Python / Markdown blocks treated as ordered notebook cells
+  const cellFiles = files.filter((f) => isPythonFile(f) || isMarkdownFile(f));
+  if (cellFiles.length > 0) {
+    return cellFiles.map((f, idx) => ({
+      id: `cell-${idx + 1}`,
+      kind: isMarkdownFile(f) ? 'markdown' : 'code',
+      source: normalizeNewlines(f.content).replace(/\n$/, ''),
+    }));
+  }
+
+  return [{ id: 'cell-1', kind: 'code', source: '' }];
+}
+
+export function getNotebookSupportFiles(files: PlatformPlaygroundFile[]): PlatformPlaygroundFile[] {
+  const hasIpynb = files.some(isIpynbFile);
+  return files
+    .filter((f) => {
+      if (isIpynbFile(f) || isMarkdownFile(f)) return false;
+      if (!hasIpynb && isPythonFile(f)) return false;
+      return true;
+    })
+    .map((f) => ({ name: f.name, content: f.content }));
+}
+
+export function serializeNotebookToIpynb(cells: readonly NotebookCellInput[]): string {
+  const ipynb = {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: {
+        display_name: 'Python (SAP Business AI Platform WASM)',
+        language: 'python',
+        name: 'python3',
+      },
+    },
+    cells: cells.map((c) => {
+      const lines = normalizeNewlines(c.source).split('\n');
+      const source = lines.map((line, i) => (i < lines.length - 1 ? `${line}\n` : line));
+      return c.kind === 'markdown'
+        ? { id: c.id, cell_type: 'markdown', metadata: {}, source }
+        : { id: c.id, cell_type: 'code', execution_count: null, metadata: {}, outputs: [], source };
+    }),
+  };
+  return JSON.stringify(ipynb, null, 2) + '\n';
+}
+
+export function renderSimpleMarkdownHtml(md: string): string {
+  const lines = normalizeNewlines(md).split('\n');
+  const out: string[] = [];
+  let inList = false;
+
+  const formatInline = (text: string): string => {
+    let s = escapeHtml(text);
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    return s;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+      const level = Math.min(6, heading[1].length + 2);
+      out.push(`<h${level} class="tut-pg-cell__md-h">${formatInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    const bullet = line.match(/^[ \t]*[-*]\s+(.+)$/);
+    if (bullet) {
+      if (!inList) {
+        out.push('<ul class="tut-pg-cell__md-list">');
+        inList = true;
+      }
+      out.push(`<li>${formatInline(bullet[1])}</li>`);
+      continue;
+    }
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+    out.push(`<p>${formatInline(line)}</p>`);
+  }
+  if (inList) out.push('</ul>');
+  return out.join('') || '<p class="tut-platform-pg__muted">Empty markdown cell</p>';
+}
+
+export function renderNotebookTableHtml(table: NotebookTableOutput): string {
+  if (!table || !Array.isArray(table.columns) || table.columns.length === 0) return '';
+  const rows = Array.isArray(table.rows) ? table.rows : [];
+  const total = typeof table.totalRows === 'number' ? table.totalRows : rows.length;
+  const titleHtml = table.title
+    ? `<span class="tut-pg-cell__df-title">${escapeHtml(String(table.title))}</span>`
+    : '';
+  const countText =
+    total > rows.length
+      ? `Showing ${rows.length} of ${total} rows × ${table.columns.length} cols`
+      : `${rows.length} rows × ${table.columns.length} cols`;
+  const ths = table.columns.map((c) => `<th>${escapeHtml(String(c))}</th>`).join('');
+  const trs = rows
+    .map((row) => {
+      const cells = Array.isArray(row) ? row : [];
+      const tds = table.columns
+        .map((_, idx) => {
+          const val = cells[idx];
+          const isNum = typeof val === 'number';
+          const text =
+            val === null || val === undefined
+              ? ''
+              : typeof val === 'object'
+                ? JSON.stringify(val)
+                : String(val);
+          return `<td${isNum ? ' class="is-num"' : ''}>${escapeHtml(text)}</td>`;
+        })
+        .join('');
+      return `<tr>${tds}</tr>`;
+    })
+    .join('');
+
+  return `<div class="tut-pg-cell__df">
+    <div class="tut-pg-cell__df-meta">${titleHtml}<span class="tut-pg-cell__df-count">${escapeHtml(countText)}</span></div>
+    <div class="tut-platform-pg__table-wrap"><table class="tut-platform-pg__table tut-pg-notebook__df-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>
+  </div>`;
+}
+
+function formatChartNumber(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function truncateLabel(label: string, maxLen: number): string {
+  if (label.length <= maxLen) return label;
+  return `${label.slice(0, Math.max(1, maxLen - 1))}…`;
+}
+
+export function renderNotebookChartSvg(chart: NotebookChartOutput): string {
+  if (!chart || !Array.isArray(chart.series) || chart.series.length === 0) return '';
+  const series = chart.series.map((pt) => ({
+    label: String(pt?.label ?? ''),
+    value: Number.isFinite(Number(pt?.value)) ? Number(pt.value) : 0,
+  }));
+
+  const width = 520;
+  const height = 220;
+  const padLeft = 52;
+  const padRight = 18;
+  const padTop = 30;
+  const padBottom = chart.xLabel ? 46 : 34;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const vals = series.map((s) => s.value);
+  const rawMin = Math.min(0, ...vals);
+  const rawMax = Math.max(0, ...vals);
+  const minVal = rawMin;
+  const maxVal = rawMax === rawMin ? rawMin + 1 : rawMax;
+  const span = maxVal - minVal;
+
+  const yOf = (v: number) => padTop + plotH - ((v - minVal) / span) * plotH;
+  const zeroY = yOf(0);
+
+  const gridLines: string[] = [];
+  const tickCount = 4;
+  for (let t = 0; t <= tickCount; t++) {
+    const val = minVal + (span * t) / tickCount;
+    const y = yOf(val);
+    gridLines.push(
+      `<line class="tut-pg-chart__grid" x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" />` +
+        `<text class="tut-pg-chart__label tut-pg-chart__label--y" x="${padLeft - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${escapeHtml(formatChartNumber(val))}</text>`,
+    );
+  }
+
+  const maxLabelChars = series.length > 7 ? 7 : series.length > 4 ? 10 : 14;
+  const isLine = String(chart.kind || 'bar').toLowerCase() === 'line';
+  const shapes: string[] = [];
+  const xLabels: string[] = [];
+
+  if (isLine) {
+    const pts = series.map((pt, idx) => {
+      const x =
+        series.length === 1
+          ? padLeft + plotW / 2
+          : padLeft + (plotW * idx) / (series.length - 1);
+      const y = yOf(pt.value);
+      return { x, y, pt };
+    });
+    const polylinePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    if (pts.length >= 2) {
+      const areaPoints =
+        `${pts[0].x.toFixed(1)},${zeroY.toFixed(1)} ` +
+        polylinePoints +
+        ` ${pts[pts.length - 1].x.toFixed(1)},${zeroY.toFixed(1)}`;
+      shapes.push(`<polygon class="tut-pg-chart__area" points="${areaPoints}" />`);
+      shapes.push(`<polyline class="tut-pg-chart__line" points="${polylinePoints}" fill="none" />`);
+    }
+    for (const p of pts) {
+      shapes.push(
+        `<circle class="tut-pg-chart__dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5"><title>${escapeHtml(p.pt.label)}: ${escapeHtml(String(p.pt.value))}</title></circle>`,
+      );
+      shapes.push(
+        `<text class="tut-pg-chart__val" x="${p.x.toFixed(1)}" y="${Math.max(padTop + 9, p.y - 7).toFixed(1)}" text-anchor="middle">${escapeHtml(formatChartNumber(p.pt.value))}</text>`,
+      );
+      xLabels.push(
+        `<text class="tut-pg-chart__label" x="${p.x.toFixed(1)}" y="${(padTop + plotH + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(truncateLabel(p.pt.label, maxLabelChars))}</text>`,
+      );
+    }
+  } else {
+    const slotW = plotW / series.length;
+    const barW = Math.max(8, Math.min(44, slotW * 0.62));
+    for (let idx = 0; idx < series.length; idx++) {
+      const pt = series[idx];
+      const cx = padLeft + slotW * idx + slotW / 2;
+      const x = cx - barW / 2;
+      const yVal = yOf(pt.value);
+      const y = Math.min(yVal, zeroY);
+      const h = Math.max(1.5, Math.abs(zeroY - yVal));
+      shapes.push(
+        `<rect class="tut-pg-chart__bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5"><title>${escapeHtml(pt.label)}: ${escapeHtml(String(pt.value))}</title></rect>`,
+      );
+      const valY = pt.value >= 0 ? Math.max(padTop + 9, y - 4) : Math.min(padTop + plotH - 2, y + h + 11);
+      shapes.push(
+        `<text class="tut-pg-chart__val" x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle">${escapeHtml(formatChartNumber(pt.value))}</text>`,
+      );
+      xLabels.push(
+        `<text class="tut-pg-chart__label" x="${cx.toFixed(1)}" y="${(padTop + plotH + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(truncateLabel(pt.label, maxLabelChars))}</text>`,
+      );
+    }
+  }
+
+  const titleText = chart.title || 'Chart';
+  const xAxisTitle = chart.xLabel
+    ? `<text class="tut-pg-chart__axis-title" x="${(padLeft + plotW / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle">${escapeHtml(chart.xLabel)}</text>`
+    : '';
+  const yAxisTitle = chart.yLabel
+    ? `<text class="tut-pg-chart__axis-title" x="13" y="${(padTop + plotH / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 13 ${(padTop + plotH / 2).toFixed(1)})">${escapeHtml(chart.yLabel)}</text>`
+    : '';
+
+  return `<figure class="tut-pg-chart">
+    <svg class="tut-pg-chart__svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(titleText)}">
+      <text class="tut-pg-chart__title" x="${padLeft}" y="18">${escapeHtml(titleText)}</text>
+      ${gridLines.join('')}
+      <line class="tut-pg-chart__axis" x1="${padLeft}" y1="${zeroY.toFixed(1)}" x2="${width - padRight}" y2="${zeroY.toFixed(1)}" />
+      <line class="tut-pg-chart__axis" x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" />
+      ${shapes.join('')}
+      ${xLabels.join('')}
+      ${xAxisTitle}
+      ${yAxisTitle}
+    </svg>
+  </figure>`;
+}
+
+function renderNotebookCellResultHtml(res: NotebookCellResult): string {
+  const parts: string[] = [];
+  if (Array.isArray(res.stdout) && res.stdout.length > 0) {
+    parts.push(`<pre class="tut-pg-cell__stdout">${escapeHtml(res.stdout.join('\n'))}</pre>`);
+  }
+  if (typeof res.resultText === 'string' && res.resultText.length > 0) {
+    parts.push(`<pre class="tut-pg-cell__result">${escapeHtml(res.resultText)}</pre>`);
+  }
+  if (Array.isArray(res.tables)) {
+    for (const tbl of res.tables) {
+      parts.push(renderNotebookTableHtml(tbl));
+    }
+  }
+  if (Array.isArray(res.charts)) {
+    for (const ch of res.charts) {
+      parts.push(renderNotebookChartSvg(ch));
+    }
+  }
+  if (res.error) {
+    parts.push(`<div class="tut-platform-pg__diag is-error">${escapeHtml(String(res.error))}</div>`);
+  }
+  return parts.filter(Boolean).join('');
+}
+
+// ---------------------------------------------------------------------------
+// Terminal (`mode="terminal"`) & REPL (`mode="repl"`) helpers
+// ---------------------------------------------------------------------------
+
+const ANSI_KIND_MAP: Record<string, string> = {
+  error: 'error',
+  err: 'error',
+  red: 'error',
+  stderr: 'error',
+  warn: 'warn',
+  warning: 'warn',
+  yellow: 'warn',
+  success: 'success',
+  ok: 'success',
+  green: 'success',
+  info: 'info',
+  cyan: 'info',
+  blue: 'info',
+  accent: 'info',
+  dim: 'muted',
+  muted: 'muted',
+  gray: 'muted',
+  grey: 'muted',
+  bold: 'bold',
+  header: 'bold',
+  title: 'bold',
+  prompt: 'prompt',
+  cmd: 'prompt',
+  command: 'prompt',
+  json: 'json',
+  code: 'json',
+};
+
+function renderAnsiEscapesToHtml(rawText: string): string {
+  // Convert basic SGR escape codes (\x1b[...m) to safe styled spans and escape all content
+  const sgrRe = /\u001b\[([0-9;]*)m/g;
+  if (!sgrRe.test(rawText)) return escapeHtml(rawText);
+  sgrRe.lastIndex = 0;
+
+  const out: string[] = [];
+  let cursor = 0;
+  let activeCls = '';
+  let match: RegExpExecArray | null;
+
+  const emit = (chunk: string) => {
+    if (!chunk) return;
+    const escaped = escapeHtml(chunk);
+    out.push(activeCls ? `<span class="tut-pg-terminal__ansi--${activeCls}">${escaped}</span>` : escaped);
+  };
+
+  while ((match = sgrRe.exec(rawText)) !== null) {
+    emit(rawText.slice(cursor, match.index));
+    const codes = (match[1] || '0').split(';').map((c) => Number(c || 0));
+    for (const code of codes) {
+      if (code === 0) activeCls = '';
+      else if (code === 1) activeCls = 'bold';
+      else if (code === 2 || code === 90) activeCls = 'muted';
+      else if (code === 31 || code === 91) activeCls = 'error';
+      else if (code === 32 || code === 92) activeCls = 'success';
+      else if (code === 33 || code === 93) activeCls = 'warn';
+      else if (code === 34 || code === 36 || code === 94 || code === 96) activeCls = 'info';
+    }
+    cursor = match.index + match[0].length;
+  }
+  emit(rawText.slice(cursor));
+  return out.join('');
+}
+
+export function renderTerminalLineHtml(line: CliOutputLine): string {
+  const rawKind = String(line?.ansiKind || '').trim().toLowerCase();
+  const safeKind = ANSI_KIND_MAP[rawKind] || 'default';
+  const body = renderAnsiEscapesToHtml(String(line?.text ?? ''));
+  return `<div class="tut-pg-terminal__line tut-pg-terminal__line--${safeKind}">${body || '&nbsp;'}</div>`;
+}
+
+export function extractTerminalStarterCommands(
+  files: PlatformPlaygroundFile[],
+  attrCommand: string,
+  mode: 'terminal' | 'repl',
+): string[] {
+  const seen = new Set<string>();
+  const cmds: string[] = [];
+  const push = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#') || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    cmds.push(trimmed);
+  };
+
+  if (attrCommand && attrCommand.trim()) {
+    for (const line of normalizeNewlines(attrCommand).split('\n')) {
+      push(line);
+    }
+  }
+
+  for (const f of files) {
+    const low = (f.name || '').toLowerCase();
+    const lang = (f.lang || '').toLowerCase();
+    if (
+      low.endsWith('.sh') ||
+      lang === 'sh' ||
+      lang === 'bash' ||
+      lang === 'shell' ||
+      lang === 'console'
+    ) {
+      for (const line of normalizeNewlines(f.content).split('\n')) {
+        const clean = line.replace(/^\$\s+/, '').trim();
+        push(clean);
+      }
+    }
+  }
+
+  if (cmds.length === 0) {
+    if (mode === 'repl') {
+      return ['cds.entities', 'SELECT.from("Books")'];
+    }
+    return ['btp --format json list accounts/subaccount | jq', 'cf apps', 'mbt validate'];
+  }
+  return cmds.slice(0, 8);
+}
+
+export function navigateCommandHistory(
+  history: readonly string[],
+  cursor: number,
+  direction: 'up' | 'down',
+  draft: string,
+): { cursor: number; value: string } {
+  const len = history.length;
+  const clamped = Math.max(0, Math.min(len, cursor));
+  if (direction === 'up') {
+    if (len === 0) return { cursor: 0, value: draft };
+    const next = Math.max(0, clamped - 1);
+    return { cursor: next, value: history[next] };
+  }
+  if (clamped >= len) {
+    return { cursor: len, value: draft };
+  }
+  const next = clamped + 1;
+  if (next >= len) {
+    return { cursor: len, value: draft };
+  }
+  return { cursor: next, value: history[next] };
+}
+
+function longestCommonPrefix(values: readonly string[]): string {
+  if (values.length === 0) return '';
+  let prefix = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const cur = values[i];
+    let j = 0;
+    while (j < prefix.length && j < cur.length && prefix[j] === cur[j]) j++;
+    prefix = prefix.slice(0, j);
+    if (!prefix) break;
+  }
+  return prefix;
+}
+
+export function applyTabCompletion(
+  input: string,
+  completions: readonly string[],
+): { nextInput: string; suggestions: string[] } {
+  const unique = Array.from(
+    new Set(completions.map((c) => String(c || '').trim()).filter(Boolean)),
+  );
+  if (unique.length === 0) {
+    return { nextInput: input, suggestions: [] };
+  }
+
+  const lastSpace = input.lastIndexOf(' ');
+  const before = lastSpace === -1 ? '' : input.slice(0, lastSpace + 1);
+  const token = lastSpace === -1 ? input : input.slice(lastSpace + 1);
+
+  const isFullLine =
+    before.length > 0 && unique.every((c) => c.toLowerCase().startsWith(before.toLowerCase()));
+
+  if (unique.length === 1) {
+    return {
+      nextInput: isFullLine ? unique[0] : `${before}${unique[0]}`,
+      suggestions: [],
+    };
+  }
+
+  const lcp = longestCommonPrefix(unique);
+  if (isFullLine) {
+    return {
+      nextInput: lcp.length > input.length ? lcp : input,
+      suggestions: unique,
+    };
+  }
+  return {
+    nextInput: lcp.length > token.length ? `${before}${lcp}` : input,
+    suggestions: unique,
+  };
+}
+
+function extractCdsEntityNames(files: readonly PlatformPlaygroundFile[]): string[] {
+  const names = new Set<string>();
+  for (const f of files) {
+    if (!(f.name || '').toLowerCase().endsWith('.cds')) continue;
+    const re = /\bentity\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(f.content || '')) !== null) {
+      names.add(m[1]);
+    }
+  }
+  return Array.from(names);
+}
+
+function hydrateNotebookPlayground(
+  root: HTMLElement,
+  files: PlatformPlaygroundFile[],
+  title: string,
+  attrPersona: string,
+): void {
+  const cells: NotebookCellInput[] = parseNotebookCells(files);
+  const supportFiles: PlatformPlaygroundFile[] = getNotebookSupportFiles(files);
+  const cellResults = new Map<string, NotebookCellResult>();
+  let nextCellSeq = cells.length + 1;
+  let running = false;
+
+  root.innerHTML = '';
+  root.classList.add('tut-platform-pg--ready', 'tut-platform-pg--notebook');
+
+  // Header
+  const header = document.createElement('div');
+  header.className = 'tut-platform-pg__header';
+
+  const titleGroup = document.createElement('div');
+  titleGroup.className = 'tut-platform-pg__title-group';
+
+  const badge = document.createElement('span');
+  badge.className = 'tut-platform-pg__badge tut-platform-pg__badge--notebook';
+  badge.textContent = 'Python Notebook';
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'tut-platform-pg__title';
+  titleSpan.textContent = title;
+  titleGroup.append(badge, titleSpan);
+
+  const actions = document.createElement('div');
+  actions.className = 'tut-platform-pg__actions';
+
+  const runAllBtn = document.createElement('button');
+  runAllBtn.type = 'button';
+  runAllBtn.className = 'tut-platform-pg__btn tut-platform-pg__btn--primary';
+  runAllBtn.textContent = '▶ Run All';
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'tut-platform-pg__btn';
+  resetBtn.textContent = '↻ Reset Kernel';
+
+  const addCellBtn = document.createElement('button');
+  addCellBtn.type = 'button';
+  addCellBtn.className = 'tut-platform-pg__btn';
+  addCellBtn.textContent = '+ Code Cell';
+
+  const openIdeBtn = document.createElement('button');
+  openIdeBtn.type = 'button';
+  openIdeBtn.className = 'tut-platform-pg__btn';
+  openIdeBtn.textContent = 'Open in Full SAP Business AI Platform Playground ↗';
+
+  actions.append(runAllBtn, resetBtn, addCellBtn, openIdeBtn);
+  header.append(titleGroup, actions);
+
+  // Info bar
+  const bar = document.createElement('div');
+  bar.className = 'tut-platform-pg__bar';
+
+  const shimBadge = document.createElement('span');
+  shimBadge.className = 'tut-platform-pg__shim-pill';
+  shimBadge.textContent =
+    'Shift+Enter to run cell · SAP HANA Cloud (hdbcli) & Generative AI Hub shims active';
+
+  const statusPill = document.createElement('span');
+  statusPill.className = 'tut-pg-notebook__status';
+  statusPill.textContent = 'Kernel idle';
+
+  bar.append(shimBadge, statusPill);
+
+  const diagBanner = document.createElement('div');
+  diagBanner.className = 'tut-pg-notebook__diag';
+  diagBanner.hidden = true;
+
+  const stack = document.createElement('div');
+  stack.className = 'tut-pg-notebook';
+
+  const cellEditors = new Map<string, HTMLTextAreaElement>();
+  const cellContainers = new Map<string, HTMLElement>();
+  const cellGutters = new Map<string, HTMLElement>();
+  const cellOutputs = new Map<string, HTMLElement>();
+
+  const runCells = async (runUpToIndex?: number, focusNextAfterIdx?: number) => {
+    if (running) return;
+    running = true;
+    runAllBtn.disabled = true;
+    diagBanner.hidden = true;
+    statusPill.textContent = 'Loading SAP Business AI Platform Python kernel…';
+
+    const targetEnd =
+      typeof runUpToIndex === 'number'
+        ? Math.max(0, Math.min(cells.length - 1, runUpToIndex))
+        : cells.length - 1;
+
+    for (let i = 0; i <= targetEnd; i++) {
+      const c = cells[i];
+      if (c.kind !== 'code') continue;
+      const el = cellContainers.get(c.id);
+      const countEl = cellGutters.get(c.id);
+      el?.classList.add('is-running');
+      el?.classList.remove('is-error');
+      if (countEl) countEl.textContent = '[*]';
+    }
+
+    try {
+      const wasm = await loadPlatformWasm();
+      if (typeof wasm.runPythonNotebookJson !== 'function') {
+        throw new Error(
+          'Notebook execution (runPythonNotebookJson) is not available in the loaded WebAssembly binary.',
+        );
+      }
+      statusPill.textContent = 'Running Python cells…';
+      const payload: Record<string, unknown> = {
+        files: supportFiles,
+        cells: cells.map((c) => ({ id: c.id, kind: c.kind, source: c.source })),
+        context: buildPersonaContext(attrPersona),
+      };
+      if (typeof runUpToIndex === 'number') {
+        payload.runUpToIndex = targetEnd;
+      }
+
+      const res: PythonNotebookResponse = JSON.parse(
+        wasm.runPythonNotebookJson(JSON.stringify(payload)),
+      );
+
+      if (Array.isArray(res.cells)) {
+        for (const cr of res.cells) {
+          cellResults.set(cr.id, cr);
+        }
+      }
+
+      for (const c of cells) {
+        const el = cellContainers.get(c.id);
+        const countEl = cellGutters.get(c.id);
+        const outEl = cellOutputs.get(c.id);
+        el?.classList.remove('is-running');
+        const cr = cellResults.get(c.id);
+        if (c.kind === 'code') {
+          if (cr) {
+            if (countEl) {
+              countEl.textContent =
+                typeof cr.executionCount === 'number' ? `[${cr.executionCount}]` : '[ ]';
+            }
+            if (!cr.ok || cr.error) {
+              el?.classList.add('is-error');
+            }
+            if (outEl) {
+              const html = renderNotebookCellResultHtml(cr);
+              outEl.innerHTML = html;
+              outEl.hidden = html.length === 0;
+            }
+          } else if (countEl) {
+            countEl.textContent = '[ ]';
+          }
+        }
+      }
+
+      if (Array.isArray(res.diagnostics) && res.diagnostics.length > 0) {
+        diagBanner.innerHTML = renderDiagnostics(res.diagnostics);
+        diagBanner.hidden = false;
+      }
+
+      const fuelText =
+        typeof res.totalFuelUsed === 'number' ? ` · ${res.totalFuelUsed} VM steps` : '';
+      statusPill.textContent = res.ok ? `Kernel ready${fuelText}` : `Completed with errors${fuelText}`;
+
+      if (typeof focusNextAfterIdx === 'number') {
+        for (let j = focusNextAfterIdx + 1; j < cells.length; j++) {
+          if (cells[j].kind === 'code') {
+            cellEditors.get(cells[j].id)?.focus();
+            break;
+          }
+        }
+      }
+    } catch (err: any) {
+      for (const c of cells) {
+        cellContainers.get(c.id)?.classList.remove('is-running');
+      }
+      diagBanner.innerHTML = `<div class="tut-platform-pg__diag is-error">Failed to execute Python notebook: ${escapeHtml(err?.message || String(err))}</div>`;
+      diagBanner.hidden = false;
+      statusPill.textContent = 'Kernel error';
+    } finally {
+      running = false;
+      runAllBtn.disabled = false;
+    }
+  };
+
+  const renderCells = () => {
+    stack.innerHTML = '';
+    cellEditors.clear();
+    cellContainers.clear();
+    cellGutters.clear();
+    cellOutputs.clear();
+
+    cells.forEach((cell, idx) => {
+      const cellEl = document.createElement('div');
+      cellEl.className = `tut-pg-cell tut-pg-cell--${cell.kind}`;
+      cellEl.dataset.cellId = cell.id;
+      cellContainers.set(cell.id, cellEl);
+
+      const gutter = document.createElement('div');
+      gutter.className = 'tut-pg-cell__gutter';
+
+      const body = document.createElement('div');
+      body.className = 'tut-pg-cell__body';
+
+      if (cell.kind === 'markdown') {
+        const mdBadge = document.createElement('span');
+        mdBadge.className = 'tut-pg-cell__count tut-pg-cell__count--md';
+        mdBadge.textContent = 'MD';
+        gutter.appendChild(mdBadge);
+
+        const mdView = document.createElement('div');
+        mdView.className = 'tut-pg-cell__md';
+        mdView.innerHTML = renderSimpleMarkdownHtml(cell.source);
+        mdView.title = 'Double-click to edit markdown cell';
+
+        const mdEditor = document.createElement('textarea');
+        mdEditor.className = 'tut-pg-cell__md-editor';
+        mdEditor.value = cell.source;
+        mdEditor.rows = Math.max(2, cell.source.split('\n').length);
+        mdEditor.hidden = true;
+        mdEditor.setAttribute('aria-label', `Markdown cell ${idx + 1}`);
+
+        const finishEdit = () => {
+          cell.source = mdEditor.value;
+          mdView.innerHTML = renderSimpleMarkdownHtml(cell.source);
+          mdEditor.hidden = true;
+          mdView.hidden = false;
+        };
+
+        mdView.addEventListener('dblclick', () => {
+          mdView.hidden = true;
+          mdEditor.hidden = false;
+          mdEditor.rows = Math.max(2, cell.source.split('\n').length);
+          mdEditor.focus();
+        });
+        mdEditor.addEventListener('blur', finishEdit);
+        mdEditor.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
+            ev.preventDefault();
+            finishEdit();
+          }
+        });
+
+        body.append(mdView, mdEditor);
+      } else {
+        const existingRes = cellResults.get(cell.id);
+        const countBadge = document.createElement('span');
+        countBadge.className = 'tut-pg-cell__count';
+        countBadge.textContent =
+          existingRes && typeof existingRes.executionCount === 'number'
+            ? `[${existingRes.executionCount}]`
+            : '[ ]';
+        cellGutters.set(cell.id, countBadge);
+
+        const gutterRunBtn = document.createElement('button');
+        gutterRunBtn.type = 'button';
+        gutterRunBtn.className = 'tut-pg-cell__run-btn';
+        gutterRunBtn.title = 'Run cell (Shift+Enter)';
+        gutterRunBtn.setAttribute('aria-label', `Run code cell ${idx + 1}`);
+        gutterRunBtn.textContent = '▶';
+        gutterRunBtn.addEventListener('click', () => void runCells(idx));
+
+        gutter.append(countBadge, gutterRunBtn);
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'tut-pg-cell__toolbar';
+
+        const runCellBtn = document.createElement('button');
+        runCellBtn.type = 'button';
+        runCellBtn.className = 'tut-pg-cell__mini-btn';
+        runCellBtn.textContent = '▶ Run (Shift+Enter)';
+        runCellBtn.addEventListener('click', () => void runCells(idx));
+        toolbar.appendChild(runCellBtn);
+
+        if (cells.filter((c) => c.kind === 'code').length > 1) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'tut-pg-cell__mini-btn tut-pg-cell__mini-btn--danger';
+          delBtn.textContent = '× Remove';
+          delBtn.addEventListener('click', () => {
+            cells.splice(idx, 1);
+            cellResults.delete(cell.id);
+            renderCells();
+          });
+          toolbar.appendChild(delBtn);
+        }
+
+        const editorWrap = document.createElement('div');
+        editorWrap.className = 'tut-platform-pg__editor-wrap tut-pg-cell__editor-wrap';
+
+        const highlightPre = document.createElement('pre');
+        highlightPre.className = 'tut-platform-pg__highlight';
+        highlightPre.setAttribute('aria-hidden', 'true');
+        const highlightCode = document.createElement('code');
+        highlightPre.appendChild(highlightCode);
+
+        const editor = document.createElement('textarea');
+        editor.className = 'tut-platform-pg__editor tut-pg-cell__editor';
+        editor.spellcheck = false;
+        editor.setAttribute('autocomplete', 'off');
+        editor.setAttribute('autocorrect', 'off');
+        editor.setAttribute('autocapitalize', 'off');
+        editor.setAttribute('aria-label', `Python code cell ${idx + 1}`);
+        editor.value = cell.source;
+        const sizeEditor = () => {
+          editor.rows = Math.min(18, Math.max(2, editor.value.split('\n').length));
+        };
+        sizeEditor();
+
+        const syncScroll = () => {
+          highlightPre.scrollTop = editor.scrollTop;
+          highlightPre.scrollLeft = editor.scrollLeft;
+        };
+        const updateCellHighlight = () => {
+          cell.source = editor.value;
+          sizeEditor();
+          const trailing = editor.value.endsWith('\n') ? ' ' : '\n';
+          highlightCode.innerHTML =
+            highlightPlatformSourceToHtml(`${cell.id}.py`, editor.value, 'python') + trailing;
+          syncScroll();
+        };
+
+        editor.addEventListener('input', updateCellHighlight);
+        editor.addEventListener('scroll', syncScroll);
+        editor.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' && ev.shiftKey) {
+            ev.preventDefault();
+            void runCells(idx, idx);
+          } else if ((ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) || ev.key === 'F9') {
+            ev.preventDefault();
+            void runCells(idx);
+          } else if (ev.key === 'Tab') {
+            ev.preventDefault();
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            editor.value = editor.value.slice(0, start) + '  ' + editor.value.slice(end);
+            editor.selectionStart = editor.selectionEnd = start + 2;
+            updateCellHighlight();
+          }
+        });
+
+        updateCellHighlight();
+        cellEditors.set(cell.id, editor);
+        editorWrap.append(highlightPre, editor);
+
+        const outEl = document.createElement('div');
+        outEl.className = 'tut-pg-cell__output';
+        if (existingRes) {
+          const html = renderNotebookCellResultHtml(existingRes);
+          outEl.innerHTML = html;
+          outEl.hidden = html.length === 0;
+          if (!existingRes.ok || existingRes.error) cellEl.classList.add('is-error');
+        } else {
+          outEl.hidden = true;
+        }
+        cellOutputs.set(cell.id, outEl);
+
+        body.append(toolbar, editorWrap, outEl);
+      }
+
+      cellEl.append(gutter, body);
+      stack.appendChild(cellEl);
+    });
+  };
+
+  renderCells();
+
+  runAllBtn.addEventListener('click', () => void runCells());
+  resetBtn.addEventListener('click', () => {
+    cellResults.clear();
+    diagBanner.hidden = true;
+    statusPill.textContent = 'Kernel reset';
+    renderCells();
+  });
+  addCellBtn.addEventListener('click', () => {
+    const newId = `cell-${nextCellSeq++}`;
+    cells.push({ id: newId, kind: 'code', source: '' });
+    renderCells();
+    cellEditors.get(newId)?.focus();
+  });
+
+  openIdeBtn.addEventListener('click', async () => {
+    const ipynbName = files.find(isIpynbFile)?.name || 'notebook.ipynb';
+    const exportFiles: PlatformPlaygroundFile[] = [
+      { name: ipynbName, content: serializeNotebookToIpynb(cells) },
+      ...supportFiles,
+    ];
+    const hash = await encodePlatformIdeHash({
+      runtime: 'python',
+      mode: 'notebook',
+      title,
+      active: ipynbName,
+      persona: attrPersona || undefined,
+      files: exportFiles,
+    });
+    window.open(`/platform-playground/#${hash}`, '_blank', 'noopener');
+  });
+
+  root.append(header, bar, diagBanner, stack);
+}
+
+function hydrateTerminalPlayground(
+  root: HTMLElement,
+  files: PlatformPlaygroundFile[],
+  runtime: PlatformRuntime,
+  mode: 'terminal' | 'repl',
+  title: string,
+  attrCommand: string,
+  attrPersona: string,
+): void {
+  const DEFAULT_CLI_PROMPT = 'developer@sap-platform:~/workspace $';
+  const DEFAULT_REPL_PROMPT = 'cds >';
+
+  const workspaceFiles: PlatformPlaygroundFile[] = files.map((f) => ({ ...f }));
+  const starterCommands = extractTerminalStarterCommands(workspaceFiles, attrCommand, mode);
+  let activeReplMode = mode === 'repl';
+  let currentPrompt = activeReplMode ? DEFAULT_REPL_PROMPT : DEFAULT_CLI_PROMPT;
+  let sessionHistory: string[] = [];
+  let replHistory: string[] = [];
+  let commandHistory: string[] = [];
+  let historyCursor = 0;
+  let historyDraft = '';
+  let running = false;
+
+  root.innerHTML = '';
+  root.classList.add('tut-platform-pg--ready', `tut-platform-pg--${mode}`);
+
+  // Header
+  const header = document.createElement('div');
+  header.className = 'tut-platform-pg__header';
+
+  const titleGroup = document.createElement('div');
+  titleGroup.className = 'tut-platform-pg__title-group';
+
+  const badge = document.createElement('span');
+  badge.className =
+    mode === 'repl'
+      ? 'tut-platform-pg__badge tut-platform-pg__badge--repl'
+      : 'tut-platform-pg__badge tut-platform-pg__badge--terminal';
+  badge.textContent = mode === 'repl' ? 'CAP REPL' : 'CLI Terminal';
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'tut-platform-pg__title';
+  titleSpan.textContent = title;
+  titleGroup.append(badge, titleSpan);
+
+  const actions = document.createElement('div');
+  actions.className = 'tut-platform-pg__actions';
+
+  const personaSelect = createPersonaSelect(attrPersona);
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'tut-platform-pg__btn';
+  clearBtn.textContent = 'Clear';
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'tut-platform-pg__btn';
+  resetBtn.textContent = '↻ Reset Session';
+
+  const openIdeBtn = document.createElement('button');
+  openIdeBtn.type = 'button';
+  openIdeBtn.className = 'tut-platform-pg__btn';
+  openIdeBtn.textContent = 'Open in Full SAP Business AI Platform Playground ↗';
+
+  actions.append(personaSelect, clearBtn, resetBtn, openIdeBtn);
+  header.append(titleGroup, actions);
+
+  // Starter commands chip bar
+  const starterBar = document.createElement('div');
+  starterBar.className = 'tut-pg-terminal__starters';
+  const starterLabel = document.createElement('span');
+  starterLabel.className = 'tut-platform-pg__bar-label';
+  starterLabel.textContent = 'Try:';
+  starterBar.appendChild(starterLabel);
+
+  // Terminal container
+  const termBox = document.createElement('div');
+  termBox.className = 'tut-pg-terminal';
+
+  const screen = document.createElement('div');
+  screen.className = 'tut-pg-terminal__screen';
+  screen.setAttribute('role', 'log');
+  screen.setAttribute('aria-live', 'polite');
+
+  const appendWelcome = () => {
+    const bannerText = activeReplMode
+      ? 'SAP CAP Interactive REPL (WebAssembly) — evaluate CDS queries, cds.entities, or type .help'
+      : 'SAP Business AI Platform CLI Simulator (WebAssembly) — supports btp, cf, mbt, curl, kubectl, hana-cli, aem, jq, and cds repl. Press Tab to autocomplete, ↑/↓ for history.';
+    screen.insertAdjacentHTML(
+      'beforeend',
+      renderTerminalLineHtml({ text: bannerText, ansiKind: 'muted' }),
+    );
+  };
+  appendWelcome();
+
+  const completionsBar = document.createElement('div');
+  completionsBar.className = 'tut-pg-terminal__completions';
+  completionsBar.hidden = true;
+
+  const inputRow = document.createElement('div');
+  inputRow.className = 'tut-pg-terminal__input-row';
+
+  const promptEl = document.createElement('span');
+  promptEl.className = 'tut-pg-terminal__prompt';
+  promptEl.textContent = currentPrompt;
+
+  const inputEl = document.createElement('input');
+  inputEl.type = 'text';
+  inputEl.className = 'tut-pg-terminal__input';
+  inputEl.spellcheck = false;
+  inputEl.setAttribute('autocomplete', 'off');
+  inputEl.setAttribute('autocorrect', 'off');
+  inputEl.setAttribute('autocapitalize', 'off');
+  inputEl.setAttribute(
+    'aria-label',
+    mode === 'repl' ? 'CAP REPL expression input' : 'Platform CLI command input',
+  );
+  inputEl.placeholder =
+    starterCommands[0] || (activeReplMode ? 'SELECT.from("Books")' : 'btp --format json list accounts/subaccount | jq');
+
+  inputRow.append(promptEl, inputEl);
+  termBox.append(screen, completionsBar, inputRow);
+
+  // Clicking anywhere on the dark screen focuses the live prompt input
+  screen.addEventListener('click', () => {
+    const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+    if (!sel) inputEl.focus();
+  });
+
+  const scrollBottom = () => {
+    screen.scrollTop = screen.scrollHeight;
+  };
+
+  const appendLines = (lines: CliOutputLine[]) => {
+    if (!lines.length) return;
+    screen.insertAdjacentHTML('beforeend', lines.map(renderTerminalLineHtml).join(''));
+    scrollBottom();
+  };
+
+  const executeCommand = async (rawCommand: string) => {
+    const cmd = rawCommand.trim();
+    completionsBar.hidden = true;
+    completionsBar.innerHTML = '';
+
+    if (!cmd) return;
+    if (running) return;
+
+    appendLines([{ text: `${currentPrompt} ${cmd}`, ansiKind: 'prompt' }]);
+
+    commandHistory.push(cmd);
+    historyCursor = commandHistory.length;
+    historyDraft = '';
+    inputEl.value = '';
+
+    if (cmd === 'clear' || cmd === '.clear') {
+      screen.innerHTML = '';
+      return;
+    }
+
+    // Support entering/leaving `cds repl` seamlessly inside `mode="terminal"`
+    if (mode === 'terminal' && !activeReplMode && /^cds\s+repl\b/i.test(cmd)) {
+      activeReplMode = true;
+      currentPrompt = DEFAULT_REPL_PROMPT;
+      promptEl.textContent = currentPrompt;
+      appendLines([
+        {
+          text: 'Entered SAP CAP interactive REPL. Type `.exit` to return to the platform shell.',
+          ansiKind: 'info',
+        },
+      ]);
+      return;
+    }
+    if (mode === 'terminal' && activeReplMode && (cmd === '.exit' || cmd === 'exit')) {
+      activeReplMode = false;
+      currentPrompt = DEFAULT_CLI_PROMPT;
+      promptEl.textContent = currentPrompt;
+      appendLines([{ text: 'Returned to SAP Business AI Platform CLI shell.', ansiKind: 'muted' }]);
+      return;
+    }
+
+    running = true;
+    inputEl.disabled = true;
+    const loadingEl = document.createElement('div');
+    loadingEl.className = 'tut-pg-terminal__line tut-pg-terminal__line--muted';
+    loadingEl.textContent = loadedWasm
+      ? 'Executing…'
+      : 'Loading SAP Business AI Platform WebAssembly runtime…';
+    screen.appendChild(loadingEl);
+    scrollBottom();
+
+    try {
+      const wasm = await loadPlatformWasm();
+      const context = buildPersonaContext(personaSelect.value || attrPersona);
+      const wsFiles = workspaceFiles.map((f) => ({ name: f.name, content: f.content }));
+
+      if (activeReplMode) {
+        if (typeof wasm.runCapReplJson !== 'function') {
+          throw new Error(
+            'CAP REPL execution (runCapReplJson) is not available in the loaded WebAssembly binary.',
+          );
+        }
+        const res: CapReplResponse = JSON.parse(
+          wasm.runCapReplJson(
+            JSON.stringify({
+              files: wsFiles,
+              history: replHistory,
+              line: cmd,
+              context,
+            }),
+          ),
+        );
+        loadingEl.remove();
+
+        const outLines: CliOutputLine[] = [];
+        if (Array.isArray(res.diagnostics)) {
+          for (const d of res.diagnostics) {
+            outLines.push({
+              text: `${d.code ? `[${d.code}] ` : ''}${d.message || String(d)}`,
+              ansiKind: String(d.severity || '').toLowerCase() === 'warning' ? 'warn' : 'error',
+            });
+          }
+        }
+        if (Array.isArray(res.console)) {
+          for (const entry of res.console) {
+            if (entry?.text) {
+              outLines.push({
+                text: String(entry.text),
+                ansiKind: String(entry.level || 'default').toLowerCase(),
+              });
+            }
+          }
+        }
+        if (typeof res.output === 'string' && res.output.length > 0) {
+          for (const l of normalizeNewlines(res.output).split('\n')) {
+            outLines.push({ text: l, ansiKind: res.ok ? 'default' : 'error' });
+          }
+        } else if (res.value !== undefined) {
+          const formatted =
+            typeof res.value === 'string' ? res.value : JSON.stringify(res.value, null, 2);
+          for (const l of formatted.split('\n')) {
+            outLines.push({ text: l, ansiKind: 'json' });
+          }
+        }
+        appendLines(outLines);
+        if (res.ok) replHistory.push(cmd);
+      } else {
+        if (typeof wasm.runPlatformCliSessionJson !== 'function') {
+          throw new Error(
+            'Interactive CLI session (runPlatformCliSessionJson) is not available in the loaded WebAssembly binary.',
+          );
+        }
+        const res: PlatformCliSessionResponse = JSON.parse(
+          wasm.runPlatformCliSessionJson(
+            JSON.stringify({
+              files: wsFiles,
+              history: sessionHistory,
+              command: cmd,
+              context,
+            }),
+          ),
+        );
+        loadingEl.remove();
+
+        if (typeof res.prompt === 'string' && res.prompt.trim()) {
+          currentPrompt = res.prompt.trim();
+          promptEl.textContent = currentPrompt;
+        }
+        if (Array.isArray(res.lines) && res.lines.length > 0) {
+          appendLines(res.lines);
+        }
+        if (res.ok) {
+          sessionHistory.push(cmd);
+        }
+      }
+    } catch (err: any) {
+      loadingEl.remove();
+      appendLines([
+        {
+          text: `Error: ${err?.message || String(err)}`,
+          ansiKind: 'error',
+        },
+      ]);
+    } finally {
+      running = false;
+      inputEl.disabled = false;
+      inputEl.focus();
+    }
+  };
+
+  const handleTabComplete = async () => {
+    const current = inputEl.value;
+    completionsBar.hidden = true;
+    completionsBar.innerHTML = '';
+
+    try {
+      let candidates: string[] = [];
+      if (activeReplMode) {
+        const entityHints = extractCdsEntityNames(workspaceFiles).map((e) => `SELECT.from("${e}")`);
+        const replBuiltins = [
+          'cds.entities',
+          'cds.ql',
+          'SELECT.from(',
+          'INSERT.into(',
+          'UPDATE(',
+          'DELETE.from(',
+          '.help',
+          '.clear',
+          '.exit',
+          ...entityHints,
+        ];
+        const low = current.toLowerCase();
+        candidates = replBuiltins.filter((c) => c.toLowerCase().startsWith(low));
+      } else {
+        const wasm = await loadPlatformWasm();
+        if (typeof wasm.runPlatformCliSessionJson === 'function') {
+          const context = buildPersonaContext(personaSelect.value || attrPersona);
+          const res: PlatformCliSessionResponse = JSON.parse(
+            wasm.runPlatformCliSessionJson(
+              JSON.stringify({
+                files: workspaceFiles.map((f) => ({ name: f.name, content: f.content })),
+                history: sessionHistory,
+                command: '',
+                completePrefix: current,
+                context,
+              }),
+            ),
+          );
+          if (Array.isArray(res.completions)) {
+            candidates = res.completions;
+          }
+        }
+      }
+
+      const { nextInput, suggestions } = applyTabCompletion(current, candidates);
+      inputEl.value = nextInput;
+      if (suggestions.length > 0) {
+        completionsBar.innerHTML = suggestions
+          .map(
+            (s) =>
+              `<button type="button" class="tut-pg-terminal__completion-item">${escapeHtml(s)}</button>`,
+          )
+          .join('');
+        completionsBar.hidden = false;
+        completionsBar
+          .querySelectorAll<HTMLButtonElement>('.tut-pg-terminal__completion-item')
+          .forEach((btn, i) => {
+            btn.addEventListener('click', () => {
+              const applied = applyTabCompletion(inputEl.value, [suggestions[i]]);
+              inputEl.value = applied.nextInput;
+              completionsBar.hidden = true;
+              inputEl.focus();
+            });
+          });
+      }
+    } catch {
+      // Ignore autocomplete errors silently
+    }
+  };
+
+  for (const cmd of starterCommands) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'tut-pg-terminal__chip';
+    chip.textContent = cmd;
+    chip.title = `Run: ${cmd}`;
+    chip.addEventListener('click', () => void executeCommand(cmd));
+    starterBar.appendChild(chip);
+  }
+
+  inputEl.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      void executeCommand(inputEl.value);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (historyCursor === commandHistory.length) {
+        historyDraft = inputEl.value;
+      }
+      const next = navigateCommandHistory(commandHistory, historyCursor, 'up', historyDraft);
+      historyCursor = next.cursor;
+      inputEl.value = next.value;
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      const next = navigateCommandHistory(commandHistory, historyCursor, 'down', historyDraft);
+      historyCursor = next.cursor;
+      inputEl.value = next.value;
+    } else if (ev.key === 'Tab') {
+      ev.preventDefault();
+      void handleTabComplete();
+    } else if (ev.key === 'l' && ev.ctrlKey) {
+      ev.preventDefault();
+      screen.innerHTML = '';
+    }
+  });
+
+  clearBtn.addEventListener('click', () => {
+    screen.innerHTML = '';
+    completionsBar.hidden = true;
+    inputEl.focus();
+  });
+
+  resetBtn.addEventListener('click', () => {
+    sessionHistory = [];
+    replHistory = [];
+    activeReplMode = mode === 'repl';
+    currentPrompt = activeReplMode ? DEFAULT_REPL_PROMPT : DEFAULT_CLI_PROMPT;
+    promptEl.textContent = currentPrompt;
+    screen.innerHTML = '';
+    completionsBar.hidden = true;
+    appendWelcome();
+    inputEl.focus();
+  });
+
+  openIdeBtn.addEventListener('click', async () => {
+    const activeName = workspaceFiles[0]?.name || 'commands.sh';
+    const hash = await encodePlatformIdeHash({
+      runtime,
+      mode,
+      title,
+      active: activeName,
+      command: commandHistory[commandHistory.length - 1] || attrCommand || starterCommands[0],
+      persona: personaSelect.value || attrPersona || undefined,
+      files: workspaceFiles,
+    });
+    window.open(`/platform-playground/#${hash}`, '_blank', 'noopener');
+  });
+
+  // Optional collapsible workspace files drawer when non-shell config/schema files exist
+  const editableFiles = workspaceFiles.filter((f) => {
+    const low = (f.name || '').toLowerCase();
+    return !low.endsWith('.sh');
+  });
+  let filesDrawer: HTMLDetailsElement | null = null;
+  if (editableFiles.length > 0) {
+    filesDrawer = document.createElement('details');
+    filesDrawer.className = 'tut-pg-terminal__files';
+    const summary = document.createElement('summary');
+    summary.textContent = `Workspace Files (${editableFiles.map((f) => f.name).join(', ')})`;
+    filesDrawer.appendChild(summary);
+
+    let drawerIdx = 0;
+    const dTabs = document.createElement('div');
+    dTabs.className = 'tut-platform-pg__tabs';
+    const dEditor = document.createElement('textarea');
+    dEditor.className = 'tut-pg-terminal__file-editor';
+    dEditor.spellcheck = false;
+    dEditor.rows = Math.min(12, Math.max(4, editableFiles[0].content.split('\n').length));
+    dEditor.value = editableFiles[0].content;
+    dEditor.addEventListener('input', () => {
+      editableFiles[drawerIdx].content = dEditor.value;
+    });
+
+    const renderDrawerTabs = () => {
+      dTabs.innerHTML = '';
+      editableFiles.forEach((f, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tut-platform-pg__tab' + (idx === drawerIdx ? ' is-active' : '');
+        b.textContent = f.name;
+        b.addEventListener('click', () => {
+          editableFiles[drawerIdx].content = dEditor.value;
+          drawerIdx = idx;
+          dEditor.value = editableFiles[drawerIdx].content;
+          dEditor.rows = Math.min(12, Math.max(4, dEditor.value.split('\n').length));
+          renderDrawerTabs();
+        });
+        dTabs.appendChild(b);
+      });
+    };
+    renderDrawerTabs();
+    filesDrawer.append(dTabs, dEditor);
+  }
+
+  root.append(header, starterBar, termBox);
+  if (filesDrawer) root.append(filesDrawer);
+}
+
 function hydratePlatformPlayground(root: HTMLElement): void {
   const jsonEl = root.querySelector<HTMLScriptElement>('script.tut-platform-playground-files');
   if (!jsonEl) return;
@@ -1147,7 +2736,15 @@ function hydratePlatformPlayground(root: HTMLElement): void {
   } catch {
     return;
   }
-  if (!Array.isArray(files) || files.length === 0) return;
+  if (!Array.isArray(files)) return;
+
+  const rawMode = (root.dataset.mode || 'standard').toLowerCase();
+  const mode: PlatformPlaygroundMode =
+    rawMode === 'notebook' || rawMode === 'terminal' || rawMode === 'repl'
+      ? rawMode
+      : 'standard';
+
+  if (files.length === 0 && mode === 'standard') return;
 
   const rawRuntime = (root.dataset.runtime || 'cap').toLowerCase();
   const runtime: PlatformRuntime =
@@ -1162,6 +2759,16 @@ function hydratePlatformPlayground(root: HTMLElement): void {
   const attrRequest = root.dataset.request || '';
   const attrCommand = root.dataset.command || '';
   const attrPersona = root.dataset.persona || 'admin';
+
+  if (mode === 'notebook') {
+    hydrateNotebookPlayground(root, files, title, attrPersona);
+    return;
+  }
+  if (mode === 'terminal' || mode === 'repl') {
+    hydrateTerminalPlayground(root, files, runtime, mode, title, attrCommand, attrPersona);
+    return;
+  }
+
   let activeIdx = 0;
 
   root.innerHTML = '';

@@ -3,10 +3,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  applyTabCompletion,
   encodePlatformIdeHash,
+  extractTerminalStarterCommands,
   highlightPlatformSourceToHtml,
+  navigateCommandHistory,
   parseHttpRequestString,
+  parseNotebookCells,
+  renderNotebookChartSvg,
+  renderNotebookTableHtml,
+  renderTerminalLineHtml,
   renderWasmSpansToHtml,
+  serializeNotebookToIpynb,
   type HighlightSpan,
 } from '../platform-playground-embed.ts';
 
@@ -208,5 +216,196 @@ describe('inline :::playground multi-runtime embed (platform-playground-embed)',
       method: 'GET',
       path: '/api/default',
     });
+  });
+
+  it('parses notebook cells from .ipynb JSON, # %% percent scripts, and multi-fence python/markdown blocks', () => {
+    const ipynb = JSON.stringify({
+      nbformat: 4,
+      cells: [
+        { id: 'intro', cell_type: 'markdown', source: ['# SAP HANA Cloud\n', 'Vector search'] },
+        { id: 'load', cell_type: 'code', source: ['x = 42\n', 'x * 2\n'] },
+      ],
+    });
+    const fromIpynb = parseNotebookCells([{ name: 'demo.ipynb', content: ipynb }]);
+    expect(fromIpynb).toEqual([
+      { id: 'intro', kind: 'markdown', source: '# SAP HANA Cloud\nVector search' },
+      { id: 'load', kind: 'code', source: 'x = 42\nx * 2' },
+    ]);
+
+    // Round-trip serializeNotebookToIpynb -> parseNotebookCells
+    const roundTripped = parseNotebookCells([
+      { name: 'rt.ipynb', content: serializeNotebookToIpynb(fromIpynb) },
+    ]);
+    expect(roundTripped).toEqual(fromIpynb);
+
+    // Percent format `# %%`
+    const fromPercent = parseNotebookCells([
+      {
+        name: 'analysis.py',
+        lang: 'python',
+        content: [
+          '# %% [markdown]',
+          '# ## Quarterly Revenue',
+          '# Compare regions',
+          '# %% Load Data',
+          'totals = [120, 180]',
+          '# %%',
+          'print(sum(totals))',
+          '',
+        ].join('\n'),
+      },
+    ]);
+    expect(fromPercent).toEqual([
+      { id: 'cell-1', kind: 'markdown', source: '## Quarterly Revenue\nCompare regions' },
+      { id: 'cell-2', kind: 'code', source: '# Load Data\ntotals = [120, 180]' },
+      { id: 'cell-3', kind: 'code', source: 'print(sum(totals))' },
+    ]);
+
+    // Multi-fence python + markdown
+    const fromMultiFence = parseNotebookCells([
+      { name: 'notes.md', lang: 'markdown', content: '## Intro\n' },
+      { name: 'main.py', lang: 'python', content: 'a = 1\n' },
+      { name: 'script_3.py', lang: 'python', content: 'print(a + 1)\n' },
+      { name: 'data.csv', lang: 'csv', content: 'id,val\n1,10\n' },
+    ]);
+    expect(fromMultiFence).toEqual([
+      { id: 'cell-1', kind: 'markdown', source: '## Intro' },
+      { id: 'cell-2', kind: 'code', source: 'a = 1' },
+      { id: 'cell-3', kind: 'code', source: 'print(a + 1)' },
+    ]);
+  });
+
+  it('renders pure-SVG bar and line charts and DataFrame HTML tables safely without script tags', () => {
+    const barSvg = renderNotebookChartSvg({
+      title: 'Top <Sales> by Region',
+      kind: 'bar',
+      xLabel: 'Region',
+      yLabel: 'EUR',
+      series: [
+        { label: 'EMEA', value: 1250 },
+        { label: 'APJ', value: 940 },
+        { label: 'AMER', value: 1580 },
+      ],
+    });
+    expect(barSvg).toContain('<svg');
+    expect(barSvg).toContain('class="tut-pg-chart__bar"');
+    expect(barSvg).toContain('Top &lt;Sales&gt; by Region');
+    expect(barSvg).toContain('1.6k');
+    expect(barSvg).not.toContain('<script');
+
+    const lineSvg = renderNotebookChartSvg({
+      title: 'Latency Trend',
+      kind: 'line',
+      series: [
+        { label: 'T1', value: 12 },
+        { label: 'T2', value: 18 },
+        { label: 'T3', value: 15 },
+      ],
+    });
+    expect(lineSvg).toContain('<polyline class="tut-pg-chart__line"');
+    expect(lineSvg).toContain('<circle class="tut-pg-chart__dot"');
+
+    const tableHtml = renderNotebookTableHtml({
+      title: 'Top Flights',
+      columns: ['Carrier', 'Price'],
+      rows: [
+        ['LH', 420],
+        ['<SQ>', 890],
+      ],
+      totalRows: 50,
+    });
+    expect(tableHtml).toContain('Showing 2 of 50 rows × 2 cols');
+    expect(tableHtml).toContain('<td class="is-num">420</td>');
+    expect(tableHtml).toContain('&lt;SQ&gt;');
+  });
+
+  it('supports terminal command history navigation, Tab autocomplete, starter extraction, and safe ANSI rendering', () => {
+    const hist = ['btp list accounts/subaccount', 'cf apps', 'mbt validate'];
+    const u1 = navigateCommandHistory(hist, 3, 'up', 'cf s');
+    expect(u1).toEqual({ cursor: 2, value: 'mbt validate' });
+    const u2 = navigateCommandHistory(hist, u1.cursor, 'up', 'cf s');
+    expect(u2).toEqual({ cursor: 1, value: 'cf apps' });
+    const u3 = navigateCommandHistory(hist, u2.cursor, 'up', 'cf s');
+    expect(u3).toEqual({ cursor: 0, value: 'btp list accounts/subaccount' });
+    // Clamp at top
+    expect(navigateCommandHistory(hist, 0, 'up', 'cf s')).toEqual({
+      cursor: 0,
+      value: 'btp list accounts/subaccount',
+    });
+    // Down restores unsent draft at end
+    expect(navigateCommandHistory(hist, 2, 'down', 'cf s')).toEqual({
+      cursor: 3,
+      value: 'cf s',
+    });
+
+    // Single token completion
+    expect(applyTabCompletion('cf a', ['apps'])).toEqual({
+      nextInput: 'cf apps',
+      suggestions: [],
+    });
+    // Multiple token completions -> longest common prefix + suggestions
+    expect(applyTabCompletion('cf s', ['services', 'service-key', 'spaces'])).toEqual({
+      nextInput: 'cf s',
+      suggestions: ['services', 'service-key', 'spaces'],
+    });
+    expect(applyTabCompletion('cf ser', ['services', 'service-key'])).toEqual({
+      nextInput: 'cf service',
+      suggestions: ['services', 'service-key'],
+    });
+    // Full-line completion
+    expect(applyTabCompletion('btp --for', ['btp --format json'])).toEqual({
+      nextInput: 'btp --format json',
+      suggestions: [],
+    });
+
+    // Starter command extraction
+    const starters = extractTerminalStarterCommands(
+      [{ name: 'commands.sh', lang: 'sh', content: '# comment\n$ cf apps\nmbt validate\n' }],
+      'btp get accounts/subaccount',
+      'terminal',
+    );
+    expect(starters).toEqual(['btp get accounts/subaccount', 'cf apps', 'mbt validate']);
+
+    // ANSI line rendering + XSS safety
+    const ansiHtml = renderTerminalLineHtml({
+      text: '\u001b[32mOK\u001b[0m <deployed>',
+      ansiKind: 'success',
+    });
+    expect(ansiHtml).toContain('tut-pg-terminal__line--success');
+    expect(ansiHtml).toContain('<span class="tut-pg-terminal__ansi--success">OK</span>');
+    expect(ansiHtml).toContain('&lt;deployed&gt;');
+    expect(ansiHtml).not.toContain('\u001b');
+  });
+
+  it('encodes mode in deep-link hash #ws=z... for notebook and terminal modes while wiring v0.2 WASM APIs', async () => {
+    const hash = await encodePlatformIdeHash({
+      runtime: 'python',
+      mode: 'notebook',
+      title: 'HANA Vector Notebook',
+      active: 'notebook.ipynb',
+      files: [{ name: 'notebook.ipynb', content: '{"nbformat":4,"cells":[]}' }],
+    });
+    const [prefix, encoded] = hash.slice(3).split('.');
+    const bytes = base64UrlToBytes(encoded);
+    let jsonText: string;
+    if (prefix === 'z' && typeof DecompressionStream === 'function') {
+      const ds = new DecompressionStream('deflate-raw');
+      const w = ds.writable.getWriter();
+      void w.write(bytes as unknown as BufferSource);
+      void w.close();
+      const raw = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+      jsonText = new TextDecoder().decode(raw);
+    } else {
+      jsonText = new TextDecoder().decode(bytes);
+    }
+    const decoded = JSON.parse(jsonText);
+    expect(decoded.mode).toBe('notebook');
+    expect(decoded.runtime).toBe('python');
+
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(join(dir, '..', 'platform-playground-embed.ts'), 'utf8');
+    expect(source).toContain('runPythonNotebookJson');
+    expect(source).toContain('runPlatformCliSessionJson');
+    expect(source).toContain('runCapReplJson');
   });
 });

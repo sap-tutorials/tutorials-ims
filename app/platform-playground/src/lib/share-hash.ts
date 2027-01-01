@@ -1,10 +1,11 @@
-import type { RuntimeMode, SourceFile } from '../types/platform';
+import type { PlaygroundMode, RuntimeMode, SourceFile } from '../types/platform';
 
 export const MAX_SAFE_SHARE_URL_LEN = 8000;
 
 export interface SharedWorkspacePayload {
   v: 1;
   runtime?: RuntimeMode;
+  mode?: PlaygroundMode;
   title?: string;
   active?: string;
   files: SourceFile[];
@@ -37,10 +38,14 @@ function base64UrlToBytes(b64url: string): Uint8Array {
   return out;
 }
 
+function isValidPlaygroundMode(val: unknown): val is PlaygroundMode {
+  return val === 'standard' || val === 'notebook' || val === 'terminal' || val === 'repl';
+}
+
 export function inferRuntimeFromFiles(files: SourceFile[]): RuntimeMode {
   const names = files.map((f) => f.name.toLowerCase());
   const hasCds = names.some((n) => n.endsWith('.cds'));
-  const hasPy = names.some((n) => n.endsWith('.py'));
+  const hasPy = names.some((n) => n.endsWith('.py') || n.endsWith('.ipynb'));
   const hasMta = names.some((n) => n.endsWith('mta.yaml') || n.endsWith('xs-app.json'));
   if (hasMta && hasCds && hasPy) return 'mesh';
   if (hasMta && !hasCds && !hasPy) return 'platform';
@@ -50,11 +55,18 @@ export function inferRuntimeFromFiles(files: SourceFile[]): RuntimeMode {
 
 export async function encodeWorkspaceToHash(
   files: SourceFile[],
-  options?: { runtime?: RuntimeMode; active?: string; title?: string; forceUncompressed?: boolean }
+  options?: {
+    runtime?: RuntimeMode;
+    mode?: PlaygroundMode;
+    active?: string;
+    title?: string;
+    forceUncompressed?: boolean;
+  }
 ): Promise<string> {
   const payload: SharedWorkspacePayload = {
     v: 1,
     ...(options?.runtime ? { runtime: options.runtime } : {}),
+    ...(options?.mode ? { mode: options.mode } : {}),
     ...(options?.title ? { title: options.title } : {}),
     ...(options?.active ? { active: options.active } : {}),
     files,
@@ -75,7 +87,13 @@ export async function encodeWorkspaceToHash(
 
 export async function encodeWorkspaceToShareUrl(
   files: SourceFile[],
-  options?: { runtime?: RuntimeMode; active?: string; title?: string; baseUrl?: string }
+  options?: {
+    runtime?: RuntimeMode;
+    mode?: PlaygroundMode;
+    active?: string;
+    title?: string;
+    baseUrl?: string;
+  }
 ): Promise<ShareHashResult> {
   const hash = await encodeWorkspaceToHash(files, options);
   const fullUrl = `${options?.baseUrl ?? ''}#${hash}`;
@@ -94,7 +112,13 @@ export async function encodeWorkspaceToShareUrl(
 
 export async function decodeWorkspaceFromHash(
   hash: string
-): Promise<{ runtime: RuntimeMode; files: SourceFile[]; active?: string; title?: string } | null> {
+): Promise<{
+  runtime: RuntimeMode;
+  mode?: PlaygroundMode;
+  files: SourceFile[];
+  active?: string;
+  title?: string;
+} | null> {
   const clean = hash.replace(/^#/, '');
   const params = new URLSearchParams(clean);
   const token = params.get('ws');
@@ -133,8 +157,11 @@ export async function decodeWorkspaceFromHash(
         ? parsed.runtime
         : inferRuntimeFromFiles(validFiles);
 
+    const validMode = isValidPlaygroundMode(parsed.mode) ? parsed.mode : undefined;
+
     return {
       runtime: validRuntime,
+      ...(validMode ? { mode: validMode } : {}),
       files: validFiles,
       active: parsed.active,
       title: parsed.title,

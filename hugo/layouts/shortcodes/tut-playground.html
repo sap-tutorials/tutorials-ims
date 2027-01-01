@@ -7,8 +7,15 @@
 */ -}}
 {{- $filesRaw := .Get "files" | htmlUnescape | replaceRE "\r" "" -}}
 {{- $runtime := .Get "runtime" | default "abap" | htmlUnescape | lower -}}
+{{- $mode := .Get "mode" | default "" | htmlUnescape | lower -}}
 {{- $defaultTitle := "ABAP Cloud & CDS Playground" -}}
-{{- if eq $runtime "cap" -}}
+{{- if eq $mode "notebook" -}}
+  {{- $defaultTitle = "Python Notebook — SAP Business AI Platform" -}}
+{{- else if eq $mode "terminal" -}}
+  {{- $defaultTitle = "SAP Business AI Platform CLI Terminal" -}}
+{{- else if eq $mode "repl" -}}
+  {{- $defaultTitle = "SAP CAP Interactive REPL" -}}
+{{- else if eq $runtime "cap" -}}
   {{- $defaultTitle = "SAP CAP (CDS + OData V4) Playground" -}}
 {{- else if eq $runtime "python" -}}
   {{- $defaultTitle = "Python for SAP Business AI Platform Playground" -}}
@@ -37,7 +44,7 @@
   {{- with .Inner }}{{ . }}{{ end -}}
 </div>
 {{- else -}}
-<div class="tut-platform-playground" data-platform-playground data-runtime="{{ $runtime }}" data-title="{{ $title }}"{{ if ne $request "" }} data-request="{{ $request }}"{{ end }}{{ if ne $command "" }} data-command="{{ $command }}"{{ end }}{{ if ne $persona "" }} data-persona="{{ $persona }}"{{ end }}>
+<div class="tut-platform-playground" data-platform-playground data-runtime="{{ $runtime }}" data-title="{{ $title }}"{{ if ne $mode "" }} data-mode="{{ $mode }}"{{ end }}{{ if ne $request "" }} data-request="{{ $request }}"{{ end }}{{ if ne $command "" }} data-command="{{ $command }}"{{ end }}{{ if ne $persona "" }} data-persona="{{ $persona }}"{{ end }}>
   <script type="application/json" class="tut-platform-playground-files">{{ $safeJson | safeJS }}</script>
   <div class="tut-platform-playground__fallback">
     {{- range $parsedFiles -}}
