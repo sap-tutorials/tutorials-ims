@@ -3069,6 +3069,35 @@ html.dark .tut-walkthrough-notes li:hover,
 .wt-hl { background: rgba(0,100,220,.15); display: block; }
 html.dark .wt-hl { background: rgba(100,180,255,.2); }
 
+/* Shiki CDS walkthrough line highlight: `.shiki span` (0,1,1) and
+ * `html.dark .shiki span` (0,2,2) set opaque `background-color` on every
+ * descendant span, painting over bare `.wt-hl`. Out-specify those rules and
+ * clear child token span backgrounds so highlighted CDS lines show cleanly
+ * in both light and dark themes. */
+.tut-walkthrough-code .line.wt-hl,
+.tut-walkthrough-code .shiki .line.wt-hl {
+  background-color: rgba(0, 112, 242, 0.16);
+  box-shadow: inset 3px 0 0 var(--sapBrandColor, #0070f2);
+  display: inline-block;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+html.dark .tut-walkthrough-code .line.wt-hl,
+html.dark .tut-walkthrough-code .shiki .line.wt-hl,
+[data-theme="dark"] .tut-walkthrough-code .line.wt-hl,
+[data-theme="dark"] .tut-walkthrough-code .shiki .line.wt-hl {
+  background-color: rgba(77, 177, 255, 0.24);
+  box-shadow: inset 3px 0 0 #4db1ff;
+}
+.tut-walkthrough-code .shiki .line.wt-hl span,
+html.dark .tut-walkthrough-code .shiki .line.wt-hl span,
+[data-theme="dark"] .tut-walkthrough-code .shiki .line.wt-hl span {
+  background-color: transparent;
+}
+.tut-walkthrough-code .chroma .line.wt-hl {
+  display: block;
+}
+
 /* Chroma readability overrides (dark mode).
  * Hugo's `gen chromastyles --style=github-dark` emits empty rules for
  * unstyled tokens (.p, .n, .nx, .x, .na, .nb, .bp), expecting them to
