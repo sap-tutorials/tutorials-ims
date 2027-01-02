@@ -136,4 +136,14 @@ describe('container directive shortcode templates must evaluate .Inner', () => {
     expect(html).toContain('class="code-block-body"')
     expect(html).toContain('<span class="line"><span class="cl">')
   })
+
+  it('sap-fundamental.src.css overrides .shiki span background-color for .tut-walkthrough-code .shiki .line.wt-hl', () => {
+    const css = readFileSync(
+      join(SHORTCODES_DIR, '..', '..', 'assets', 'css', 'sap-fundamental.src.css'),
+      'utf-8',
+    )
+    expect(css).toContain('.tut-walkthrough-code .shiki .line.wt-hl')
+    expect(css).toContain('.tut-walkthrough-code .shiki .line.wt-hl span')
+    expect(css).toContain('background-color: transparent')
+  })
 })
