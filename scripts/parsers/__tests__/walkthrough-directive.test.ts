@@ -128,4 +128,12 @@ describe('container directive shortcode templates must evaluate .Inner', () => {
       expect(html).toMatch(/\.Inner\b/)
     })
   }
+
+  it('tut-walkthrough.html aliases cds to sql for Chroma, emits .code-block/.code-block-body for highlight-cds, and wraps fallback lines in .line spans', () => {
+    const html = readFileSync(join(SHORTCODES_DIR, 'tut-walkthrough.html'), 'utf-8')
+    expect(html).toContain('"cds" "sql"')
+    expect(html).toContain('class="code-block" data-lang="{{ $rawLang }}"')
+    expect(html).toContain('class="code-block-body"')
+    expect(html).toContain('<span class="line"><span class="cl">')
+  })
 })
