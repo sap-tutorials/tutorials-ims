@@ -1403,3 +1403,1047 @@ html.dark .tut-pg-terminal__file-editor {
   background: #12171c;
   color: #eaecee;
 }
+
+/* Inline SAP Fiori Elements Live UI Preview (Horizon) */
+.tut-platform-pg__fiori {
+  border: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  border-radius: 0.5rem;
+  background: var(--sapTile_Background, #ffffff);
+  overflow: hidden;
+  font-family: '72', system-ui, -apple-system, sans-serif;
+}
+.tut-platform-pg__fiori-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--sapObjectHeader_Background, #f5f6f7);
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+}
+.tut-platform-pg__fiori-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.tut-platform-pg__fiori-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.tut-platform-pg__fiori-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+}
+.tut-platform-pg__fiori-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.45rem;
+  border-radius: 999px;
+  background: #e5f2ff;
+  color: #0057d2;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tut-platform-pg__fiori-endpoint {
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  word-break: break-all;
+}
+.tut-platform-pg__fiori-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.tut-platform-pg__fiori-search {
+  min-width: 11rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--sapField_BorderColor, #89919a);
+  border-radius: 0.25rem;
+  background: var(--sapField_Background, #ffffff);
+  color: var(--sapTextColor, #1d2d3e);
+  font-size: 0.75rem;
+}
+.tut-platform-pg__fiori-search:focus-visible {
+  outline: 2px solid var(--sapContent_FocusColor, #0070f2);
+  outline-offset: 1px;
+}
+.tut-platform-pg__fiori-table-wrap {
+  overflow-x: auto;
+}
+.tut-platform-pg__fiori-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78125rem;
+}
+.tut-platform-pg__fiori-table th {
+  padding: 0.45rem 0.625rem;
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.72rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  background: var(--sapList_HeaderBackground, #f7f8f9);
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  white-space: nowrap;
+}
+.tut-platform-pg__fiori-table td {
+  padding: 0.45rem 0.625rem;
+  border-bottom: 1px solid var(--sapList_BorderColor, #e5e8eb);
+  color: var(--sapTextColor, #1d2d3e);
+  vertical-align: top;
+}
+.tut-platform-pg__fiori-row {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.tut-platform-pg__fiori-row:hover {
+  background: var(--sapList_Hover_Background, #f0f5fa);
+}
+.tut-platform-pg__fiori-row:focus-visible {
+  outline: 2px solid var(--sapContent_FocusColor, #0070f2);
+  outline-offset: -2px;
+}
+.tut-platform-pg__fiori-row.is-selected {
+  background: var(--sapList_SelectionBackgroundColor, #e5f0fa);
+}
+.tut-platform-pg__fiori-chevron-col,
+.tut-platform-pg__fiori-chevron {
+  width: 1.5rem;
+  text-align: center;
+  color: var(--sapContent_LabelColor, #556b82);
+  user-select: none;
+}
+.tut-platform-pg__fiori-empty {
+  padding: 0.875rem;
+  font-size: 0.78125rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  font-style: italic;
+}
+.tut-platform-pg__fiori-detail-host {
+  padding: 0.75rem;
+  background: var(--sapBackgroundColor, #f5f6f7);
+  border-top: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+}
+.tut-platform-pg__fiori-detail {
+  border: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  border-radius: 0.5rem;
+  background: var(--sapTile_Background, #ffffff);
+  box-shadow: 0 1px 4px rgba(29, 45, 62, 0.08);
+  overflow: hidden;
+}
+.tut-platform-pg__fiori-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--sapObjectHeader_Background, #f7f9fb);
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #e2e6ea);
+}
+.tut-platform-pg__fiori-detail-type {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+.tut-platform-pg__fiori-detail-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+  margin-top: 0.1rem;
+}
+.tut-platform-pg__fiori-detail-desc {
+  font-size: 0.75rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin-top: 0.125rem;
+}
+.tut-platform-pg__fiori-detail-close {
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--sapButton_BorderColor, #bcc3ca);
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--sapTextColor, #1d2d3e);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.tut-platform-pg__fiori-detail-close:hover {
+  border-color: var(--sapBrandColor, #0070f2);
+  color: var(--sapBrandColor, #0070f2);
+}
+.tut-platform-pg__fiori-detail-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+}
+.tut-platform-pg__fiori-section {
+  min-width: 0;
+}
+.tut-platform-pg__fiori-section--full {
+  grid-column: 1 / -1;
+}
+.tut-platform-pg__fiori-section-title {
+  margin: 0 0 0.4rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--sapList_BorderColor, #e5e8eb);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+}
+.tut-platform-pg__fiori-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.45rem 0.75rem;
+  margin: 0;
+}
+.tut-platform-pg__fiori-kv {
+  min-width: 0;
+}
+.tut-platform-pg__fiori-label {
+  font-size: 0.6875rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  margin: 0 0 0.1rem;
+}
+.tut-platform-pg__fiori-val {
+  margin: 0;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  color: var(--sapTextColor, #1d2d3e);
+  word-break: break-word;
+}
+.tut-platform-pg__fiori-table--child {
+  border: 1px solid var(--sapGroup_ContentBorderColor, #e2e6ea);
+  border-radius: 0.25rem;
+}
+[data-theme="dark"] .tut-platform-pg__fiori,
+html.dark .tut-platform-pg__fiori,
+[data-theme="dark"] .tut-platform-pg__fiori-detail,
+html.dark .tut-platform-pg__fiori-detail {
+  background: #12171c;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-header,
+html.dark .tut-platform-pg__fiori-header,
+[data-theme="dark"] .tut-platform-pg__fiori-detail-header,
+html.dark .tut-platform-pg__fiori-detail-header,
+[data-theme="dark"] .tut-platform-pg__fiori-detail-host,
+html.dark .tut-platform-pg__fiori-detail-host {
+  background: #171e26;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-title,
+html.dark .tut-platform-pg__fiori-title,
+[data-theme="dark"] .tut-platform-pg__fiori-detail-title,
+html.dark .tut-platform-pg__fiori-detail-title,
+[data-theme="dark"] .tut-platform-pg__fiori-section-title,
+html.dark .tut-platform-pg__fiori-section-title,
+[data-theme="dark"] .tut-platform-pg__fiori-val,
+html.dark .tut-platform-pg__fiori-val,
+[data-theme="dark"] .tut-platform-pg__fiori-table td,
+html.dark .tut-platform-pg__fiori-table td {
+  color: #eaecee;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-count,
+html.dark .tut-platform-pg__fiori-count {
+  background: rgba(77, 177, 255, 0.18);
+  color: #89caff;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-search,
+html.dark .tut-platform-pg__fiori-search {
+  background: #12171c;
+  border-color: #3a4756;
+  color: #eaecee;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-table th,
+html.dark .tut-platform-pg__fiori-table th {
+  background: #1d2630;
+  border-bottom-color: #2f3a46;
+  color: #9aa7b4;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-table td,
+html.dark .tut-platform-pg__fiori-table td,
+[data-theme="dark"] .tut-platform-pg__fiori-section-title,
+html.dark .tut-platform-pg__fiori-section-title {
+  border-bottom-color: #26313d;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-row:hover,
+html.dark .tut-platform-pg__fiori-row:hover {
+  background: #1c2733;
+}
+[data-theme="dark"] .tut-platform-pg__fiori-row.is-selected,
+html.dark .tut-platform-pg__fiori-row.is-selected {
+  background: rgba(77, 177, 255, 0.16);
+}
+[data-theme="dark"] .tut-platform-pg__fiori-detail-close,
+html.dark .tut-platform-pg__fiori-detail-close {
+  border-color: #3a4756;
+  color: #dce3ea;
+}
+
+/* Graphical SAP HANA Cloud Calculation View Editor (Fiori Horizon light & dark) */
+.tut-calcview-host[hidden] {
+  display: none;
+}
+.tut-calcview {
+  display: flex;
+  flex-direction: column;
+  background: var(--sapTile_Background, #ffffff);
+  color: var(--sapTextColor, #1d2d3e);
+  font-family: '72', system-ui, -apple-system, sans-serif;
+  font-size: 0.78125rem;
+}
+.tut-calcview__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--sapObjectHeader_Background, #f5f6f7);
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+}
+.tut-calcview__toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.tut-calcview__toolbar-group--right {
+  margin-left: auto;
+}
+.tut-calcview__scenario-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.25rem;
+  background: #e5f5ec;
+  color: #185c37;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.tut-calcview__btn {
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--sapButton_BorderColor, #bcc3ca);
+  border-radius: 0.25rem;
+  background: var(--sapButton_Background, #ffffff);
+  color: var(--sapButton_TextColor, #0064d9);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.tut-calcview__btn:hover:not(:disabled) {
+  background: var(--sapButton_Hover_Background, #ebf5ff);
+  border-color: var(--sapBrandColor, #0070f2);
+}
+.tut-calcview__btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.tut-calcview__btn.is-active {
+  background: #e5f2ff;
+  border-color: var(--sapBrandColor, #0070f2);
+  color: #0057d2;
+}
+.tut-calcview__btn--primary {
+  background: var(--sapBrandColor, #0070f2);
+  border-color: var(--sapBrandColor, #0070f2);
+  color: #ffffff;
+}
+.tut-calcview__btn--primary:hover:not(:disabled) {
+  background: #0057d2;
+  border-color: #0057d2;
+  color: #ffffff;
+}
+.tut-calcview__btn--ghost {
+  background: transparent;
+  color: var(--sapContent_LabelColor, #556b82);
+  border-color: transparent;
+}
+.tut-calcview__btn--ghost:hover:not(:disabled) {
+  background: rgba(0, 112, 242, 0.08);
+  border-color: transparent;
+  color: var(--sapBrandColor, #0070f2);
+}
+.tut-calcview__btn--sm {
+  padding: 0.175rem 0.45rem;
+  font-size: 0.7rem;
+}
+.tut-calcview__btn--danger {
+  color: var(--sapNegativeTextColor, #aa0808);
+  border-color: rgba(170, 8, 8, 0.35);
+}
+.tut-calcview__btn--danger:hover:not(:disabled) {
+  background: rgba(170, 8, 8, 0.08);
+  border-color: var(--sapNegativeTextColor, #aa0808);
+}
+.tut-calcview__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  padding: 0;
+  border: 1px solid var(--sapButton_BorderColor, #bcc3ca);
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--sapContent_LabelColor, #556b82);
+  font-size: 0.875rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.tut-calcview__icon-btn:hover {
+  border-color: var(--sapNegativeTextColor, #aa0808);
+  color: var(--sapNegativeTextColor, #aa0808);
+}
+.tut-calcview__select,
+.tut-calcview__input {
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--sapField_BorderColor, #89919a);
+  border-radius: 0.25rem;
+  background: var(--sapField_Background, #ffffff);
+  color: var(--sapTextColor, #1d2d3e);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+.tut-calcview__select--sm,
+.tut-calcview__input--compact {
+  padding: 0.15rem 0.35rem;
+  font-size: 0.71875rem;
+}
+.tut-calcview__select:focus-visible,
+.tut-calcview__input:focus-visible,
+.tut-calcview__btn:focus-visible {
+  outline: 2px solid var(--sapContent_FocusColor, #0070f2);
+  outline-offset: 1px;
+}
+
+/* Inline Data Source Picker */
+.tut-calcview__ds-picker {
+  padding: 0.55rem 0.75rem;
+  background: #f0f6fc;
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.tut-calcview__ds-picker[hidden] {
+  display: none;
+}
+.tut-calcview__ds-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.tut-calcview__ds-picker-title {
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: var(--sapTextColor, #1d2d3e);
+}
+.tut-calcview__ds-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.tut-calcview__ds-chip {
+  padding: 0.22rem 0.5rem;
+  border: 1px solid #9dc6f7;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0057d2;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tut-calcview__ds-chip:hover {
+  background: #e5f2ff;
+  border-color: #0070f2;
+}
+.tut-calcview__ds-custom {
+  display: flex;
+  gap: 0.375rem;
+}
+.tut-calcview__ds-custom .tut-calcview__input {
+  flex: 1 1 auto;
+}
+
+/* Split Canvas + Properties Layout */
+.tut-calcview__body {
+  display: grid;
+  grid-template-columns: minmax(17rem, 1.05fr) minmax(19rem, 1.15fr);
+  min-height: 19rem;
+}
+@media (max-width: 820px) {
+  .tut-calcview__body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Visual Graph Canvas */
+.tut-calcview__canvas-wrap {
+  position: relative;
+  overflow: auto;
+  padding: 0.875rem 0.75rem;
+  background:
+    radial-gradient(circle, rgba(85, 107, 130, 0.16) 1px, transparent 1px) 0 0 / 16px 16px,
+    var(--sapBackgroundColor, #f7f8fa);
+  border-right: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+}
+@media (max-width: 820px) {
+  .tut-calcview__canvas-wrap {
+    border-right: none;
+    border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  }
+}
+.tut-calcview__canvas {
+  position: relative;
+  min-height: 17rem;
+}
+.tut-calcview__edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.tut-calcview__edge-path {
+  stroke: var(--sapBrandColor, #0070f2);
+  stroke-width: 1.75;
+  opacity: 0.75;
+}
+.tut-calcview__edge-arrow {
+  fill: var(--sapBrandColor, #0070f2);
+}
+.tut-calcview__tiers {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  align-items: center;
+}
+.tut-calcview__tier {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+/* Graph Node Cards */
+.tut-calcview__node {
+  min-width: 10.5rem;
+  max-width: 15.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.5rem;
+  border: 1.5px solid var(--sapGroup_ContentBorderColor, #cfd6de);
+  background: var(--sapTile_Background, #ffffff);
+  box-shadow: 0 1px 4px rgba(29, 45, 62, 0.08);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+}
+.tut-calcview__node:hover {
+  border-color: var(--sapBrandColor, #0070f2);
+  box-shadow: 0 3px 10px rgba(0, 112, 242, 0.15);
+}
+.tut-calcview__node:focus-visible {
+  outline: 2px solid var(--sapContent_FocusColor, #0070f2);
+  outline-offset: 2px;
+}
+.tut-calcview__node.is-selected {
+  border-color: var(--sapBrandColor, #0070f2);
+  box-shadow: 0 0 0 2px rgba(0, 112, 242, 0.22);
+}
+.tut-calcview__node--semantics {
+  border-color: #256f3a;
+  background: linear-gradient(180deg, #f1fbf5 0%, #ffffff 100%);
+}
+.tut-calcview__node--semantics.is-selected {
+  border-color: #256f3a;
+  box-shadow: 0 0 0 2px rgba(37, 111, 58, 0.25);
+}
+.tut-calcview__node--join {
+  border-top: 3px solid #0070f2;
+}
+.tut-calcview__node--projection {
+  border-top: 3px solid #5d36ff;
+}
+.tut-calcview__node--aggregation {
+  border-top: 3px solid #c35500;
+}
+.tut-calcview__node--datasource {
+  border-style: dashed;
+  border-color: #7b8a9a;
+  background: #fafbfc;
+}
+.tut-calcview__node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.tut-calcview__node-title {
+  font-weight: 700;
+  font-size: 0.78125rem;
+  color: var(--sapTextColor, #1d2d3e);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tut-calcview__pill {
+  flex: 0 0 auto;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.65625rem;
+  font-weight: 700;
+  background: #edf1f5;
+  color: #45586d;
+}
+.tut-calcview__pill--semantics {
+  background: #dff3e6;
+  color: #185c37;
+}
+.tut-calcview__pill--join {
+  background: #e5f2ff;
+  color: #0057d2;
+}
+.tut-calcview__node-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.tut-calcview__input-chip {
+  padding: 0.08rem 0.35rem;
+  border-radius: 0.2rem;
+  background: #eef3f8;
+  color: #354a5f;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.65625rem;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tut-calcview__attach-btn {
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  border: 1px dashed #0070f2;
+  border-radius: 0.2rem;
+  background: #ffffff;
+  color: #0070f2;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.tut-calcview__attach-btn:hover {
+  background: #e5f2ff;
+}
+.tut-calcview__node-meta {
+  font-size: 0.6875rem;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+
+/* Context-Sensitive Properties Panel */
+.tut-calcview__props {
+  padding: 0.75rem 0.875rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  overflow-y: auto;
+  max-height: 28rem;
+}
+.tut-calcview__props-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--sapList_BorderColor, #e5e8eb);
+}
+.tut-calcview__props-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+}
+.tut-calcview__subtabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+}
+.tut-calcview__subtab {
+  padding: 0.35rem 0.65rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--sapContent_LabelColor, #556b82);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tut-calcview__subtab.is-active {
+  color: var(--sapBrandColor, #0070f2);
+  border-bottom-color: var(--sapBrandColor, #0070f2);
+}
+.tut-calcview__form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+}
+.tut-calcview__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.tut-calcview__field > span {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+.tut-calcview__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--sapTextColor, #1d2d3e);
+  margin-top: 0.15rem;
+}
+.tut-calcview__cond-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.tut-calcview__cond-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem;
+}
+.tut-calcview__cond-op {
+  color: var(--sapBrandColor, #0070f2);
+  font-weight: 700;
+}
+.tut-calcview__mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.6rem;
+}
+.tut-calcview__map-col {
+  border: 1px solid var(--sapList_BorderColor, #e5e8eb);
+  border-radius: 0.375rem;
+  padding: 0.45rem 0.5rem;
+  background: var(--sapBackgroundColor, #fafbfc);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.tut-calcview__map-col-title {
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--sapContent_LabelColor, #556b82);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tut-calcview__map-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.tut-calcview__map-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.tut-calcview__map-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.tut-calcview__map-src {
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71875rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tut-calcview__map-arrow {
+  color: var(--sapContent_LabelColor, #556b82);
+  font-size: 0.7rem;
+}
+.tut-calcview__map-row .tut-calcview__input--compact {
+  width: 6.5rem;
+  flex: 0 1 6.5rem;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.tut-calcview__sem-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.71875rem;
+}
+.tut-calcview__sem-table th,
+.tut-calcview__sem-table td {
+  padding: 0.3rem 0.35rem;
+  border-bottom: 1px solid var(--sapList_BorderColor, #e5e8eb);
+  text-align: left;
+  vertical-align: middle;
+}
+.tut-calcview__sem-table th {
+  font-size: 0.6875rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  font-weight: 600;
+}
+.tut-calcview__kind-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.tut-calcview__mono {
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.tut-calcview__col-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.tut-calcview__col-chip {
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.25rem;
+  background: #eef3f8;
+  color: #25384a;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+}
+.tut-calcview__muted {
+  font-size: 0.75rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  font-style: italic;
+}
+
+/* Read-Only XML Inspection Drawer */
+.tut-calcview__xml-drawer {
+  border-top: 1px solid var(--sapGroup_ContentBorderColor, #d9d9d9);
+  background: #f8fafc;
+}
+.tut-calcview__xml-drawer[hidden] {
+  display: none;
+}
+.tut-calcview__xml-bar {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--sapContent_LabelColor, #556b82);
+  border-bottom: 1px solid var(--sapList_BorderColor, #e5e8eb);
+}
+.tut-calcview__xml-pre {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  max-height: 15rem;
+  overflow: auto;
+  font-family: '72Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71875rem;
+  line-height: 1.45;
+  color: var(--sapTextColor, #1d2d3e);
+  white-space: pre;
+}
+
+/* Calculation View Data Preview Output Header */
+.tut-calcview-preview__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+  margin-bottom: 0.5rem;
+}
+.tut-calcview-preview__title {
+  font-weight: 700;
+  font-size: 0.8125rem;
+  color: var(--sapTextColor, #1d2d3e);
+}
+.tut-calcview-preview__count {
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  background: #e5f2ff;
+  color: #0057d2;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.tut-calcview-preview__path {
+  font-size: 0.7rem;
+  color: var(--sapContent_LabelColor, #556b82);
+}
+
+/* Horizon Dark Mode overrides for Graphical Calculation View Editor */
+[data-theme="dark"] .tut-calcview,
+html.dark .tut-calcview {
+  background: #12171c;
+  color: #eaecee;
+}
+[data-theme="dark"] .tut-calcview__toolbar,
+html.dark .tut-calcview__toolbar,
+[data-theme="dark"] .tut-calcview__xml-drawer,
+html.dark .tut-calcview__xml-drawer {
+  background: #171e26;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-calcview__scenario-badge,
+html.dark .tut-calcview__scenario-badge,
+[data-theme="dark"] .tut-calcview__pill--semantics,
+html.dark .tut-calcview__pill--semantics {
+  background: rgba(54, 164, 91, 0.2);
+  color: #7ee2a0;
+}
+[data-theme="dark"] .tut-calcview__btn,
+html.dark .tut-calcview__btn {
+  background: #1c2530;
+  border-color: #3a4756;
+  color: #89caff;
+}
+[data-theme="dark"] .tut-calcview__btn:hover:not(:disabled),
+html.dark .tut-calcview__btn:hover:not(:disabled) {
+  background: #243242;
+  border-color: #4db1ff;
+}
+[data-theme="dark"] .tut-calcview__btn--primary,
+html.dark .tut-calcview__btn--primary {
+  background: #0070f2;
+  border-color: #0070f2;
+  color: #ffffff;
+}
+[data-theme="dark"] .tut-calcview__btn--ghost,
+html.dark .tut-calcview__btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #9aa7b4;
+}
+[data-theme="dark"] .tut-calcview__select,
+html.dark .tut-calcview__select,
+[data-theme="dark"] .tut-calcview__input,
+html.dark .tut-calcview__input {
+  background: #12171c;
+  border-color: #3a4756;
+  color: #eaecee;
+}
+[data-theme="dark"] .tut-calcview__ds-picker,
+html.dark .tut-calcview__ds-picker {
+  background: #192431;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-calcview__ds-chip,
+html.dark .tut-calcview__ds-chip {
+  background: #12171c;
+  border-color: #3b6ea5;
+  color: #89caff;
+}
+[data-theme="dark"] .tut-calcview__canvas-wrap,
+html.dark .tut-calcview__canvas-wrap {
+  background:
+    radial-gradient(circle, rgba(154, 167, 180, 0.16) 1px, transparent 1px) 0 0 / 16px 16px,
+    #0e1318;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-calcview__node,
+html.dark .tut-calcview__node {
+  background: #182028;
+  border-color: #32404f;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+[data-theme="dark"] .tut-calcview__node--semantics,
+html.dark .tut-calcview__node--semantics {
+  background: linear-gradient(180deg, #13281c 0%, #182028 100%);
+  border-color: #36a45b;
+}
+[data-theme="dark"] .tut-calcview__node--datasource,
+html.dark .tut-calcview__node--datasource {
+  background: #141b22;
+  border-color: #4a5a6a;
+}
+[data-theme="dark"] .tut-calcview__node-title,
+html.dark .tut-calcview__node-title,
+[data-theme="dark"] .tut-calcview__props-title,
+html.dark .tut-calcview__props-title,
+[data-theme="dark"] .tut-calcview__section-head,
+html.dark .tut-calcview__section-head,
+[data-theme="dark"] .tut-calcview__xml-pre,
+html.dark .tut-calcview__xml-pre,
+[data-theme="dark"] .tut-calcview-preview__title,
+html.dark .tut-calcview-preview__title {
+  color: #eaecee;
+}
+[data-theme="dark"] .tut-calcview__pill,
+html.dark .tut-calcview__pill,
+[data-theme="dark"] .tut-calcview__input-chip,
+html.dark .tut-calcview__input-chip,
+[data-theme="dark"] .tut-calcview__col-chip,
+html.dark .tut-calcview__col-chip {
+  background: #232f3c;
+  color: #c7d2dc;
+}
+[data-theme="dark"] .tut-calcview__pill--join,
+html.dark .tut-calcview__pill--join,
+[data-theme="dark"] .tut-calcview-preview__count,
+html.dark .tut-calcview-preview__count {
+  background: rgba(77, 177, 255, 0.18);
+  color: #89caff;
+}
+[data-theme="dark"] .tut-calcview__attach-btn,
+html.dark .tut-calcview__attach-btn {
+  background: #182028;
+  border-color: #4db1ff;
+  color: #89caff;
+}
+[data-theme="dark"] .tut-calcview__map-col,
+html.dark .tut-calcview__map-col {
+  background: #171e26;
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-calcview__props-head,
+html.dark .tut-calcview__props-head,
+[data-theme="dark"] .tut-calcview__subtabs,
+html.dark .tut-calcview__subtabs,
+[data-theme="dark"] .tut-calcview__sem-table th,
+html.dark .tut-calcview__sem-table th,
+[data-theme="dark"] .tut-calcview__sem-table td,
+html.dark .tut-calcview__sem-table td,
+[data-theme="dark"] .tut-calcview__xml-bar,
+html.dark .tut-calcview__xml-bar {
+  border-color: #2f3a46;
+}
+[data-theme="dark"] .tut-calcview__edge-path,
+html.dark .tut-calcview__edge-path {
+  stroke: #4db1ff;
+}
+[data-theme="dark"] .tut-calcview__edge-arrow,
+html.dark .tut-calcview__edge-arrow {
+  fill: #4db1ff;
+}

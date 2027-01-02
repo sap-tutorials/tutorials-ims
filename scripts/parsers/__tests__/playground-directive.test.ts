@@ -277,4 +277,91 @@ describe(':::playground container directive', () => {
     expect(replOut).toContain('runtime="cap"');
     expect(replOut).toContain('mode="repl"');
   });
+
+  it('infers default filenames for SAP HANA Cloud native artifacts (hdbcalculationview, hdbprocedure, hdbview, xml, sql) and auto-detects CAP runtime', () => {
+    const nativeFiles = extractPlaygroundFiles(
+      [
+        '```hdbcalculationview',
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Calculation:scenario id="V_INTERACTION" />',
+        '```',
+        '```hdbprocedure',
+        'PROCEDURE "sleep"() LANGUAGE SQLSCRIPT AS BEGIN END;',
+        '```',
+        '```hdbview',
+        'VIEW "V_HEADER" AS SELECT * FROM "APP_INTERACTIONS_HEADERS";',
+        '```',
+        '```xml',
+        '<root><item id="1" /></root>',
+        '```',
+        '```sql',
+        'SELECT * FROM "V_INTERACTION";',
+        '```',
+      ].join('\n'),
+    );
+
+    expect(nativeFiles.map((f) => f.name)).toEqual([
+      'db/src/view.hdbcalculationview',
+      'db/src/proc.hdbprocedure',
+      'db/src/view.hdbview',
+      'artifact.xml',
+      'query.sql',
+    ]);
+    expect(detectPlaygroundRuntime(nativeFiles)).toBe('cap');
+
+    // Explicit .hdbcalculationview / .hdbprocedure extensions under xml / sql fence langs also detect as CAP (not ABAP)
+    const capWithHanaMd = [
+      ':::playground{title="CAP + SAP HANA Cloud Native View & Procedure"}',
+      '```cds [db/interactions.cds]',
+      'namespace app.interactions;',
+      'entity Interactions_Header { key ID : Integer; partner : String; }',
+      '```',
+      '```xml [db/src/V_INTERACTION.hdbcalculationview]',
+      '<Calculation:scenario id="V_INTERACTION" />',
+      '```',
+      '```sql [db/src/sleep.hdbprocedure]',
+      'PROCEDURE "sleep"() LANGUAGE SQLSCRIPT AS BEGIN END;',
+      '```',
+      ':::',
+    ].join('\n');
+
+    const out = expandDirectives(capWithHanaMd, CTX);
+    expect(out).toContain('runtime="cap"');
+    expect(out).toContain('db/src/V_INTERACTION.hdbcalculationview');
+    expect(out).toContain('db/src/sleep.hdbprocedure');
+  });
+
+  it('auto-detects Platform Mesh runtime for mixed CAP + SAP HANA Cloud native artifacts + AppRouter/MTA workspace', () => {
+    const meshHanaFiles = extractPlaygroundFiles(
+      [
+        '```cds [srv/interaction_srv.cds]',
+        'service CatalogService { entity Interactions_Header { key ID : Integer; } }',
+        '```',
+        '```xml [db/src/V_INTERACTION.hdbcalculationview]',
+        '<Calculation:scenario id="V_INTERACTION" />',
+        '```',
+        '```hdbprocedure [db/src/sleep.hdbprocedure]',
+        'PROCEDURE "sleep"() LANGUAGE SQLSCRIPT AS BEGIN END;',
+        '```',
+        '```json [xs-app.json]',
+        '{"routes": [{"source": "^/odata/(.*)$", "destination": "srv-api"}]}',
+        '```',
+      ].join('\n'),
+    );
+    expect(detectPlaygroundRuntime(meshHanaFiles)).toBe('mesh');
+
+    // Even HANA native artifact + mta.yaml (without .cds) upgrades cleanly to mesh
+    const hanaAndMta = extractPlaygroundFiles(
+      [
+        '```hdbview [db/src/V_SUMMARY.hdbview]',
+        'VIEW "V_SUMMARY" AS SELECT 1 AS CNT FROM DUMMY;',
+        '```',
+        '```yaml [mta.yaml]',
+        '_schema-version: "3.1"',
+        'ID: hana-native-app',
+        '```',
+      ].join('\n'),
+    );
+    expect(detectPlaygroundRuntime(hanaAndMta)).toBe('mesh');
+  });
 });

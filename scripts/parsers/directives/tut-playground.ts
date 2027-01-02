@@ -155,6 +155,24 @@ export function extractPlaygroundFiles(
         name = pickUniqueName('xs-app.json', `config_${idx}.json`, usedNames);
       } else if (rawLang === 'csv') {
         name = pickUniqueName('db/data/Books.csv', `db/data/data_${idx}.csv`, usedNames);
+      } else if (rawLang === 'hdbcalculationview') {
+        name = pickUniqueName(
+          'db/src/view.hdbcalculationview',
+          `db/src/view_${idx}.hdbcalculationview`,
+          usedNames,
+        );
+      } else if (rawLang === 'xml') {
+        name = pickUniqueName('artifact.xml', `artifact_${idx}.xml`, usedNames);
+      } else if (rawLang === 'hdbprocedure') {
+        name = pickUniqueName(
+          'db/src/proc.hdbprocedure',
+          `db/src/proc_${idx}.hdbprocedure`,
+          usedNames,
+        );
+      } else if (rawLang === 'sql') {
+        name = pickUniqueName('query.sql', `query_${idx}.sql`, usedNames);
+      } else if (rawLang === 'hdbview') {
+        name = pickUniqueName('db/src/view.hdbview', `db/src/view_${idx}.hdbview`, usedNames);
       } else if (rawLang === 'sh' || rawLang === 'bash' || rawLang === 'console' || rawLang === 'shell') {
         name = pickUniqueName('commands.sh', `commands_${idx}.sh`, usedNames);
       } else {
@@ -266,12 +284,18 @@ export function detectPlaygroundRuntime(
       lang === 'ts' ||
       lang === 'typescript' ||
       lang === 'csv' ||
+      lang === 'hdbcalculationview' ||
+      lang === 'hdbview' ||
+      lang === 'hdbprocedure' ||
       lowName.endsWith('.cds') ||
       lowName.endsWith('.js') ||
       lowName.endsWith('.mjs') ||
       lowName.endsWith('.cjs') ||
       lowName.endsWith('.ts') ||
       lowName.endsWith('.csv') ||
+      lowName.endsWith('.hdbcalculationview') ||
+      lowName.endsWith('.hdbview') ||
+      lowName.endsWith('.hdbprocedure') ||
       base === 'package.json';
 
     if (isCapFile) {
