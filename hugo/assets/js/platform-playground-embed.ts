@@ -1869,7 +1869,7 @@ export function extractTerminalStarterCommands(
     if (mode === 'repl') {
       return ['cds.entities', 'SELECT.from("Books")'];
     }
-    return ['btp --format json list accounts/subaccount | jq', 'cf apps', 'mbt validate'];
+    return ['btp --format json list accounts/subaccount | jq', 'cf apps', 'mbt build'];
   }
   return cmds.slice(0, 8);
 }
@@ -3289,7 +3289,7 @@ function hydratePlatformPlayground(root: HTMLElement): void {
         wasm.runPlatformSimJson(
           JSON.stringify({
             files: wsFiles,
-            commands: ['mbt validate'],
+            commands: ['mbt build'],
             context: buildPersonaContext(persona),
           }),
         ),
