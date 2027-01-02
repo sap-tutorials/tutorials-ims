@@ -666,9 +666,9 @@
 <script src="{{ $castJs.RelPermalink }}" defer></script>
 {{- $walkthroughJs := resources.Get "js/code-walkthrough.ts" | js.Build (dict "minify" true) -}}
 <script src="{{ $walkthroughJs.RelPermalink }}" defer></script>
-{{- $abapPlaygroundJs := resources.Get "js/abap-playground-embed.ts" | js.Build (dict "minify" true) -}}
+{{- $abapPlaygroundJs := resources.Get "js/abap-playground-embed.ts" | js.Build (dict "minify" true) | fingerprint -}}
 <script src="{{ $abapPlaygroundJs.RelPermalink }}" defer></script>
-{{- $platformPlaygroundJs := resources.Get "js/platform-playground-embed.ts" | js.Build (dict "minify" true) -}}
+{{- $platformPlaygroundJs := resources.Get "js/platform-playground-embed.ts" | js.Build (dict "minify" true) | fingerprint -}}
 <script src="{{ $platformPlaygroundJs.RelPermalink }}" defer></script>
 {{/* kbd-os.ts: swap <kbd data-kbd> labels to match the active OS preference.
      Loaded unconditionally on all tutorial pages (every tutorial may contain

@@ -130,7 +130,7 @@ Walk the author through SAGE installation:
 | Group | Tutorial slugs | Focus |
 |---|---|---|
 | **Write & Update** (`group-tutorial-authoring-write-update`) | `authoring-create-tutorial`, `authoring-starter-template`, `tutorial-platform-feature-cookbook`, `use-variables-in-tutorials`, `authoring-update-tutorial` | Slugs, `parser: v2` frontmatter, `/build/tags`, variables/placeholders, starter template, refreshing & renaming |
-| **Modern Authoring Features** (`group-modern-authoring-features`) | `directive-ui-instructions`, `directive-code-blocks`, `directive-callouts`, `directive-synced-option-tabs`, `directive-rich-media`, `directive-content-reuse` | `:ui`/`:menu`/`:kbd`/`:icon`/`:ask`, `console`/`tree`/diff/`:::walkthrough`, callouts, synced tabs, `:::figure`/`::diagram`/`::compare`/hotspots, `::requires`/`::include` |
+| **Modern Authoring Features** (`group-modern-authoring-features`) | `directive-ui-instructions`, `directive-code-blocks`, `directive-callouts`, `directive-synced-option-tabs`, `directive-rich-media`, `directive-content-reuse`, `directive-abap-playground`, `directive-platform-playground` | `:ui`/`:menu`/`:kbd`/`:icon`/`:ask`, `console`/`tree`/diff/`:::walkthrough`, callouts, synced tabs, `:::figure`/`::diagram`/`::compare`/hotspots, `::requires`/`::include`, `:::playground` (ABAP Cloud & SAP Business AI Platform WASM sandboxes) |
 
 Guide the author through creating their first tutorial folder on a new branch (`feat/<slug>`):
 1. Check slug availability (`SAGE: Create New Tutorial`, MCP `check_slug_available`, or `GET https://developers.sap.com/content/hashes`).

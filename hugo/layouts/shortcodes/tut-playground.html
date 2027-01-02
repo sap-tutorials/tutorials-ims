@@ -38,7 +38,8 @@
   <script type="application/json" class="tut-abap-playground-files">{{ $safeJson | safeJS }}</script>
   <div class="tut-abap-playground__fallback">
     {{- range $parsedFiles -}}
-    <pre class="tut-abap-playground__pre"><code data-file="{{ .name }}">{{ .content }}</code></pre>
+    {{- /* security-reviewed: .content is HTML-escaped via htmlEscape before encoding newlines as &#10; */ -}}
+    <pre class="tut-abap-playground__pre"><code data-file="{{ .name }}">{{ replace (.content | htmlEscape) "\n" "&#10;" | safeHTML }}</code></pre>
     {{- end -}}
   </div>
   {{- with .Inner }}{{ . }}{{ end -}}
@@ -48,7 +49,8 @@
   <script type="application/json" class="tut-platform-playground-files">{{ $safeJson | safeJS }}</script>
   <div class="tut-platform-playground__fallback">
     {{- range $parsedFiles -}}
-    <pre class="tut-platform-playground__pre"><code data-file="{{ .name }}">{{ .content }}</code></pre>
+    {{- /* security-reviewed: .content is HTML-escaped via htmlEscape before encoding newlines as &#10; */ -}}
+    <pre class="tut-platform-playground__pre"><code data-file="{{ .name }}">{{ replace (.content | htmlEscape) "\n" "&#10;" | safeHTML }}</code></pre>
     {{- end -}}
   </div>
   {{- with .Inner }}{{ . }}{{ end -}}

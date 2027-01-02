@@ -810,10 +810,11 @@ Full worked walkthrough (self-demonstrating): **[Use Variables to Personalize Yo
 
 ### 3.8 Directives ★ NEW
 
-Directives are the platform's CommonMark-style structured-content syntax for tutorials. The parser supports a full catalog of concrete directives across four reference guides:
+Directives are the platform's CommonMark-style structured-content syntax for tutorials. The parser supports a full catalog of concrete directives across five reference guides:
 
 - **[UI Instruction Directives](ui-instruction-directives.md)** — `:menu[...]`, `:kbd[...]` (OS-aware keycaps), `:icon[...]`, `:ui[...]`, and `:ask[...]` (Ask Joule prompt button).
 - **[Content Reuse and References](content-reuse-and-references.md)** — `::include[...]` shared snippets, smart reference links (`:tutorial`, `:mission`, `:group`, `:note`, `:help`, `:api`, `:since`), `testedWith` frontmatter, and `::requires[...]` prerequisite cards.
+- **[Interactive Playgrounds](interactive-playgrounds.md)** — `:::playground{...}` client-side WebAssembly sandboxes for ABAP Cloud & CDS (`abap`) and SAP Business AI Platform (`cap`, `python`, `platform`, `mesh`), including Jupyter Notebooks (`mode="notebook"`), Interactive CLI Terminal (`mode="terminal"`), CAP REPL (`mode="repl"`), and Full Web IDEs (`/abap-playground/`, `/platform-playground/`).
 - **[Rich Media and Tables](rich-media-and-tables.md)** — `:::figure[...]`, inline sized `:image[...]`, `::compare` before/after sliders, hotspot images, `::cast[...]` asciinema terminal recordings, `::diagram[...]` SVGs, and `{.sortable .filterable .sticky}` interactive tables.
 - **[Authoring Aids](authoring-aids.md)** — `%% … %%` author notes, `:::qa-only[...]` blocks, and CLI freshness linting.
 

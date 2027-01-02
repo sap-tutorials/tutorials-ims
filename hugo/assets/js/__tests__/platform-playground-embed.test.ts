@@ -4,18 +4,23 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   applyTabCompletion,
+  detectPlatformSourceLang,
   encodePlatformIdeHash,
+  extractFioriPreviewMetadata,
   extractTerminalStarterCommands,
+  hasFioriUiAnnotations,
   highlightPlatformSourceToHtml,
   navigateCommandHistory,
   parseHttpRequestString,
   parseNotebookCells,
   pruneDownstreamNotebookResults,
+  renderCapCompileOutput,
   renderNotebookChartSvg,
   renderNotebookTableHtml,
   renderSimpleMarkdownHtml,
   renderTerminalLineHtml,
   renderWasmSpansToHtml,
+  resolveFioriFieldValue,
   serializeNotebookToIpynb,
   stripDuplicateTerminalEcho,
   type HighlightSpan,
@@ -505,5 +510,210 @@ describe('inline :::playground multi-runtime embed (platform-playground-embed)',
     expect(results.has('cell-1')).toBe(true);
     expect(results.has('cell-3')).toBe(false);
     expect(results.has('cell-4')).toBe(false);
+  });
+
+  it('detects SQL and XML source languages for SAP HANA Cloud native artifacts and highlights them without text drift', () => {
+    expect(detectPlatformSourceLang('db/src/V_INTERACTION.hdbcalculationview')).toBe('xml');
+    expect(detectPlatformSourceLang('manifest.xml')).toBe('xml');
+    expect(detectPlatformSourceLang('unnamed', 'hdbcalculationview')).toBe('xml');
+    expect(detectPlatformSourceLang('unnamed', 'xml')).toBe('xml');
+
+    expect(detectPlatformSourceLang('db/src/sleep.hdbprocedure')).toBe('sql');
+    expect(detectPlatformSourceLang('db/src/V_HEADER.hdbview')).toBe('sql');
+    expect(detectPlatformSourceLang('query.sql')).toBe('sql');
+    expect(detectPlatformSourceLang('unnamed', 'hdbprocedure')).toBe('sql');
+    expect(detectPlatformSourceLang('unnamed', 'hdbview')).toBe('sql');
+    expect(detectPlatformSourceLang('unnamed', 'sql')).toBe('sql');
+
+    const sqlSrc = [
+      '-- SAP HANA Cloud SQLScript procedure',
+      '/* Computes interaction count */',
+      'PROCEDURE "sleep"(IN seconds INTEGER, OUT msg NVARCHAR(100))',
+      'LANGUAGE SQLSCRIPT SQL SECURITY INVOKER READS SQL DATA AS',
+      'BEGIN',
+      "  SELECT COUNT(*) INTO msg FROM \"APP_INTERACTIONS_HEADERS\" WHERE country_code = 'DE' AND total > 42.5;",
+      '  msg := :msg;',
+      'END;',
+    ].join('\n');
+    const sqlHtml = highlightPlatformSourceToHtml('db/src/sleep.hdbprocedure', sqlSrc);
+    expect(sqlHtml).toContain('<span class="tok-comment">-- SAP HANA Cloud SQLScript procedure</span>');
+    expect(sqlHtml).toContain('<span class="tok-comment">/* Computes interaction count */</span>');
+    expect(sqlHtml).toContain('<span class="tok-keyword">PROCEDURE</span>');
+    expect(sqlHtml).toContain('<span class="tok-definition">&quot;sleep&quot;</span>');
+    expect(sqlHtml).toContain('<span class="tok-type">INTEGER</span>');
+    expect(sqlHtml).toContain('<span class="tok-type">NVARCHAR</span>');
+    expect(sqlHtml).toContain('<span class="tok-string">&#39;DE&#39;</span>'.replace(/&#39;/g, "'"));
+    expect(sqlHtml).toContain('<span class="tok-number">42.5</span>');
+    expect(sqlHtml).toContain('<span class="tok-variable_special">:msg</span>');
+    expect(stripTagsAndUnescape(sqlHtml)).toBe(sqlSrc);
+
+    const xmlSrc = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!-- Calculation View -->',
+      '<Calculation:scenario xmlns:Calculation="http://www.sap.com/ndb/BiModelCalculation.ecore" id="V_INTERACTION">',
+      '  <descriptions defaultDescription="Interactions &amp; Items" />',
+      '</Calculation:scenario>',
+    ].join('\n');
+    const xmlHtml = highlightPlatformSourceToHtml('db/src/V_INTERACTION.hdbcalculationview', xmlSrc);
+    expect(xmlHtml).toContain('<span class="tok-comment">&lt;!-- Calculation View --&gt;</span>');
+    expect(xmlHtml).toContain('<span class="tok-keyword">Calculation:scenario</span>');
+    expect(xmlHtml).toContain('<span class="tok-definition">defaultDescription</span>');
+    expect(xmlHtml).toContain('<span class="tok-string">&quot;V_INTERACTION&quot;</span>');
+    expect(xmlHtml).not.toContain('<Calculation:scenario');
+    expect(stripTagsAndUnescape(xmlHtml)).toBe(xmlSrc);
+  });
+
+  it('renders Generated xs-security.json (XSUAA) disclosure panel in Compile CDS output when xsuaaJson is returned', () => {
+    const withXsuaa = renderCapCompileOutput({
+      services: ['CatalogService'],
+      entities: ['CatalogService.Interactions_Header'],
+      ddl: { sqlite: 'CREATE TABLE T (ID INT);', hana: 'CREATE COLUMN TABLE T (ID INT);' },
+      edmx: '<edmx:Edmx Version="4.0" />',
+      xsuaaJson: '{"xsappname":"my-hana-app","scopes":[{"name":"$XSAPPNAME.Admin"}]}',
+      csn: { definitions: {} },
+    });
+    expect(withXsuaa).toContain('<summary>SQLite DDL</summary>');
+    expect(withXsuaa).toContain('<summary>SAP HANA Cloud DDL</summary>');
+    expect(withXsuaa).toContain('<summary>OData V4 EDMX ($metadata)</summary>');
+    expect(withXsuaa).toContain('<summary>Generated xs-security.json (XSUAA)</summary>');
+    expect(withXsuaa).toContain('&quot;xsappname&quot;:&quot;my-hana-app&quot;');
+    expect(withXsuaa).toContain('<summary>Compiled CSN (JSON)</summary>');
+
+    const withoutXsuaa = renderCapCompileOutput({
+      ddl: { sqlite: 'CREATE TABLE T (ID INT);' },
+      xsuaaJson: '',
+    });
+    expect(withoutXsuaa).not.toContain('Generated xs-security.json (XSUAA)');
+  });
+
+  it('detects Fiori UI annotations and extracts CSN metadata including LineItem, HeaderInfo, FieldGroups, navigation facets, and dotted-path fallbacks', () => {
+    expect(
+      hasFioriUiAnnotations([
+        { name: 'db/schema.cds', content: 'entity Books { key ID : Integer; title : String; }' },
+      ]),
+    ).toBe(false);
+    expect(
+      hasFioriUiAnnotations([
+        { name: 'notes.md', content: 'Uses @UI.LineItem for Fiori Elements' },
+      ]),
+    ).toBe(false);
+    expect(
+      hasFioriUiAnnotations([
+        {
+          name: 'app/annotations.cds',
+          content: 'annotate CatalogService.Interactions_Header with @(UI.LineItem: [{ Value: partner }]);',
+        },
+      ]),
+    ).toBe(true);
+
+    const csn = {
+      definitions: {
+        CatalogService: {
+          kind: 'service',
+          '@path': '/odata/v4/catalog',
+        },
+        'CatalogService.Interactions_Header': {
+          kind: 'entity',
+          elements: {
+            ID: { key: true, type: 'cds.Integer' },
+            partner: { type: 'cds.String', '@Common.Label': 'Business Partner' },
+            country: { type: 'cds.Association', target: 'sap.common.Countries' },
+            createdBy: { type: 'cds.String' },
+            items: { type: 'cds.Composition', target: 'CatalogService.Interactions_Items' },
+          },
+          '@UI.HeaderInfo': {
+            TypeName: 'Interaction',
+            TypeNamePlural: 'Interactions',
+            Title: { Value: { '=': 'partner' } },
+            Description: { Value: { '=': 'country.name' } },
+          },
+          '@UI.LineItem': [
+            { Value: { '=': 'ID' }, Label: 'ID' },
+            { Value: { '=': 'partner' } },
+            { Value: { '=': 'country.name' }, Label: 'Country' },
+          ],
+          '@UI.FieldGroup#General': {
+            Data: [
+              { Value: { '=': 'partner' }, Label: 'Business Partner' },
+              { Value: { '=': 'country.name' }, Label: 'Country' },
+            ],
+          },
+          '@UI.FieldGroup#Admin': {
+            Data: [{ Value: { '=': 'createdBy' }, Label: 'Created By' }],
+          },
+          '@UI.Facets': [
+            { ID: 'GeneralFacet', Label: 'General Information', Target: '@UI.FieldGroup#General' },
+            { ID: 'AdminFacet', Label: 'Admin', Target: '@UI.FieldGroup#Admin' },
+            { ID: 'ItemsFacet', Label: 'Interaction Items', Target: 'items/@UI.LineItem' },
+          ],
+        },
+        'CatalogService.Interactions_Items': {
+          kind: 'entity',
+          elements: {
+            ID: { key: true, type: 'cds.Integer' },
+            text_data: { type: 'cds.String', '@Common.Label': 'Text Data' },
+            date: { type: 'cds.Date', '@Common.Label': 'Date' },
+          },
+          '@UI.LineItem': [
+            { Value: { '=': 'text_data' }, Label: 'Note' },
+            { Value: { '=': 'date' }, Label: 'Date' },
+          ],
+        },
+      },
+    };
+
+    const meta = extractFioriPreviewMetadata(csn);
+    expect(meta).not.toBeNull();
+    expect(meta!.entityFullName).toBe('CatalogService.Interactions_Header');
+    expect(meta!.entityShortName).toBe('Interactions_Header');
+    expect(meta!.servicePath).toBe('/odata/v4/catalog');
+    expect(meta!.typeName).toBe('Interaction');
+    expect(meta!.typeNamePlural).toBe('Interactions');
+    expect(meta!.titleField).toBe('partner');
+    expect(meta!.descriptionField).toBe('country.name');
+    expect(meta!.keyFields).toEqual(['ID']);
+    expect(meta!.columns).toEqual([
+      { field: 'ID', label: 'ID' },
+      { field: 'partner', label: 'Business Partner' },
+      { field: 'country.name', label: 'Country' },
+    ]);
+    expect(meta!.expandNavProperties).toEqual(['country', 'items']);
+    expect(meta!.facets).toEqual([
+      {
+        id: 'GeneralFacet',
+        label: 'General Information',
+        kind: 'fieldGroup',
+        fields: [
+          { field: 'partner', label: 'Business Partner' },
+          { field: 'country.name', label: 'Country' },
+        ],
+      },
+      {
+        id: 'AdminFacet',
+        label: 'Admin',
+        kind: 'fieldGroup',
+        fields: [{ field: 'createdBy', label: 'Created By' }],
+      },
+      {
+        id: 'ItemsFacet',
+        label: 'Interaction Items',
+        kind: 'navigationTable',
+        navigationProperty: 'items',
+        targetEntity: 'Interactions_Items',
+        fields: [
+          { field: 'text_data', label: 'Note' },
+          { field: 'date', label: 'Date' },
+        ],
+      },
+    ]);
+
+    // Dotted path resolution: nested expanded object AND CAP foreign-key fallback
+    expect(
+      resolveFioriFieldValue({ partner: 'SAP SE', country: { name: 'Germany' } }, 'country.name'),
+    ).toBe('Germany');
+    expect(
+      resolveFioriFieldValue({ partner: 'SAP SE', country_code: 'DE' }, 'country.name'),
+    ).toBe('DE');
+    expect(resolveFioriFieldValue({ partner: 'SAP SE' }, 'partner')).toBe('SAP SE');
   });
 });

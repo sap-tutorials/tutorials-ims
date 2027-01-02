@@ -19,6 +19,30 @@ import { fallbackHighlight } from '../lib/highlighter';
 import { platformClient } from '../lib/platform-client';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { HighlightSpan, PlatformDiagnostic } from '../types/platform';
+import { CalcViewGraphicalEditor } from './CalcViewGraphicalEditor';
+
+function languageLabelForFile(name?: string): string {
+  const low = (name ?? '').toLowerCase();
+  if (low.endsWith('.hdbcalculationview')) return 'Graphical Calculation View Editor';
+  if (low.endsWith('.cds')) return 'CDS';
+  if (low.endsWith('.js') || low.endsWith('.mjs')) return 'JavaScript';
+  if (low.endsWith('.ts') || low.endsWith('.tsx')) return 'TypeScript';
+  if (low.endsWith('.py')) return 'Python';
+  if (low.endsWith('.csv')) return 'CSV';
+  if (low.endsWith('.json')) return 'JSON';
+  if (low.endsWith('.yaml') || low.endsWith('.yml')) return 'YAML';
+  if (
+    low.endsWith('.hdbview') ||
+    low.endsWith('.hdbprocedure') ||
+    low.endsWith('.hdbtable') ||
+    low.endsWith('.sql')
+  ) {
+    return 'SAP HANA SQL';
+  }
+  if (low.endsWith('.xml') || low.endsWith('.edmx')) return 'XML';
+  if (low.endsWith('.sh')) return 'Shell';
+  return 'Text';
+}
 
 const setHighlightEffect = StateEffect.define<DecorationSet>();
 
@@ -76,6 +100,9 @@ export function EditorPane() {
     () => files.find((f) => f.name === activeFile) ?? files[0],
     [files, activeFile]
   );
+
+  const isCalcView = Boolean(currentFile?.name.toLowerCase().endsWith('.hdbcalculationview'));
+  const languageLabel = languageLabelForFile(currentFile?.name);
 
   const activeDiagnostics = useMemo(
     () => diagnostics.filter((d) => !d.file || d.file === currentFile?.name),
@@ -191,7 +218,7 @@ export function EditorPane() {
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
-    if (currentFile) {
+    if (currentFile && !currentFile.name.toLowerCase().endsWith('.hdbcalculationview')) {
       applyHighlight(view, currentFile.name, currentFile.content);
     }
 
@@ -205,7 +232,7 @@ export function EditorPane() {
   // Sync editor content when active file or external reset changes
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !currentFile) return;
+    if (!view || !currentFile || isCalcView) return;
     const currentDoc = view.state.doc.toString();
     if (currentDoc !== currentFile.content) {
       suppressSyncRef.current = true;
@@ -215,12 +242,13 @@ export function EditorPane() {
       suppressSyncRef.current = false;
     }
     applyHighlight(view, currentFile.name, currentFile.content);
-  }, [currentFile?.name, currentFile?.content]);
+    view.requestMeasure();
+  }, [currentFile?.name, currentFile?.content, isCalcView]);
 
   // Jump to diagnostic line/col when requested
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !pendingCursorTarget || pendingCursorTarget.file !== activeFile) return;
+    if (!view || isCalcView || !pendingCursorTarget || pendingCursorTarget.file !== activeFile) return;
     const lineNum = Math.max(1, Math.min(view.state.doc.lines, pendingCursorTarget.line));
     const ln = view.state.doc.line(lineNum);
     const pos = Math.min(ln.to, ln.from + Math.max(0, pendingCursorTarget.column - 1));
@@ -230,13 +258,18 @@ export function EditorPane() {
     });
     view.focus();
     clearPendingCursorTarget();
-  }, [pendingCursorTarget, activeFile, clearPendingCursorTarget]);
+  }, [pendingCursorTarget, activeFile, isCalcView, clearPendingCursorTarget]);
 
   const errCount = activeDiagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = activeDiagnostics.filter((d) => d.severity === 'warning').length;
 
   return (
-    <section className="ide-editor-pane" aria-label="Code Editor" data-testid="editor-pane">
+    <section
+      className="ide-editor-pane"
+      style={{ flex: 1, minHeight: 0 }}
+      aria-label={isCalcView ? 'Graphical Calculation View Editor' : 'Code Editor'}
+      data-testid="editor-pane"
+    >
       <div className="ide-file-tabs" role="tablist" aria-label="Open Files">
         {openTabs.map((tabName) => {
           const isActive = tabName === activeFile;
@@ -268,9 +301,18 @@ export function EditorPane() {
       </div>
 
       <div className="ide-editor-meta">
-        <span>{currentFile?.name ?? ''}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <span>{currentFile?.name ?? ''}</span>
+          <span className="ide-tree-badge" data-testid="editor-language-pill">
+            {languageLabel}
+          </span>
+        </span>
         <span>
-          Ln {cursorPos.line}, Col {cursorPos.col} ·{' '}
+          {!isCalcView && (
+            <>
+              Ln {cursorPos.line}, Col {cursorPos.col} ·{' '}
+            </>
+          )}
           <span style={{ color: errCount > 0 ? 'var(--ide-negative)' : undefined }}>
             {errCount} err
           </span>{' '}
@@ -282,7 +324,22 @@ export function EditorPane() {
         </span>
       </div>
 
-      <div ref={hostRef} className="ide-cm-host" data-testid="codemirror-host" />
+      {isCalcView && currentFile && (
+        <CalcViewGraphicalEditor
+          fileName={currentFile.name}
+          xmlContent={currentFile.content}
+          workspaceFiles={files}
+          onChangeXml={(xml) => updateFileContent(currentFile.name, xml)}
+          onRunPreview={() => void runActiveRuntime()}
+        />
+      )}
+
+      <div
+        ref={hostRef}
+        className="ide-cm-host"
+        style={{ display: isCalcView ? 'none' : undefined }}
+        data-testid="codemirror-host"
+      />
     </section>
   );
 }

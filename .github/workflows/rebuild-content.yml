@@ -279,6 +279,19 @@ jobs:
             exit 0
           fi
 
+          # Advisory version-drift check: compare deployed tutorials-publisher-rs
+          # /health/ready releaseTag against the latest sap-tutorials/tutorials-rs release.
+          DEPLOYED_TAG=$(curl -sS --max-time 5 "${PUB_URL%/}/health/ready" 2>/dev/null | jq -r '.releaseTag // empty' 2>/dev/null || true)
+          LATEST_RS_TAG=$(curl -sS --max-time 5 -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/sap-tutorials/tutorials-rs/releases/latest" 2>/dev/null | jq -r '.tag_name // empty' 2>/dev/null || true)
+          if [ -n "$LATEST_RS_TAG" ]; then
+            if [ -z "$DEPLOYED_TAG" ]; then
+              echo "::warning::Deployed tutorials-publisher-rs ($TARGET) did not report releaseTag on /health/ready (latest tutorials-rs release is $LATEST_RS_TAG). Redeploy tutorials-publisher-rs to avoid directive/renderer drift."
+            elif [ "$DEPLOYED_TAG" != "$LATEST_RS_TAG" ]; then
+              echo "::warning::Deployed tutorials-publisher-rs ($TARGET) is running $DEPLOYED_TAG, behind latest tutorials-rs release $LATEST_RS_TAG. Redeploy tutorials-publisher-rs to keep zero-Hugo publishing in sync."
+            fi
+          fi
+
           PAYLOAD=$(jq -n \
             --arg repo "$SRC_REPO" \
             --arg ref "$SRC_REF" \
