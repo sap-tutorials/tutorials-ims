@@ -4,47 +4,82 @@
   Emitted by expandDirectives when a :::walkthrough container directive is expanded.
   Security note: .Get values are HTML-escaped by escapeShortcodeParam (including
   &#10;/&#13; for newlines and &amp;/&lt;/&gt;/&quot;/&#92;). htmlUnescape
-  decodes those entities once: $body goes to Chroma's `highlight` (which
-  HTML-escapes source code), and $notes was pre-sanitized via stripDangerousHtml
-  in tut-walkthrough.ts before markdownify.
+  decodes those entities once: $body goes to Chroma's `highlight` (or an
+  htmlEscape'd line-span fallback), and $notes was pre-sanitized via
+  stripDangerousHtml in tut-walkthrough.ts before markdownify.
 
   walkthrough is a CONTAINER directive, so buildShortcode always emits a closing
   {{% /tut-walkthrough %}} tag. Hugo rejects a closing tag on a shortcode whose
-  template never evaluates .Inner ("does not evaluate .Inner or .InnerDeindent,
-  yet a closing tag was provided"). The directive routes all content into the
-  code/notes params and has no meaningful inner body, so we reference .Inner
-  defensively — this both satisfies Hugo and renders any stray inner content.
+  template never evaluates .Inner, so we reference .Inner defensively.
 */ -}}
 {{- $code := .Get "code" | htmlUnescape | replaceRE "\r" "" -}}
 {{- $notes := .Get "notes" | htmlUnescape | replaceRE "\r" "" -}}
-{{/* Render the fenced code through Hugo's `highlight` function rather than
-     markdownify. code-walkthrough.ts highlights per-line by selecting
-     `.tut-walkthrough-code .line`, and Chroma's `highlight` output wraps every
-     line in `<span class="line">` (noClasses=false in hugo.toml) — whereas a
-     plain `markdownify` of the same fence emits NO per-line spans, so the
-     click-to-highlight found zero `.line` elements and highlighted nothing.
-     Strip the ``` fences and extract the language token from the first line. */}}
 {{- $codeTrimmed := trim $code "\n" -}}
 {{- $codeLines := split $codeTrimmed "\n" -}}
-{{- $lang := "" -}}
+{{- $rawLang := "" -}}
 {{- $body := $codeTrimmed -}}
 {{- if and (gt (len $codeLines) 0) (gt (len (findRE "^[ \t]*(?:`{3,}|~{3,})" (index $codeLines 0))) 0) -}}
   {{- $rawInfo := replaceRE "^[ \t]*(?:`{3,}|~{3,})[ \t]*" "" (index $codeLines 0) -}}
-  {{- $lang = index (split (trim $rawInfo " \t") " ") 0 | replaceRE "[^a-zA-Z0-9_+-]" "" -}}
-  {{/* Drop the opening fence line and any trailing closing fence line (3+ backticks or tildes). */}}
+  {{- $rawLang = index (split (trim $rawInfo " \t") " ") 0 | replaceRE "[^a-zA-Z0-9_+-]" "" | lower -}}
   {{- $inner := after 1 $codeLines -}}
   {{- if and (gt (len $inner) 0) (gt (len (findRE "^[ \t]*(?:`{3,}|~{3,})[ \t]*$" (index $inner (sub (len $inner) 1)))) 0) -}}
     {{- $inner = first (sub (len $inner) 1) $inner -}}
   {{- end -}}
   {{- $body = delimit $inner "\n" -}}
 {{- end -}}
-{{- if eq $lang "" -}}{{- $lang = "text" -}}{{- end -}}
+{{- if eq $rawLang "" -}}{{- $rawLang = "text" -}}{{- end -}}
+{{/* Match render-codeblock.html language aliases so Chroma produces per-line
+     <span class="line"> wrappers (no raw \n\n blank lines for Goldmark to turn
+     into <p> tags inside {{% tut-walkthrough %}}) and post-build highlight-cds
+     replaces data-lang="cds" blocks with Shiki/Rust CDS highlighting. */}}
+{{- $aliases := dict
+  "cds" "sql"
+  "sqlscript" "sql"
+  "hdbsql" "sql"
+  "shell" "bash"
+  "terminal" "bash"
+  "console" "bash"
+  "sh" "bash"
+  "js" "javascript"
+  "ts" "typescript"
+  "yml" "yaml"
+  "dockerfile" "docker"
+  "csv" "text"
+-}}
+{{- $displayNames := dict
+  "cds" "CDS"
+  "sqlscript" "SQLScript"
+  "sql" "SQL"
+  "js" "JavaScript"
+  "javascript" "JavaScript"
+  "ts" "TypeScript"
+  "typescript" "TypeScript"
+  "yaml" "YAML"
+  "yml" "YAML"
+  "json" "JSON"
+  "xml" "XML"
+  "abap" "ABAP"
+  "python" "Python"
+  "py" "Python"
+  "java" "Java"
+  "bash" "Shell"
+  "sh" "Shell"
+  "shell" "Shell"
+  "console" "Terminal"
+  "text" "Text"
+-}}
+{{- $chromaLang := index $aliases $rawLang | default $rawLang -}}
+{{- $displayName := index $displayNames $rawLang | default (upper $rawLang) -}}
+{{- $highlighted := highlight $body $chromaLang "" -}}
+{{- $hasLineSpans := strings.Contains $highlighted `class="line"` -}}
 <div class="tut-walkthrough" data-walkthrough>
-  {{/* security-reviewed: $body is the author's fenced code content; `highlight`
-       renders it through Chroma which HTML-escapes the source. $lang is the
-       fence's language token (alnum). Only Chroma's fixed line/token span
-       scaffold is emitted — no attacker-controlled HTML. */}}
-  <div class="tut-walkthrough-code">{{ highlight $body $lang "" }}</div>
-  <div class="tut-walkthrough-notes">{{ $notes | markdownify }}</div>
-  {{- with .Inner }}{{ . }}{{ end -}}
+<div class="tut-walkthrough-code">
+<div class="code-block" data-lang="{{ $rawLang }}">
+<div class="code-block-header"><span class="code-block-lang">{{ $displayName }}</span></div>
+<div class="code-block-body">{{ if $hasLineSpans }}{{ $highlighted }}{{ else }}<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-{{ $rawLang }}" data-lang="{{ $rawLang }}">{{ range $ln := split $body "\n" }}<span class="line"><span class="cl">{{ $ln | htmlEscape }}
+</span></span>{{ end }}</code></pre></div>{{ end }}</div>
+</div>
+</div>
+<div class="tut-walkthrough-notes">{{ $notes | markdownify }}</div>
+{{- with .Inner }}{{ . }}{{ end -}}
 </div>
